@@ -33,6 +33,30 @@ except ImportError:  # pragma: no cover
 logger = logging.getLogger(__name__)
 
 
+def _classify_fatal_api_error(exc: Exception) -> str | None:
+    """Classifica erros permanentes de autenticacao/cota da API Gemini (ignora falhas transitorias)."""
+    msg = str(exc).lower()
+    if any(
+        tok in msg
+        for tok in (
+            "401",
+            "unauthenticated",
+            "api_key_invalid",
+            "access_token_type_unsupported",
+            "api key not valid",
+        )
+    ):
+        return (
+            "Chave Gemini API recusada (401). Gere/cole uma chave válida "
+            "(ou libere 'Generative Language API' no Google Cloud)."
+        )
+    if any(tok in msg for tok in ("402", "prepayment", "billing")):
+        return "Créditos da API Gemini esgotados (402). Verifique o faturamento no Google AI Studio."
+    if any(tok in msg for tok in ("403", "permission_denied")):
+        return "Permissão negada na API Gemini (403). Verifique a chave e as restrições no Google AI Studio."
+    return None
+
+
 ENGINEER_SYSTEM_PROMPT = """Você é um Engenheiro de Corrida experiente falando ao vivo pelo rádio com o piloto no simulador iRacing.
 
 REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
@@ -113,6 +137,12 @@ class RaceStrategist:
         self._reply_seq = itertools.count(1)
         self._client = None
         self._client_lock = threading.Lock()
+        self._last_api_error: str | None = None
+
+    @property
+    def last_api_error(self) -> str | None:
+        with self._client_lock:
+            return self._last_api_error
 
     def clear_history(self) -> None:
         with self._history_lock:
@@ -163,6 +193,7 @@ class RaceStrategist:
         with self._client_lock:
             self._api_key = normalize_api_key(api_key)
             self._client = None
+            self._last_api_error = None
             return bool(genai is not None and is_valid_api_key(self._api_key))
 
     def get_api_key_masked(self) -> str:
@@ -241,6 +272,8 @@ class RaceStrategist:
         if self.is_configured:
             try:
                 text, raw_actions = self._call_gemini_structured(question, context_json)
+                with self._client_lock:
+                    self._last_api_error = None
                 if raw_actions:
                     valid = self._router.validate_raw_actions(raw_actions)
                     if valid:
@@ -252,6 +285,10 @@ class RaceStrategist:
                         )
                 source = "gemini"
             except Exception as exc:
+                fatal_msg = _classify_fatal_api_error(exc)
+                if fatal_msg is not None:
+                    with self._client_lock:
+                        self._last_api_error = fatal_msg
                 logger.warning("Falha na API Gemini (%s). Usando fallback local.", exc)
                 print(f"[AVISO IA] Gemini indisponivel ({exc}). Usando resposta local.", flush=True)
                 text = self._local_fallback_with_history(question, state)
@@ -598,9 +635,15 @@ class RaceStrategist:
                 else:
                     resp = client.models.generate_content(model=self.model, contents=prompt)
                 txt = (getattr(resp, "text", None) or "").strip()
+                with self._client_lock:
+                    self._last_api_error = None
                 if txt:
                     return txt
             except Exception as exc:
+                fatal_msg = _classify_fatal_api_error(exc)
+                if fatal_msg is not None:
+                    with self._client_lock:
+                        self._last_api_error = fatal_msg
                 logger.warning("Falha ao gerar debriefing Gemini (%s). Usando analise local.", exc)
 
         # Fallback local deterministico rico e honesto (zero alucinacao, custo zero)

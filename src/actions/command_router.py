@@ -37,6 +37,7 @@ OVERLAY_LABELS = {
 ALLOWED_ACTIONS = {
     "set_fuel",
     "set_fuel_auto",
+    "set_fuel_only",
     "clear_fuel",
     "change_tires",
     "set_tire_compound",
@@ -171,6 +172,13 @@ class CommandRouter:
                 liters = int(m_fuel.group(1))
                 actions.append(CommandAction("set_fuel", {"liters": liters}))
 
+        if (
+            is_exclusive_service
+            and not any(a.name in ("clear_fuel", "set_fuel_auto", "set_fuel") for a in actions)
+            and re.search(r"\b(abastec\w*|reabastec\w*|combustivel|gasolina|fuel)\b", norm)
+        ):
+            actions.append(CommandAction("set_fuel_only"))
+
         # Selecao de composto de pneu (Dry/Slick vs Wet/Chuva) para o box
         wants_pit_tire_intent = any(
             w in norm
@@ -214,7 +222,7 @@ class CommandRouter:
         if compound_selected is not None:
             actions.append(CommandAction("set_tire_compound", {"compound": compound_selected}))
             actions.append(CommandAction("change_tires", {"lf": True, "rf": True, "lr": True, "rr": True}))
-        elif any(p in norm for p in ("sem pneu", "nao troca pneu", "nao trocar pneu", "limpa pneu", "limpar pneu", "tira pneu")):
+        elif re.search(r"\b(?:sem|nao\s+(?:quero\s+|vou\s+|precisa\s+|vai\s+)?troc\w*|nao\s+(?:quero\s+|vou\s+|precisa\s+|vai\s+)?mud\w*|limp\w*|tir\w*|desmarc\w*)\s+(?:os\s+|o\s+|nenhum\s+)?pneus?\b", norm):
             actions.append(CommandAction("clear_tires"))
         elif any(p in norm for p in ("quatro pneus", "4 pneus", "todos os pneus", "troca pneu", "trocar pneu", "pneus novos")):
             if any(p in norm for p in ("dianteiro", "frente")):
@@ -283,6 +291,7 @@ class CommandRouter:
 
         has_pit_service_action = any(a.name not in ("send_chat_macro", "set_overlay", "set_overlays_locked") for a in actions)
         if is_exclusive_service and has_pit_service_action and all(a.name != "clear_all" for a in actions):
+            actions = [a for a in actions if a.name != "clear_tires"]
             actions.insert(0, CommandAction("clear_all"))
 
         # Comandos diretos de Overlays do Monitor 1 (ocultar/mostrar/travar/destravar)
@@ -456,6 +465,7 @@ class CommandRouter:
     ) -> list[str]:
         """Executa apenas acoes ja validadas no PitController e/ou OverlayManager."""
         executed: list[str] = []
+        prev_fuel_l = float(state.pit.pit_sv_fuel_l) if (state.pit.pit_sv_flags & 0x10) else 0.0
         prev_announce = pit._announce_confirmations if pit is not None else False
         if pit is not None:
             pit._announce_confirmations = False
@@ -510,6 +520,19 @@ class CommandRouter:
                         executed.append(f"{liters:.0f} litros calculados até o fim")
                     else:
                         executed.append("combustível ainda sem média para cálculo automático")
+                elif act.name == "set_fuel_only":
+                    liters = pit.set_fuel_to_finish(state)
+                    if liters is not None:
+                        executed.append(f"{liters:.0f} litros calculados até o fim")
+                    elif prev_fuel_l > 0.5:
+                        pit.set_fuel(prev_fuel_l)
+                        executed.append(f"{prev_fuel_l:.0f} litros mantidos")
+                    elif state.fuel.max_capacity_l and state.fuel.max_capacity_l > state.fuel.level_l + 0.5:
+                        fill_l = min(150.0, max(1.0, state.fuel.max_capacity_l - state.fuel.level_l))
+                        pit.set_fuel(fill_l)
+                        executed.append(f"{fill_l:.0f} litros para completar o tanque")
+                    else:
+                        executed.append("combustível sem média — informe a quantidade de litros")
                 elif act.name == "set_tire_compound":
                     comp = str(act.params.get("compound", "dry")).lower()
                     pit.set_tire_compound(comp)

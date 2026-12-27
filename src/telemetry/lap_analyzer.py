@@ -92,6 +92,7 @@ class LapCornerAnalyzer:
         min_callout_interval_sec: float = 35.0,
         gain_threshold_sec: float = -0.25,
         loss_threshold_sec: float = 0.42,
+        max_loss_callout_sec: float = 3.0,
         min_baseline_laps: int = 2,
     ) -> None:
         self.output_dir = output_dir
@@ -100,6 +101,7 @@ class LapCornerAnalyzer:
         self.min_callout_interval_sec = max(10.0, min_callout_interval_sec)
         self.gain_threshold_sec = gain_threshold_sec
         self.loss_threshold_sec = loss_threshold_sec
+        self.max_loss_callout_sec = max(1.0, float(max_loss_callout_sec))
         self.min_baseline_laps = max(1, min_baseline_laps)
 
         self._lock = threading.Lock()
@@ -123,6 +125,8 @@ class LapCornerAnalyzer:
         self._lap_wall_start: float = 0.0
         self._last_dist_pct: float = 0.0
         self._last_lap_time_sample: float = 0.0
+        self._awaiting_lap_time_reset: bool = False
+        self._prev_lap_peak_lt: float = 0.0
 
         self._corners: list[CornerDef] = []
         self._evaluated_corners_this_lap: set[int] = set()
@@ -191,6 +195,8 @@ class LapCornerAnalyzer:
             self._lap_wall_start = 0.0
             self._last_dist_pct = 0.0
             self._last_lap_time_sample = 0.0
+            self._awaiting_lap_time_reset = False
+            self._prev_lap_peak_lt = 0.0
             self._corners.clear()
             self._evaluated_corners_this_lap.clear()
             self._history_by_corner.clear()
@@ -228,6 +234,8 @@ class LapCornerAnalyzer:
                 self._virtual_lap = 0
                 self._current_samples = []
                 self._current_lap_had_reset = False
+                self._awaiting_lap_time_reset = False
+                self._prev_lap_peak_lt = 0.0
                 self._evaluated_corners_this_lap.clear()
             elif session_changed or subsession_changed:
                 self._history_by_corner.clear()
@@ -238,6 +246,8 @@ class LapCornerAnalyzer:
                 self._virtual_lap = 0
                 self._current_samples = []
                 self._current_lap_had_reset = False
+                self._awaiting_lap_time_reset = False
+                self._prev_lap_peak_lt = 0.0
                 self._evaluated_corners_this_lap.clear()
             if state.track_name != "Unknown":
                 self._track_name = state.track_name
@@ -277,6 +287,7 @@ class LapCornerAnalyzer:
             )
 
             if lap > self._current_lap or crossed_finish_same_lap:
+                prev_peak = max((s.lap_time_sec for s in self._current_samples), default=0.0)
                 self._finalize_lap(state)
                 self._current_lap = lap
                 self._virtual_lap = lap if lap > 0 else (self._virtual_lap + 1)
@@ -288,11 +299,19 @@ class LapCornerAnalyzer:
                 self._lap_start_fuel = state.fuel.level_l
                 self._lap_wall_start = now_mono
                 self._last_lap_time_sample = cur_lt
+                if prev_peak > 10.0 and dist < 0.15 and cur_lt >= prev_peak - 2.0:
+                    self._awaiting_lap_time_reset = True
+                    self._prev_lap_peak_lt = prev_peak
+                else:
+                    self._awaiting_lap_time_reset = False
+                    self._prev_lap_peak_lt = 0.0
             elif lap < self._current_lap:
                 self._current_lap = lap
                 self._virtual_lap = max(1, lap) if lap > 0 else 1
                 self._current_samples = []
                 self._current_lap_had_reset = True
+                self._awaiting_lap_time_reset = False
+                self._prev_lap_peak_lt = 0.0
                 self._evaluated_corners_this_lap.clear()
                 self._lap_start_fuel = state.fuel.level_l
                 self._lap_wall_start = now_mono
@@ -327,7 +346,15 @@ class LapCornerAnalyzer:
                 self._current_lap_had_offtrack = True
 
             if state.speed_kph > 2.0 or self._current_samples:
-                eff_lt = cur_lt if cur_lt > 0.0 else max(0.0, now_mono - self._lap_wall_start)
+                if self._awaiting_lap_time_reset:
+                    if cur_lt < self._prev_lap_peak_lt - 5.0 or cur_lt < 10.0 or dist >= 0.20:
+                        self._awaiting_lap_time_reset = False
+                        self._prev_lap_peak_lt = 0.0
+                        eff_lt = cur_lt if cur_lt > 0.0 else max(0.0, now_mono - self._lap_wall_start)
+                    else:
+                        eff_lt = max(0.0, cur_lt - self._prev_lap_peak_lt)
+                else:
+                    eff_lt = cur_lt if cur_lt > 0.0 else max(0.0, now_mono - self._lap_wall_start)
                 self._current_samples.append(
                     TelemetrySample(
                         dist_pct=dist,
@@ -374,7 +401,8 @@ class LapCornerAnalyzer:
 
         # Tempo real da volta recem-finalizada: usa o pico de lap_time_sec das amostras da volta
         # (evita perder o tempo quando o iRacing zera LapCurrentLapTime 1-2 ticks antes de incrementar Lap)
-        max_lt = max(s.lap_time_sec for s in samples)
+        tail_samples = [s for s in samples if s.dist_pct >= 0.35]
+        max_lt = max(s.lap_time_sec for s in (tail_samples or samples))
         t_span = max_lt - samples[0].lap_time_sec
         wall_span = time.monotonic() - self._lap_wall_start if self._lap_wall_start > 0 else 0.0
         if max_lt > 15.0 and min_d < 0.08:
@@ -409,6 +437,9 @@ class LapCornerAnalyzer:
                     lap_corners.append(cpass)
                     if corner.corner_id not in self._evaluated_corners_this_lap and cpass.clean and not self._current_lap_had_pit:
                         self._record_corner_history(corner.corner_id, cpass, lap_time_sec=lap_time if full_lap else None)
+
+        if not full_lap and lap_time is None and not lap_corners:
+            return
 
         fuel_used = None
         if self._lap_start_fuel is not None and not self._current_lap_had_pit and full_lap:
@@ -662,7 +693,7 @@ class LapCornerAnalyzer:
                 msg = f"Boa passagem nessa curva! {dec:.1f} segundos mais rápido que o seu padrão."
             callout = CoachingCallout(cpass.corner_id, "gain", delta, msg, time.time())
 
-        elif delta >= self.loss_threshold_sec and not in_close_traffic:
+        elif self.loss_threshold_sec <= delta <= self.max_loss_callout_sec and not in_close_traffic:
             if cpass.abs_ratio >= 0.25:
                 msg = f"Nessa última curva perdeu {delta:.1f} segundos, entrou forte no ABS na freada."
             elif cpass.apex_speed_kph <= base_apex - 7.0:

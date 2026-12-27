@@ -163,6 +163,7 @@ class PitWallWindow(QMainWindow):
         self._main_lay.addWidget(self._topbar)
 
         self._offline_banner_dismissed = False
+        self._dismissed_api_error: str | None = None
         self._offline_ai_banner = self._build_offline_ai_banner()
         self._main_lay.addWidget(self._offline_ai_banner)
         self._sync_ai_banner()
@@ -313,13 +314,13 @@ class PitWallWindow(QMainWindow):
         lay.setContentsMargins(14, 6, 10, 6)
         lay.setSpacing(10)
 
-        lbl = QLabel(
+        self._lbl_offline_ai = QLabel(
             "MODO OFFLINE (SEM IA GEMINI)  ·  Comandos de box, overlays e alertas funcionam normalmente. "
             "Cole sua chave gratuita do Google AI Studio nas Configurações para ativar o engenheiro IA."
         )
-        lbl.setWordWrap(True)
-        lbl.setStyleSheet("color: #fde68a; font-size: 11.5px; font-weight: 700; border: none; background: transparent;")
-        lay.addWidget(lbl, 1)
+        self._lbl_offline_ai.setWordWrap(True)
+        self._lbl_offline_ai.setStyleSheet("color: #fde68a; font-size: 11.5px; font-weight: 700; border: none; background: transparent;")
+        lay.addWidget(self._lbl_offline_ai, 1)
 
         self._btn_setup_api = QPushButton("Configurar Chave API")
         self._btn_setup_api.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -345,12 +346,64 @@ class PitWallWindow(QMainWindow):
         return banner
 
     def _dismiss_offline_ai_banner(self) -> None:
-        self._offline_banner_dismissed = True
+        err = self.app.strategist.last_api_error
+        if err:
+            self._dismissed_api_error = err
+        else:
+            self._offline_banner_dismissed = True
         self._offline_ai_banner.setVisible(False)
 
     def _sync_ai_banner(self) -> None:
-        should_show = (not self.app.strategist.is_configured) and (not self._offline_banner_dismissed)
-        self._offline_ai_banner.setVisible(should_show)
+        err = self.app.strategist.last_api_error
+        configured = self.app.strategist.is_configured
+        if err is None:
+            self._dismissed_api_error = None
+        if configured and err:
+            if self._dismissed_api_error == err:
+                self._offline_ai_banner.setVisible(False)
+                return
+            self._offline_ai_banner.setStyleSheet(
+                "QFrame#offlineAiBanner { "
+                "background-color: #301216; border: 1.5px solid #e03c4a; border-radius: 7px; }"
+            )
+            self._lbl_offline_ai.setText(f"⚠ IA GEMINI COM ERRO  ·  {err} Operando em fallback local.")
+            self._lbl_offline_ai.setStyleSheet("color: #fecaca; font-size: 11.5px; font-weight: 700; border: none; background: transparent;")
+            self._btn_setup_api.setText("Corrigir Chave API")
+            self._btn_setup_api.setStyleSheet(
+                "QPushButton { background: #e03c4a; color: #ffffff; border: none; border-radius: 5px; "
+                "padding: 5px 12px; font-size: 11px; font-weight: 800; }"
+                "QPushButton:hover { background: #f0525f; }"
+            )
+            self._btn_dismiss_offline.setStyleSheet(
+                "QPushButton { background: transparent; color: #fecaca; border: 1px solid #991b1b; "
+                "border-radius: 5px; padding: 4px; font-size: 11px; font-weight: 800; }"
+                "QPushButton:hover { background: #451a1f; }"
+            )
+            self._offline_ai_banner.setVisible(True)
+        elif (not configured) and (not self._offline_banner_dismissed):
+            self._offline_ai_banner.setStyleSheet(
+                "QFrame#offlineAiBanner { "
+                "background-color: #241b0d; border: 1px solid #d97706; border-radius: 7px; }"
+            )
+            self._lbl_offline_ai.setText(
+                "MODO OFFLINE (SEM IA GEMINI)  ·  Comandos de box, overlays e alertas funcionam normalmente. "
+                "Cole sua chave gratuita do Google AI Studio nas Configurações para ativar o engenheiro IA."
+            )
+            self._lbl_offline_ai.setStyleSheet("color: #fde68a; font-size: 11.5px; font-weight: 700; border: none; background: transparent;")
+            self._btn_setup_api.setText("Configurar Chave API")
+            self._btn_setup_api.setStyleSheet(
+                "QPushButton { background: #d97706; color: #0e1217; border: none; border-radius: 5px; "
+                "padding: 5px 12px; font-size: 11px; font-weight: 800; }"
+                "QPushButton:hover { background: #f59e0b; }"
+            )
+            self._btn_dismiss_offline.setStyleSheet(
+                "QPushButton { background: transparent; color: #fcd34d; border: 1px solid #92400e; "
+                "border-radius: 5px; padding: 4px; font-size: 11px; font-weight: 800; }"
+                "QPushButton:hover { background: #3b2a12; }"
+            )
+            self._offline_ai_banner.setVisible(True)
+        else:
+            self._offline_ai_banner.setVisible(False)
 
     def _build_integrity_warning_banner(self) -> QFrame:
         banner = QFrame()
@@ -1259,6 +1312,16 @@ class PitWallWindow(QMainWindow):
         stint = RulesEngine.estimate_stint_status(state)
         px = lambda base: max(9, int(round(base * self._scale)))
         is_conn = state.connected
+
+        banner_sig = (
+            self.app.strategist.is_configured,
+            self.app.strategist.last_api_error,
+            self._offline_banner_dismissed,
+            self._dismissed_api_error,
+        )
+        if self._ui_cache.get("ai_banner_sig") != banner_sig:
+            self._ui_cache["ai_banner_sig"] = banner_sig
+            self._sync_ai_banner()
 
         if self._ui_cache.get("controls_enabled") != is_conn:
             self._ui_cache["controls_enabled"] = is_conn

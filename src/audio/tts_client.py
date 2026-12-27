@@ -165,10 +165,10 @@ class EdgeTTSClient(BaseTTSClient):
             rate=self.rate,
             pitch=self.pitch,
             connector=self._connector if aiohttp is not None else None,
-            connect_timeout=8,
-            receive_timeout=15,
-            max_retries=3,
-            retry_delay=0.4,
+            connect_timeout=4,
+            receive_timeout=8,
+            max_retries=2,
+            retry_delay=0.25,
         )
         chunks: list[bytes] = []
         async for chunk in comm.stream():
@@ -202,7 +202,7 @@ class EdgeTTSClient(BaseTTSClient):
 
         loop = self._ensure_loop()
         fut = asyncio.run_coroutine_threadsafe(self._fetch_mp3(norm_text), loop)
-        mp3_bytes = fut.result(timeout=20.0)
+        mp3_bytes = fut.result(timeout=12.0)
         pcm = self._decode_mp3_to_pcm(mp3_bytes)
 
         if self._cache_max_entries > 0 and pcm:

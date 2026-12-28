@@ -2,14 +2,10 @@ import React, { useEffect, useState } from 'react';
 import {
   Check,
   CheckCircle2,
-  ClipboardPaste,
   Copy,
   Disc,
   ExternalLink,
-  Eye,
-  EyeOff,
   Gauge,
-  KeyRound,
   Lock,
   Mic,
   Moon,
@@ -17,12 +13,12 @@ import {
   Save,
   Smartphone,
   Sun,
-  Trash2,
   Tv,
   Volume2,
 } from 'lucide-react';
+import { AIProvidersCard } from '../components/AIProvidersCard';
 import { QrCodeBox } from '../components/QrCodeBox';
-import type { ThemeMode, VoiceOption } from '../types/telemetry';
+import type { AIProviderState, ThemeMode, VoiceOption } from '../types/telemetry';
 
 interface CompanionInfo {
   enabled: boolean;
@@ -99,12 +95,16 @@ export const SettingsView: React.FC<{
   const [outputs, setOutputs] = useState<AudioDev[]>([]);
   const [controllers, setControllers] = useState<ControllerDev[]>([]);
   const [pttFormatted, setPttFormatted] = useState('');
-  const [apiKey, setApiKey] = useState('');
-  const [apiDirty, setApiDirty] = useState(false);
-  const [showKey, setShowKey] = useState(false);
+  const [aiPriority, setAiPriority] = useState<string[]>(['gemini', 'groq', 'openrouter', 'xai', 'openai', 'ollama']);
+  const [aiKeyDrafts, setAiKeyDrafts] = useState<Record<string, string>>({});
+  const [aiDirtyKeys, setAiDirtyKeys] = useState<Record<string, boolean>>({});
+  const [aiModelDrafts, setAiModelDrafts] = useState<Record<string, string>>({});
+  const [aiEnabledDrafts, setAiEnabledDrafts] = useState<Record<string, boolean>>({});
+  const [aiBaseUrlDrafts, setAiBaseUrlDrafts] = useState<Record<string, string>>({});
   const [wakeText, setWakeText] = useState('apex, engenheiro');
   const [capturingPtt, setCapturingPtt] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
+  const [aiSaveSeq, setAiSaveSeq] = useState(0);
   const [selectedVoiceId, setSelectedVoiceId] = useState<string>('piper:pt_BR-faber-medium');
   const [compInfo, setCompInfo] = useState<CompanionInfo | null>(null);
   const [qrTab, setQrTab] = useState<'dash' | 'focus'>('dash');
@@ -117,6 +117,24 @@ export const SettingsView: React.FC<{
       .catch(() => {});
   };
 
+  const hydrateAiDrafts = (aiObj: any) => {
+    const provList: AIProviderState[] = Array.isArray(aiObj?.providers) ? aiObj.providers : [];
+    if (Array.isArray(aiObj?.provider_priority) && aiObj.provider_priority.length > 0) {
+      setAiPriority(aiObj.provider_priority);
+    }
+    const nextModels: Record<string, string> = {};
+    const nextEnabled: Record<string, boolean> = {};
+    const nextUrls: Record<string, string> = {};
+    for (const p of provList) {
+      nextModels[p.id] = p.model;
+      nextEnabled[p.id] = Boolean(p.enabled);
+      nextUrls[p.id] = p.base_url || '';
+    }
+    setAiModelDrafts(nextModels);
+    setAiEnabledDrafts(nextEnabled);
+    setAiBaseUrlDrafts(nextUrls);
+  };
+
   useEffect(() => {
     Promise.all([
       fetch('/api/settings').then((r) => r.json()),
@@ -124,6 +142,7 @@ export const SettingsView: React.FC<{
       fetch('/api/companion/info').then((r) => r.json()).catch(() => null),
     ]).then(([s, d, c]) => {
       setCfg(s);
+      hydrateAiDrafts(s.ai);
       setWakeText((s.voice?.wake_words ?? ['apex', 'engenheiro']).join(', '));
       setSelectedVoiceId(s.audio?.active_voice_id || 'piper:pt_BR-faber-medium');
       setInputs(d.inputs ?? []);
@@ -149,22 +168,22 @@ export const SettingsView: React.FC<{
     }));
   };
 
-  const pasteKey = async () => {
-    try {
-      const txt = await navigator.clipboard.readText();
-      if (txt.trim()) {
-        setApiKey(txt.trim());
-        setApiDirty(true);
-      }
-    } catch {
-      // Clipboard bloqueado pelo sistema
-    }
+  const moveAiPriority = (pid: string, dir: -1 | 1) => {
+    setAiPriority((prev) => {
+      const idx = prev.indexOf(pid);
+      if (idx < 0) return prev;
+      const target = idx + dir;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      [next[idx], next[target]] = [next[target], next[idx]];
+      return next;
+    });
   };
 
-  const clearKey = () => {
-    setApiKey('');
-    setApiDirty(true);
-    setSavedMsg('Chave marcada para remoção — clique em Salvar.');
+  const clearProviderKey = (pid: string) => {
+    setAiKeyDrafts((prev) => ({ ...prev, [pid]: '' }));
+    setAiDirtyKeys((prev) => ({ ...prev, [pid]: true }));
+    setSavedMsg('Remoção de chave pendente — clique em Salvar e Aplicar.');
   };
 
   const capturePtt = async () => {
@@ -238,21 +257,40 @@ export const SettingsView: React.FC<{
         rules: cfg.alerts?.rules ?? {},
       },
     };
-    if (apiDirty) {
-      payload.ai = { api_key: apiKey.trim() };
+    const aiProvidersPayload: Record<string, Record<string, unknown>> = {};
+    const provList: AIProviderState[] = Array.isArray(cfg.ai?.providers) ? cfg.ai.providers : [];
+    for (const p of provList) {
+      const entry: Record<string, unknown> = {
+        enabled: aiEnabledDrafts[p.id] ?? p.enabled,
+        model: (aiModelDrafts[p.id] ?? p.model).trim() || p.model,
+      };
+      if (p.id === 'ollama') {
+        entry.base_url = (aiBaseUrlDrafts[p.id] ?? p.base_url).trim();
+      }
+      if (aiDirtyKeys[p.id] && p.requires_api_key) {
+        entry.api_key = (aiKeyDrafts[p.id] ?? '').trim();
+      }
+      aiProvidersPayload[p.id] = entry;
     }
+    payload.ai = {
+      provider_priority: aiPriority,
+      providers: aiProvidersPayload,
+    };
+
     const prevVoiceId = cfg.audio?.active_voice_id || '';
     const res = await onPatchSettings(payload);
     if (res?.settings) {
       setCfg(res.settings);
+      hydrateAiDrafts(res.settings.ai);
       setWakeText((res.settings.voice?.wake_words ?? ['apex', 'engenheiro']).join(', '));
     }
     refreshCompanionInfo();
     if (selectedVoiceId && selectedVoiceId !== prevVoiceId) {
       await onSelectVoice(selectedVoiceId);
     }
-    setApiDirty(false);
-    setApiKey('');
+    setAiDirtyKeys({});
+    setAiKeyDrafts({});
+    setAiSaveSeq((n) => n + 1);
     setSavedMsg('Configurações salvas e aplicadas ao vivo.');
     window.setTimeout(() => setSavedMsg(''), 2800);
   };
@@ -260,7 +298,7 @@ export const SettingsView: React.FC<{
   return (
     <div className="h-full overflow-auto space-y-3.5 pr-1 pb-6">
       <div
-        className="flex flex-wrap items-center justify-between gap-3 sticky top-0 z-20 py-2 backdrop-blur-sm"
+        className="flex flex-wrap items-center justify-between gap-3 sticky top-0 z-20 py-2 border-b border-app"
         style={{ background: 'var(--bg-sticky)' }}
       >
         <div>
@@ -593,80 +631,30 @@ export const SettingsView: React.FC<{
         </div>
       </section>
 
-      {/* Gemini API */}
-      <section className="panel-card p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
-            <KeyRound className="w-4 h-4" style={{ color: 'var(--accent-sky)' }} /> Inteligência Artificial (Gemini API)
-          </div>
-          <span
-            className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold border"
-            style={
-              cfg.ai?.configured
-                ? {
-                    background: 'var(--accent-good-soft)',
-                    borderColor: 'var(--accent-good-border)',
-                    color: 'var(--accent-good)',
-                  }
-                : {
-                    background: 'var(--accent-warn-soft)',
-                    borderColor: 'var(--accent-warn-border)',
-                    color: 'var(--accent-warn)',
-                  }
-            }
-          >
-            {cfg.ai?.configured ? `Ativa (${cfg.ai.api_key_masked})` : 'Modo Offline'}
-          </span>
-        </div>
-
-        <div className="flex flex-wrap sm:flex-nowrap gap-2">
-          <input
-            type={showKey ? 'text' : 'password'}
-            value={apiKey}
-            onChange={(e) => {
-              setApiKey(e.target.value);
-              setApiDirty(true);
-            }}
-            placeholder={
-              cfg.ai?.configured
-                ? `Chave atual ${cfg.ai.api_key_masked} — cole uma nova para substituir`
-                : 'Cole sua chave do Google AI Studio (AIza...)'
-            }
-            className="input-field flex-1 min-w-0 h-9 px-3 rounded-lg text-[12px]"
-          />
-          <button
-            onClick={() => setShowKey((s) => !s)}
-            className="h-9 px-3 rounded-lg action-tile text-[11.5px] flex items-center gap-1"
-            title="Mostrar / ocultar"
-          >
-            {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-          </button>
-          <button
-            onClick={pasteKey}
-            className="h-9 px-3 rounded-lg action-tile text-[11.5px] font-medium flex items-center gap-1"
-          >
-            <ClipboardPaste className="w-3.5 h-3.5" /> Colar
-          </button>
-          <button
-            onClick={clearKey}
-            disabled={!cfg.ai?.configured && !apiKey}
-            className="h-9 px-3 rounded-lg action-tile disabled:opacity-40 text-[11.5px] font-medium flex items-center gap-1"
-          >
-            <Trash2 className="w-3.5 h-3.5" /> Remover
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-app-muted">
-          <span>1. Crie sua chave gratuita → 2. Clique em Colar → 3. Salvar e Aplicar (grava no .env sozinho).</span>
-          <button
-            onClick={() => onOpenUrl('https://aistudio.google.com/apikey')}
-            className="font-semibold flex items-center gap-1 hover:underline"
-            style={{ color: 'var(--accent-sky)' }}
-          >
-            <ExternalLink className="w-3 h-3" /> Abrir Google AI Studio
-          </button>
-        </div>
-      </section>
+      {/* IA Multi-Provedor & Failover */}
+      <AIProvidersCard
+        providers={Array.isArray(cfg.ai?.providers) ? cfg.ai.providers : []}
+        priority={aiPriority}
+        activeLabel={String(cfg.ai?.active_provider_label || '')}
+        configuredCount={Number(cfg.ai?.configured_count || 0)}
+        keyDrafts={aiKeyDrafts}
+        dirtyKeys={aiDirtyKeys}
+        modelDrafts={aiModelDrafts}
+        enabledDrafts={aiEnabledDrafts}
+        baseUrlDrafts={aiBaseUrlDrafts}
+        onMovePriority={moveAiPriority}
+        onResetPriority={() => setAiPriority(['gemini', 'groq', 'openrouter', 'xai', 'openai', 'ollama'])}
+        onToggleEnabled={(pid, en) => setAiEnabledDrafts((prev) => ({ ...prev, [pid]: en }))}
+        onChangeModel={(pid, model) => setAiModelDrafts((prev) => ({ ...prev, [pid]: model }))}
+        onChangeBaseUrl={(pid, url) => setAiBaseUrlDrafts((prev) => ({ ...prev, [pid]: url }))}
+        onChangeKey={(pid, val) => {
+          setAiKeyDrafts((prev) => ({ ...prev, [pid]: val }));
+          setAiDirtyKeys((prev) => ({ ...prev, [pid]: true }));
+        }}
+        onClearKey={clearProviderKey}
+        onOpenUrl={onOpenUrl}
+        saveSeq={aiSaveSeq}
+      />
 
       {/* Voz & PTT */}
       <section className="panel-card p-4 space-y-3">

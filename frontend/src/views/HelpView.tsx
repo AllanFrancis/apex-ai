@@ -20,7 +20,7 @@ type HelpSection = 'overview' | 'offline' | 'ai' | 'voice_obs' | 'quickstart';
 const SECTIONS: Array<{ id: HelpSection; label: string; sub: string }> = [
   { id: 'overview', label: '1. Visão Geral', sub: 'Como funciona e som' },
   { id: 'offline', label: '2. Sem IA (Offline)', sub: 'Grátis · 0 tokens' },
-  { id: 'ai', label: '3. Com IA (Gemini)', sub: 'Estratégia & memória' },
+  { id: 'ai', label: '3. Com IA (Multi-Provedor)', sub: 'Estratégia & memória' },
   { id: 'voice_obs', label: '4. Voz, Volante & OBS', sub: 'PTT, Whisper e live' },
   { id: 'quickstart', label: '5. Guia Rápido', sub: 'Checklist & Paddock 47' },
 ];
@@ -56,7 +56,7 @@ const DEMO_DETAILS: Record<string, { engineer: string; effect: string }> = {
   },
   ai_undercut: {
     engineer: 'P3 está dois décimos mais lento. Parar agora abre uma janela limpa de undercut.',
-    effect: 'Analisa telemetria real de ritmo, combustível e gaps com o Gemini.',
+    effect: 'Analisa telemetria real de ritmo, combustível e gaps com o provedor de IA ativo.',
   },
   ai_corners: {
     engineer: 'Maior perda na curva 3 por frear cedo demais. Ganho estimado de 0,35 s.',
@@ -263,7 +263,7 @@ export const HelpView: React.FC<{
                     </h2>
                     <p className="text-[12px] text-slate-200 mt-1 max-w-xl">
                       Voz offline (Piper + Whisper), overlays transparentes, comandos de box e
-                      estratégia avançada com IA Gemini — tudo em um único app desktop.
+                      estratégia avançada com IA multi-provedor — tudo em um único app desktop.
                     </p>
                   </div>
                 </div>
@@ -313,11 +313,10 @@ export const HelpView: React.FC<{
                 </div>
                 <div className="panel-card p-4 space-y-1.5">
                   <div className="flex items-center gap-2 text-[13px] font-semibold" style={{ color: 'var(--accent-warn)' }}>
-                    <Cpu className="w-4 h-4" /> Com IA Gemini (Opcional)
+                    <Cpu className="w-4 h-4" /> Com IA Multi-Provedor (Opcional)
                   </div>
                   <p className="text-[12px] text-app-secondary leading-relaxed">
-                    Cole uma chave gratuita do Google AI Studio em Configurações para liberar perguntas
-                    abertas de estratégia, undercut, leitura de curvas e memória de conversa.
+                    Cadastre uma ou mais chaves (Gemini, Groq, OpenRouter, xAI Grok, OpenAI ou Ollama local) com failover automático em Configurações para liberar perguntas abertas de estratégia, undercut, leitura de curvas e memória de conversa.
                   </p>
                 </div>
               </div>
@@ -343,14 +342,18 @@ export const HelpView: React.FC<{
             <>
               <div className="panel-card p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <div className="panel-label" style={{ color: 'var(--accent-warn)' }}>Com IA Gemini</div>
+                  <div className="panel-label" style={{ color: 'var(--accent-warn)' }}>Com IA (Multi-Provedor)</div>
                   <h2 className="text-[18px] font-semibold text-app-primary mt-0.5">
                     Estratégia aberta, curvas e memória de rádio
                   </h2>
                   <p className="text-[12px] text-app-muted mt-0.5">
                     {state?.ai.configured
-                      ? `IA ativa (${state.ai.api_key_masked})`
-                      : 'Modo offline ativo — configure uma chave gratuita do Google AI Studio.'}
+                      ? `IA ativa · 1º ${state.ai.active_provider_label || state.ai.api_key_masked}${
+                          (state.ai.configured_count ?? 1) > 1
+                            ? ` (${state.ai.configured_count} provedores com failover)`
+                            : ''
+                        }`
+                      : 'Modo offline ativo — configure ao menos uma chave gratuita (Gemini, Groq ou OpenRouter) nas Configurações.'}
                   </p>
                 </div>
                 <button
@@ -358,7 +361,7 @@ export const HelpView: React.FC<{
                   className="h-9 px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-[12px] flex items-center gap-1.5 transition"
                 >
                   <KeyRound className="w-3.5 h-3.5" />
-                  {state?.ai.configured ? 'Gerenciar Chave' : 'Configurar Chave API'}
+                  {state?.ai.configured ? 'Gerenciar Provedores' : 'Configurar IA'}
                 </button>
               </div>
               {renderDemoCards('ai')}
@@ -407,7 +410,7 @@ export const HelpView: React.FC<{
                 {[
                   'Abra Configurações e escolha seu microfone e saída de áudio.',
                   'Opcional: grave um botão/combo Push-to-Talk no volante.',
-                  'Opcional: cole sua chave gratuita do Google AI Studio para ativar a IA.',
+                  'Opcional: cadastre uma ou mais chaves de IA (Gemini, Groq, OpenRouter, xAI, OpenAI ou Ollama local) em Configurações.',
                   'Deixe o iRacing em Borderless Windowed para usar os overlays transparentes.',
                   'Entre numa sessão (ou teste no modo Mock) e chame “Apex, quanto combustível?”',
                 ].map((step, i) => (

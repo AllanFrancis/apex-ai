@@ -74,6 +74,33 @@ ai:
   tts_voice: Orus
   language: pt-BR
   history_turns: 6
+  provider_priority:
+  - gemini
+  - groq
+  - openrouter
+  - xai
+  - openai
+  - ollama
+  providers:
+    gemini:
+      enabled: true
+      model: gemini-3.5-flash-lite
+    groq:
+      enabled: true
+      model: llama-3.3-70b-versatile
+    openrouter:
+      enabled: true
+      model: meta-llama/llama-3.3-70b-instruct:free
+    xai:
+      enabled: true
+      model: grok-3-mini-fast
+    openai:
+      enabled: true
+      model: gpt-4o-mini
+    ollama:
+      enabled: false
+      model: llama3.2:3b
+      base_url: http://127.0.0.1:11434/v1
 overlays:
   locked: true
   standings:

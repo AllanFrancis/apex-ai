@@ -18,7 +18,8 @@ import yaml
 
 from src.actions.auto_fuel import AutoFuelConfig, AutoFuelController
 from src.actions.pit_controller import PitController
-from src.ai.env_config import save_gemini_api_key
+from src.ai.env_config import save_env_api_key, save_gemini_api_key
+from src.ai.providers import PROVIDER_MAP, normalize_provider_priority, validate_ollama_base_url
 from src.ai.strategist import RaceStrategist
 from src.audio.alerts import AlertPriority
 from src.audio.model_paths import (
@@ -203,6 +204,9 @@ class RaceEngineerApp:
             ui_nav_handler=self.request_ui_navigation,
             volume_handler=self._apply_volume_action,
             max_history_turns=int(ai_cfg.get("history_turns", 6)),
+            provider_priority=ai_cfg.get("provider_priority"),
+            providers_config=ai_cfg.get("providers"),
+            env_path=self.env_path,
         )
 
         self._state_lock = threading.Lock()
@@ -590,11 +594,7 @@ class RaceEngineerApp:
                 "trigger_mode": self.auto_fuel.config.trigger_mode,
                 "manual_override": self.auto_fuel.manual_override_active,
             },
-            "ai": {
-                "configured": self.strategist.is_configured,
-                "model": self.strategist.model,
-                "api_key_masked": self.strategist.get_api_key_masked(),
-            },
+            "ai": self.strategist.get_providers_public_state(),
         }
 
     def apply_settings_update(self, patch: dict[str, Any]) -> dict[str, Any]:
@@ -602,7 +602,7 @@ class RaceEngineerApp:
         ov_snapshot: dict[str, Any] | None = None
         companion_changed = False
         yaml_text: str | None = None
-        ai_feed_msg: tuple[str, str] | None = None
+        ai_feed_msg: tuple[str, str, str] | None = None
 
         with self._settings_lock:
             rules_patch = patch.get("alerts", {}).get("rules")
@@ -790,18 +790,90 @@ class RaceEngineerApp:
                 af_cfg["trigger_mode"] = updated_af.trigger_mode
 
             ai_patch = patch.get("ai")
-            if isinstance(ai_patch, dict) and "api_key" in ai_patch:
-                clean_key = save_gemini_api_key(str(ai_patch.get("api_key") or ""), self.env_path)
-                ai_active = self.strategist.set_api_key(clean_key)
-                if not patch.get("_silent"):
-                    if ai_active:
+            if isinstance(ai_patch, dict):
+                ai_cfg = self.settings.setdefault("ai", {})
+                keys_changed = False
+                keys_saved = 0
+                keys_removed = 0
+                new_priority: list[str] | None = None
+                if "provider_priority" in ai_patch and isinstance(ai_patch.get("provider_priority"), list):
+                    new_priority = normalize_provider_priority(ai_patch.get("provider_priority"))
+                    ai_cfg["provider_priority"] = list(new_priority)
+
+                new_prov_cfgs: dict[str, dict[str, Any]] = {}
+                new_prov_keys: dict[str, str] = {}
+
+                if "api_key" in ai_patch:
+                    clean_key = save_gemini_api_key(str(ai_patch.get("api_key") or ""), self.env_path)
+                    new_prov_keys["gemini"] = clean_key
+                    keys_changed = True
+                    if clean_key:
+                        keys_saved += 1
+                    else:
+                        keys_removed += 1
+
+                raw_provs = ai_patch.get("providers")
+                if isinstance(raw_provs, dict):
+                    saved_provs = ai_cfg.setdefault("providers", {})
+                    if not isinstance(saved_provs, dict):
+                        saved_provs = {}
+                        ai_cfg["providers"] = saved_provs
+                    for pid, p_patch in raw_provs.items():
+                        pid_clean = str(pid or "").strip().lower()
+                        spec = PROVIDER_MAP.get(pid_clean)
+                        if spec is None or not isinstance(p_patch, dict):
+                            continue
+                        cur_entry = saved_provs.get(pid_clean)
+                        if not isinstance(cur_entry, dict):
+                            cur_entry = {}
+                            saved_provs[pid_clean] = cur_entry
+                        cfg_update: dict[str, Any] = {}
+                        if "enabled" in p_patch:
+                            enabled_val = bool(p_patch["enabled"])
+                            cur_entry["enabled"] = enabled_val
+                            cfg_update["enabled"] = enabled_val
+                        if "model" in p_patch and str(p_patch.get("model") or "").strip():
+                            model_val = str(p_patch["model"]).strip()
+                            cur_entry["model"] = model_val
+                            cfg_update["model"] = model_val
+                            if pid_clean == "gemini":
+                                ai_cfg["text_model"] = model_val
+                        if pid_clean == "ollama" and "base_url" in p_patch:
+                            url_val = validate_ollama_base_url(p_patch.get("base_url"))
+                            cur_entry["base_url"] = url_val
+                            cfg_update["base_url"] = url_val
+                        if cfg_update:
+                            new_prov_cfgs[pid_clean] = cfg_update
+                        # SEGURANCA: chaves NUNCA entram em settings.yaml; apenas .env
+                        if "api_key" in p_patch and spec.env_var:
+                            clean_k = save_env_api_key(spec.env_var, str(p_patch.get("api_key") or ""), self.env_path)
+                            new_prov_keys[pid_clean] = clean_k
+                            keys_changed = True
+                            if clean_k:
+                                keys_saved += 1
+                            else:
+                                keys_removed += 1
+
+                if new_priority is not None or new_prov_cfgs or new_prov_keys:
+                    self.strategist.configure_providers(
+                        provider_priority=new_priority,
+                        providers_config=new_prov_cfgs or None,
+                        provider_keys=new_prov_keys or None,
+                    )
+                if keys_changed and not patch.get("_silent"):
+                    ai_state = self.strategist.get_providers_public_state()
+                    if ai_state["configured"]:
+                        active_lbl = ai_state.get("active_provider_label") or "IA"
+                        cnt = int(ai_state.get("configured_count") or 1)
                         ai_feed_msg = (
-                            "Chave API Gemini salva no .env — engenheiro IA ativado!",
-                            "IA GEMINI ATIVADA",
+                            f"IA · {active_lbl.upper()}",
+                            f"Chave(s) salva(s) no .env — {cnt} provedor(es) ativo(s), prioridade #1: {active_lbl}.",
+                            f"IA ATIVA · {active_lbl.upper()}",
                         )
                     else:
                         ai_feed_msg = (
-                            "Chave API removida — operando em modo offline (comandos locais ativos).",
+                            "IA OFFLINE",
+                            "Chave(s) de IA removida(s) — operando em modo offline (comandos locais ativos).",
                             "IA EM MODO OFFLINE",
                         )
 
@@ -824,8 +896,8 @@ class RaceEngineerApp:
                 pass
 
         if ai_feed_msg is not None:
-            self._add_feed("pit", "IA GEMINI", ai_feed_msg[0])
-            self.add_race_control_event(ai_feed_msg[1])
+            self._add_feed("pit", ai_feed_msg[0], ai_feed_msg[1])
+            self.add_race_control_event(ai_feed_msg[2])
 
         if yaml_text is not None:
             try:

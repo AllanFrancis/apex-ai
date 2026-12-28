@@ -102,6 +102,28 @@ export interface PitExitProjection {
   in_traffic?: boolean;
 }
 
+export interface AIProviderState {
+  id: string;
+  name: string;
+  badge: string;
+  env_var: string;
+  protocol: string;
+  requires_api_key: boolean;
+  enabled: boolean;
+  configured: boolean;
+  has_key: boolean;
+  key_masked: string;
+  model: string;
+  suggested_models: string[];
+  base_url: string;
+  console_url: string;
+  placeholder: string;
+  status: 'ready' | 'ok' | 'cooldown' | 'error' | 'unconfigured' | 'disabled' | string;
+  error: string | null;
+  cooldown_remaining_sec: number;
+  last_latency_ms: number | null;
+}
+
 export interface ApexState {
   type: 'state';
   version: string;
@@ -241,6 +263,12 @@ export interface ApexState {
     model: string;
     api_key_masked: string;
     last_api_error: string | null;
+    active_provider?: string | null;
+    active_provider_label?: string;
+    last_provider_used?: string | null;
+    configured_count?: number;
+    provider_priority?: string[];
+    providers?: AIProviderState[];
   };
   ui?: {
     theme?: ThemeMode;

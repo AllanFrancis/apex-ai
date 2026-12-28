@@ -41,7 +41,7 @@
   --bg-inset: #0b0f14;
   --bg-tile: rgba(255, 255, 255, 0.035);
   --bg-hover: rgba(255, 255, 255, 0.075);
-  --bg-sticky: rgba(9, 12, 16, 0.94);
+  --bg-sticky: #090c10;
   --border-app: rgba(255, 255, 255, 0.07);
   --border-strong: rgba(255, 255, 255, 0.13);
   --text-primary: #eef3f8;
@@ -73,7 +73,7 @@
   --bg-inset: #f4f7fa;
   --bg-tile: rgba(15, 23, 42, 0.03);
   --bg-hover: rgba(15, 23, 42, 0.07);
-  --bg-sticky: rgba(238, 242, 246, 0.95);
+  --bg-sticky: #eef2f6;
   --border-app: rgba(15, 23, 42, 0.09);
   --border-strong: rgba(15, 23, 42, 0.16);
   --text-primary: #0f172a;

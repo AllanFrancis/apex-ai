@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -34,6 +34,7 @@ export const Sidebar: React.FC<{
   theme: ThemeMode;
   onToggleTheme: () => void;
 }> = ({ activeTab, onSelect, aiConfigured, theme, onToggleTheme }) => {
+  const [dismissedTip, setDismissedTip] = useState<string | null>(null);
   return (
     <aside className="w-[68px] shrink-0 h-full bg-app-chrome border-r border-app flex flex-col items-center py-3.5 select-none z-30">
       <button
@@ -55,7 +56,13 @@ export const Sidebar: React.FC<{
           return (
             <button
               key={id}
-              onClick={() => onSelect(id)}
+              onClick={() => {
+                setDismissedTip(id);
+                onSelect(id);
+              }}
+              onMouseLeave={() => {
+                if (dismissedTip === id) setDismissedTip(null);
+              }}
               title={label}
               aria-label={label}
               className="group relative h-10 rounded-xl flex items-center justify-center transition-all duration-150 active:scale-95"
@@ -77,7 +84,9 @@ export const Sidebar: React.FC<{
               )}
               <Icon className="w-[18px] h-[18px] transition-colors group-hover:text-[var(--text-primary)]" />
               <span
-                className="pointer-events-none opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 group-hover:delay-300 transition-all duration-150 absolute left-[58px] z-50 px-2.5 py-1.5 rounded-lg text-[11px] font-medium whitespace-nowrap shadow-lg"
+                className={`pointer-events-none opacity-0 translate-x-1 transition-all duration-150 absolute left-[58px] z-50 px-2.5 py-1.5 rounded-lg text-[11px] font-medium whitespace-nowrap shadow-lg ${
+                  dismissedTip === id ? '' : 'group-hover:opacity-100 group-hover:translate-x-0 group-hover:delay-300'
+                }`}
                 style={{
                   background: 'var(--bg-surface)',
                   color: 'var(--text-primary)',
@@ -116,7 +125,7 @@ export const Sidebar: React.FC<{
         </button>
 
         <div
-          title={aiConfigured ? 'Gemini IA ativa' : 'Modo offline (sem chave Gemini)'}
+          title={aiConfigured ? 'IA ativa' : 'Modo offline (sem provedor de IA)'}
           className="flex flex-col items-center gap-1"
         >
           <span

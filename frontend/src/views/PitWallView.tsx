@@ -240,19 +240,19 @@ export const PitWallView: React.FC<{
         </section>
 
         {/* Pneus & Silhueta Dinamica (protagonista — cabe compacto em 720p e expande em 1080p) */}
-        <section className="panel-card p-2 2xl:p-3 flex-1 flex flex-col justify-center gap-1.5 2xl:gap-2 min-h-0 overflow-hidden">
+        <section className="panel-card p-2 2xl:p-3 flex-1 flex flex-col gap-2 min-h-0 overflow-hidden">
           <div className="flex items-center justify-between shrink-0">
             <span className="panel-label">Pneus · Stint {tires?.stint_laps ?? 0}v</span>
             <span className="text-[0.65rem] 2xl:text-[0.7rem] font-semibold text-app-muted uppercase">
               {tires?.wear_level ?? 'baixo'} · {tires?.compound === 'W' ? 'CHUVA' : 'SECO'}
             </span>
           </div>
-          <div className="grid grid-cols-[minmax(0,1fr)_64px_minmax(0,1fr)] 2xl:grid-cols-[minmax(0,1fr)_104px_minmax(0,1fr)] gap-1.5 2xl:gap-2.5 items-center my-auto">
-            <div className="flex flex-col gap-1.5 2xl:gap-2.5 min-w-0">
+          <div className="flex-1 min-h-0 grid grid-cols-[minmax(0,1fr)_72px_minmax(0,1fr)] 2xl:grid-cols-[minmax(0,1fr)_104px_minmax(0,1fr)] gap-2 2xl:gap-2.5 items-center content-center">
+            <div className="flex flex-col gap-2 2xl:gap-2.5 min-w-0">
               <TireCell label="FL" corner={tires?.fl ?? emptyCorner} compound={tires?.compound ?? 'D'} />
               <TireCell label="RL" corner={tires?.rl ?? emptyCorner} compound={tires?.compound ?? 'D'} />
             </div>
-            <div className="flex items-center justify-center max-h-[120px] 2xl:max-h-none">
+            <div className="flex items-center justify-center max-h-[160px] 2xl:max-h-none">
               <CarSilhouette
                 category={sess?.car_category ?? 'gt'}
                 repairRequiredSec={diag?.pit_repair_left_sec ?? 0}

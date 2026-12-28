@@ -212,7 +212,7 @@ export const TopBar: React.FC<{
               onClick={onOpenSettings}
               className="text-[11px] font-semibold underline shrink-0"
             >
-              Corrigir chave
+              Corrigir IA
             </button>
           </div>
         )}
@@ -229,12 +229,12 @@ export const TopBar: React.FC<{
             <div className="flex items-center gap-2 min-w-0 font-medium">
               <KeyRound className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">
-                Modo Offline (sem chave Gemini) · Box, overlays e consultas rápidas funcionam normalmente.
+                Modo Offline (sem provedor de IA ativo) · Box, overlays e consultas rápidas funcionam normalmente.
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <button onClick={onOpenSettings} className="text-[11px] font-semibold underline">
-                Configurar chave
+                Configurar IA
               </button>
               <button
                 onClick={() => setOfflineDismissed(true)}

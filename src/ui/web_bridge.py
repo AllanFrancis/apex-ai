@@ -102,6 +102,11 @@ HELP_DEMO_ITEMS: tuple[dict[str, str], ...] = (
 
 _ALLOWED_EXACT_URLS = {
     "https://aistudio.google.com/apikey",
+    "https://console.groq.com/keys",
+    "https://openrouter.ai/keys",
+    "https://console.x.ai/",
+    "https://platform.openai.com/api-keys",
+    "https://ollama.com/download",
     "https://discord.gg/dFawEuKMbr",
     "https://github.com/ErikPervious/apex-ai",
     "https://www.youtube.com/@PerviousEight47",
@@ -165,6 +170,7 @@ _LAN_ADMIN_ROUTES: set[tuple[str, str]] = {
     ("POST", "/api/obs/preview"),
     ("POST", "/api/overlays/reset"),
     ("POST", "/api/companion/regenerate-pin"),
+    ("POST", "/api/ai/test"),
 }
 
 _LAN_CONTROL_ROUTES: set[tuple[str, str]] = {
@@ -480,9 +486,13 @@ class WebUIBridge:
             },
             "ai": {
                 "configured": self.app.strategist.is_configured,
-                "model": self.app.strategist.model,
+                "model": (pub_cfg.get("ai") or {}).get("model", self.app.strategist.model),
                 "api_key_masked": self.app.strategist.get_api_key_masked(),
                 "last_api_error": self.app.strategist.last_api_error,
+                "active_provider": (pub_cfg.get("ai") or {}).get("active_provider"),
+                "active_provider_label": (pub_cfg.get("ai") or {}).get("active_provider_label", ""),
+                "last_provider_used": (pub_cfg.get("ai") or {}).get("last_provider_used"),
+                "configured_count": int((pub_cfg.get("ai") or {}).get("configured_count", 0)),
             },
             "ui": pub_cfg.get("ui") or {},
             "ui_nav": self.app.get_ui_navigation_state(),
@@ -660,6 +670,7 @@ class WebUIBridge:
         wapp.router.add_post("/api/voices/select", self._handle_select_voice)
         wapp.router.add_post("/api/obs/preview", self._handle_obs_preview)
         wapp.router.add_post("/api/overlays/reset", self._handle_overlays_reset)
+        wapp.router.add_post("/api/ai/test", self._handle_ai_test)
         wapp.router.add_post("/api/open-url", self._handle_open_url)
         wapp.router.add_get("/dash", self._handle_spa)
         wapp.router.add_get("/focus", self._handle_spa)
@@ -1004,6 +1015,29 @@ class WebUIBridge:
                 "state": self.build_state_payload(),
             }
         )
+
+    async def _handle_ai_test(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "JSON inválido"}, status=400)
+        provider_id = str(body.get("provider_id") or "").strip().lower()
+        api_key = body.get("api_key")
+        model = body.get("model")
+        base_url = body.get("base_url")
+        if not provider_id:
+            return web.json_response({"ok": False, "error": "provider_id obrigatório"}, status=400)
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(
+            None,
+            lambda: self.app.strategist.test_provider(
+                provider_id,
+                api_key=str(api_key) if api_key is not None else None,
+                model=str(model) if model is not None else None,
+                base_url=str(base_url) if base_url is not None else None,
+            ),
+        )
+        return web.json_response(result)
 
     async def _handle_open_url(self, request: web.Request) -> web.Response:
         try:

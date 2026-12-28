@@ -125,6 +125,7 @@ def test_strategist_classifies_401_402_403_and_ui_banner_alerts_and_clears(tmp_p
     strat.ask("status?", state, speak=False)
     assert strat.last_api_error is not None and "402" in strat.last_api_error
 
+    strat.set_api_key("AIzaTestKey403_1234567890123456")
     monkeypatch.setattr(strat, "_call_gemini_structured", lambda _q, _c: (_ for _ in ()).throw(RuntimeError("403 PERMISSION_DENIED")))
     strat.ask("status?", state, speak=False)
     assert strat.last_api_error is not None and "403" in strat.last_api_error

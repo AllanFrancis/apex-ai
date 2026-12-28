@@ -245,6 +245,7 @@ export interface ApexState {
   ui?: {
     theme?: ThemeMode;
     font_scale?: number;
+    v2_video_watched?: boolean;
     v2_tour_completed?: boolean;
     show_discord_card?: boolean;
     minimize_to_tray?: boolean;

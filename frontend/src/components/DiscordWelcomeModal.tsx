@@ -50,9 +50,14 @@ export const DiscordWelcomeModal: React.FC<{
             >
               COMUNIDADE OFICIAL · PADDOCK 47
             </span>
-            <span className="font-semibold" style={{ color: 'var(--accent-good)' }}>
+            <button
+              onClick={() => onOpenUrl(DISCORD_URL)}
+              className="font-semibold hover:underline"
+              style={{ color: 'var(--accent-good)' }}
+              title={DISCORD_URL}
+            >
               discord.gg/dFawEuKMbr
-            </span>
+            </button>
           </div>
 
           <div>

@@ -112,7 +112,13 @@ def is_allowed_external_url(url: str) -> bool:
     clean = (url or "").strip()
     if clean in _ALLOWED_EXACT_URLS:
         return True
-    return clean.startswith("https://github.com/ErikPervious/apex-ai/")
+    if clean.startswith("https://github.com/ErikPervious/apex-ai/"):
+        return True
+    if clean.startswith("https://www.youtube.com/watch?v=") and len(clean) <= 160:
+        return True
+    if clean.startswith("https://youtu.be/") and len(clean) <= 80:
+        return True
+    return False
 
 
 def _find_free_port(host: str = "127.0.0.1") -> int:

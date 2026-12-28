@@ -77,8 +77,9 @@ export const HelpView: React.FC<{
   onOpenSettings: () => void;
   onCheckUpdates: () => void;
   onOpenUrl: (url: string) => void;
+  onOpenVideo: () => void;
   onOpenTour: () => void;
-}> = ({ state, onOpenSettings, onCheckUpdates, onOpenUrl, onOpenTour }) => {
+}> = ({ state, onOpenSettings, onCheckUpdates, onOpenUrl, onOpenVideo, onOpenTour }) => {
   const [section, setSection] = useState<HelpSection>('overview');
   const [demos, setDemos] = useState<HelpDemo[]>([]);
   const [playingId, setPlayingId] = useState<string | null>(null);
@@ -197,6 +198,12 @@ export const HelpView: React.FC<{
         </div>
 
         <div className="mt-auto pt-3 space-y-2 border-t border-app">
+          <button
+            onClick={onOpenVideo}
+            className="w-full h-9 rounded-xl action-tile text-[11.5px] font-semibold flex items-center justify-center gap-1.5"
+          >
+            Assistir vídeo de novidades (v2)
+          </button>
           <button
             onClick={onOpenTour}
             className="w-full h-9 rounded-xl action-tile text-[11.5px] font-semibold flex items-center justify-center gap-1.5"

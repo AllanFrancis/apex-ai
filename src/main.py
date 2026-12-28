@@ -578,6 +578,7 @@ class RaceEngineerApp:
             "ui": {
                 "theme": str(ui_raw.get("theme") or "dark") if str(ui_raw.get("theme") or "dark") in ("dark", "light") else "dark",
                 "font_scale": font_scale,
+                "v2_video_watched": bool(ui_raw.get("v2_video_watched", False)),
                 "v2_tour_completed": bool(ui_raw.get("v2_tour_completed", False)),
                 "show_discord_card": bool(ui_raw.get("show_discord_card", True)),
                 "minimize_to_tray": bool(ui_raw.get("minimize_to_tray", False)),
@@ -740,6 +741,8 @@ class RaceEngineerApp:
                         ui_cfg["font_scale"] = max(85, min(135, int(round(float(ui_patch["font_scale"])))))
                     except (TypeError, ValueError):
                         pass
+                if "v2_video_watched" in ui_patch:
+                    ui_cfg["v2_video_watched"] = bool(ui_patch["v2_video_watched"])
                 if "v2_tour_completed" in ui_patch:
                     ui_cfg["v2_tour_completed"] = bool(ui_patch["v2_tour_completed"])
                 if "show_discord_card" in ui_patch:

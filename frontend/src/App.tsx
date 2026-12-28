@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { DiscordWelcomeModal } from './components/DiscordWelcomeModal';
+import { ReleaseVideoModal } from './components/ReleaseVideoModal';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { UpdateModal } from './components/UpdateModal';
@@ -36,6 +37,7 @@ export function App() {
   const [fontScale, setFontScale] = useState<number>(100);
   const [themeSynced, setThemeSynced] = useState(false);
   const [updateOpen, setUpdateOpen] = useState(false);
+  const [videoOpen, setVideoOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [discordOpen, setDiscordOpen] = useState(false);
   const welcomeCheckedRef = useRef(false);
@@ -108,7 +110,9 @@ export function App() {
   useEffect(() => {
     if (!state || welcomeCheckedRef.current || route !== 'app') return;
     welcomeCheckedRef.current = true;
-    if (state.ui?.v2_tour_completed === false) {
+    if (state.ui?.v2_video_watched === false) {
+      window.setTimeout(() => setVideoOpen(true), 320);
+    } else if (state.ui?.v2_tour_completed === false) {
       window.setTimeout(() => setTourOpen(true), 350);
     } else if (state.ui?.show_discord_card) {
       window.setTimeout(() => setDiscordOpen(true), 450);
@@ -124,6 +128,7 @@ export function App() {
         setActiveTab('help');
       } else if (e.key === 'Escape') {
         setUpdateOpen(false);
+        setVideoOpen(false);
         setTourOpen(false);
         setDiscordOpen(false);
         setFocusModeDesktop(false);
@@ -162,10 +167,23 @@ export function App() {
     }).catch(() => {});
   }, []);
 
+  const handleVideoWatched = useCallback(() => {
+    setVideoOpen(false);
+    patchSettings({ ui: { v2_video_watched: true }, _silent: true });
+    if (state?.ui?.v2_tour_completed === false) {
+      window.setTimeout(() => setTourOpen(true), 220);
+    } else if (state?.ui?.show_discord_card) {
+      window.setTimeout(() => setDiscordOpen(true), 250);
+    }
+  }, [patchSettings, state?.ui?.v2_tour_completed, state?.ui?.show_discord_card]);
+
   const handleFinishTour = useCallback(() => {
     setTourOpen(false);
     patchSettings({ ui: { v2_tour_completed: true }, _silent: true });
-  }, [patchSettings]);
+    if (state?.ui?.show_discord_card) {
+      window.setTimeout(() => setDiscordOpen(true), 250);
+    }
+  }, [patchSettings, state?.ui?.show_discord_card]);
 
   const handleCloseDiscord = useCallback(
     (dontShowAgain: boolean) => {
@@ -309,6 +327,7 @@ export function App() {
                 onOpenSettings={() => setActiveTab('settings')}
                 onCheckUpdates={() => setUpdateOpen(true)}
                 onOpenUrl={handleOpenUrl}
+                onOpenVideo={() => setVideoOpen(true)}
                 onOpenTour={() => setTourOpen(true)}
               />
             )}
@@ -342,6 +361,11 @@ export function App() {
         />
       </div>
 
+      <ReleaseVideoModal
+        open={videoOpen}
+        onWatched={handleVideoWatched}
+        onOpenUrl={handleOpenUrl}
+      />
       <WhatsNewTourModal open={tourOpen} onFinish={handleFinishTour} />
       <UpdateModal
         open={updateOpen}

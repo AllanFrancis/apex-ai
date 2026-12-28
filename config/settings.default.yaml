@@ -111,6 +111,7 @@ companion:
 ui:
   theme: dark
   font_scale: 100
+  v2_video_watched: false
   v2_tour_completed: false
   show_discord_card: true
   minimize_to_tray: false

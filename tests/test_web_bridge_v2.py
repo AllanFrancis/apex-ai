@@ -52,6 +52,7 @@ def test_web_bridge_rest_assets_and_websocket(tmp_path: Path, monkeypatch) -> No
                     assert st["session"]["connected"] is True
                     assert st["session"]["car_category"] == "gt"
                     assert st["ui"]["theme"] == "dark"
+                    assert st["ui"]["v2_video_watched"] is False
                     assert st["ui"]["v2_tour_completed"] is False
                     assert st["ui_nav"]["tab"] == "pitwall"
                     assert st["voice"]["volume"] == 100
@@ -59,6 +60,11 @@ def test_web_bridge_rest_assets_and_websocket(tmp_path: Path, monkeypatch) -> No
                     assert "wind_vel_kph" in st["weather"]
                     assert "preview_mode" in st["obs"]
                     assert len(st["standings"]) >= 1
+
+                async with session.patch(f"{url}api/settings", json={"ui": {"v2_video_watched": True}, "_silent": True}) as r:
+                    assert r.status == 200
+                    p_vid = await r.json()
+                    assert p_vid["settings"]["ui"]["v2_video_watched"] is True
 
                 async with session.patch(f"{url}api/settings", json={"ui": {"v2_tour_completed": True}, "_silent": True}) as r:
                     assert r.status == 200
@@ -105,7 +111,17 @@ def test_web_bridge_rest_assets_and_websocket(tmp_path: Path, monkeypatch) -> No
                     assert r.status == 400
                 async with session.post(f"{url}api/open-url", json={"url": "https://discord.gg/dFawEuKMbr"}) as r:
                     assert r.status == 200
-                assert opened_urls == ["https://discord.gg/dFawEuKMbr"]
+                async with session.post(f"{url}api/open-url", json={"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}) as r:
+                    assert r.status == 200
+                async with session.post(f"{url}api/open-url", json={"url": "https://youtu.be/dQw4w9WgXcQ"}) as r:
+                    assert r.status == 200
+                async with session.post(f"{url}api/open-url", json={"url": "https://www.youtube.com/evil"}) as r:
+                    assert r.status == 400
+                assert opened_urls == [
+                    "https://discord.gg/dFawEuKMbr",
+                    "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    "https://youtu.be/dQw4w9WgXcQ",
+                ]
 
                 async with session.get(f"{url}api/settings") as r:
                     assert r.status == 200

@@ -1,13 +1,21 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { ApexState, ThemeMode } from '../types/telemetry';
 import { StandingsTable } from '../components/StandingsTable';
 import { TrackMapCanvas } from '../components/TrackMapCanvas';
 
-export const GridMapView: React.FC<{ state: ApexState | null; theme: ThemeMode }> = ({
-  state,
-  theme,
-}) => {
+export const GridMapView: React.FC<{
+  state: ApexState | null;
+  theme: ThemeMode;
+  requestedSubView?: string | null;
+  navSeq?: number;
+}> = ({ state, theme, requestedSubView, navSeq }) => {
   const [mode, setMode] = useState<'standings' | 'relative'>('standings');
+
+  useEffect(() => {
+    if (requestedSubView === 'relative' || requestedSubView === 'standings') {
+      setMode(requestedSubView);
+    }
+  }, [requestedSubView, navSeq]);
   const proj = state?.pit.exit_projection;
   const sess = state?.session;
 

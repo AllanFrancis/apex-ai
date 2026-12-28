@@ -34,6 +34,18 @@ OVERLAY_LABELS = {
     "all": "todos os overlays",
 }
 
+VALID_UI_TABS = ("pitwall", "grid", "telemetry", "overlays", "discord", "help", "settings")
+VALID_UI_SUBVIEWS = ("standings", "relative", "map")
+UI_TAB_LABELS = {
+    "pitwall": "Pit Wall",
+    "grid": "Grid & Mapa",
+    "telemetry": "Telemetria",
+    "overlays": "Overlays & OBS",
+    "discord": "Discord Paddock 47",
+    "help": "Ajuda",
+    "settings": "Configurações",
+}
+
 ALLOWED_ACTIONS = {
     "set_fuel",
     "set_fuel_auto",
@@ -46,8 +58,12 @@ ALLOWED_ACTIONS = {
     "fast_repair",
     "clear_all",
     "send_chat_macro",
+    "send_chat_text",
     "set_overlay",
     "set_overlays_locked",
+    "navigate_ui",
+    "set_volume",
+    "adjust_volume",
 }
 
 
@@ -68,6 +84,102 @@ def _normalize(text: str) -> str:
     nfkd = unicodedata.normalize("NFKD", text.lower())
     clean = "".join(ch for ch in nfkd if not unicodedata.combining(ch))
     return re.sub(r"\s+", " ", clean).strip()
+
+
+def _fix_stt_typos(norm: str) -> str:
+    """Corrige erros foneticos inequivocos do STT pt-BR sem alterar o sentido."""
+    fixed = re.sub(r"\b(?:xat|chete)\b", "chat", norm)
+    fixed = re.sub(r"\b(?:volumi|volum)\b", "volume", fixed)
+    fixed = re.sub(r"\b(?:abastesse|abastese)\b", "abastece", fixed)
+    fixed = re.sub(r"\b(?:pitwall|pit uol)\b", "pit wall", fixed)
+    fixed = re.sub(r"\b(?:discorde|discor)\b", "discord", fixed)
+    return fixed
+
+
+_TRUNCATED_CORRUPTED_COMMANDS = {
+    "manda no chat",
+    "mandar no chat",
+    "escreve no chat",
+    "escrever no chat",
+    "digita no chat",
+    "digitar no chat",
+    "fala no chat",
+    "falar no chat",
+    "envia no chat",
+    "enviar no chat",
+    "avisa no chat",
+    "avisar no chat",
+    "coloca",
+    "colocar",
+    "abastece",
+    "abastecer",
+    "troca",
+    "trocar",
+    "volume",
+    "volume para",
+    "volume em",
+    "muda volume",
+    "aumenta",
+    "abaixa",
+    "diminui",
+    "apex",
+    "engenheiro",
+    "ei",
+    "oi",
+    "ola",
+    "ok",
+    "uh",
+    "uhm",
+    "hm",
+    "hmm",
+    "ah",
+    "eh",
+    "krrr",
+    "a",
+    "o",
+    "e",
+}
+
+_MACRO_TEXT_ALIASES: dict[str, int] = {
+    "entrando no box": 1,
+    "entrando nos boxes": 1,
+    "entrar no box": 1,
+    "saindo do box": 2,
+    "saindo dos boxes": 2,
+    "sair do box": 2,
+    "passa pela direita": 3,
+    "passa direita": 3,
+    "direita": 3,
+    "passa pela esquerda": 4,
+    "passa esquerda": 4,
+    "esquerda": 4,
+    "obrigado": 5,
+    "desculpa": 6,
+}
+
+_CHAT_PREFIX_STRIP_RE = re.compile(
+    r"^(?:uma?\s+mensagem\s+|uma?\s+|dizendo\s+|escrito\s+|que\s+|pra\s+|para\s+|pro\s+)+",
+    re.IGNORECASE,
+)
+
+
+def _strip_wake_prefix(text: str) -> str:
+    return re.sub(
+        r"^(?:(?:ei|oi|ola|ok)\s+)?(?:apex|engenheiro)[,\s:!?.-]*",
+        "",
+        text.strip(),
+        flags=re.IGNORECASE,
+    ).strip()
+
+
+def _sanitize_chat_text(text: str) -> str:
+    cleaned = "".join(ch if ch.isprintable() and ch not in "\r\n\t" else " " for ch in (text or ""))
+    cleaned = " ".join(cleaned.strip(" \"'.,;:-!?").split())
+    cleaned = _CHAT_PREFIX_STRIP_RE.sub("", cleaned).strip(" \"'.,;:-!?")
+    cleaned = cleaned[:80].strip()
+    if not cleaned:
+        return ""
+    return cleaned[0].upper() + cleaned[1:]
 
 
 _FACTUAL_BLOCK_MARKERS = (
@@ -143,9 +255,219 @@ class CommandRouter:
     """Parser deterministico rapido em pt-BR + validador estrito anti-alucinacao de comandos."""
 
     @staticmethod
+    def is_corrupted_or_noise(text: str) -> bool:
+        """Detecta transcricao vazia, ruido curto ou comando truncado sem argumento."""
+        raw = _strip_wake_prefix(text or "")
+        if not raw:
+            return True
+        if not re.search(r"[a-zA-Z0-9áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ]", raw):
+            return True
+        norm = _fix_stt_typos(_normalize(raw))
+        norm = re.sub(r"[^\w\s]", "", norm).strip()
+        if not norm:
+            return True
+        if norm in _TRUNCATED_CORRUPTED_COMMANDS:
+            return True
+        compact = norm.replace(" ", "")
+        if len(compact) <= 2:
+            return True
+        # Sequencia de consoantes sem vogal (ex: "krrr", "pssst") ou mesma letra repetida
+        if len(set(compact)) == 1 and len(compact) >= 3:
+            return True
+        if len(compact) >= 4 and not re.search(r"[aeiouy0-9]", compact):
+            return True
+        return False
+
+    @staticmethod
+    def _parse_volume_actions(norm: str) -> list[CommandAction]:
+        has_audio_ctx = any(w in norm for w in ("volume", "audio", "voz", "som", "engenheiro", "radio", "apex"))
+        if re.search(r"\b(desmuta|desmutar|tirar do mudo|tira do mudo|reativa o som|ativa o som|volta o som|liga o audio|liga o som)\b", norm):
+            return [CommandAction("set_volume", {"percent": -1})]
+        if re.search(r"\b(muta|mutar|silencia|silenciar|ficar mudo|fica mudo|deixa mudo)\b", norm):
+            if has_audio_ctx or norm.strip() in ("muta", "mutar", "silencia", "silenciar"):
+                return [CommandAction("set_volume", {"percent": 0})]
+
+        if "volume" in norm:
+            m_pct = re.search(
+                r"\bvolume\s+(?:para|pra|pro|em|no|na|a|de)?\s*(\d{1,3})\s*(?:%|por\s*cento)?\b",
+                norm,
+            )
+            if not m_pct:
+                m_pct = re.search(
+                    r"\b(?:coloca|poe|deixa|ajusta|aumenta|abaixa|diminui|bota)\s+(?:o\s+)?volume\s+(?:para|pra|em|no|a)?\s*(\d{1,3})\s*(?:%|por\s*cento)?\b",
+                    norm,
+                )
+            if m_pct:
+                pct = max(0, min(100, int(m_pct.group(1))))
+                return [CommandAction("set_volume", {"percent": pct})]
+            if re.search(r"\b(?:no\s+)?maximo\b|\btalo\b", norm):
+                return [CommandAction("set_volume", {"percent": 100})]
+            if re.search(r"\b(?:no\s+)?minimo\b", norm):
+                return [CommandAction("set_volume", {"percent": 15})]
+            if re.search(r"\bbaixo\b", norm):
+                return [CommandAction("set_volume", {"percent": 30})]
+            if re.search(r"\bmedio\b|\bmetade\b", norm):
+                return [CommandAction("set_volume", {"percent": 60})]
+            if re.search(r"\balto\b", norm):
+                return [CommandAction("set_volume", {"percent": 90})]
+
+        if any(w in norm for w in ("volume", "audio", "voz", "som")):
+            if re.search(r"\b(aumenta|aumentar|sobe|subir|mais alto|eleva)\b", norm):
+                return [CommandAction("adjust_volume", {"delta": 15})]
+            if re.search(r"\b(abaixa|abaixar|baixa|baixar|diminui|diminuir|reduz|reduzir|mais baixo)\b", norm):
+                return [CommandAction("adjust_volume", {"delta": -15})]
+        return []
+
+    @staticmethod
+    def _parse_ui_navigation_actions(norm: str) -> list[CommandAction]:
+        has_overlay_word = bool(re.search(r"\b(overlay|overlays|overland|overlands|uber|ubers)\b", norm))
+        has_nav_verb = bool(
+            re.search(
+                r"\b(abre|abrir|mostra|mostrar|exibe|exibir|vai|va|ir|volta|voltar|muda|mudar|troca|trocar|carrega|carregar|coloca|colocar|poe|por|quero ver|queria ver|ver|ve|acessa|acessar)\b",
+                norm,
+            )
+        )
+        if not has_nav_verb:
+            return []
+
+        has_app_marker = bool(
+            re.search(
+                r"\b(no programa|no app|no painel|na tela|tela de|tela do|tela da|aba de|aba do|aba da|aba |ir para|vai para|vai pro|muda para|muda pro|mudar para|volta para|volta pro|voltar para|voltar pro|troca para|muda a tela|queria ver|quero ver)\b",
+                norm,
+            )
+        )
+
+        # Tela de Overlays/OBS dentro do app (evita confundir com ligar/desligar overlay no Monitor 1)
+        if any(
+            p in norm
+            for p in (
+                "tela de overlay",
+                "tela dos overlay",
+                "aba de overlay",
+                "aba overlay",
+                "overlays no programa",
+                "tela do obs",
+                "aba do obs",
+                "configurar obs",
+                "abre o obs",
+                "abrir obs",
+            )
+        ):
+            return [CommandAction("navigate_ui", {"tab": "overlays"})]
+
+        # Evita interceptar comandos de ligar/ocultar overlay no Monitor 1
+        if has_overlay_word:
+            return []
+
+        # Telas exclusivas do app
+        if any(p in norm for p in ("pit wall", "tela principal", "tela inicial", "painel principal", "radio do engenheiro")):
+            return [CommandAction("navigate_ui", {"tab": "pitwall"})]
+        if re.search(r"\binicio\b", norm) and has_app_marker:
+            return [CommandAction("navigate_ui", {"tab": "pitwall"})]
+        if any(p in norm for p in ("telemetria", "minhas corridas", "historico de corridas", "debriefing", "tela de curvas")):
+            return [CommandAction("navigate_ui", {"tab": "telemetry"})]
+        if any(p in norm for p in ("discord", "paddock", "comunidade")):
+            return [CommandAction("navigate_ui", {"tab": "discord"})]
+        if any(p in norm for p in ("configuracoes", "configuracao", "configs", "ajustes")):
+            return [CommandAction("navigate_ui", {"tab": "settings"})]
+        if any(p in norm for p in ("ajuda", "manual", "tutorial")) and not any(w in norm for w in ("como", "o que")):
+            return [CommandAction("navigate_ui", {"tab": "help"})]
+
+        # Telas compartilhadas com overlays (exigem marcador de app/programa para preservar testes de overlay)
+        if has_app_marker:
+            if "mapa" in norm and not re.search(r"\bmapa\s+(?:de|do)\s+(?:motor|combustivel|mistura|potencia|torque|freio)\b", norm):
+                if "pit wall" in norm:
+                    return [CommandAction("navigate_ui", {"tab": "pitwall", "sub_view": "map"})]
+                return [CommandAction("navigate_ui", {"tab": "grid"})]
+            if any(w in norm for w in ("relative", "relativo")):
+                return [CommandAction("navigate_ui", {"tab": "grid", "sub_view": "relative"})]
+            if any(w in norm for w in ("grid", "standing", "standings", "classificacao")):
+                return [CommandAction("navigate_ui", {"tab": "grid", "sub_view": "standings"})]
+
+        return []
+
+    @staticmethod
+    def _parse_chat_action(norm: str, raw_text: str) -> CommandAction | None:
+        m_chat = re.search(r"(?:macro|chat)\s*(?:numero\s*)?(\d{1,2})\b", norm)
+        if m_chat:
+            macro_id = int(m_chat.group(1))
+            if 1 <= macro_id <= 15:
+                return CommandAction("send_chat_macro", {"macro_index": macro_id})
+
+        if any(
+            p in norm
+            for p in (
+                "box nessa volta",
+                "box nesta volta",
+                "entrar no box nessa volta",
+                "entrar no box nesta volta",
+                "vou entrar no box",
+                "vou pro box",
+                "quero entrar no box",
+                "quero ir pro box",
+                "entrar nos boxes",
+                "entrando no box",
+                "entrando nos boxes",
+                "box agora",
+                "pit nessa volta",
+                "pit nesta volta",
+            )
+        ):
+            return CommandAction("send_chat_macro", {"macro_index": 1})
+
+        if not any(p in norm for p in ("avisa", "avisar", "manda no chat", "mandar no chat", "fala no chat", "falar no chat", "escreve no chat", "escrever no chat", "digita no chat", "envia no chat", "enviar no chat", "no chat", "chat")):
+            return None
+
+        if any(p in norm for p in ("entrando no box", "entrando nos boxes", "entrar no box", "entrar nos boxes")):
+            return CommandAction("send_chat_macro", {"macro_index": 1})
+        if any(p in norm for p in ("saindo do box", "saindo dos boxes", "sair do box")):
+            return CommandAction("send_chat_macro", {"macro_index": 2})
+
+        # Extracao de mensagem livre: "<verbo> <msg> no chat" ou "<verbo> no chat <msg>"
+        cleaned_raw = _strip_wake_prefix(raw_text)
+        cleaned_raw = re.sub(r"\b(?:xat|chete)\b", "chat", cleaned_raw, flags=re.IGNORECASE)
+        extracted = ""
+        m_before = re.search(
+            r"\b(?:manda|mandar|mande|escreve|escrever|escreva|digita|digitar|digite|fala|falar|fale|envia|enviar|envie|avisa|avisar|avise|coloca|colocar)\s+(.+?)\s+(?:no|pro|para\s+o|ao)\s+chat\b",
+            cleaned_raw,
+            flags=re.IGNORECASE,
+        )
+        m_after = re.search(
+            r"\b(?:manda|mandar|mande|escreve|escrever|escreva|digita|digitar|digite|fala|falar|fale|envia|enviar|envie|avisa|avisar|avise|coloca|colocar)\s+(?:no|pro|para\s+o|ao)\s+chat(?:\s*[:,-])?\s+(.+)$",
+            cleaned_raw,
+            flags=re.IGNORECASE,
+        )
+        if m_before:
+            extracted = m_before.group(1)
+        elif m_after:
+            extracted = m_after.group(1)
+
+        if extracted:
+            candidate = _sanitize_chat_text(extracted)
+            cand_norm = _normalize(candidate)
+            if cand_norm in _MACRO_TEXT_ALIASES:
+                return CommandAction("send_chat_macro", {"macro_index": _MACRO_TEXT_ALIASES[cand_norm]})
+            if len(cand_norm) >= 2:
+                return CommandAction("send_chat_text", {"text": candidate})
+            return None
+
+        # Macros diretas quando nao ha texto livre extraido ("avisa passa direita", "manda obrigado")
+        if "direita" in norm:
+            return CommandAction("send_chat_macro", {"macro_index": 3})
+        if "esquerda" in norm:
+            return CommandAction("send_chat_macro", {"macro_index": 4})
+        if "obrigado" in norm:
+            return CommandAction("send_chat_macro", {"macro_index": 5})
+        if "desculpa" in norm:
+            return CommandAction("send_chat_macro", {"macro_index": 6})
+        return None
+
+    @staticmethod
     def parse_local_actions(text: str) -> list[CommandAction]:
-        """Extrai acoes oficiais de pit/chat de uma frase em portugues sem usar IA."""
-        norm = _normalize(text)
+        """Extrai acoes oficiais de pit/chat/tela/volume de uma frase em portugues sem usar IA."""
+        if CommandRouter.is_corrupted_or_noise(text):
+            return []
+        norm = _fix_stt_typos(_normalize(_strip_wake_prefix(text)))
         actions: list[CommandAction] = []
 
         if any(
@@ -319,53 +641,29 @@ class CommandRouter:
         if any(p in norm for p in ("fast repair", "reparo rapido", "conserto rapido", "conserta o carro")):
             actions.append(CommandAction("fast_repair"))
 
-        m_chat = re.search(r"(?:macro|chat)\s*(?:numero\s*)?(\d{1,2})\b", norm)
-        if m_chat:
-            macro_id = int(m_chat.group(1))
-            if 1 <= macro_id <= 15:
-                actions.append(CommandAction("send_chat_macro", {"macro_index": macro_id}))
-        elif any(
-            p in norm
-            for p in (
-                "box nessa volta",
-                "box nesta volta",
-                "entrar no box nessa volta",
-                "entrar no box nesta volta",
-                "vou entrar no box",
-                "vou pro box",
-                "quero entrar no box",
-                "quero ir pro box",
-                "entrar nos boxes",
-                "entrando no box",
-                "entrando nos boxes",
-                "box agora",
-                "pit nessa volta",
-                "pit nesta volta",
-            )
-        ):
-            actions.append(CommandAction("send_chat_macro", {"macro_index": 1}))
-        elif any(p in norm for p in ("avisa", "avisar", "manda no chat", "fala no chat", "escreve no chat", "chat")):
-            if any(p in norm for p in ("entrando no box", "entrando nos boxes", "entrar no box", "entrar nos boxes")):
-                actions.append(CommandAction("send_chat_macro", {"macro_index": 1}))
-            elif any(p in norm for p in ("saindo do box", "saindo dos boxes", "sair do box")):
-                actions.append(CommandAction("send_chat_macro", {"macro_index": 2}))
-            elif "direita" in norm:
-                actions.append(CommandAction("send_chat_macro", {"macro_index": 3}))
-            elif "esquerda" in norm:
-                actions.append(CommandAction("send_chat_macro", {"macro_index": 4}))
-            elif "obrigado" in norm:
-                actions.append(CommandAction("send_chat_macro", {"macro_index": 5}))
-            elif "desculpa" in norm:
-                actions.append(CommandAction("send_chat_macro", {"macro_index": 6}))
+        chat_act = CommandRouter._parse_chat_action(norm, text)
+        if chat_act is not None:
+            actions.append(chat_act)
 
-        has_pit_service_action = any(a.name not in ("send_chat_macro", "set_overlay", "set_overlays_locked") for a in actions)
+        has_pit_service_action = any(
+            a.name not in ("send_chat_macro", "send_chat_text", "set_overlay", "set_overlays_locked", "navigate_ui", "set_volume", "adjust_volume")
+            for a in actions
+        )
         if is_exclusive_service and has_pit_service_action and all(a.name != "clear_all" for a in actions):
             actions = [a for a in actions if a.name != "clear_tires"]
             actions.insert(0, CommandAction("clear_all"))
 
-        # Comandos diretos de Overlays do Monitor 1 (ocultar/mostrar/travar/destravar)
-        overlay_actions = CommandRouter._parse_overlay_actions(norm)
-        actions.extend(overlay_actions)
+        # Volume da voz da IA (preset / ajuste / mudo)
+        vol_actions = CommandRouter._parse_volume_actions(norm)
+        actions.extend(vol_actions)
+
+        # Navegacao de telas no programa Apex AI vs controle de overlays no Monitor 1
+        nav_actions = CommandRouter._parse_ui_navigation_actions(norm)
+        if nav_actions:
+            actions.extend(nav_actions)
+        else:
+            overlay_actions = CommandRouter._parse_overlay_actions(norm)
+            actions.extend(overlay_actions)
 
         return actions
 
@@ -515,6 +813,34 @@ class CommandRouter:
                     continue
                 if 1 <= idx <= 15:
                     validated.append(CommandAction("send_chat_macro", {"macro_index": idx}))
+            elif name == "send_chat_text":
+                raw_txt = str(params.get("text") or "")
+                clean_txt = "".join(ch if ch.isprintable() and ch not in "\r\n\t" else " " for ch in raw_txt)
+                clean_txt = " ".join(clean_txt.split())[:80].strip()
+                if clean_txt:
+                    validated.append(CommandAction("send_chat_text", {"text": clean_txt}))
+            elif name == "navigate_ui":
+                tab = str(params.get("tab") or "").strip().lower()
+                sub = str(params.get("sub_view") or "").strip().lower() or None
+                if tab in VALID_UI_TABS:
+                    if sub not in VALID_UI_SUBVIEWS:
+                        sub = None
+                    validated.append(CommandAction("navigate_ui", {"tab": tab, "sub_view": sub}))
+            elif name == "set_volume":
+                try:
+                    pct = int(round(float(params.get("percent", 100))))
+                except (TypeError, ValueError):
+                    continue
+                if pct == -1 or (0 <= pct <= 100):
+                    validated.append(CommandAction("set_volume", {"percent": pct}))
+            elif name == "adjust_volume":
+                try:
+                    delta = int(round(float(params.get("delta", 0))))
+                except (TypeError, ValueError):
+                    continue
+                clamped_d = max(-100, min(100, delta))
+                if clamped_d != 0:
+                    validated.append(CommandAction("adjust_volume", {"delta": clamped_d}))
             elif name == "set_overlay":
                 target = str(params.get("target") or "").strip().lower()
                 if target in VALID_OVERLAY_IDS or target == "all":
@@ -531,8 +857,10 @@ class CommandRouter:
         state: RaceState,
         pit: PitController | None,
         overlay_handler: Callable[[dict[str, Any]], None] | None = None,
+        ui_nav_handler: Callable[[str, str | None], None] | None = None,
+        volume_handler: Callable[[str, int], int] | None = None,
     ) -> list[str]:
-        """Executa apenas acoes ja validadas no PitController e/ou OverlayManager."""
+        """Executa apenas acoes ja validadas no PitController, OverlayManager, UI ou Volume."""
         executed: list[str] = []
         prev_fuel_l = float(state.pit.pit_sv_fuel_l) if (state.pit.pit_sv_flags & 0x10) else 0.0
         prev_announce = pit._announce_confirmations if pit is not None else False
@@ -540,6 +868,30 @@ class CommandRouter:
             pit._announce_confirmations = False
         try:
             for act in actions:
+                if act.name == "navigate_ui":
+                    if ui_nav_handler is None:
+                        continue
+                    tab = str(act.params.get("tab") or "")
+                    sub = act.params.get("sub_view")
+                    if tab in VALID_UI_TABS:
+                        ui_nav_handler(tab, str(sub) if sub else None)
+                        lbl = UI_TAB_LABELS.get(tab, tab)
+                        executed.append(f"tela {lbl} aberta no programa")
+                    continue
+                if act.name == "set_volume":
+                    if volume_handler is None:
+                        continue
+                    pct = int(act.params.get("percent", 100))
+                    new_pct = volume_handler("set", pct)
+                    executed.append("áudio silenciado" if new_pct == 0 else f"volume ajustado para {new_pct}%")
+                    continue
+                if act.name == "adjust_volume":
+                    if volume_handler is None:
+                        continue
+                    delta = int(act.params.get("delta", 0))
+                    new_pct = volume_handler("adjust", delta)
+                    executed.append("áudio silenciado" if new_pct == 0 else f"volume ajustado para {new_pct}%")
+                    continue
                 if act.name == "set_overlay":
                     if overlay_handler is None:
                         continue
@@ -639,6 +991,12 @@ class CommandRouter:
                     idx = int(act.params["macro_index"])
                     pit.send_chat_macro(idx)
                     executed.append(f"macro de chat {idx} enviada")
+                elif act.name == "send_chat_text":
+                    txt = str(act.params.get("text") or "").strip()
+                    if txt:
+                        rec = pit.send_chat_text(txt)
+                        if rec is not None:
+                            executed.append(f'mensagem "{rec.action}" enviada no chat')
         finally:
             if pit is not None:
                 pit._announce_confirmations = prev_announce
@@ -650,13 +1008,28 @@ class CommandRouter:
         state: RaceState,
         pit: PitController | None,
         overlay_handler: Callable[[dict[str, Any]], None] | None = None,
+        ui_nav_handler: Callable[[str, str | None], None] | None = None,
+        volume_handler: Callable[[str, int], int] | None = None,
     ) -> RoutedExecution:
-        """Tenta resolver comandos diretos de pit/chat/overlays localmente em < 2 ms."""
+        """Tenta resolver comandos diretos de pit/chat/overlays/tela/volume localmente em < 2 ms."""
+        if self.is_corrupted_or_noise(text):
+            return RoutedExecution(
+                handled=True,
+                reply="Não entendi o comando pelo rádio. Pode repetir?",
+                executed_descriptions=[],
+            )
         actions = self.parse_local_actions(text)
         if not actions:
             return RoutedExecution(handled=False, reply="")
 
-        executed = self.execute_actions(actions, state, pit, overlay_handler=overlay_handler)
+        executed = self.execute_actions(
+            actions,
+            state,
+            pit,
+            overlay_handler=overlay_handler,
+            ui_nav_handler=ui_nav_handler,
+            volume_handler=volume_handler,
+        )
         if not executed:
             return RoutedExecution(handled=False, reply="")
 

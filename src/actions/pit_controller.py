@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import ctypes
 from dataclasses import dataclass
 import logging
 import math
+import sys
 import threading
 import time
 from typing import Any
@@ -18,6 +20,92 @@ except ImportError:  # pragma: no cover
     irsdk = None
 
 logger = logging.getLogger(__name__)
+
+
+def _is_iracing_foreground() -> bool:
+    """Confirma se a janela em foco e o simulador iRacing antes de digitar chat livre."""
+    if sys.platform != "win32":
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return False
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return False
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        return "iracing" in buf.value.lower()
+    except Exception:
+        return False
+
+
+def _send_unicode_text_and_enter(text: str) -> bool:
+    """Envia texto Unicode e Enter via Win32 SendInput (apenas com iRacing em foco)."""
+    if sys.platform != "win32" or not text:
+        return False
+    try:
+        ULONG_PTR = ctypes.c_uint64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_uint32
+
+        class _KEYBDINPUT(ctypes.Structure):
+            _fields_ = [
+                ("wVk", ctypes.c_uint16),
+                ("wScan", ctypes.c_uint16),
+                ("dwFlags", ctypes.c_uint32),
+                ("time", ctypes.c_uint32),
+                ("dwExtraInfo", ULONG_PTR),
+            ]
+
+        class _MOUSEINPUT(ctypes.Structure):
+            _fields_ = [
+                ("dx", ctypes.c_int32),
+                ("dy", ctypes.c_int32),
+                ("mouseData", ctypes.c_uint32),
+                ("dwFlags", ctypes.c_uint32),
+                ("time", ctypes.c_uint32),
+                ("dwExtraInfo", ULONG_PTR),
+            ]
+
+        class _HARDWAREINPUT(ctypes.Structure):
+            _fields_ = [
+                ("uMsg", ctypes.c_uint32),
+                ("wParamL", ctypes.c_uint16),
+                ("wParamH", ctypes.c_uint16),
+            ]
+
+        class _INPUT_UNION(ctypes.Union):
+            _fields_ = [("ki", _KEYBDINPUT), ("mi", _MOUSEINPUT), ("hi", _HARDWAREINPUT)]
+
+        class _INPUT(ctypes.Structure):
+            _anonymous_ = ("u",)
+            _fields_ = [("type", ctypes.c_uint32), ("u", _INPUT_UNION)]
+
+        INPUT_KEYBOARD = 1
+        KEYEVENTF_KEYUP = 0x0002
+        KEYEVENTF_UNICODE = 0x0004
+        VK_RETURN = 0x0D
+
+        events: list[_INPUT] = []
+        for ch in text:
+            code = ord(ch)
+            ev_down = _INPUT(type=INPUT_KEYBOARD)
+            ev_down.ki = _KEYBDINPUT(0, code, KEYEVENTF_UNICODE, 0, 0)
+            ev_up = _INPUT(type=INPUT_KEYBOARD)
+            ev_up.ki = _KEYBDINPUT(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, 0)
+            events.extend((ev_down, ev_up))
+
+        ret_down = _INPUT(type=INPUT_KEYBOARD)
+        ret_down.ki = _KEYBDINPUT(VK_RETURN, 0, 0, 0, 0)
+        ret_up = _INPUT(type=INPUT_KEYBOARD)
+        ret_up.ki = _KEYBDINPUT(VK_RETURN, 0, KEYEVENTF_KEYUP, 0, 0)
+        events.extend((ret_down, ret_up))
+
+        arr = (_INPUT * len(events))(*events)
+        sent = ctypes.windll.user32.SendInput(len(events), arr, ctypes.sizeof(_INPUT))
+        return sent == len(events)
+    except Exception:
+        return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,6 +335,46 @@ class PitController:
                 command_type="chat_macro",
                 action=f"macro_{macro_index}",
                 value=int(macro_index),
+                sent_to_sim=sent,
+            )
+            self._history.append(rec)
+            return rec
+
+    def send_chat_text(self, message: str) -> PitCommandRecord | None:
+        """Envia mensagem de texto livre no chat do iRacing (sanitizada e segura contra foco externo)."""
+        raw = str(message or "")
+        cleaned = "".join(ch if ch.isprintable() and ch not in "\r\n\t" else " " for ch in raw)
+        cleaned = " ".join(cleaned.split())[:80].strip()
+        if not cleaned:
+            return None
+
+        now = time.monotonic()
+        with self._lock:
+            if (now - self._last_chat_time) < self._chat_cooldown_sec:
+                return None
+            self._last_chat_time = now
+
+            sdk = self._get_live_sdk()
+            sent = False
+            if sdk is not None and irsdk is not None:
+                if _is_iracing_foreground():
+                    try:
+                        sdk.chat_command(irsdk.ChatCommandMode.begin_chat)
+                        time.sleep(0.06)
+                        sent = _send_unicode_text_and_enter(cleaned)
+                    except Exception as exc:
+                        logger.warning("Falha ao enviar chat livre via SDK/SendInput: %s", exc)
+                        sent = False
+                else:
+                    logger.info("[CHAT BLOQUEADO] Janela iRacing fora de foco; texto ignorado: %s", cleaned)
+            else:
+                logger.info("[MOCK CHAT TEXT] %s", cleaned)
+
+            rec = PitCommandRecord(
+                timestamp_sec=time.time(),
+                command_type="chat_text",
+                action=cleaned,
+                value=0,
                 sent_to_sim=sent,
             )
             self._history.append(rec)

@@ -23,11 +23,18 @@ from src.audio.alerts import AlertPriority
 from src.audio.model_paths import (
     DEFAULT_PIPER_VOICE,
     DEFAULT_WHISPER_MODEL,
+    download_piper_voice,
     is_piper_model_available,
     is_whisper_model_available,
 )
 from src.audio.player import AudioPlayer
-from src.audio.tts_client import EdgeTTSClient, PiperTTSClient, create_tts_client
+from src.audio.tts_client import (
+    EdgeTTSClient,
+    PiperTTSClient,
+    VOICE_CATALOG,
+    create_tts_client,
+    list_voice_catalog,
+)
 from src.audio.voice_listener import WakeWordVoiceListener
 from src.diagnostics.crash_reporter import GlobalCrashManager
 from src.diagnostics.single_instance import SingleInstanceGuard
@@ -134,6 +141,7 @@ class RaceEngineerApp:
             radio_filter=bool(audio_cfg.get("radio_filter", False)),
             dry_run=dry_run_audio,
             on_play_callback=self._on_radio_play,
+            volume=float(audio_cfg.get("volume", 100)) / 100.0,
         )
 
         merged_rules = dict(DEFAULT_ENABLED_RULES)
@@ -180,6 +188,12 @@ class RaceEngineerApp:
         self.track_map = TrackMapBuilder(cache_dir=data_root / "cache" / "track_maps")
 
         self._settings_lock = threading.RLock()
+        self._voice_download_lock = threading.Lock()
+        self._voice_download_id: str | None = None
+        self._ui_nav_lock = threading.Lock()
+        self._ui_nav_seq: int = 0
+        self._ui_nav_tab: str = "pitwall"
+        self._ui_nav_sub_view: str | None = None
         self.strategist = RaceStrategist(
             model=str(ai_cfg.get("text_model", "gemini-3.5-flash-lite")),
             audio_player=self.audio,
@@ -188,6 +202,8 @@ class RaceEngineerApp:
             session_store=self.session_store,
             overlay_handler=self._apply_overlay_action,
             overlay_state_getter=self._get_overlays_snapshot,
+            ui_nav_handler=self.request_ui_navigation,
+            volume_handler=self._apply_volume_action,
             max_history_turns=int(ai_cfg.get("history_turns", 6)),
         )
 
@@ -257,6 +273,96 @@ class RaceEngineerApp:
 
     def _apply_overlay_action(self, ov_patch: dict[str, Any]) -> None:
         self.apply_settings_update({"overlays": ov_patch, "_silent": True})
+
+    @property
+    def downloading_voice_id(self) -> str | None:
+        with self._voice_download_lock:
+            return self._voice_download_id
+
+    def request_ui_navigation(self, tab: str, sub_view: str | None = None) -> None:
+        valid_tabs = ("pitwall", "grid", "telemetry", "overlays", "discord", "help", "settings")
+        clean_tab = str(tab or "").strip().lower()
+        if clean_tab not in valid_tabs:
+            return
+        clean_sub = str(sub_view).strip().lower() if sub_view else None
+        if clean_sub not in ("standings", "relative", "map"):
+            clean_sub = None
+        with self._ui_nav_lock:
+            self._ui_nav_seq += 1
+            self._ui_nav_tab = clean_tab
+            self._ui_nav_sub_view = clean_sub
+
+    def get_ui_navigation_state(self) -> dict[str, Any]:
+        with self._ui_nav_lock:
+            return {
+                "seq": self._ui_nav_seq,
+                "tab": self._ui_nav_tab,
+                "sub_view": self._ui_nav_sub_view,
+            }
+
+    def _apply_volume_action(self, mode: str, value: int) -> int:
+        if mode == "set":
+            if value < 0:
+                if self.audio.volume_pct == 0:
+                    new_pct = self.audio.toggle_mute()
+                else:
+                    new_pct = self.audio.volume_pct
+            else:
+                new_pct = self.audio.set_volume_pct(value)
+        elif mode == "adjust":
+            new_pct = self.audio.set_volume_pct(self.audio.volume_pct + value)
+        else:
+            new_pct = self.audio.volume_pct
+        self.apply_settings_update({"audio": {"volume": new_pct}, "_silent": True})
+        return new_pct
+
+    def select_voice(
+        self,
+        voice_id: str,
+        download_if_missing: bool = True,
+        speak_sample: bool = False,
+    ) -> dict[str, Any]:
+        """Seleciona voz do catalogo (Piper offline ou Edge online) baixando modelo se preciso."""
+        entry = next((v for v in VOICE_CATALOG if v["id"] == voice_id), None)
+        if entry is None:
+            raise ValueError(f"Voz desconhecida: {voice_id}")
+        prov = str(entry["provider"])
+        v_name = str(entry["voice"])
+
+        if prov == "piper" and not is_piper_model_available(v_name):
+            if not download_if_missing:
+                raise RuntimeError(f"Modelo Piper '{v_name}' não instalado.")
+            with self._voice_download_lock:
+                if self._voice_download_id is not None:
+                    raise RuntimeError("Já existe um download de voz em andamento.")
+                self._voice_download_id = voice_id
+            try:
+                download_piper_voice(v_name)
+            finally:
+                with self._voice_download_lock:
+                    self._voice_download_id = None
+
+        audio_patch: dict[str, Any] = {"tts_provider": prov}
+        if prov == "piper":
+            audio_patch["piper_voice"] = v_name
+        elif prov == "edge":
+            audio_patch["edge_voice"] = v_name
+
+        updated = self.apply_settings_update({"audio": audio_patch, "_silent": True})
+        if speak_sample and self.audio._worker is not None and self.audio._worker.is_alive():
+            self.audio.enqueue_tts(
+                f"Voz alterada para {str(entry['label']).split('(')[0].strip()}.",
+                key=f"voice_sample_{v_name}",
+                priority=AlertPriority.HIGH,
+                cooldown_sec=0.0,
+                category="ai",
+            )
+        return {
+            "ok": True,
+            "voice_id": voice_id,
+            "settings": updated,
+            "voices": list_voice_catalog(),
+        }
 
     def _append_radio_audit(self, record: dict[str, Any]) -> None:
         try:
@@ -337,6 +443,9 @@ class RaceEngineerApp:
             audio_raw = dict(self.settings.get("audio") or {})
             ov_snap = self._get_overlays_snapshot()
         cur_tts_provider = "piper" if isinstance(self.tts, PiperTTSClient) else ("edge" if isinstance(self.tts, EdgeTTSClient) else str(audio_raw.get("tts_provider") or "piper"))
+        cur_piper_voice = self.tts.voice_name if isinstance(self.tts, PiperTTSClient) else str(audio_raw.get("piper_voice") or DEFAULT_PIPER_VOICE)
+        cur_edge_voice = self.tts.voice_name if isinstance(self.tts, EdgeTTSClient) else str(audio_raw.get("edge_voice") or "pt-BR-AntonioNeural")
+        active_voice_id = f"{cur_tts_provider}:{cur_piper_voice if cur_tts_provider == 'piper' else cur_edge_voice}"
         return {
             "voice": {
                 "enabled": bool(self.voice and self.voice.is_running),
@@ -350,8 +459,11 @@ class RaceEngineerApp:
             },
             "audio": {
                 "radio_filter": self.audio.radio_filter,
+                "volume": self.audio.volume_pct,
                 "tts_provider": cur_tts_provider,
-                "piper_voice": self.tts.voice_name if isinstance(self.tts, PiperTTSClient) else str(audio_raw.get("piper_voice") or DEFAULT_PIPER_VOICE),
+                "piper_voice": cur_piper_voice,
+                "edge_voice": cur_edge_voice,
+                "active_voice_id": active_voice_id,
                 "piper_speed": self.tts.speed if isinstance(self.tts, PiperTTSClient) else float(audio_raw.get("piper_speed", 1.18)),
                 "edge_rate": self.tts.rate if isinstance(self.tts, EdgeTTSClient) else str(audio_raw.get("edge_rate") or "+40%"),
                 "output_device": self.audio.output_device,
@@ -399,6 +511,12 @@ class RaceEngineerApp:
                 self.settings.setdefault("alerts", {})["rules"] = dict(self.rules.config.enabled_rules)
 
             audio_patch = patch.get("audio", {})
+            if "volume" in audio_patch:
+                try:
+                    vol_pct = self.audio.set_volume_pct(int(round(float(audio_patch["volume"]))))
+                    self.settings.setdefault("audio", {})["volume"] = vol_pct
+                except (TypeError, ValueError):
+                    pass
             if "radio_filter" in audio_patch:
                 self.audio.radio_filter = bool(audio_patch["radio_filter"])
                 self.settings.setdefault("audio", {})["radio_filter"] = self.audio.radio_filter
@@ -419,19 +537,37 @@ class RaceEngineerApp:
                 self.settings.setdefault("audio", {})["piper_speed"] = spd
                 if isinstance(self.tts, PiperTTSClient):
                     self.tts.speed = spd
+            recreate_tts = False
+            if "piper_voice" in audio_patch:
+                pv = str(audio_patch["piper_voice"] or "").strip()
+                if pv:
+                    old_pv = str(self.settings.get("audio", {}).get("piper_voice") or "")
+                    self.settings.setdefault("audio", {})["piper_voice"] = pv
+                    if pv != old_pv or (isinstance(self.tts, PiperTTSClient) and self.tts.voice_name != pv):
+                        recreate_tts = True
+            if "edge_voice" in audio_patch:
+                ev = str(audio_patch["edge_voice"] or "").strip()
+                if ev:
+                    old_ev = str(self.settings.get("audio", {}).get("edge_voice") or "")
+                    self.settings.setdefault("audio", {})["edge_voice"] = ev
+                    if ev != old_ev or (isinstance(self.tts, EdgeTTSClient) and self.tts.voice_name != ev):
+                        recreate_tts = True
             if "tts_provider" in audio_patch:
                 prov = str(audio_patch["tts_provider"]).strip().lower()
                 if prov in ("piper", "edge", "gemini", "auto"):
                     self.settings.setdefault("audio", {})["tts_provider"] = prov
-                    new_tts = create_tts_client(self.settings, provider=prov)
-                    self.tts = new_tts
-                    self.audio.tts_client = new_tts
-                    if isinstance(new_tts, PiperTTSClient) and new_tts.is_configured:
-                        threading.Thread(
-                            target=new_tts.warmup,
-                            name="PiperWarmup",
-                            daemon=True,
-                        ).start()
+                    recreate_tts = True
+            if recreate_tts:
+                eff_prov = str(self.settings.get("audio", {}).get("tts_provider") or "piper").strip().lower()
+                new_tts = create_tts_client(self.settings, provider=eff_prov)
+                self.tts = new_tts
+                self.audio.tts_client = new_tts
+                if isinstance(new_tts, PiperTTSClient) and new_tts.is_configured:
+                    threading.Thread(
+                        target=new_tts.warmup,
+                        name="PiperWarmup",
+                        daemon=True,
+                    ).start()
 
             voice_patch = patch.get("voice", {})
             if self.voice is not None and voice_patch:

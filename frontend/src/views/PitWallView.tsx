@@ -10,10 +10,10 @@ import {
 } from 'lucide-react';
 import type { FastSubscriber } from '../hooks/useApexBridge';
 import type { ApexState, ThemeMode, TireCorner } from '../types/telemetry';
+import { CarSilhouette } from '../components/CarSilhouette';
 import { InputsCanvas } from '../components/InputsCanvas';
 import { StandingsTable } from '../components/StandingsTable';
 import { TrackMapCanvas } from '../components/TrackMapCanvas';
-import { VoiceWaveCanvas } from '../components/VoiceWaveCanvas';
 
 const QUICK_PROMPTS = [
   'Resumo da corrida',
@@ -69,11 +69,19 @@ export const PitWallView: React.FC<{
   subscribeFast: (cb: FastSubscriber) => () => void;
   onSendCommand: (text: string) => Promise<unknown>;
   onPitAction: (payload: Record<string, unknown>) => Promise<unknown>;
-}> = ({ state, theme, subscribeFast, onSendCommand, onPitAction }) => {
+  requestedSubView?: string | null;
+  navSeq?: number;
+}> = ({ state, theme, subscribeFast, onSendCommand, onPitAction, requestedSubView, navSeq }) => {
   const [rightTab, setRightTab] = useState<'standings' | 'relative' | 'map'>('standings');
   const [cmdText, setCmdText] = useState('');
   const [sending, setSending] = useState(false);
   const feedScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (requestedSubView === 'standings' || requestedSubView === 'relative' || requestedSubView === 'map') {
+      setRightTab(requestedSubView);
+    }
+  }, [requestedSubView, navSeq]);
 
   const feed = state?.feed ?? [];
   const lastFeedKey = feed.length > 0 ? `${feed.length}-${feed[feed.length - 1].time}-${feed[feed.length - 1].text.slice(0, 24)}` : '0';
@@ -195,7 +203,7 @@ export const PitWallView: React.FC<{
           )}
         </section>
 
-        {/* Pneus */}
+        {/* Pneus & Silhueta Dinamica do Carro */}
         <section className="panel-card p-3 flex flex-col gap-2 shrink-0">
           <div className="flex items-center justify-between">
             <span className="panel-label">Pneus · Stint {tires?.stint_laps ?? 0}v</span>
@@ -203,11 +211,22 @@ export const PitWallView: React.FC<{
               {tires?.wear_level ?? 'baixo'}
             </span>
           </div>
-          <div className="grid grid-cols-2 gap-1.5">
-            <TireCell label="FL" corner={tires?.fl ?? { cold_pressure_bar: null, last_pit_temp_c: null, last_pit_wear_pct: null }} compound={tires?.compound ?? 'D'} />
-            <TireCell label="FR" corner={tires?.fr ?? { cold_pressure_bar: null, last_pit_temp_c: null, last_pit_wear_pct: null }} compound={tires?.compound ?? 'D'} />
-            <TireCell label="RL" corner={tires?.rl ?? { cold_pressure_bar: null, last_pit_temp_c: null, last_pit_wear_pct: null }} compound={tires?.compound ?? 'D'} />
-            <TireCell label="RR" corner={tires?.rr ?? { cold_pressure_bar: null, last_pit_temp_c: null, last_pit_wear_pct: null }} compound={tires?.compound ?? 'D'} />
+          <div className="grid grid-cols-[minmax(0,1fr)_52px_minmax(0,1fr)] gap-1.5 items-center">
+            <div className="flex flex-col gap-1.5 min-w-0">
+              <TireCell label="FL" corner={tires?.fl ?? { cold_pressure_bar: null, last_pit_temp_c: null, last_pit_wear_pct: null }} compound={tires?.compound ?? 'D'} />
+              <TireCell label="RL" corner={tires?.rl ?? { cold_pressure_bar: null, last_pit_temp_c: null, last_pit_wear_pct: null }} compound={tires?.compound ?? 'D'} />
+            </div>
+            <CarSilhouette
+              category={state?.session.car_category ?? 'gt'}
+              repairRequiredSec={diag?.pit_repair_left_sec ?? 0}
+              repairOptionalSec={diag?.pit_opt_repair_left_sec ?? 0}
+              meatball={Boolean(state?.session.active_flags?.includes('repair'))}
+              theme={theme}
+            />
+            <div className="flex flex-col gap-1.5 min-w-0">
+              <TireCell label="FR" corner={tires?.fr ?? { cold_pressure_bar: null, last_pit_temp_c: null, last_pit_wear_pct: null }} compound={tires?.compound ?? 'D'} />
+              <TireCell label="RR" corner={tires?.rr ?? { cold_pressure_bar: null, last_pit_temp_c: null, last_pit_wear_pct: null }} compound={tires?.compound ?? 'D'} />
+            </div>
           </div>
         </section>
 
@@ -340,12 +359,8 @@ export const PitWallView: React.FC<{
             </span>
           </div>
 
-          <div className="panel-inset px-3 py-1.5">
-            <VoiceWaveCanvas subscribeFast={subscribeFast} theme={theme} />
-          </div>
-
           {/* Chat feed */}
-          <div ref={feedScrollRef} className="flex-1 overflow-auto space-y-2 pr-1 min-h-[120px]">
+          <div ref={feedScrollRef} className="flex-1 overflow-auto space-y-2 pr-1 min-h-[120px] pt-1 border-t border-app">
             {feed.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-center px-6 py-6">
                 <div className="text-[13px] font-medium text-app-secondary mb-1">

@@ -214,7 +214,16 @@
   background: var(--bg-inset);
   border: 1px solid var(--border-strong);
   color: var(--text-primary);
+  line-height: 1.35;
   transition: border-color 150ms ease, background-color 200ms ease, color 150ms ease;
+}
+
+select.input-field {
+  height: auto;
+  min-height: 36px;
+  padding: 0.45rem 0.7rem;
+  line-height: 1.35;
+  cursor: pointer;
 }
 
 .input-field::placeholder {

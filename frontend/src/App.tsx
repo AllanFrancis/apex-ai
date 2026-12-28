@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { DiscordWelcomeModal } from './components/DiscordWelcomeModal';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { UpdateModal } from './components/UpdateModal';
+import { VoiceOrbDock } from './components/VoiceOrbDock';
 import { useApexBridge } from './hooks/useApexBridge';
-import type { TabId, ThemeMode } from './types/telemetry';
+import type { TabId, ThemeMode, VoiceOption } from './types/telemetry';
+import { DiscordView } from './views/DiscordView';
 import { GridMapView } from './views/GridMapView';
 import { HelpView } from './views/HelpView';
 import { OverlaysObsView } from './views/OverlaysObsView';
@@ -14,11 +16,20 @@ import { TelemetryView } from './views/TelemetryView';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<TabId>('pitwall');
+  const [navSubView, setNavSubView] = useState<string | null>(null);
+  const [navSeq, setNavSeq] = useState(0);
+  const lastUiNavSeqRef = useRef<number>(0);
+
   const [theme, setTheme] = useState<ThemeMode>('dark');
   const [themeSynced, setThemeSynced] = useState(false);
   const [updateOpen, setUpdateOpen] = useState(false);
   const [discordOpen, setDiscordOpen] = useState(false);
   const [discordChecked, setDiscordChecked] = useState(false);
+
+  const [voices, setVoices] = useState<VoiceOption[]>([]);
+  const [selectingVoiceId, setSelectingVoiceId] = useState<string | null>(null);
+  const [voiceError, setVoiceError] = useState('');
+  const volTimerRef = useRef<number | null>(null);
 
   const { state, wsConnected, subscribeFast, sendCommand, sendPitAction, toggleMic, patchSettings } =
     useApexBridge();
@@ -28,6 +39,13 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
+    fetch('/api/voices')
+      .then((r) => r.json())
+      .then((d) => setVoices(d.voices ?? []))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
     if (!state || themeSynced) return;
     const saved = state.ui?.theme;
     if (saved === 'light' || saved === 'dark') {
@@ -35,6 +53,16 @@ export function App() {
     }
     setThemeSynced(true);
   }, [state, themeSynced]);
+
+  // Navegacao automatica comandada pelo Apex via voz/texto
+  useEffect(() => {
+    const nav = state?.ui_nav;
+    if (!nav || !nav.seq || nav.seq === lastUiNavSeqRef.current) return;
+    lastUiNavSeqRef.current = nav.seq;
+    setActiveTab(nav.tab);
+    setNavSubView(nav.sub_view ?? null);
+    setNavSeq(nav.seq);
+  }, [state?.ui_nav]);
 
   useEffect(() => {
     if (!state || discordChecked) return;
@@ -90,6 +118,44 @@ export function App() {
     [patchSettings]
   );
 
+  const handleVolumeChange = useCallback(
+    (pct: number) => {
+      if (volTimerRef.current !== null) {
+        window.clearTimeout(volTimerRef.current);
+      }
+      volTimerRef.current = window.setTimeout(() => {
+        patchSettings({ audio: { volume: pct }, _silent: true });
+      }, 120);
+    },
+    [patchSettings]
+  );
+
+  const handleSelectVoice = useCallback(async (voiceId: string) => {
+    setVoiceError('');
+    setSelectingVoiceId(voiceId);
+    try {
+      const res = await fetch('/api/voices/select', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ voice_id: voiceId, preview: true }),
+      });
+      const data = await res.json();
+      if (!res.ok || data?.ok === false) {
+        setVoiceError(data?.error || 'Falha ao trocar voz.');
+        window.setTimeout(() => setVoiceError(''), 4000);
+        return;
+      }
+      if (Array.isArray(data.voices)) {
+        setVoices(data.voices);
+      }
+    } catch {
+      setVoiceError('Falha ao baixar/selecionar voz.');
+      window.setTimeout(() => setVoiceError(''), 4000);
+    } finally {
+      setSelectingVoiceId(null);
+    }
+  }, []);
+
   return (
     <div className="h-screen w-screen overflow-hidden flex bg-app-canvas text-app-primary">
       <Sidebar
@@ -118,13 +184,23 @@ export function App() {
                 subscribeFast={subscribeFast}
                 onSendCommand={sendCommand}
                 onPitAction={sendPitAction}
+                requestedSubView={navSubView}
+                navSeq={navSeq}
               />
             )}
-            {activeTab === 'grid' && <GridMapView state={state} theme={theme} />}
+            {activeTab === 'grid' && (
+              <GridMapView
+                state={state}
+                theme={theme}
+                requestedSubView={navSubView}
+                navSeq={navSeq}
+              />
+            )}
             {activeTab === 'telemetry' && <TelemetryView theme={theme} />}
             {activeTab === 'overlays' && (
               <OverlaysObsView state={state} onPatchSettings={patchSettings} />
             )}
+            {activeTab === 'discord' && <DiscordView onOpenUrl={handleOpenUrl} />}
             {activeTab === 'help' && (
               <HelpView
                 state={state}
@@ -139,10 +215,26 @@ export function App() {
                 onSetTheme={handleSetTheme}
                 onPatchSettings={patchSettings}
                 onOpenUrl={handleOpenUrl}
+                voices={voices}
+                onSelectVoice={handleSelectVoice}
+                selectingVoiceId={selectingVoiceId}
               />
             )}
           </div>
         </main>
+
+        <VoiceOrbDock
+          state={state}
+          theme={theme}
+          subscribeFast={subscribeFast}
+          onToggleMic={toggleMic}
+          onSelectVoice={handleSelectVoice}
+          onVolumeChange={handleVolumeChange}
+          onOpenPitWall={() => setActiveTab('pitwall')}
+          voices={voices}
+          selectingVoiceId={selectingVoiceId}
+          voiceError={voiceError}
+        />
       </div>
 
       <UpdateModal

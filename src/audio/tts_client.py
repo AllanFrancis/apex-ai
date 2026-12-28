@@ -22,7 +22,104 @@ from src.audio.model_paths import (
     DEFAULT_PIPER_VOICE,
     configure_espeak_data_env,
     get_piper_model_paths,
+    is_piper_model_available,
 )
+
+VOICE_CATALOG: tuple[dict[str, Any], ...] = (
+    {
+        "id": "piper:pt_BR-faber-medium",
+        "provider": "piper",
+        "voice": "pt_BR-faber-medium",
+        "label": "Faber (Padrão Local)",
+        "lang": "pt-BR",
+        "mode": "offline",
+        "gender": "M",
+        "size_mb": 63,
+    },
+    {
+        "id": "piper:pt_BR-cadu-medium",
+        "provider": "piper",
+        "voice": "pt_BR-cadu-medium",
+        "label": "Cadu (Grave Local)",
+        "lang": "pt-BR",
+        "mode": "offline",
+        "gender": "M",
+        "size_mb": 63,
+    },
+    {
+        "id": "piper:pt_BR-jeff-medium",
+        "provider": "piper",
+        "voice": "pt_BR-jeff-medium",
+        "label": "Jeff (Ágil Local)",
+        "lang": "pt-BR",
+        "mode": "offline",
+        "gender": "M",
+        "size_mb": 63,
+    },
+    {
+        "id": "piper:pt_BR-edresson-medium",
+        "provider": "piper",
+        "voice": "pt_BR-edresson-medium",
+        "label": "Edresson (Suave Local)",
+        "lang": "pt-BR",
+        "mode": "offline",
+        "gender": "M",
+        "size_mb": 63,
+    },
+    {
+        "id": "edge:pt-BR-AntonioNeural",
+        "provider": "edge",
+        "voice": "pt-BR-AntonioNeural",
+        "label": "Antônio (BR Online)",
+        "lang": "pt-BR",
+        "mode": "online",
+        "gender": "M",
+        "size_mb": 0,
+    },
+    {
+        "id": "edge:pt-BR-FranciscaNeural",
+        "provider": "edge",
+        "voice": "pt-BR-FranciscaNeural",
+        "label": "Francisca (BR Online)",
+        "lang": "pt-BR",
+        "mode": "online",
+        "gender": "F",
+        "size_mb": 0,
+    },
+    {
+        "id": "edge:pt-PT-DuarteNeural",
+        "provider": "edge",
+        "voice": "pt-PT-DuarteNeural",
+        "label": "Duarte (PT Online)",
+        "lang": "pt-PT",
+        "mode": "online",
+        "gender": "M",
+        "size_mb": 0,
+    },
+    {
+        "id": "edge:pt-PT-RaquelNeural",
+        "provider": "edge",
+        "voice": "pt-PT-RaquelNeural",
+        "label": "Raquel (PT Online)",
+        "lang": "pt-PT",
+        "mode": "online",
+        "gender": "F",
+        "size_mb": 0,
+    },
+)
+
+
+def list_voice_catalog() -> list[dict[str, Any]]:
+    """Lista as vozes suportadas com status real de disponibilidade local/online."""
+    edge_ready = edge_tts is not None and av is not None
+    items: list[dict[str, Any]] = []
+    for entry in VOICE_CATALOG:
+        if entry["provider"] == "piper":
+            installed = bool(PiperVoice is not None and is_piper_model_available(entry["voice"]))
+        else:
+            installed = edge_ready
+        items.append({**entry, "installed": installed})
+    return items
 
 logger = logging.getLogger(__name__)
 

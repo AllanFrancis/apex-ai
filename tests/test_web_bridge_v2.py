@@ -50,9 +50,38 @@ def test_web_bridge_rest_assets_and_websocket(tmp_path: Path, monkeypatch) -> No
                     st = await r.json()
                     assert st["type"] == "state"
                     assert st["session"]["connected"] is True
+                    assert st["session"]["car_category"] == "gt"
                     assert st["ui"]["theme"] == "dark"
+                    assert st["ui_nav"]["tab"] == "pitwall"
+                    assert st["voice"]["volume"] == 100
                     assert "preview_mode" in st["obs"]
                     assert len(st["standings"]) >= 1
+
+                async with session.get(f"{url}api/voices") as r:
+                    assert r.status == 200
+                    vdata = await r.json()
+                    assert len(vdata["voices"]) == 8
+                    assert any(v["id"] == "piper:pt_BR-faber-medium" and v["installed"] for v in vdata["voices"])
+
+                async with session.post(f"{url}api/voices/select", json={"voice_id": "edge:pt-BR-FranciscaNeural"}) as r:
+                    assert r.status == 200
+                    vsel = await r.json()
+                    assert vsel["ok"] is True
+                    assert vsel["settings"]["audio"]["active_voice_id"] == "edge:pt-BR-FranciscaNeural"
+
+                async with session.post(f"{url}api/voices/select", json={"voice_id": "voz_inexistente"}) as r:
+                    assert r.status == 400
+
+                async with session.post(f"{url}api/command", json={"text": "apex eu queria ver o mapa no programa"}) as r:
+                    assert r.status == 200
+                    nav_d = await r.json()
+                    assert nav_d["state"]["ui_nav"]["tab"] == "grid"
+                    assert nav_d["state"]["ui_nav"]["seq"] >= 1
+
+                async with session.post(f"{url}api/command", json={"text": "aumenta o volume para 50%"}) as r:
+                    assert r.status == 200
+                    vol_d = await r.json()
+                    assert vol_d["state"]["voice"]["volume"] == 50
 
                 async with session.patch(f"{url}api/settings", json={"ui": {"theme": "light"}, "_silent": True}) as r:
                     assert r.status == 200
@@ -149,7 +178,10 @@ def test_web_bridge_rest_assets_and_websocket(tmp_path: Path, monkeypatch) -> No
                     got_types: set[str] = set()
                     for _ in range(8):
                         msg = await asyncio.wait_for(ws.receive_json(), timeout=3.0)
-                        got_types.add(msg.get("type", ""))
+                        t = msg.get("type", "")
+                        if t == "fast":
+                            assert "output_rms" in msg
+                        got_types.add(t)
                         if {"state", "fast"}.issubset(got_types):
                             break
                     assert {"state", "fast"}.issubset(got_types)

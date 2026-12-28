@@ -1,0 +1,379 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ChevronUp,
+  Download,
+  Loader2,
+  Mic,
+  MicOff,
+  Volume1,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import type { FastSubscriber } from '../hooks/useApexBridge';
+import type { ApexState, FastTelemetry, ThemeMode, VoiceOption } from '../types/telemetry';
+
+export const VoiceOrbDock: React.FC<{
+  state: ApexState | null;
+  theme: ThemeMode;
+  subscribeFast: (cb: FastSubscriber) => () => void;
+  onToggleMic: () => void;
+  onSelectVoice: (voiceId: string) => Promise<void>;
+  onVolumeChange: (pct: number) => void;
+  onOpenPitWall: () => void;
+  voices: VoiceOption[];
+  selectingVoiceId: string | null;
+  voiceError: string;
+}> = ({
+  state,
+  theme,
+  subscribeFast,
+  onToggleMic,
+  onSelectVoice,
+  onVolumeChange,
+  onOpenPitWall,
+  voices,
+  selectingVoiceId,
+  voiceError,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fastStateRef = useRef<FastTelemetry | null>(null);
+  const themeRef = useRef<ThemeMode>(theme);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [localVol, setLocalVol] = useState<number>(state?.voice.volume ?? 100);
+  const lastNonZeroVolRef = useRef<number>(85);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    themeRef.current = theme;
+  }, [theme]);
+
+  useEffect(() => {
+    if (typeof state?.voice.volume === 'number') {
+      setLocalVol(state.voice.volume);
+      if (state.voice.volume > 0) {
+        lastNonZeroVolRef.current = state.voice.volume;
+      }
+    }
+  }, [state?.voice.volume]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [menuOpen]);
+
+  // Orbe animada 60fps reagindo ao RMS real do usuario (microfone) e da IA (saida)
+  useEffect(() => {
+    const unsub = subscribeFast((f) => {
+      fastStateRef.current = f;
+    });
+
+    let rafId = 0;
+    let phase = 0;
+    let smoothLevel = 0;
+
+    const render = () => {
+      phase += 0.055;
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const w = 40;
+        const h = 40;
+        if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+          canvas.width = w * dpr;
+          canvas.height = h * dpr;
+        }
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.clearRect(0, 0, w, h);
+
+          const f = fastStateRef.current;
+          const isSpeaking = Boolean(f?.is_speaking);
+          const isPtt = f?.voice_status === 'ptt_recording';
+          const isListening = Boolean(f && f.voice_status !== 'disabled');
+          const isLight = themeRef.current === 'light';
+
+          const targetRms = isSpeaking
+            ? Math.max(0.18, f?.output_rms ?? 0.22)
+            : isPtt
+            ? Math.max(0.24, (f?.voice_rms ?? 0) * 6.0)
+            : isListening
+            ? Math.min(1, (f?.voice_rms ?? 0) * 5.0)
+            : 0;
+          smoothLevel += (Math.min(1, targetRms) - smoothLevel) * 0.24;
+
+          const cx = w / 2;
+          const cy = h / 2;
+          const breath = Math.sin(phase * 0.85) * 0.7;
+          const baseR = 11.2 + breath * 0.55 + smoothLevel * 3.8;
+
+          // Halo externo
+          const haloGrad = ctx.createRadialGradient(cx, cy, baseR * 0.4, cx, cy, baseR + 6.5);
+          if (isSpeaking) {
+            haloGrad.addColorStop(0, 'rgba(56, 189, 248, 0.55)');
+            haloGrad.addColorStop(0.6, 'rgba(99, 102, 241, 0.25)');
+            haloGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+          } else if (isPtt || (isListening && smoothLevel > 0.08)) {
+            haloGrad.addColorStop(0, 'rgba(16, 185, 129, 0.50)');
+            haloGrad.addColorStop(0.6, 'rgba(45, 212, 191, 0.22)');
+            haloGrad.addColorStop(1, 'rgba(16, 185, 129, 0)');
+          } else if (isListening) {
+            haloGrad.addColorStop(0, isLight ? 'rgba(5, 150, 105, 0.22)' : 'rgba(47, 214, 117, 0.22)');
+            haloGrad.addColorStop(1, 'rgba(16, 185, 129, 0)');
+          } else {
+            haloGrad.addColorStop(0, isLight ? 'rgba(100, 116, 139, 0.16)' : 'rgba(148, 163, 184, 0.16)');
+            haloGrad.addColorStop(1, 'rgba(148, 163, 184, 0)');
+          }
+          ctx.fillStyle = haloGrad;
+          ctx.beginPath();
+          ctx.arc(cx, cy, baseR + 6.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Forma organica ondulada (estilo ChatGPT Voice Mode)
+          ctx.beginPath();
+          const pts = 32;
+          for (let i = 0; i <= pts; i++) {
+            const ang = (i / pts) * Math.PI * 2;
+            const wave =
+              Math.sin(ang * 3 + phase * 1.9) * (smoothLevel * 2.1) +
+              Math.cos(ang * 5 - phase * 1.3) * (smoothLevel * 0.9);
+            const r = baseR + wave;
+            const x = cx + Math.cos(ang) * r;
+            const y = cy + Math.sin(ang) * r;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.closePath();
+
+          const orbGrad = ctx.createRadialGradient(cx - 3.5, cy - 3.5, 2, cx, cy, baseR + 2);
+          if (isSpeaking) {
+            orbGrad.addColorStop(0, '#e0f2fe');
+            orbGrad.addColorStop(0.45, '#38bdf8');
+            orbGrad.addColorStop(1, '#4f46e5');
+          } else if (isPtt) {
+            orbGrad.addColorStop(0, '#d1fae5');
+            orbGrad.addColorStop(0.5, '#10b981');
+            orbGrad.addColorStop(1, '#0d9488');
+          } else if (isListening) {
+            orbGrad.addColorStop(0, isLight ? '#6ee7b7' : '#a7f3d0');
+            orbGrad.addColorStop(0.55, isLight ? '#059669' : '#10b981');
+            orbGrad.addColorStop(1, isLight ? '#0284c7' : '#0369a1');
+          } else {
+            orbGrad.addColorStop(0, isLight ? '#cbd5e1' : '#64748b');
+            orbGrad.addColorStop(1, isLight ? '#64748b' : '#1e293b');
+          }
+          ctx.fillStyle = orbGrad;
+          ctx.fill();
+        }
+      }
+      rafId = window.requestAnimationFrame(render);
+    };
+
+    rafId = window.requestAnimationFrame(render);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      unsub();
+    };
+  }, [subscribeFast]);
+
+  const micOn = Boolean(state?.voice.enabled);
+  const isSpeaking = Boolean(state?.voice.is_speaking);
+  const isPtt = state?.voice.status === 'ptt_recording';
+  const statusLabel = isSpeaking
+    ? 'FALANDO'
+    : isPtt
+    ? 'PTT ATIVO'
+    : micOn
+    ? 'ESCUTANDO'
+    : 'PAUSADO';
+  const statusStyle = isSpeaking
+    ? { color: 'var(--accent-sky)' }
+    : isPtt || micOn
+    ? { color: 'var(--accent-good)' }
+    : { color: 'var(--text-muted)' };
+
+  const activeVoiceId = state?.voice.active_voice_id || 'piper:pt_BR-faber-medium';
+  const activeVoice = voices.find((v) => v.id === activeVoiceId);
+  const shortVoiceLabel = activeVoice ? activeVoice.label.split('(')[0].trim() : 'Faber';
+
+  const lastFeed = state?.feed?.length ? state.feed[state.feed.length - 1] : null;
+  const caption = voiceError
+    ? voiceError
+    : selectingVoiceId
+    ? 'Preparando voz selecionada...'
+    : state?.voice.last_heard && isPtt
+    ? state.voice.last_heard
+    : lastFeed?.text
+    ? lastFeed.text
+    : micOn
+    ? 'Diga “Apex” ou segure seu PTT'
+    : 'Clique em MIC ou digite no Pit Wall';
+
+  const handleSlider = (val: number) => {
+    setLocalVol(val);
+    if (val > 0) lastNonZeroVolRef.current = val;
+    onVolumeChange(val);
+  };
+
+  const handleMuteToggle = () => {
+    if (localVol > 0) {
+      lastNonZeroVolRef.current = localVol;
+      handleSlider(0);
+    } else {
+      handleSlider(Math.max(15, lastNonZeroVolRef.current || 80));
+    }
+  };
+
+  return (
+    <footer className="h-[50px] shrink-0 bg-app-chrome border-t border-app px-3.5 lg:px-4 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 z-20">
+      {/* Esquerda: Gadget rapido de voz + MIC */}
+      <div className="flex items-center gap-2 min-w-0">
+        <button
+          onClick={onToggleMic}
+          title="Ligar / Pausar Microfone"
+          className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-[10.5px] font-semibold border transition active:scale-95 shrink-0"
+          style={
+            micOn
+              ? {
+                  background: 'var(--accent-good-soft)',
+                  borderColor: 'var(--accent-good-border)',
+                  color: 'var(--accent-good)',
+                }
+              : {
+                  background: 'var(--bg-tile)',
+                  borderColor: 'var(--border-app)',
+                  color: 'var(--text-muted)',
+                }
+          }
+        >
+          {micOn ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+          <span className="hidden sm:inline">{micOn ? 'MIC ON' : 'MIC'}</span>
+        </button>
+
+        <div className="relative" ref={menuRef}>
+          <button
+            onClick={() => setMenuOpen((o) => !o)}
+            disabled={Boolean(selectingVoiceId)}
+            aria-label="Trocar voz da IA"
+            className="h-8 px-2.5 rounded-lg action-tile flex items-center gap-1.5 text-[11px] font-medium max-w-[175px]"
+          >
+            {selectingVoiceId ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" style={{ color: 'var(--accent-sky)' }} />
+            ) : (
+              <span
+                className="w-1.5 h-1.5 rounded-full shrink-0"
+                style={{
+                  background: activeVoice?.mode === 'online' ? 'var(--accent-warn)' : 'var(--accent-good)',
+                }}
+              />
+            )}
+            <span className="truncate">{selectingVoiceId ? 'Baixando...' : `Voz: ${shortVoiceLabel}`}</span>
+            <ChevronUp className={`w-3 h-3 text-app-muted shrink-0 transition-transform ${menuOpen ? 'rotate-180' : ''}`} />
+          </button>
+
+          {menuOpen && (
+            <div
+              className="animate-modal-enter absolute bottom-10 left-0 w-64 panel-card p-1.5 shadow-xl z-50 space-y-0.5"
+              role="menu"
+            >
+              <div className="px-2 py-1 text-[9.5px] font-semibold uppercase tracking-wider text-app-muted">
+                Escolher Voz do Engenheiro
+              </div>
+              {voices.map((v) => {
+                const active = v.id === activeVoiceId;
+                return (
+                  <button
+                    key={v.id}
+                    role="menuitem"
+                    disabled={Boolean(selectingVoiceId)}
+                    onClick={async () => {
+                      setMenuOpen(false);
+                      await onSelectVoice(v.id);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 text-[11.5px] transition hover:bg-[var(--bg-hover)]"
+                    style={
+                      active
+                        ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
+                        : { color: 'var(--text-primary)' }
+                    }
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold truncate">{v.label}</div>
+                      <div className="text-[9.5px] text-app-muted">
+                        {v.mode === 'offline' ? 'Offline local' : 'Online Edge'} · {v.lang}
+                      </div>
+                    </div>
+                    {!v.installed && v.provider === 'piper' ? (
+                      <span className="inline-flex items-center gap-1 text-[9.5px] font-semibold text-app-muted shrink-0">
+                        <Download className="w-3 h-3" /> {v.size_mb}MB
+                      </span>
+                    ) : active ? (
+                      <span className="w-2 h-2 rounded-full shrink-0" style={{ background: 'var(--accent-sky)' }} />
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Centro: Orbe animada persistente (estilo ChatGPT Voice Mode) */}
+      <button
+        onClick={onOpenPitWall}
+        title="Abrir Rádio no Pit Wall"
+        className="flex items-center gap-2.5 min-w-0 px-2 py-0.5 rounded-full hover:bg-[var(--bg-tile)] transition"
+      >
+        <canvas ref={canvasRef} className="w-10 h-10 shrink-0 block" />
+        <div className="text-left min-w-0 max-w-[200px] lg:max-w-[300px] hidden sm:block">
+          <div className="text-[9.5px] font-bold tracking-widest leading-none" style={statusStyle}>
+            {statusLabel}
+          </div>
+          <div
+            className="text-[11px] truncate leading-tight mt-0.5"
+            style={{ color: voiceError ? 'var(--accent-bad)' : 'var(--text-secondary)' }}
+          >
+            {caption}
+          </div>
+        </div>
+      </button>
+
+      {/* Direita: Volume da IA */}
+      <div className="flex items-center justify-end gap-2 min-w-0">
+        <button
+          onClick={handleMuteToggle}
+          title={localVol === 0 ? 'Ativar áudio da IA' : 'Silenciar IA'}
+          aria-label={localVol === 0 ? 'Ativar áudio da IA' : 'Silenciar IA'}
+          className="w-8 h-8 rounded-lg action-tile flex items-center justify-center shrink-0"
+        >
+          {localVol === 0 ? (
+            <VolumeX className="w-4 h-4" style={{ color: 'var(--accent-bad)' }} />
+          ) : localVol < 50 ? (
+            <Volume1 className="w-4 h-4" style={{ color: 'var(--accent-sky)' }} />
+          ) : (
+            <Volume2 className="w-4 h-4" style={{ color: 'var(--accent-sky)' }} />
+          )}
+        </button>
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={1}
+          value={localVol}
+          aria-label="Volume do Engenheiro"
+          onChange={(e) => handleSlider(Number(e.target.value))}
+          className="w-20 lg:w-28 accent-sky-500 cursor-pointer"
+        />
+        <span className="text-[11px] font-semibold tabular text-app-secondary w-9 text-right shrink-0">
+          {localVol}%
+        </span>
+      </div>
+    </footer>
+  );
+};

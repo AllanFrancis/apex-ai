@@ -21,6 +21,7 @@ const DEFAULT_FAST: FastTelemetry = {
   delta_opt_sec: null,
   lap_dist_pct: 0,
   voice_rms: 0,
+  output_rms: 0,
   voice_status: 'disabled',
   is_speaking: false,
 };

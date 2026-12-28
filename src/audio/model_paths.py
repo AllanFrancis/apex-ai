@@ -3,18 +3,85 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sys
+import urllib.request
 
-from src.version import get_resource_path
+from src.version import get_resource_path, get_user_data_dir, is_frozen
 
 DEFAULT_PIPER_VOICE = "pt_BR-faber-medium"
 DEFAULT_WHISPER_MODEL = "base"
 
+PIPER_VOICE_URLS: dict[str, tuple[str, str]] = {
+    "pt_BR-faber-medium": (
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/faber/medium/pt_BR-faber-medium.onnx",
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/faber/medium/pt_BR-faber-medium.onnx.json",
+    ),
+    "pt_BR-cadu-medium": (
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/cadu/medium/pt_BR-cadu-medium.onnx",
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/cadu/medium/pt_BR-cadu-medium.onnx.json",
+    ),
+    "pt_BR-jeff-medium": (
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/jeff/medium/pt_BR-jeff-medium.onnx",
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/jeff/medium/pt_BR-jeff-medium.onnx.json",
+    ),
+    "pt_BR-edresson-medium": (
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/edresson/medium/pt_BR-edresson-medium.onnx",
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/edresson/medium/pt_BR-edresson-medium.onnx.json",
+    ),
+}
+
+
+def get_writable_piper_dir() -> Path:
+    """Diretorio gravavel para baixar vozes Piper extras sob demanda."""
+    if is_frozen():
+        return get_user_data_dir() / "models" / "piper"
+    return Path("models") / "piper"
+
 
 def get_piper_model_paths(voice_name: str = DEFAULT_PIPER_VOICE) -> tuple[Path, Path]:
-    """Retorna (model.onnx, model.onnx.json) da voz Piper em dev ou no bundle PyInstaller."""
+    """Retorna (model.onnx, model.onnx.json) da voz Piper (prioriza diretorio gravavel)."""
     clean = (voice_name or DEFAULT_PIPER_VOICE).strip()
+    user_dir = get_writable_piper_dir()
+    user_onnx = user_dir / f"{clean}.onnx"
+    user_cfg = user_dir / f"{clean}.onnx.json"
+    if user_onnx.is_file() and user_cfg.is_file():
+        return user_onnx, user_cfg
     onnx_path = get_resource_path("models", "piper", f"{clean}.onnx")
     cfg_path = get_resource_path("models", "piper", f"{clean}.onnx.json")
+    return onnx_path, cfg_path
+
+
+def download_piper_voice(voice_name: str, timeout_sec: float = 45.0) -> tuple[Path, Path]:
+    """Baixa uma voz oficial pt_BR do Piper com whitelist e escrita atomica."""
+    clean = (voice_name or "").strip()
+    urls = PIPER_VOICE_URLS.get(clean)
+    if urls is None:
+        raise ValueError(f"Voz Piper não autorizada: {clean}")
+    onnx_url, cfg_url = urls
+    target_dir = get_writable_piper_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    onnx_path = target_dir / f"{clean}.onnx"
+    cfg_path = target_dir / f"{clean}.onnx.json"
+
+    for url, dest in ((cfg_url, cfg_path), (onnx_url, onnx_path)):
+        if dest.is_file() and dest.stat().st_size > 0:
+            continue
+        tmp = dest.with_suffix(dest.suffix + ".tmp")
+        req = urllib.request.Request(url, headers={"User-Agent": "ApexAI"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_sec) as resp, tmp.open("wb") as out:
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+            os.replace(tmp, dest)
+        except Exception:
+            if tmp.exists():
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+            raise
     return onnx_path, cfg_path
 
 

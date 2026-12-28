@@ -1,5 +1,18 @@
-export type TabId = 'pitwall' | 'grid' | 'telemetry' | 'overlays' | 'help' | 'settings';
+export type TabId = 'pitwall' | 'grid' | 'telemetry' | 'overlays' | 'discord' | 'help' | 'settings';
 export type ThemeMode = 'dark' | 'light';
+export type CarCategory = 'formula' | 'gt' | 'prototype' | 'rally' | 'stock';
+
+export interface VoiceOption {
+  id: string;
+  provider: 'piper' | 'edge' | string;
+  voice: string;
+  label: string;
+  lang: string;
+  mode: 'offline' | 'online' | string;
+  gender: string;
+  size_mb: number;
+  installed: boolean;
+}
 
 export interface FastTelemetry {
   type: 'fast';
@@ -19,6 +32,7 @@ export interface FastTelemetry {
   delta_opt_sec: number | null;
   lap_dist_pct: number;
   voice_rms: number;
+  output_rms: number;
   voice_status: string;
   is_speaking: boolean;
 }
@@ -102,6 +116,7 @@ export interface ApexState {
     environment: string;
     track_name: string;
     car_name: string;
+    car_category?: CarCategory;
     position: number;
     total_cars: number;
     lap: number;
@@ -209,6 +224,11 @@ export interface ApexState {
     last_heard: string;
     is_speaking: boolean;
     tts_provider: string;
+    piper_voice?: string;
+    edge_voice?: string;
+    active_voice_id?: string;
+    volume?: number;
+    downloading_voice?: string | null;
   };
   ai: {
     configured: boolean;
@@ -221,6 +241,11 @@ export interface ApexState {
     show_discord_card?: boolean;
     minimize_to_tray?: boolean;
     start_minimized_to_tray?: boolean;
+  };
+  ui_nav?: {
+    seq: number;
+    tab: TabId;
+    sub_view?: string | null;
   };
   overlays: Record<string, any>;
   obs: {

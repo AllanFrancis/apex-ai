@@ -44,6 +44,7 @@ coaching:
 audio:
   output_device: null
   sample_rate: 24000
+  volume: 100
   radio_filter: true
   cache_dir: cache/audio
   tts_provider: piper

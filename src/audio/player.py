@@ -63,6 +63,7 @@ class AudioPlayer:
         radio_filter: bool = False,
         dry_run: bool = False,
         on_play_callback: Callable[[str, str], None] | None = None,
+        volume: float = 1.0,
     ) -> None:
         self.output_device = output_device
         self.sample_rate = sample_rate
@@ -72,6 +73,10 @@ class AudioPlayer:
         self.radio_filter = radio_filter
         self.dry_run = dry_run
         self.on_play_callback = on_play_callback
+        clamped_vol = max(0.0, min(1.0, float(volume)))
+        self._volume: float = clamped_vol
+        self._last_nonzero_volume: float = clamped_vol if clamped_vol > 0.01 else 0.85
+        self._output_rms: float = 0.0
 
         self._queue: queue.PriorityQueue[_QueuedAudio | None] = queue.PriorityQueue()
         self._seq = itertools.count()
@@ -105,6 +110,37 @@ class AudioPlayer:
     @property
     def is_speaking(self) -> bool:
         return self._is_speaking
+
+    @property
+    def volume(self) -> float:
+        return self._volume
+
+    @property
+    def volume_pct(self) -> int:
+        return int(round(self._volume * 100))
+
+    @property
+    def output_rms(self) -> float:
+        return self._output_rms
+
+    def set_volume_pct(self, pct: int) -> int:
+        clamped = max(0, min(100, int(round(pct))))
+        self._volume = clamped / 100.0
+        if clamped > 0:
+            self._last_nonzero_volume = self._volume
+        else:
+            self._output_rms = 0.0
+        return clamped
+
+    def toggle_mute(self) -> int:
+        if self._volume > 0.001:
+            self._last_nonzero_volume = self._volume
+            self._volume = 0.0
+            self._output_rms = 0.0
+            return 0
+        restored = max(0.1, min(1.0, self._last_nonzero_volume))
+        self._volume = restored
+        return int(round(restored * 100))
 
     @property
     def played_history(self) -> list[tuple[float, str, AlertPriority]]:
@@ -328,6 +364,7 @@ class AudioPlayer:
                 logger.exception("Erro ao reproduzir audio '%s': %s", item.key, exc)
             finally:
                 self._is_speaking = False
+                self._output_rms = 0.0
                 with self._lock:
                     self._pending_keys.discard(item.key)
                 self._queue.task_done()
@@ -421,6 +458,23 @@ class AudioPlayer:
                 dev_info = sd.query_devices(device, kind="output")
                 return int(dev_info.get("default_samplerate", 48000))
 
+    @staticmethod
+    def _calc_rms(chunk: np.ndarray) -> float:
+        if chunk.size == 0:
+            return 0.0
+        vals = chunk.astype(np.float32) / 32768.0
+        rms = float(np.sqrt(np.mean(vals * vals)))
+        return min(1.0, rms * 3.2)
+
+    def _apply_volume(self, audio: np.ndarray) -> np.ndarray:
+        vol = self._volume
+        if vol >= 0.999:
+            return audio
+        if vol <= 0.001:
+            return np.zeros(0, dtype=np.int16)
+        scaled = np.clip(audio.astype(np.float32) * vol, -32768.0, 32767.0)
+        return scaled.astype(np.int16)
+
     def _play_winsound(self, audio: np.ndarray, sample_rate: int, channels: int) -> None:
         """Reproduz WAV em memoria via WinMM nativo (segue o dispositivo padrao do Windows sem conflitar com PortAudio)."""
         assert winsound is not None
@@ -433,7 +487,29 @@ class AudioPlayer:
             wf.setsampwidth(2)
             wf.setframerate(sample_rate)
             wf.writeframes(pcm.tobytes())
-        winsound.PlaySound(buf.getvalue(), winsound.SND_MEMORY)
+
+        done = threading.Event()
+        win_samples = max(1, int(sample_rate * 0.05))
+        flat = pcm[:, 0] if pcm.ndim > 1 else pcm
+
+        def _env_worker() -> None:
+            pos = 0
+            n = len(flat)
+            while not done.is_set() and not self._stop_event.is_set() and pos < n:
+                end = min(n, pos + win_samples)
+                self._output_rms = self._calc_rms(flat[pos:end])
+                pos = end
+                done.wait(0.05)
+            self._output_rms = 0.0
+
+        env_thread = threading.Thread(target=_env_worker, name="WinSoundRMS", daemon=True)
+        env_thread.start()
+        try:
+            winsound.PlaySound(buf.getvalue(), winsound.SND_MEMORY)
+        finally:
+            done.set()
+            env_thread.join(timeout=0.3)
+            self._output_rms = 0.0
 
     @staticmethod
     def _is_directsound_device(device: int | str | None) -> bool:
@@ -456,7 +532,11 @@ class AudioPlayer:
         resampled = self._resample_int16(audio, sample_rate, out_rate)
         if self._is_directsound_device(device):
             # PortAudio DirectSound nao bloqueia corretamente em Pa_WriteStream; usa play() serializado.
-            sd.play(resampled, samplerate=out_rate, device=device, blocking=True)
+            self._output_rms = self._calc_rms(resampled)
+            try:
+                sd.play(resampled, samplerate=out_rate, device=device, blocking=True)
+            finally:
+                self._output_rms = 0.0
             return
 
         frames = np.ascontiguousarray(resampled.reshape(-1, channels), dtype=np.int16)
@@ -473,8 +553,11 @@ class AudioPlayer:
             for start in range(0, len(frames), 1024):
                 if self._stop_event.is_set():
                     break
-                stream.write(frames[start : start + 1024])
+                blk = frames[start : start + 1024]
+                self._output_rms = self._calc_rms(blk)
+                stream.write(blk)
         finally:
+            self._output_rms = 0.0
             with PORTAUDIO_LOCK:
                 try:
                     stream.stop()
@@ -484,11 +567,18 @@ class AudioPlayer:
     def _play_audio_array(self, audio: np.ndarray, sample_rate: int, channels: int) -> None:
         if audio.size == 0 or self._stop_event.is_set():
             return
+        if self._volume <= 0.001:
+            self._output_rms = 0.0
+            return
+        scaled = self._apply_volume(audio)
+        if scaled.size == 0:
+            self._output_rms = 0.0
+            return
         if self.output_device is None and winsound is not None:
-            self._play_winsound(audio, sample_rate=sample_rate, channels=channels)
+            self._play_winsound(scaled, sample_rate=sample_rate, channels=channels)
             return
         device = self._effective_device()
-        self._play_portaudio(audio, sample_rate=sample_rate, channels=channels, device=device)
+        self._play_portaudio(scaled, sample_rate=sample_rate, channels=channels, device=device)
 
     @staticmethod
     def _resample_int16(audio: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
@@ -603,11 +693,18 @@ class AudioPlayer:
                     pcm = np.frombuffer(buf[:even_len], dtype=np.int16)
                     if self.radio_filter:
                         pcm = apply_radio_filter(pcm, sample_rate=sample_rate, add_squelch=False)
+                    if self._volume <= 0.001:
+                        self._output_rms = 0.0
+                        remainder = buf[even_len:]
+                        continue
+                    pcm = self._apply_volume(pcm)
                     if out_rate != sample_rate:
                         pcm = self._resample_int16(pcm, sample_rate, out_rate)
+                    self._output_rms = self._calc_rms(pcm)
                     stream.write(pcm.tobytes())
                 remainder = buf[even_len:]
 
-            if self.radio_filter and not self._stop_event.is_set():
-                click_out = make_squelch_click(sample_rate, opening=False)
+            if self.radio_filter and not self._stop_event.is_set() and self._volume > 0.001:
+                click_out = self._apply_volume(make_squelch_click(sample_rate, opening=False))
                 stream.write(self._resample_int16(click_out, sample_rate, out_rate).tobytes())
+            self._output_rms = 0.0

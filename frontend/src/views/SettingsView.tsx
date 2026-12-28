@@ -14,7 +14,7 @@ import {
   Tv,
   Volume2,
 } from 'lucide-react';
-import type { ThemeMode } from '../types/telemetry';
+import type { ThemeMode, VoiceOption } from '../types/telemetry';
 
 interface AudioDev {
   index: number;
@@ -47,7 +47,10 @@ export const SettingsView: React.FC<{
   onSetTheme: (theme: ThemeMode) => void;
   onPatchSettings: (patch: Record<string, unknown>) => Promise<any>;
   onOpenUrl: (url: string) => void;
-}> = ({ theme, onSetTheme, onPatchSettings, onOpenUrl }) => {
+  voices: VoiceOption[];
+  onSelectVoice: (voiceId: string) => Promise<void>;
+  selectingVoiceId: string | null;
+}> = ({ theme, onSetTheme, onPatchSettings, onOpenUrl, voices, onSelectVoice, selectingVoiceId }) => {
   const [cfg, setCfg] = useState<any>(null);
   const [inputs, setInputs] = useState<AudioDev[]>([]);
   const [outputs, setOutputs] = useState<AudioDev[]>([]);
@@ -57,6 +60,7 @@ export const SettingsView: React.FC<{
   const [wakeText, setWakeText] = useState('apex, engenheiro');
   const [capturingPtt, setCapturingPtt] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
+  const [selectedVoiceId, setSelectedVoiceId] = useState<string>('piper:pt_BR-faber-medium');
 
   useEffect(() => {
     Promise.all([
@@ -65,6 +69,7 @@ export const SettingsView: React.FC<{
     ]).then(([s, d]) => {
       setCfg(s);
       setWakeText((s.voice?.wake_words ?? ['apex', 'engenheiro']).join(', '));
+      setSelectedVoiceId(s.audio?.active_voice_id || 'piper:pt_BR-faber-medium');
       setInputs(d.inputs ?? []);
       setOutputs(d.outputs ?? []);
     });
@@ -138,6 +143,7 @@ export const SettingsView: React.FC<{
       },
       audio: {
         radio_filter: Boolean(cfg.audio.radio_filter),
+        volume: Number(cfg.audio.volume ?? 100),
         tts_provider: cfg.audio.tts_provider,
         piper_speed: Number(cfg.audio.piper_speed ?? 1.18),
         edge_rate: String(cfg.audio.edge_rate ?? '+40%').trim() || '+40%',
@@ -165,10 +171,14 @@ export const SettingsView: React.FC<{
     if (apiDirty) {
       payload.ai = { api_key: apiKey.trim() };
     }
+    const prevVoiceId = cfg.audio?.active_voice_id || '';
     const res = await onPatchSettings(payload);
     if (res?.settings) {
       setCfg(res.settings);
       setWakeText((res.settings.voice?.wake_words ?? ['apex', 'engenheiro']).join(', '));
+    }
+    if (selectedVoiceId && selectedVoiceId !== prevVoiceId) {
+      await onSelectVoice(selectedVoiceId);
     }
     setApiDirty(false);
     setApiKey('');
@@ -330,30 +340,30 @@ export const SettingsView: React.FC<{
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[12px]">
-          <label className="space-y-1">
+          <label className="flex flex-col gap-1.5">
             <span className="text-[11px] text-app-muted">Modo de ativação</span>
             <select
               value={cfg.voice.mode}
               onChange={(e) => updateSection('voice', { mode: e.target.value })}
-              className="input-field w-full h-9 px-2.5 rounded-lg"
+              className="input-field w-full rounded-lg"
             >
               <option value="wake_word">Wake Word (Apex / Engenheiro)</option>
               <option value="ptt">Push-to-Talk (volante ou teclado)</option>
               <option value="both">Híbrido (PTT + Wake Word)</option>
             </select>
           </label>
-          <label className="space-y-1">
+          <label className="flex flex-col gap-1.5">
             <span className="text-[11px] text-app-muted">Motor STT (Reconhecimento)</span>
             <select
               value={cfg.voice.stt_provider ?? 'whisper'}
               onChange={(e) => updateSection('voice', { stt_provider: e.target.value })}
-              className="input-field w-full h-9 px-2.5 rounded-lg"
+              className="input-field w-full rounded-lg"
             >
               <option value="whisper">Whisper Local Offline (Zero internet)</option>
               <option value="google">Google Speech Online (Legacy)</option>
             </select>
           </label>
-          <label className="space-y-1">
+          <label className="flex flex-col gap-1.5">
             <span className="text-[11px] text-app-muted">Palavras Wake Word (vírgula)</span>
             <input
               type="text"
@@ -362,7 +372,7 @@ export const SettingsView: React.FC<{
               className="input-field w-full h-9 px-3 rounded-lg"
             />
           </label>
-          <label className="space-y-1">
+          <label className="flex flex-col gap-1.5">
             <span className="text-[11px] text-app-muted">
               Sensibilidade ({Number(cfg.voice.energy_threshold ?? 0.015).toFixed(3)})
             </span>
@@ -376,14 +386,14 @@ export const SettingsView: React.FC<{
               className="w-full h-9 accent-sky-500"
             />
           </label>
-          <label className="space-y-1">
+          <label className="flex flex-col gap-1.5">
             <span className="text-[11px] text-app-muted">Microfone</span>
             <select
               value={cfg.voice.mic_device ?? ''}
               onChange={(e) =>
                 updateSection('voice', { mic_device: e.target.value === '' ? null : Number(e.target.value) })
               }
-              className="input-field w-full h-9 px-2.5 rounded-lg"
+              className="input-field w-full rounded-lg"
             >
               <option value="">Padrão do Windows</option>
               {inputs.map((d) => (
@@ -393,7 +403,7 @@ export const SettingsView: React.FC<{
               ))}
             </select>
           </label>
-          <div className="space-y-1">
+          <div className="flex flex-col gap-1.5">
             <span className="text-[11px] text-app-muted">Atalho Push-to-Talk (combo do volante ou tecla)</span>
             <div className="flex gap-2">
               <div
@@ -425,19 +435,55 @@ export const SettingsView: React.FC<{
         <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
           <Volume2 className="w-4 h-4" style={{ color: 'var(--accent-sky)' }} /> Voz do Engenheiro & Áudio
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-[12px]">
-          <label className="space-y-1">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-[12px]">
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[11px] text-app-muted">Voz do Engenheiro</span>
+            <select
+              value={selectedVoiceId}
+              disabled={Boolean(selectingVoiceId)}
+              onChange={async (e) => {
+                const vid = e.target.value;
+                setSelectedVoiceId(vid);
+                const picked = voices.find((v) => v.id === vid);
+                if (picked) {
+                  updateSection('audio', { tts_provider: picked.provider });
+                }
+              }}
+              className="input-field w-full rounded-lg"
+            >
+              {voices.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.label} · {v.mode === 'offline' ? (v.installed ? 'Instalada' : `Baixar ${v.size_mb}MB`) : 'Online'}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[11px] text-app-muted">
+              Volume do Engenheiro ({Number(cfg.audio.volume ?? 100)}%)
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={Number(cfg.audio.volume ?? 100)}
+              onChange={(e) => updateSection('audio', { volume: Number(e.target.value) })}
+              className="w-full h-9 accent-sky-500"
+            />
+          </label>
+          <label className="flex flex-col gap-1.5">
             <span className="text-[11px] text-app-muted">Motor TTS</span>
             <select
               value={cfg.audio.tts_provider ?? 'piper'}
               onChange={(e) => updateSection('audio', { tts_provider: e.target.value })}
-              className="input-field w-full h-9 px-2.5 rounded-lg"
+              className="input-field w-full rounded-lg"
             >
               <option value="piper">Piper Local (~350 ms)</option>
               <option value="edge">Edge Online (Legacy)</option>
             </select>
           </label>
-          <label className="space-y-1">
+          <label className="flex flex-col gap-1.5">
             <span className="text-[11px] text-app-muted">
               Velocidade Piper ({Number(cfg.audio.piper_speed ?? 1.18).toFixed(2)}×)
             </span>
@@ -451,7 +497,7 @@ export const SettingsView: React.FC<{
               className="w-full h-9 accent-sky-500"
             />
           </label>
-          <label className="space-y-1">
+          <label className="flex flex-col gap-1.5">
             <span className="text-[11px] text-app-muted">Velocidade Edge (ex: +40%)</span>
             <input
               type="text"
@@ -460,14 +506,14 @@ export const SettingsView: React.FC<{
               className="input-field w-full h-9 px-2.5 rounded-lg tabular"
             />
           </label>
-          <label className="space-y-1">
+          <label className="flex flex-col gap-1.5">
             <span className="text-[11px] text-app-muted">Saída de áudio</span>
             <select
               value={cfg.audio.output_device ?? ''}
               onChange={(e) =>
                 updateSection('audio', { output_device: e.target.value === '' ? null : Number(e.target.value) })
               }
-              className="input-field w-full h-9 px-2.5 rounded-lg"
+              className="input-field w-full rounded-lg"
             >
               <option value="">Padrão dinâmico do Windows</option>
               {outputs.map((d) => (
@@ -502,7 +548,7 @@ export const SettingsView: React.FC<{
             Auto-Fuel automático no box
           </label>
           <div className="grid grid-cols-2 gap-3 text-[12px]">
-            <label className="space-y-1">
+            <label className="flex flex-col gap-1.5">
               <span className="text-[11px] text-app-muted">Margem (voltas)</span>
               <input
                 type="number"
@@ -514,12 +560,12 @@ export const SettingsView: React.FC<{
                 className="input-field w-full h-9 px-2.5 rounded-lg tabular"
               />
             </label>
-            <label className="space-y-1">
+            <label className="flex flex-col gap-1.5">
               <span className="text-[11px] text-app-muted">Gatilho</span>
               <select
                 value={cfg.auto_fuel?.trigger_mode ?? 'on_pit_entry'}
                 onChange={(e) => updateSection('auto_fuel', { trigger_mode: e.target.value })}
-                className="input-field w-full h-9 px-2.5 rounded-lg"
+                className="input-field w-full rounded-lg"
               >
                 <option value="on_pit_entry">Ao entrar no pit</option>
                 <option value="continuous">Contínuo (a cada volta)</option>

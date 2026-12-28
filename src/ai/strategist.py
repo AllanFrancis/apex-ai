@@ -78,7 +78,11 @@ REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
 - Se o piloto pedir pneu de pista seca (Dry/Slick) ou chuva (Wet) no box, inclua {"name": "set_tire_compound", "params": {"compound": "dry|wet"}} junto com "change_tires".
 - Se o piloto pedir APENAS/SÓ/SOMENTE um serviço no box (ex: "apenas abastecer 50 litros" ou "só trocar os pneus"), inclua SEMPRE {"name": "clear_all", "params": {}} como PRIMEIRA ação em "actions" antes do serviço desejado para desmarcar o restante.
 - Você PODE ligar, ocultar, travar ou destravar os overlays do Monitor 1 ("standings", "relative", "spotter_rejoin", "inputs", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map" ou "all") quando o piloto pedir.
-- Só preencha "actions" se o piloto pedir explicitamente uma ação de box, chat ou overlay. Ações permitidas (WHITELIST):
+- Você PODE trocar a tela visível do programa Apex AI ("pitwall", "grid", "telemetry", "overlays", "discord", "help", "settings"; com sub_view opcional "standings"|"relative"|"map") quando o piloto pedir para ver uma aba ou painel no programa.
+- Você PODE ajustar o volume da própria voz ("set_volume" 0..100 ou "adjust_volume" delta -100..100).
+- Macros de chat padrão do iRacing: #1 Entrando no box, #2 Saindo do box, #3 Passa direita, #4 Passa esquerda, #5 Obrigado, #6 Desculpa. NUNCA invente número de macro para mensagens livres (como "boa noite" ou "boa corrida"): use "send_chat_text" com o texto limpo (máx. 80 chars, 1 linha).
+- Se a fala do piloto parecer corrompida, truncada, incompreensível ou sem sentido pelo microfone, responda pedindo educadamente para repetir e mantenha "actions": [].
+- Só preencha "actions" se o piloto pedir explicitamente uma ação de box, chat, overlay, tela ou volume. Ações permitidas (WHITELIST):
   - {"name": "set_fuel", "params": {"liters": <numero 0..150>}}
   - {"name": "set_fuel_auto", "params": {}}
   - {"name": "clear_fuel", "params": {}}
@@ -89,6 +93,10 @@ REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
   - {"name": "fast_repair", "params": {}}
   - {"name": "clear_all", "params": {}}
   - {"name": "send_chat_macro", "params": {"macro_index": <1..15>}}
+  - {"name": "send_chat_text", "params": {"text": "<mensagem curta sem quebras de linha, max 80 chars>"}}
+  - {"name": "navigate_ui", "params": {"tab": "pitwall|grid|telemetry|overlays|discord|help|settings", "sub_view": "standings|relative|map"}}
+  - {"name": "set_volume", "params": {"percent": <0..100>}}
+  - {"name": "adjust_volume", "params": {"delta": <-100..100>}}
   - {"name": "set_overlay", "params": {"target": "standings|relative|spotter_rejoin|inputs|radar|pit_lane|delta_bar|mini_fuel|track_map|all", "enabled": true/false}}
   - {"name": "set_overlays_locked", "params": {"locked": true/false}}
 - Para perguntas puramente informativas ou estratégicas, mantenha "actions": [].
@@ -187,6 +195,8 @@ class RaceStrategist:
         session_store: SessionStore | None = None,
         overlay_handler: Callable[[dict[str, Any]], None] | None = None,
         overlay_state_getter: Callable[[], dict[str, Any]] | None = None,
+        ui_nav_handler: Callable[[str, str | None], None] | None = None,
+        volume_handler: Callable[[str, int], int] | None = None,
         temperature: float = 0.1,
         max_history_turns: int = 6,
         history_ttl_sec: float = 300.0,
@@ -201,6 +211,8 @@ class RaceStrategist:
         self._session_store = session_store
         self._overlay_handler = overlay_handler
         self._overlay_state_getter = overlay_state_getter
+        self._ui_nav_handler = ui_nav_handler
+        self._volume_handler = volume_handler
         self.temperature = temperature
         self.max_history_turns = max(0, int(max_history_turns))
         self.history_ttl_sec = max(10.0, float(history_ttl_sec))
@@ -393,6 +405,8 @@ class RaceStrategist:
             state,
             self._pit,
             overlay_handler=self._overlay_handler,
+            ui_nav_handler=self._ui_nav_handler,
+            volume_handler=self._volume_handler,
         )
         if routed.handled:
             latency_ms = int((time.monotonic() - t0) * 1000)
@@ -436,6 +450,8 @@ class RaceStrategist:
                             state,
                             self._pit,
                             overlay_handler=self._overlay_handler,
+                            ui_nav_handler=self._ui_nav_handler,
+                            volume_handler=self._volume_handler,
                         )
                 source = "gemini"
             except Exception as exc:

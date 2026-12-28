@@ -12,9 +12,11 @@ import webbrowser
 
 from aiohttp import web
 
+from src.audio.tts_client import list_voice_catalog
 from src.input.ptt import capture_next_ptt_binding, format_ptt_binding
 from src.obs.overlay_server import OBS_LOCAL_DIR, OBS_OVERLAY_SPECS, _serialize_rival
 from src.rules.engine import RulesEngine
+from src.telemetry.car_brands import detect_car_category
 from src.telemetry.irating_calc import format_irating_k
 from src.telemetry.session_store import SessionStore
 from src.telemetry.state import RaceState, decode_pit_service_plan, format_lap_time
@@ -226,6 +228,7 @@ class WebUIBridge:
             "delta_opt_sec": round(s.timing.delta_to_optimal_sec, 3) if s.timing.delta_to_optimal_sec is not None else None,
             "lap_dist_pct": round(s.timing.lap_dist_pct, 4),
             "voice_rms": round(float(voice.last_rms), 4) if voice is not None else 0.0,
+            "output_rms": round(float(self.app.audio.output_rms), 4),
             "voice_status": voice.status if voice is not None else "disabled",
             "is_speaking": bool(self.app.audio.is_speaking),
         }
@@ -263,6 +266,10 @@ class WebUIBridge:
                 "last_pit_wear_pct": round(corner.last_pit_wear_pct, 0) if corner.last_pit_wear_pct is not None else None,
             }
 
+        player_row = next((r for r in s.standings if r.is_player), None)
+        player_class_name = str(player_row.car_class_name or "") if player_row is not None else ""
+        audio_pub = pub_cfg.get("audio") or {}
+
         return {
             "type": "state",
             "version": __version__,
@@ -279,6 +286,7 @@ class WebUIBridge:
                 "environment": s.session_environment,
                 "track_name": s.track_name,
                 "car_name": s.car_name,
+                "car_category": detect_car_category(s.car_name, player_class_name),
                 "position": s.player_position,
                 "total_cars": s.total_cars,
                 "lap": s.timing.current_lap,
@@ -367,7 +375,12 @@ class WebUIBridge:
                 "ptt_formatted": format_ptt_binding(self.app.ptt.binding),
                 "last_heard": voice.last_heard if voice else "",
                 "is_speaking": bool(self.app.audio.is_speaking),
-                "tts_provider": (pub_cfg.get("audio") or {}).get("tts_provider", "piper"),
+                "tts_provider": audio_pub.get("tts_provider", "piper"),
+                "piper_voice": audio_pub.get("piper_voice"),
+                "edge_voice": audio_pub.get("edge_voice"),
+                "active_voice_id": audio_pub.get("active_voice_id"),
+                "volume": int(self.app.audio.volume_pct),
+                "downloading_voice": self.app.downloading_voice_id,
             },
             "ai": {
                 "configured": self.app.strategist.is_configured,
@@ -376,6 +389,7 @@ class WebUIBridge:
                 "last_api_error": self.app.strategist.last_api_error,
             },
             "ui": pub_cfg.get("ui") or {},
+            "ui_nav": self.app.get_ui_navigation_state(),
             "overlays": pub_cfg.get("overlays") or {},
             "obs": {
                 **(pub_cfg.get("obs") or {}),
@@ -410,6 +424,8 @@ class WebUIBridge:
         wapp.router.add_post("/api/sessions/{session_id}/debrief", self._handle_session_debrief)
         wapp.router.add_get("/api/help/demos", self._handle_help_demos)
         wapp.router.add_get("/api/updates/check", self._handle_check_updates)
+        wapp.router.add_get("/api/voices", self._handle_list_voices)
+        wapp.router.add_post("/api/voices/select", self._handle_select_voice)
         wapp.router.add_post("/api/obs/preview", self._handle_obs_preview)
         wapp.router.add_post("/api/open-url", self._handle_open_url)
 
@@ -685,6 +701,37 @@ class WebUIBridge:
                 ),
             }
         )
+
+    async def _handle_list_voices(self, _request: web.Request) -> web.Response:
+        pub_audio = (self.app.get_public_settings().get("audio") or {})
+        return web.json_response(
+            {
+                "voices": list_voice_catalog(),
+                "active_voice_id": pub_audio.get("active_voice_id"),
+                "downloading_voice": self.app.downloading_voice_id,
+            }
+        )
+
+    async def _handle_select_voice(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "JSON inválido"}, status=400)
+        voice_id = str(body.get("voice_id") or "").strip()
+        preview = bool(body.get("preview", False))
+        if not voice_id:
+            return web.json_response({"ok": False, "error": "voice_id obrigatório"}, status=400)
+        loop = asyncio.get_running_loop()
+        try:
+            result = await loop.run_in_executor(
+                None,
+                lambda: self.app.select_voice(voice_id, download_if_missing=True, speak_sample=preview),
+            )
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=500)
+        return web.json_response({**result, "state": self.build_state_payload()})
 
     async def _handle_obs_preview(self, request: web.Request) -> web.Response:
         try:

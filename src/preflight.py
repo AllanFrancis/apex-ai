@@ -21,6 +21,10 @@ REQUIRED_PACKAGES: tuple[tuple[str, str], ...] = (
     ("onnxruntime", "onnxruntime"),
     ("piper", "piper-tts"),
     ("faster_whisper", "faster-whisper"),
+    ("webview", "pywebview"),
+    ("pydantic", "pydantic"),
+    ("requests", "requests"),
+    ("aiohttp", "aiohttp"),
 )
 
 

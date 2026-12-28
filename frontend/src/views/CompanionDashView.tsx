@@ -99,7 +99,6 @@ export const CompanionDashView: React.FC<{
 
   useEffect(() => {
     const updateFast = (f: FastTelemetry) => {
-      // 16 LEDs de RPM (verde -> amarelo -> vermelho -> piscando no shift)
       const totalLeds = 16;
       const redline = Math.max(1000, f.rpm_redline || 8200);
       const shift = Math.max(800, f.rpm_shift || redline * 0.92);
@@ -210,7 +209,6 @@ export const CompanionDashView: React.FC<{
     try {
       window.sessionStorage.setItem(PIN_STORAGE_KEY, clean);
     } catch {
-      // ignora
     }
     setPinModalOpen(false);
     setPinDraft('');
@@ -231,7 +229,6 @@ export const CompanionDashView: React.FC<{
 
   return (
     <div className="relative mobile-app-shell bg-[#06080c] text-slate-100 flex flex-col select-none">
-      {/* Glow lateral do Spotter */}
       <div
         ref={leftGlowRef}
         className="pointer-events-none fixed inset-y-0 left-0 w-10 z-20 transition-opacity duration-100 opacity-0"
@@ -241,7 +238,6 @@ export const CompanionDashView: React.FC<{
         className="pointer-events-none fixed inset-y-0 right-0 w-10 z-20 transition-opacity duration-100 opacity-0"
       />
 
-      {/* Topo: LEDs de RPM + status */}
       <header
         className="shrink-0 pb-1.5 border-b border-white/10 bg-[#090c12]"
         style={{
@@ -297,7 +293,6 @@ export const CompanionDashView: React.FC<{
         )}
       </header>
 
-      {/* Corpo responsivo: portrait compacto com rolagem tátil suave; landscape lado a lado */}
       <main
         className="flex-1 min-h-0 overflow-y-auto mobile-scroll-area py-2.5 landscape:py-2 flex flex-col landscape:grid landscape:grid-cols-12 landscape:items-stretch gap-2"
         style={{
@@ -305,7 +300,6 @@ export const CompanionDashView: React.FC<{
           paddingRight: 'max(0.625rem, env(safe-area-inset-right))',
         }}
       >
-        {/* Bloco Central: Marcha + Velocidade + Delta + Voltas */}
         <section className="landscape:col-span-5 flex flex-col justify-between gap-1.5 panel-card p-2.5 border-white/10 bg-[#0d121a] shrink-0">
           <div className="flex items-center justify-around gap-3 my-auto">
             <div className="text-center">
@@ -357,7 +351,6 @@ export const CompanionDashView: React.FC<{
           </div>
         </section>
 
-        {/* Bloco Combustível + 4 Pneus */}
         <section className="landscape:col-span-7 flex flex-col gap-2 landscape:gap-1.5 min-h-0 shrink-0 landscape:shrink">
           <div className="panel-card p-2.5 landscape:p-2 border-white/10 bg-[#0d121a] grid grid-cols-3 gap-2 text-center tabular shrink-0">
             <div>
@@ -411,7 +404,6 @@ export const CompanionDashView: React.FC<{
         </section>
       </main>
 
-      {/* Barra tátil opcional (Read-only ou protegida por PIN) — respeita safe-area iOS/Android */}
       <footer
         className="shrink-0 pt-2 landscape:pt-1.5 border-t border-white/10 bg-[#090c12]"
         style={{
@@ -472,7 +464,6 @@ export const CompanionDashView: React.FC<{
         )}
       </footer>
 
-      {/* Modal PIN */}
       {pinModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <div className="w-full max-w-xs rounded-2xl border border-white/15 bg-[#101620] p-5 space-y-3">

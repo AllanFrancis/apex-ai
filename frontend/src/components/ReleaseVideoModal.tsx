@@ -25,7 +25,6 @@ export const ReleaseVideoModal: React.FC<{
         onClick={(e) => e.stopPropagation()}
       >
         <div className="p-4 sm:p-5 space-y-3.5">
-          {/* Cabeçalho */}
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-1 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
@@ -66,7 +65,6 @@ export const ReleaseVideoModal: React.FC<{
             </button>
           </div>
 
-          {/* Player 16:9 */}
           <div className="relative w-full aspect-video rounded-xl overflow-hidden border border-app bg-[#070a10]">
             {hasEmbed ? (
               <iframe
@@ -103,7 +101,6 @@ export const ReleaseVideoModal: React.FC<{
 
           <p className="text-[12px] text-app-secondary leading-relaxed">{RELEASE_VIDEO.description}</p>
 
-          {/* Ações */}
           <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
             <button
               onClick={() => onOpenUrl(ytUrl)}

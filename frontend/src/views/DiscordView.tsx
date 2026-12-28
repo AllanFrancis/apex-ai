@@ -47,7 +47,6 @@ export const DiscordView: React.FC<{
 
   return (
     <div className="h-full overflow-auto space-y-3.5 pr-1 pb-4">
-      {/* Hero Banner */}
       <section className="panel-card overflow-hidden grid grid-cols-1 lg:grid-cols-12">
         <div className="lg:col-span-5 h-52 lg:h-auto relative">
           <img
@@ -121,7 +120,6 @@ export const DiscordView: React.FC<{
         </div>
       </section>
 
-      {/* Grade de canais */}
       <section className="space-y-2.5">
         <div className="px-0.5">
           <div className="panel-label">O que você encontra no servidor</div>

@@ -42,7 +42,6 @@ export const InputsCanvas: React.FC<{
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
 
-      // Barra LED de RPM
       const leds = 14;
       const gap = 3;
       const ledW = (w - gap * (leds - 1)) / leds;

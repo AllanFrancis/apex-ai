@@ -179,9 +179,7 @@ export const PitWallView: React.FC<{
 
   return (
     <div className="min-h-full lg:h-full grid grid-cols-1 lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)] gap-2 2xl:gap-3 min-w-0">
-      {/* COLUNA 1 — Carro & Inputs (elastico), Pneus & Silhueta (protagonista), Ritmo & Delta */}
       <div className="lg:col-span-4 flex flex-col gap-2 2xl:gap-2.5 min-h-0 lg:overflow-hidden min-w-0">
-        {/* Carro & Inputs 30Hz */}
         <section className="panel-card p-2 2xl:p-3 flex-[4_1_0%] min-h-[168px] max-h-[340px] 2xl:max-h-[400px] overflow-hidden flex flex-col gap-1.5 2xl:gap-2">
           <div className="flex items-center justify-between gap-2 shrink-0">
             <span className="panel-label">Carro & Inputs</span>
@@ -243,7 +241,6 @@ export const PitWallView: React.FC<{
           )}
         </section>
 
-        {/* Pneus & Silhueta Dinamica (protagonista — cabe compacto em 720p e expande em 1080p) */}
         <section className="panel-card p-2.5 2xl:p-3 flex-[5_1_0%] min-h-[188px] flex flex-col gap-2 overflow-hidden">
           <div className="flex items-center justify-between shrink-0">
             <span className="panel-label">Pneus · Stint {tires?.stint_laps ?? 0}v</span>
@@ -273,7 +270,6 @@ export const PitWallView: React.FC<{
           </div>
         </section>
 
-        {/* Ritmo & Delta */}
         <section className="panel-card p-2 2xl:p-3 shrink-0 flex flex-col gap-1 2xl:gap-2">
           <div className="flex items-center justify-between">
             <span className="panel-label">Ritmo & Delta</span>
@@ -347,9 +343,7 @@ export const PitWallView: React.FC<{
         </section>
       </div>
 
-      {/* COLUNA 2 — Combustivel no TOPO (gigante), Radio equilibrado, Pit & Chat, Direcao de Prova */}
       <div className="lg:col-span-4 flex flex-col gap-2 2xl:gap-2.5 min-h-0 lg:overflow-hidden min-w-0">
-        {/* Combustivel em destaque no topo */}
         <section className="panel-card p-2 2xl:p-3 flex flex-col gap-1.5 2xl:gap-2 shrink-0">
           <div className="flex items-center justify-between">
             <span className="panel-label flex items-center gap-1.5">
@@ -453,7 +447,6 @@ export const PitWallView: React.FC<{
           </div>
         </section>
 
-        {/* Rádio do Engenheiro — input SEMPRE visível em 720p, mensagens ancoradas embaixo quando poucas */}
         <section className="panel-card p-2 2xl:p-3 flex-1 flex flex-col gap-1.5 2xl:gap-2 min-h-0 overflow-hidden">
           <div className="flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
@@ -601,7 +594,6 @@ export const PitWallView: React.FC<{
           </form>
         </section>
 
-        {/* Pit & Chat Rápido */}
         <section className="panel-card p-2 2xl:p-3 flex flex-col gap-1.5 2xl:gap-2 shrink-0">
           <div className="flex items-center justify-between gap-2 text-[0.68rem] 2xl:text-xs">
             <span className="panel-label shrink-0">Pit & Chat Rápido</span>
@@ -666,7 +658,6 @@ export const PitWallView: React.FC<{
           </div>
         </section>
 
-        {/* Direção de Prova */}
         <section className="panel-card p-2 px-2.5 2xl:p-2.5 2xl:px-3 flex flex-col gap-1 shrink-0">
           <span className="panel-label">Direção de Prova</span>
           <div className="overflow-y-auto space-y-0.5 2xl:space-y-1 pr-1 h-[48px] 2xl:h-[76px]">
@@ -684,7 +675,6 @@ export const PitWallView: React.FC<{
         </section>
       </div>
 
-      {/* COLUNA 3 — Grid amplo + faixa inferior Mapa | Condições & Sessão em 2xl (27" fullscreen) */}
       <div className="lg:col-span-4 flex flex-col gap-2 2xl:gap-2.5 min-h-0 lg:overflow-hidden min-w-0">
         <section className="panel-card p-2 2xl:p-3 flex-1 flex flex-col gap-1.5 2xl:gap-2 min-h-0 overflow-hidden">
           <div className="flex items-center justify-between gap-2 shrink-0">
@@ -726,9 +716,7 @@ export const PitWallView: React.FC<{
           </div>
         </section>
 
-        {/* Faixa inferior exclusiva para monitores amplos / TV 27" (>= 1536px) */}
         <div className="hidden 2xl:grid grid-cols-2 gap-2.5 shrink-0 h-[252px]">
-          {/* Mapa ao Vivo + Pit Exit Ghost */}
           <section className="panel-card p-3 flex flex-col gap-1.5 min-h-0 min-w-0">
             <div className="flex items-center justify-between gap-1 shrink-0">
               <span className="panel-label">Mapa</span>
@@ -753,7 +741,6 @@ export const PitWallView: React.FC<{
             </div>
           </section>
 
-          {/* Condições, Vento & Sessão */}
           <section className="panel-card p-3 flex flex-col gap-2 min-h-0 min-w-0 justify-between">
             <div className="flex items-center justify-between gap-1 shrink-0">
               <span className="panel-label flex items-center gap-1">

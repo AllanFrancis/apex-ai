@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 VALID_VOICE_MODES = ("wake_word", "ptt", "both")
 VALID_STT_PROVIDERS = ("whisper", "google")
 
-# Variacoes foneticas comuns devolvidas pelo Google STT pt-BR sob ruido de motor/volante
+# Variacoes foneticas comuns devolvidas pelo STT pt-BR sob ruido de motor/volante
 _WAKE_ALIASES: dict[str, tuple[str, ...]] = {
     "apex": ("apex", "apice", "apecs", "apeks", "apx", "epex", "atx", "a pecs", "alex", "apexi", "apec"),
     "engenheiro": ("engenheiro", "engenheira", "ingenheiro", "engenheiros"),

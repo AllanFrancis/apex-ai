@@ -91,7 +91,6 @@ export const FocusModeView: React.FC<{
     return unsub;
   }, [subscribeFast]);
 
-  // Orbe animada gigante (180–220px) em 60fps reagindo a voz do piloto e do Apex
   useEffect(() => {
     let raf = 0;
     let phase = 0;
@@ -128,7 +127,6 @@ export const FocusModeView: React.FC<{
           else if (f.status === 'thinking') mainColor = '245, 184, 46'; // thinking amber
           else if (f.status === 'disabled' || f.status === 'paused') mainColor = '148, 163, 184';
 
-          // Halo externo suave
           const haloR = 86 + smoothLevel * 30;
           const halo = ctx.createRadialGradient(cx, cy, 24, cx, cy, haloR);
           halo.addColorStop(0, `rgba(${mainColor}, ${0.38 + smoothLevel * 0.25})`);
@@ -139,7 +137,6 @@ export const FocusModeView: React.FC<{
           ctx.arc(cx, cy, haloR, 0, Math.PI * 2);
           ctx.fill();
 
-          // Anéis concêntricos ondulados
           for (let ring = 0; ring < 3; ring++) {
             const baseR = 58 + ring * 16 + smoothLevel * (12 + ring * 6);
             ctx.beginPath();
@@ -160,7 +157,6 @@ export const FocusModeView: React.FC<{
             ctx.stroke();
           }
 
-          // Núcleo líquido da orbe
           const coreR = 50 + smoothLevel * 12;
           const grad = ctx.createRadialGradient(cx - 14, cy - 14, 6, cx, cy, coreR);
           grad.addColorStop(0, `rgba(255, 255, 255, ${0.88})`);
@@ -189,7 +185,6 @@ export const FocusModeView: React.FC<{
     [feed]
   );
 
-  // Cards contextuais detectados automaticamente pela última interação
   const autoCards = useMemo(() => {
     const sample = `${lastPilot?.text ?? ''} ${lastReply?.text ?? ''}`;
     return detectContextCards(sample);
@@ -264,7 +259,6 @@ export const FocusModeView: React.FC<{
 
   return (
     <div className="mobile-app-shell flex flex-col bg-app-canvas text-app-primary">
-      {/* Barra superior minimalista */}
       <header
         className="shrink-0 min-h-14 py-2 border-b border-app bg-app-chrome flex items-center justify-between gap-3"
         style={{
@@ -326,7 +320,6 @@ export const FocusModeView: React.FC<{
         </div>
       </header>
 
-      {/* Palco central: Orbe + Transcrição + Cards Contextuais */}
       <main
         className="flex-1 min-h-0 overflow-y-auto mobile-scroll-area py-2.5 2xl:py-4 flex flex-col items-center gap-2.5 2xl:gap-4"
         style={{
@@ -342,7 +335,6 @@ export const FocusModeView: React.FC<{
             className="w-[140px] h-[140px] 2xl:w-[220px] 2xl:h-[220px] shrink-0"
           />
 
-          {/* Transcrição ao vivo em fonte grande */}
           <div className="w-full max-w-3xl text-center space-y-1">
             {lastPilot && (
               <div className="text-xs sm:text-sm 2xl:text-base text-app-muted font-medium">
@@ -356,7 +348,6 @@ export const FocusModeView: React.FC<{
             </div>
           </div>
 
-          {/* Chips manuais para abrir/fixar qualquer card */}
           <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
             {CARD_CHIPS.map((c) => {
               const active = activeCards.includes(c.id);
@@ -385,7 +376,6 @@ export const FocusModeView: React.FC<{
             })}
           </div>
 
-          {/* Cards Contextuais Dinâmicos */}
           {activeCards.length > 0 && (
             <div
               className={`w-full grid gap-3 pt-2 ${
@@ -561,7 +551,6 @@ export const FocusModeView: React.FC<{
             </div>
           )}
 
-          {/* Histórico expansível */}
           {showHistory && (
             <div className="w-full max-w-3xl panel-card p-3 max-h-56 overflow-y-auto space-y-2">
               {feed.length === 0 ? (
@@ -581,7 +570,6 @@ export const FocusModeView: React.FC<{
         </div>
       </main>
 
-      {/* Rodapé: Entrada de texto + Mic */}
       <footer
         className="shrink-0 border-t border-app bg-app-chrome pt-2.5"
         style={{

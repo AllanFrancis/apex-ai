@@ -7,7 +7,6 @@ import logging
 from pathlib import Path
 import socket
 import threading
-import time
 from typing import TYPE_CHECKING, Any
 import webbrowser
 

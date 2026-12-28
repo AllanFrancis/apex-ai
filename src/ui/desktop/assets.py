@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from pathlib import Path
 from PySide6.QtGui import QFont, QFontDatabase, QPixmap
 
-from src.telemetry.car_brands import _BRAND_KEYWORDS, resolve_car_logo_filename
+from src.telemetry.car_brands import resolve_car_logo_filename
 from src.version import get_resource_path
 
 FONT_FAMILY: str = "Google Sans"

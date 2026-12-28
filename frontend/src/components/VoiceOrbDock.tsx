@@ -67,7 +67,6 @@ export const VoiceOrbDock: React.FC<{
     return () => document.removeEventListener('mousedown', onDocClick);
   }, [menuOpen]);
 
-  // Orbe animada 60fps reagindo ao RMS real do usuario (microfone) e da IA (saida)
   useEffect(() => {
     const unsub = subscribeFast((f) => {
       fastStateRef.current = f;
@@ -113,7 +112,6 @@ export const VoiceOrbDock: React.FC<{
           const breath = Math.sin(phase * 0.85) * 0.85;
           const baseR = 16.0 + breath * 0.75 + smoothLevel * 4.8;
 
-          // Halo externo
           const haloGrad = ctx.createRadialGradient(cx, cy, baseR * 0.35, cx, cy, baseR + 9.0);
           if (isSpeaking) {
             haloGrad.addColorStop(0, 'rgba(56, 189, 248, 0.58)');
@@ -135,7 +133,6 @@ export const VoiceOrbDock: React.FC<{
           ctx.arc(cx, cy, baseR + 9.0, 0, Math.PI * 2);
           ctx.fill();
 
-          // Forma organica ondulada (estilo ChatGPT Voice Mode)
           ctx.beginPath();
           const pts = 40;
           for (let i = 0; i <= pts; i++) {
@@ -232,7 +229,6 @@ export const VoiceOrbDock: React.FC<{
 
   return (
     <footer className="h-[72px] shrink-0 bg-app-chrome border-t border-app px-4 lg:px-5 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 z-20">
-      {/* Esquerda: Gadget rapido de voz + MIC */}
       <div className="flex items-center gap-2.5 min-w-0">
         <button
           onClick={onToggleMic}
@@ -324,7 +320,6 @@ export const VoiceOrbDock: React.FC<{
         </div>
       </div>
 
-      {/* Centro: Orbe animada persistente (estilo ChatGPT Voice Mode) */}
       <button
         onClick={onOpenPitWall}
         title="Abrir Rádio no Pit Wall"
@@ -344,7 +339,6 @@ export const VoiceOrbDock: React.FC<{
         </div>
       </button>
 
-      {/* Direita: Volume da IA */}
       <div className="flex items-center justify-end gap-2.5 min-w-0">
         <button
           onClick={handleMuteToggle}

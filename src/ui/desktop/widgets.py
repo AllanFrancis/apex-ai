@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from src.ui.desktop.assets import FONT_FAMILY, make_font
+from src.ui.desktop.assets import make_font
 
 
 class HazardBannerWidget(QWidget):

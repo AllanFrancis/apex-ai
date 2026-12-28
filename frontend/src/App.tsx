@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DiscordWelcomeModal } from './components/DiscordWelcomeModal';
 import { ReleaseVideoModal } from './components/ReleaseVideoModal';
 import { Sidebar } from './components/Sidebar';
@@ -97,7 +97,6 @@ export function App() {
     setThemeSynced(true);
   }, [state, themeSynced]);
 
-  // Navegacao automatica comandada pelo Apex via voz/texto
   useEffect(() => {
     const nav = state?.ui_nav;
     if (!nav || !nav.seq || nav.seq === lastUiNavSeqRef.current) return;
@@ -119,7 +118,6 @@ export function App() {
     }
   }, [state, route]);
 
-  // Atalhos globais (F1 Ajuda, Esc fecha modais / sai do Modo Foco)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'F1') {

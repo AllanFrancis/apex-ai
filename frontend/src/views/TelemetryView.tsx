@@ -80,7 +80,6 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
 
   return (
     <div className="min-h-full lg:h-full grid grid-cols-1 lg:grid-cols-12 gap-3.5 min-w-0">
-      {/* Lista de sessoes */}
       <section className="lg:col-span-4 panel-card p-3.5 flex flex-col gap-3 min-h-[280px] lg:min-h-0 min-w-0">
         <div className="flex items-center justify-between">
           <h2 className="text-[14px] font-semibold text-app-primary">Minhas Corridas</h2>
@@ -153,7 +152,6 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
         </div>
       </section>
 
-      {/* Detalhe */}
       <section className="lg:col-span-8 panel-card p-4 flex flex-col gap-3.5 min-h-[380px] lg:min-h-0 overflow-auto min-w-0">
         {!detail ? (
           <div className="h-full flex items-center justify-center text-[13px] text-app-muted">

@@ -81,7 +81,13 @@ def build_release() -> Path:
         except Exception:
             shutil.copy2(ROOT / "config" / "settings.yaml", clean_settings)
 
-    # 1) Empacota o aplicativo principal standalone (ApexAI.exe + _internal com Python + libs + modelos offline)
+    frontend_dist = ROOT / "frontend" / "dist"
+    if not (frontend_dist / "index.html").is_file():
+        raise FileNotFoundError(
+            f"Build do frontend ausente em {frontend_dist}. Execute 'npm run build' em frontend/ antes de gerar a release."
+        )
+
+    # 1) Empacota o aplicativo principal standalone (ApexAI.exe + _internal com Python + libs + modelos offline + UI v2)
     app_dist = work_dir / "app_dist"
     app_build = work_dir / "app_build"
     _run(
@@ -112,6 +118,8 @@ def build_release() -> Path:
             "--add-data",
             f"{ROOT / 'obs'};obs",
             "--add-data",
+            f"{frontend_dist};frontend/dist",
+            "--add-data",
             f"{models_dir};models",
             "--hidden-import",
             "pynput.keyboard._win32",
@@ -137,6 +145,14 @@ def build_release() -> Path:
             "ctranslate2",
             "--hidden-import",
             "tokenizers",
+            "--hidden-import",
+            "webview",
+            "--hidden-import",
+            "aiohttp",
+            "--hidden-import",
+            "pydantic",
+            "--hidden-import",
+            "requests",
             "--collect-all",
             "av",
             "--collect-all",

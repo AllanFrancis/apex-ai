@@ -20,7 +20,6 @@ from src.actions.command_router import CommandRouter
 from src.actions.pit_controller import PitController
 from src.ai.env_config import get_env_api_key, is_valid_api_key, mask_api_key, normalize_api_key
 from src.ai.providers import (
-    DEFAULT_OLLAMA_BASE_URL,
     OpenAICompatClient,
     PROVIDER_MAP,
     classify_provider_error,
@@ -188,14 +187,14 @@ def _extract_first_reply_sentence(partial_json: str) -> str | None:
 @dataclass(frozen=True, slots=True)
 class StrategyResponse:
     text: str
-    source: str  # "local_command" | "local_factual" | "gemini" | "local_fallback"
+    source: str  # "local_command" | "local_factual" | "gemini" | "groq" | "openrouter" | "xai" | "openai" | "ollama" | "local_fallback"
     latency_ms: int
     context_bytes: int
     executed_actions: list[str] = field(default_factory=list)
 
 
 class RaceStrategist:
-    """Estrategista sob demanda: comandos locais instantaneos + Gemini Flash anti-alucinacao."""
+    """Estrategista sob demanda: comandos locais instantaneos + gateway multi-provedor de IA com failover."""
 
     def __init__(
         self,
@@ -963,7 +962,7 @@ class RaceStrategist:
 
     @staticmethod
     def _local_fallback(question: str, state: RaceState) -> str:
-        """Classificador local rapido quando GEMINI_API_KEY nao esta configurada."""
+        """Resposta deterministica local quando nenhum provedor de IA esta disponivel."""
         q = question.lower()
         stint = RulesEngine.estimate_stint_status(state)
 
@@ -1232,7 +1231,6 @@ class RaceStrategist:
                 with self._client_lock:
                     self._last_api_error = fatal_errors[0]
 
-        # Fallback local deterministico rico e honesto (zero alucinacao, custo zero)
         pb_s = format_lap_time(kpis["best_lap_sec"])
         avg_s = format_lap_time(kpis["avg_clean_lap_sec"])
         bullets: list[str] = []

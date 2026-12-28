@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QPushButton,
-    QSizePolicy,
     QStackedWidget,
     QSystemTrayIcon,
     QVBoxLayout,
@@ -32,7 +31,7 @@ from src.rules.engine import RulesEngine
 from src.telemetry.irating_calc import format_irating_k
 from src.telemetry.state import RaceState, format_lap_time
 from src.ui.desktop.analytics_dialog import PostRaceAnalyticsDialog
-from src.ui.desktop.assets import FONT_FAMILY, load_app_fonts
+from src.ui.desktop.assets import load_app_fonts
 from src.ui.desktop.bo2_widgets import Bo2InputsWidget, Bo2RelativeWidget, Bo2StandingsWidget
 from src.ui.desktop.dialogs import CrashReportDialog, DiscordWelcomeDialog
 from src.ui.desktop.help_dialog import HelpGuideDialog

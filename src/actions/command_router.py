@@ -736,7 +736,7 @@ class CommandRouter:
 
     @staticmethod
     def _parse_overlay_actions(norm: str) -> list[CommandAction]:
-        # Tolerancia a erros comuns do Google STT pt-BR para "overlay(s)" ("overland", "uber(s)")
+        # Tolerancia a erros comuns do STT pt-BR para "overlay(s)" ("overland", "uber(s)")
         has_overlay_word = bool(
             re.search(r"\b(overlay|overlays|overland|overlands|uber|ubers)\b", norm)
         )
@@ -1351,11 +1351,10 @@ class CommandRouter:
         if any(marker in norm for marker in _FACTUAL_BLOCK_MARKERS) or re.search(r"\bdicas?\b", norm):
             return RoutedExecution(handled=False, reply="")
 
-        # Perguntas compostas com 2+ dominios ("quantas pessoas e qual o SOF?") vao ao Gemini
+        # Perguntas compostas com 2+ dominios ("quantas pessoas e qual o SOF?") vao para a IA
         if " e " in norm and CommandRouter._count_factual_domains(norm) >= 2:
             return RoutedExecution(handled=False, reply="")
 
-        # 1) Programacao atual do box
         if any(
             p in norm
             for p in (
@@ -1405,7 +1404,6 @@ class CommandRouter:
                 items.append("reparo rápido")
             return RoutedExecution(handled=True, reply="Programado para o box: " + ", ".join(items) + ".")
 
-        # 1b) Vozes disponiveis (catalogo real)
         if any(
             p in norm
             for p in (
@@ -1439,7 +1437,6 @@ class CommandRouter:
                 ),
             )
 
-        # 1c) Quantidade de carros na corrida / sessao
         if any(
             p in norm
             for p in (
@@ -1458,7 +1455,6 @@ class CommandRouter:
                 return RoutedExecution(handled=True, reply=f"São {state.total_cars} carros na sessão{sof_txt}")
             return RoutedExecution(handled=True, reply="Quantidade de carros na sessão ainda não disponível.")
 
-        # 1d) Condicao / estado geral do carro (danos, reparos, alertas, temperaturas, incidentes, combustivel)
         if any(
             p in norm
             for p in (
@@ -1502,7 +1498,6 @@ class CommandRouter:
             parts.append(f"Incidentes: {state.incidents.my_incident_count}{lim}. Combustível: {fuel_txt}.")
             return RoutedExecution(handled=True, reply=" ".join(parts))
 
-        # 2) SOF / iRating
         if any(p in norm for p in ("o que significa sof", "o que significa soft", "o que e sof")):
             sof_extra = f" Nesta corrida o SOF está em {state.sof}." if state.sof > 0 else ""
             return RoutedExecution(
@@ -1525,7 +1520,6 @@ class CommandRouter:
                 return RoutedExecution(handled=True, reply=". ".join(parts) + ".")
             return RoutedExecution(handled=True, reply="Dados de iRating ainda não disponíveis nesta sessão.")
 
-        # 3) Combustivel atual e autonomia
         if (
             any(
                 p in norm
@@ -1557,7 +1551,6 @@ class CommandRouter:
                 reply=f"Você tem {lvl:.1f} litros no tanque. Ainda calculando a média por volta.",
             )
 
-        # 4) Posicao, voltas e tempo restante
         if any(
             p in norm
             for p in (
@@ -1593,7 +1586,6 @@ class CommandRouter:
                 return RoutedExecution(handled=True, reply=", ".join(bits) + ".")
             return RoutedExecution(handled=True, reply="Dados de posição e tempo de sessão ainda não disponíveis.")
 
-        # 5) Gap para carro da frente / atras
         if any(
             p in norm
             for p in (
@@ -1629,7 +1621,6 @@ class CommandRouter:
                 reply=(". ".join(parts) + ".") if parts else "Sem adversários próximos registrados agora.",
             )
 
-        # 6) Clima / temperatura da pista / chuva
         if any(
             p in norm
             for p in (
@@ -1655,7 +1646,6 @@ class CommandRouter:
                 ),
             )
 
-        # 7) Incidentes / limite / danos / fast repair
         if any(
             p in norm
             for p in (
@@ -1687,7 +1677,6 @@ class CommandRouter:
                 reply=f"Você está com {state.incidents.my_incident_count} incidentes{lim}.{rep_txt} {fr_txt}",
             )
 
-        # 8) Pressao fria / composto atual / balanco de freio
         if any(p in norm for p in ("pressao dos pneus", "pressao fria", "qual composto", "qual pneu estou", "que pneu estou")):
             comp_pt = "de chuva" if state.tires.compound_label == "W" else "seco"
             fl = state.tires.fl.cold_pressure_bar
@@ -1707,7 +1696,6 @@ class CommandRouter:
                 return RoutedExecution(handled=True, reply=f"Balanço de freio em {bias:.1f} por cento.")
             return RoutedExecution(handled=True, reply="Balanço de freio ainda não reportado pela SDK.")
 
-        # 9) Ultima volta / melhor volta pessoal
         if any(
             p in norm
             for p in (

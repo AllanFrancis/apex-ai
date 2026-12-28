@@ -36,7 +36,6 @@ export const TopBar: React.FC<{
   return (
     <header className="shrink-0 bg-app-chrome border-b border-app px-3.5 lg:px-4">
       <div className="h-[48px] xl:h-[52px] flex items-center gap-3 min-w-0">
-        {/* Status / Pista */}
         <div className="flex items-center gap-2.5 min-w-0 flex-1 max-w-[380px]">
           <span
             className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -83,7 +82,6 @@ export const TopBar: React.FC<{
           </div>
         </div>
 
-        {/* Pills de sessao */}
         <div className="flex-1 flex items-center justify-center gap-2 min-w-0">
           {connected && (
             <>
@@ -107,7 +105,6 @@ export const TopBar: React.FC<{
           )}
         </div>
 
-        {/* Controles rapidos */}
         <div className="flex items-center gap-1.5 shrink-0">
           <div
             className="h-8 rounded-lg panel-inset flex items-center overflow-hidden shrink-0"
@@ -177,7 +174,6 @@ export const TopBar: React.FC<{
         </div>
       </div>
 
-      {/* Banners contextuais (com transicao suave) */}
       <div className="space-y-1.5 empty:hidden pb-2">
         {integrityBad && (
           <div

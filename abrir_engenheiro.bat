@@ -106,9 +106,9 @@ if errorlevel 1 (
 
 :check_env
 if not exist ".env" (
-    echo [INFO] Nenhuma chave Gemini configurada ainda.
-    echo        O app abrira normalmente em modo offline — voce pode colar sua chave
-    echo        gratuita direto em Configuracoes ^> Inteligencia Artificial dentro do app!
+    echo [INFO] Nenhuma chave de IA configurada ainda.
+    echo        O app abrira normalmente em modo offline — voce pode cadastrar uma ou mais
+    echo        chaves (Gemini, Groq, OpenRouter, xAI, OpenAI ou Ollama local) em Configuracoes!
 )
 
 echo [OK] Tudo pronto.

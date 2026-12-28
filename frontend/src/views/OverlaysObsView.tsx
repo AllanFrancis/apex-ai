@@ -135,7 +135,6 @@ export const OverlaysObsView: React.FC<{
         )}
       </section>
 
-      {/* Customizacao global */}
       <section className="panel-card p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <label className="space-y-1.5">
           <div className="flex justify-between text-[11.5px]">
@@ -211,7 +210,6 @@ export const OverlaysObsView: React.FC<{
         </label>
       </section>
 
-      {/* Grid de 9 Overlays */}
       <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
         {OVERLAY_LIST.map((item) => {
           const enabled = Boolean(ov[item.id]?.enabled);
@@ -247,7 +245,6 @@ export const OverlaysObsView: React.FC<{
         })}
       </section>
 
-      {/* OBS Browser Source */}
       <section className="panel-card p-4 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>

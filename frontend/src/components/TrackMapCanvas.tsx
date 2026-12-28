@@ -71,14 +71,12 @@ export const TrackMapCanvas: React.FC<{
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Linha de chegada
     const [sfX, sfY] = toXY(0);
     ctx.fillStyle = isLight ? '#0f172a' : '#ffffff';
     ctx.beginPath();
     ctx.arc(sfX, sfY, 4, 0, Math.PI * 2);
     ctx.fill();
 
-    // Pit Exit Ghost
     if (pitExit && typeof pitExit.exit_lap_dist_pct === 'number') {
       const [gx, gy] = toXY(pitExit.exit_lap_dist_pct);
       ctx.save();

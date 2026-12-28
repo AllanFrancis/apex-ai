@@ -159,7 +159,6 @@ export const HelpView: React.FC<{
 
   return (
     <div className="min-h-full lg:h-full grid grid-cols-1 lg:grid-cols-12 gap-3.5 min-w-0">
-      {/* Navegacao interna */}
       <aside className="lg:col-span-3 panel-card p-3.5 flex flex-col gap-2 shrink-0">
         <div className="px-1 pb-1">
           <div className="panel-label">Manual Interativo</div>
@@ -242,7 +241,6 @@ export const HelpView: React.FC<{
         </div>
       </aside>
 
-      {/* Conteudo */}
       <section className="lg:col-span-9 overflow-auto pr-1 space-y-3.5 pb-4">
         <div key={section} className="space-y-3.5 animate-view-enter">
           {section === 'overview' && (

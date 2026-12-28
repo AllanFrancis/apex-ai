@@ -322,7 +322,6 @@ export const SettingsView: React.FC<{
         </div>
       </div>
 
-      {/* Aparencia / Tema & Escala de Fonte */}
       <section className="panel-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -396,7 +395,6 @@ export const SettingsView: React.FC<{
         </div>
       </section>
 
-      {/* Companion Dash & Modo Foco IA (Issue #2) */}
       <section className="panel-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
@@ -529,7 +527,6 @@ export const SettingsView: React.FC<{
               </div>
             </div>
 
-            {/* URLs + copiar + preview local */}
             <div className="space-y-2">
               {([
                 {
@@ -584,7 +581,6 @@ export const SettingsView: React.FC<{
             </div>
           </div>
 
-          {/* QR Code */}
           <div className="panel-inset p-3 flex flex-col items-center gap-2 min-w-[200px]">
             <div className="flex p-0.5 rounded-lg bg-black/20 border border-app w-full">
               <button
@@ -631,7 +627,6 @@ export const SettingsView: React.FC<{
         </div>
       </section>
 
-      {/* IA Multi-Provedor & Failover */}
       <AIProvidersCard
         providers={Array.isArray(cfg.ai?.providers) ? cfg.ai.providers : []}
         priority={aiPriority}
@@ -656,7 +651,6 @@ export const SettingsView: React.FC<{
         saveSeq={aiSaveSeq}
       />
 
-      {/* Voz & PTT */}
       <section className="panel-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
@@ -787,7 +781,6 @@ export const SettingsView: React.FC<{
         </div>
       </section>
 
-      {/* Audio & TTS */}
       <section className="panel-card p-4 space-y-3">
         <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
           <Volume2 className="w-4 h-4" style={{ color: 'var(--accent-sky)' }} /> Voz do Engenheiro & Áudio
@@ -892,7 +885,6 @@ export const SettingsView: React.FC<{
         </label>
       </section>
 
-      {/* Auto-Fuel + Bandeja + OBS */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
         <section className="panel-card p-4 space-y-3">
           <label className="inline-flex items-center gap-2.5 text-[13px] font-semibold text-app-primary cursor-pointer">
@@ -989,7 +981,6 @@ export const SettingsView: React.FC<{
         </section>
       </div>
 
-      {/* Regras de alerta (18 regras) */}
       <section className="panel-card p-4 space-y-2.5">
         <div className="text-[13px] font-semibold text-app-primary">Alertas Automáticos de Rádio (18 regras)</div>
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 2xl:grid-cols-4 gap-2">

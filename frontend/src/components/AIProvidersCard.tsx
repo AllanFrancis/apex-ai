@@ -281,7 +281,6 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
 
           return (
             <div key={p.id} className="panel-inset rounded-xl overflow-hidden border border-app">
-              {/* Linha resumo / cabecalho do provedor */}
               <div className="px-3 py-2.5 flex flex-wrap items-center gap-2 min-w-0">
                 <div className="flex items-center gap-1 shrink-0">
                   <span
@@ -359,7 +358,6 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                 </button>
               </div>
 
-              {/* Corpo expandido */}
               {isOpen && (
                 <div className="px-3 pb-3 pt-2 border-t border-app space-y-2.5">
                   {p.error && (effStatus === 'error' || effStatus === 'cooldown') && (
@@ -378,7 +376,6 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                     </div>
                   )}
 
-                  {/* Modelo */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[12px]">
                     <label className="flex flex-col gap-1">
                       <span className="text-[10.5px] text-app-muted">Modelo</span>
@@ -454,7 +451,6 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                     </label>
                   )}
 
-                  {/* Chave de API */}
                   {p.requires_api_key && (
                     <div className="flex flex-wrap sm:flex-nowrap gap-2">
                       <input
@@ -502,7 +498,6 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                     </div>
                   )}
 
-                  {/* Acoes: Testar + Link console */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <button

@@ -2,9 +2,9 @@
   "app": "Apex AI",
   "version": "2.0.0",
   "installer_filename": "ApexAI-Setup-2.0.0.exe",
-  "installer_size_bytes": 651476349,
-  "installer_sha256": "6ba2c77322df8ad6b48656e19b6ce65d9851b5316420d1289bbd0bd430b2a8c9",
-  "exe_sha256": "df9fb51f493500cb6ede068a52521fe3f4178f98ac753293ec3cee7d03ffd3ca",
-  "built_at": "2026-12-28T15:53:02Z",
-  "signature": "Rh2YLXumoiTCGBloKuGuZZ0f5ZWIZ4RgTxz25i9O9Bj+szMtckCObg7dBydvQf6yQFnKNJs0xs2sObPgKg0DDg=="
+  "installer_size_bytes": 395958610,
+  "installer_sha256": "78aee558bb2d84fb5533a7b506c24ab323e5e4f0929d73c159ede849ed481ea5",
+  "exe_sha256": "7c302ac7a167dcf5458a0a824742e97e0384e1824ab3f02e9988ca05b5c57b0a",
+  "built_at": "2026-12-28T16:07:50Z",
+  "signature": "46JkDBtyJ8i30/+KNDM21I+Cedp8U35UsRRzmoV+UfXRWK9wH+pR/tZ+y6eyXe6+kiD2ncRDZEG8XwIx2D2FAg=="
 }

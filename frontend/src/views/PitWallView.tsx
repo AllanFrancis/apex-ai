@@ -9,18 +9,30 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { FastSubscriber } from '../hooks/useApexBridge';
-import type { ApexState, TireCorner } from '../types/telemetry';
+import type { ApexState, ThemeMode, TireCorner } from '../types/telemetry';
 import { InputsCanvas } from '../components/InputsCanvas';
 import { StandingsTable } from '../components/StandingsTable';
 import { TrackMapCanvas } from '../components/TrackMapCanvas';
 import { VoiceWaveCanvas } from '../components/VoiceWaveCanvas';
 
 const QUICK_PROMPTS = [
+  'Resumo da corrida',
   'Quanto combustível?',
   'O que tá no box?',
-  'Qual o gap?',
   'Vale parar agora?',
+  'Como estão os pneus?',
+  'Qual o gap?',
   'Como tá o clima?',
+  'Tenho danos?',
+];
+
+const CHAT_MACROS: Array<{ macro: number; label: string }> = [
+  { macro: 1, label: 'Box #1' },
+  { macro: 2, label: 'Saindo #2' },
+  { macro: 3, label: 'Dir #3' },
+  { macro: 4, label: 'Esq #4' },
+  { macro: 5, label: 'Obrig. #5' },
+  { macro: 6, label: 'Desc. #6' },
 ];
 
 const TireCell: React.FC<{ label: string; corner: TireCorner; compound: string }> = ({
@@ -30,19 +42,20 @@ const TireCell: React.FC<{ label: string; corner: TireCorner; compound: string }
 }) => {
   const isWet = compound === 'W';
   return (
-    <div className="rounded-lg bg-white/[0.025] border border-white/[0.05] p-2 flex flex-col gap-0.5">
+    <div className="panel-inset px-2 py-1.5 flex flex-col gap-0.5">
       <div className="flex items-center justify-between">
-        <span className="text-[10px] font-semibold text-slate-400">{label}</span>
+        <span className="text-[9.5px] font-semibold text-app-muted">{label}</span>
         <span
-          className={`w-2 h-2 rounded-full ${isWet ? 'bg-sky-400' : 'bg-rose-400'}`}
+          className="w-2 h-2 rounded-full"
+          style={{ background: isWet ? 'var(--accent-sky)' : '#f43f5e' }}
           title={isWet ? 'Chuva' : 'Seco'}
         />
       </div>
-      <div className="text-[14px] font-semibold tabular text-slate-100">
-        {corner.cold_pressure_bar !== null ? `${corner.cold_pressure_bar.toFixed(2)}` : '--'}
-        <span className="text-[9.5px] text-slate-500 font-normal ml-0.5">bar</span>
+      <div className="text-[13px] font-semibold tabular text-app-primary leading-tight">
+        {corner.cold_pressure_bar !== null ? corner.cold_pressure_bar.toFixed(2) : '--'}
+        <span className="text-[9px] text-app-muted font-normal ml-0.5">bar</span>
       </div>
-      <div className="text-[10px] tabular text-slate-500 flex justify-between">
+      <div className="text-[9.5px] tabular text-app-muted flex justify-between leading-tight">
         <span>{corner.last_pit_temp_c !== null ? `${corner.last_pit_temp_c}°C` : '--°C'}</span>
         <span>{corner.last_pit_wear_pct !== null ? `${corner.last_pit_wear_pct}%` : '--%'}</span>
       </div>
@@ -52,19 +65,26 @@ const TireCell: React.FC<{ label: string; corner: TireCorner; compound: string }
 
 export const PitWallView: React.FC<{
   state: ApexState | null;
+  theme: ThemeMode;
   subscribeFast: (cb: FastSubscriber) => () => void;
   onSendCommand: (text: string) => Promise<unknown>;
   onPitAction: (payload: Record<string, unknown>) => Promise<unknown>;
-}> = ({ state, subscribeFast, onSendCommand, onPitAction }) => {
+}> = ({ state, theme, subscribeFast, onSendCommand, onPitAction }) => {
   const [rightTab, setRightTab] = useState<'standings' | 'relative' | 'map'>('standings');
   const [cmdText, setCmdText] = useState('');
   const [sending, setSending] = useState(false);
-  const feedEndRef = useRef<HTMLDivElement | null>(null);
+  const feedScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const feedLen = state?.feed.length ?? 0;
+  const feed = state?.feed ?? [];
+  const lastFeedKey = feed.length > 0 ? `${feed.length}-${feed[feed.length - 1].time}-${feed[feed.length - 1].text.slice(0, 24)}` : '0';
   useEffect(() => {
-    feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [feedLen]);
+    const el = feedScrollRef.current;
+    if (!el) return;
+    const raf = window.requestAnimationFrame(() => {
+      el.scrollTop = el.scrollHeight;
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [lastFeedKey]);
 
   const submitCommand = async (raw?: string) => {
     const txt = (raw ?? cmdText).trim();
@@ -92,46 +112,82 @@ export const PitWallView: React.FC<{
   const fuelHistory = fuel?.history ?? [];
   const maxFuel = Math.max(10, fuel?.max_capacity_l ?? 100, ...fuelHistory.map((p) => p.fuel_l));
 
+  const extraBadges: string[] = [];
+  if (diag?.tc_level !== null && diag?.tc_level !== undefined) extraBadges.push(`TC ${diag.tc_level}`);
+  if (diag?.abs_level !== null && diag?.abs_level !== undefined) extraBadges.push(`ABS ${diag.abs_level}`);
+  if (diag?.ers_battery_pct !== null && diag?.ers_battery_pct !== undefined) extraBadges.push(`ERS ${diag.ers_battery_pct}%`);
+  if (diag?.engine_warnings?.length) extraBadges.push(...diag.engine_warnings);
+
+  const boxSummaryParts: string[] = [];
+  if (sched?.has_any_service) {
+    if (sched.fuel_enabled) boxSummaryParts.push(`${sched.fuel_liters.toFixed(0)}L`);
+    if (sched.tires.length && sched.tires_summary) boxSummaryParts.push(sched.tires_summary);
+    if (sched.windshield_tearoff) boxSummaryParts.push('Vidro');
+    if (sched.fast_repair) boxSummaryParts.push('Fast Repair');
+  }
+  const boxSummaryText = boxSummaryParts.length > 0 ? `Box: ${boxSummaryParts.join(' · ')}` : 'Box: nenhum serviço marcado';
+
   return (
-    <div className="h-full grid grid-cols-12 gap-3 min-h-0">
+    <div className="min-h-full lg:h-full grid grid-cols-1 lg:grid-cols-12 gap-2.5 xl:gap-3 min-w-0">
       {/* COLUNA ESQUERDA — Carro, Pneus, Delta */}
-      <div className="col-span-3 flex flex-col gap-3 min-h-0 min-w-0">
-        {/* Carro & Inputs 60Hz */}
-        <section className="panel-card p-3.5 flex flex-col gap-2.5">
-          <div className="flex items-center justify-between">
+      <div className="lg:col-span-3 flex flex-col gap-2.5 xl:gap-3 min-h-0 min-w-0">
+        {/* Carro & Inputs 30Hz */}
+        <section className="panel-card p-3 flex-1 flex flex-col gap-2 min-h-[212px]">
+          <div className="flex items-center justify-between shrink-0">
             <span className="panel-label">Carro & Inputs</span>
-            <span className="text-[10px] font-medium text-emerald-400 tabular">30 Hz</span>
+            <span className="text-[10px] font-semibold tabular" style={{ color: 'var(--accent-good)' }}>
+              30 Hz
+            </span>
           </div>
-          <InputsCanvas subscribeFast={subscribeFast} />
-          <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-white/[0.05]">
-            <div className="rounded-lg bg-white/[0.025] px-2 py-1.5">
-              <div className="text-[9.5px] text-slate-500">Água</div>
-              <div className="text-[12px] font-semibold tabular text-slate-200">
+          <InputsCanvas subscribeFast={subscribeFast} theme={theme} />
+          <div className="grid grid-cols-3 gap-1.5 pt-1.5 border-t border-app shrink-0">
+            <div className="panel-inset px-2 py-1">
+              <div className="text-[9px] text-app-muted leading-tight">Água</div>
+              <div className="text-[11.5px] font-semibold tabular text-app-primary leading-tight mt-0.5">
                 {diag?.water_temp_c !== null && diag?.water_temp_c !== undefined
                   ? `${diag.water_temp_c.toFixed(0)}°C`
                   : '--'}
               </div>
             </div>
-            <div className="rounded-lg bg-white/[0.025] px-2 py-1.5">
-              <div className="text-[9.5px] text-slate-500">Óleo</div>
-              <div className="text-[12px] font-semibold tabular text-slate-200">
+            <div className="panel-inset px-2 py-1">
+              <div className="text-[9px] text-app-muted leading-tight">Óleo</div>
+              <div className="text-[11.5px] font-semibold tabular text-app-primary leading-tight mt-0.5">
                 {diag?.oil_temp_c !== null && diag?.oil_temp_c !== undefined
                   ? `${diag.oil_temp_c.toFixed(0)}°C`
                   : '--'}
               </div>
             </div>
-            <div className="rounded-lg bg-white/[0.025] px-2 py-1.5">
-              <div className="text-[9.5px] text-slate-500">Freio</div>
-              <div className="text-[12px] font-semibold tabular text-sky-300">
+            <div className="panel-inset px-2 py-1">
+              <div className="text-[9px] text-app-muted leading-tight">Freio</div>
+              <div className="text-[11.5px] font-semibold tabular leading-tight mt-0.5" style={{ color: 'var(--accent-sky)' }}>
                 {diag?.brake_bias_pct !== null && diag?.brake_bias_pct !== undefined
                   ? `${diag.brake_bias_pct.toFixed(1)}%`
                   : '--'}
               </div>
             </div>
           </div>
+          {extraBadges.length > 0 && (
+            <div className="flex flex-wrap gap-1 shrink-0">
+              {extraBadges.map((b) => (
+                <span
+                  key={b}
+                  className="px-1.5 py-0.5 rounded-md panel-inset text-[9.5px] font-semibold tabular text-app-secondary leading-none"
+                >
+                  {b}
+                </span>
+              ))}
+            </div>
+          )}
           {((diag?.pit_repair_left_sec ?? 0) > 0 || (diag?.pit_opt_repair_left_sec ?? 0) > 0) && (
-            <div className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 border border-rose-400/30 text-[11px] font-medium text-rose-200 flex items-center gap-1.5 tabular">
-              <Wrench className="w-3.5 h-3.5" />
+            <div
+              className="px-2.5 py-1 rounded-lg border text-[10.5px] font-medium flex items-center gap-1.5 tabular shrink-0"
+              style={{
+                background: 'var(--accent-bad-soft)',
+                borderColor: 'var(--accent-bad-border)',
+                color: 'var(--accent-bad)',
+              }}
+            >
+              <Wrench className="w-3 h-3 shrink-0" />
               <span>
                 Reparo: obr. {diag?.pit_repair_left_sec ?? 0}s · opc. {diag?.pit_opt_repair_left_sec ?? 0}s
               </span>
@@ -140,10 +196,10 @@ export const PitWallView: React.FC<{
         </section>
 
         {/* Pneus */}
-        <section className="panel-card p-3.5 flex flex-col gap-2">
+        <section className="panel-card p-3 flex flex-col gap-2 shrink-0">
           <div className="flex items-center justify-between">
             <span className="panel-label">Pneus · Stint {tires?.stint_laps ?? 0}v</span>
-            <span className="text-[10px] font-medium text-slate-400 uppercase">
+            <span className="text-[10px] font-semibold text-app-muted uppercase">
               {tires?.wear_level ?? 'baixo'}
             </span>
           </div>
@@ -156,27 +212,31 @@ export const PitWallView: React.FC<{
         </section>
 
         {/* Voltas & Delta Bar */}
-        <section className="panel-card p-3.5 flex-1 flex flex-col justify-center gap-3 min-h-0">
+        <section className="panel-card p-3 shrink-0 flex flex-col gap-2">
           <div className="flex items-center justify-between">
             <span className="panel-label">Ritmo & Delta</span>
             <span
-              className={`text-[15px] font-bold tabular ${
-                delta === null ? 'text-slate-400' : deltaPositive ? 'text-rose-400' : 'text-emerald-400'
-              }`}
+              className="text-[14px] font-bold tabular"
+              style={{
+                color:
+                  delta === null
+                    ? 'var(--text-muted)'
+                    : deltaPositive
+                    ? 'var(--accent-bad)'
+                    : 'var(--accent-good)',
+              }}
             >
               {delta === null ? '--.---s' : `${delta > 0 ? '+' : ''}${delta.toFixed(3)}s`}
             </span>
           </div>
 
-          {/* Barra Delta F1 */}
-          <div className="relative h-2.5 rounded-full bg-white/[0.06] overflow-hidden">
-            <div className="absolute left-1/2 top-0 bottom-0 w-px bg-white/30 z-10" />
+          <div className="relative h-2 rounded-full overflow-hidden" style={{ background: 'var(--bg-hover)' }}>
+            <div className="absolute left-1/2 top-0 bottom-0 w-px z-10" style={{ background: 'var(--border-strong)' }} />
             {delta !== null && (
               <div
-                className={`absolute top-0 bottom-0 transition-all duration-100 ${
-                  deltaPositive ? 'bg-rose-500/80' : 'bg-emerald-400/80'
-                }`}
+                className="absolute top-0 bottom-0 transition-all duration-100"
                 style={{
+                  background: deltaPositive ? '#ef4444' : '#10b981',
                   left: deltaPositive ? '50%' : `${deltaPct}%`,
                   width: `${Math.abs(deltaPct - 50)}%`,
                 }}
@@ -184,67 +244,91 @@ export const PitWallView: React.FC<{
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-2 pt-1 border-t border-white/[0.05]">
+          <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-app">
             <div>
-              <div className="text-[9.5px] uppercase tracking-wider text-slate-500">Última</div>
-              <div className="text-[16px] font-bold tabular text-slate-100">
+              <div className="text-[9px] uppercase tracking-wider text-app-muted">Última</div>
+              <div className="text-[15px] font-bold tabular text-app-primary leading-tight">
                 {timing?.last_lap_str ?? '-:--.---'}
               </div>
             </div>
             <div className="text-right">
-              <div className="text-[9.5px] uppercase tracking-wider text-slate-500">Melhor</div>
-              <div className="text-[16px] font-bold tabular text-sky-300">
+              <div className="text-[9px] uppercase tracking-wider text-app-muted">Melhor</div>
+              <div className="text-[15px] font-bold tabular leading-tight" style={{ color: 'var(--accent-sky)' }}>
                 {timing?.best_lap_str ?? '-:--.---'}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center justify-between text-[10.5px] text-slate-400 tabular pt-0.5">
+          <div className="flex items-center justify-between text-[10.5px] text-app-muted tabular">
             <span>
               Ótimo:{' '}
-              <strong className={timing?.delta_opt_sec !== null && timing?.delta_opt_sec !== undefined ? (timing.delta_opt_sec > 0 ? 'text-rose-300' : 'text-emerald-300') : 'text-slate-300'}>
+              <strong
+                style={{
+                  color:
+                    timing?.delta_opt_sec !== null && timing?.delta_opt_sec !== undefined
+                      ? timing.delta_opt_sec > 0
+                        ? 'var(--accent-bad)'
+                        : 'var(--accent-good)'
+                      : 'var(--text-secondary)',
+                }}
+              >
                 {timing?.delta_opt_sec !== null && timing?.delta_opt_sec !== undefined
                   ? `${timing.delta_opt_sec > 0 ? '+' : ''}${timing.delta_opt_sec.toFixed(3)}s`
                   : '--'}
               </strong>
             </span>
-            <span>Voltas: <strong className="text-slate-200">{state?.session.lap ?? 0}</strong></span>
+            <span>
+              Volta <strong className="text-app-primary">{state?.session.lap ?? 0}</strong> ·{' '}
+              <strong className="text-app-secondary">{state?.session.incidents ?? 0}x</strong>
+            </span>
           </div>
         </section>
       </div>
 
-      {/* COLUNA CENTRAL — Hero Radio do Engenheiro + Dock Compacto de Box */}
-      <div className="col-span-5 flex flex-col gap-3 min-h-0 min-w-0">
-        {/* Hero Radio */}
-        <section className="panel-card p-4 flex-1 flex flex-col gap-3 min-h-0">
+      {/* COLUNA CENTRAL — Hero Radio do Engenheiro + Dock Completo de Box & Chat */}
+      <div className="lg:col-span-5 flex flex-col gap-2.5 xl:gap-3 min-h-[460px] lg:min-h-0 min-w-0">
+        <section className="panel-card p-3 xl:p-3.5 flex-1 flex flex-col gap-2.5 min-h-0">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="w-7 h-7 rounded-lg bg-sky-500/15 border border-sky-400/25 flex items-center justify-center text-sky-300">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span
+                className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0"
+                style={{
+                  background: 'var(--accent-sky-soft)',
+                  borderColor: 'var(--accent-sky-border)',
+                  color: 'var(--accent-sky)',
+                }}
+              >
                 <Sparkles className="w-4 h-4" />
               </span>
-              <div>
-                <div className="text-[13px] font-semibold text-white">Rádio do Engenheiro</div>
-                <div className="text-[10.5px] text-slate-400 flex items-center gap-1.5">
-                  <span className="capitalize">{state?.voice.stt_provider ?? 'whisper'} local</span>
-                  <span>·</span>
-                  <span className="capitalize">{state?.voice.tts_provider ?? 'piper'} local</span>
-                  {state?.voice.ptt_binding && (
-                    <>
-                      <span>·</span>
-                      <span className="text-sky-300">PTT: {state.voice.ptt_formatted}</span>
-                    </>
-                  )}
+              <div className="min-w-0">
+                <div className="text-[13px] font-semibold text-app-primary">Rádio do Engenheiro</div>
+                <div className="text-[10.5px] text-app-muted truncate">
+                  {state?.voice.stt_provider ?? 'whisper'} local · {state?.voice.tts_provider ?? 'piper'} local
+                  {state?.voice.ptt_binding ? ` · PTT: ${state.voice.ptt_formatted}` : ''}
                 </div>
               </div>
             </div>
             <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+              className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold border shrink-0"
+              style={
                 state?.voice.is_speaking
-                  ? 'bg-sky-500/15 border-sky-400/35 text-sky-300'
+                  ? {
+                      background: 'var(--accent-sky-soft)',
+                      borderColor: 'var(--accent-sky-border)',
+                      color: 'var(--accent-sky)',
+                    }
                   : state?.voice.enabled
-                  ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-300'
-                  : 'bg-white/[0.04] border-white/[0.08] text-slate-400'
-              }`}
+                  ? {
+                      background: 'var(--accent-good-soft)',
+                      borderColor: 'var(--accent-good-border)',
+                      color: 'var(--accent-good)',
+                    }
+                  : {
+                      background: 'var(--bg-tile)',
+                      borderColor: 'var(--border-app)',
+                      color: 'var(--text-muted)',
+                    }
+              }
             >
               {state?.voice.is_speaking
                 ? 'FALANDO'
@@ -256,40 +340,53 @@ export const PitWallView: React.FC<{
             </span>
           </div>
 
-          <div className="px-3 py-1.5 rounded-xl bg-[#0B0F14] border border-white/[0.05]">
-            <VoiceWaveCanvas subscribeFast={subscribeFast} />
+          <div className="panel-inset px-3 py-1.5">
+            <VoiceWaveCanvas subscribeFast={subscribeFast} theme={theme} />
           </div>
 
-          {/* Historico de mensagens estilo chat */}
-          <div className="flex-1 overflow-auto space-y-2 pr-1 min-h-0">
-            {(state?.feed ?? []).length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-center px-6">
-                <div className="text-[13px] font-medium text-slate-300 mb-1">
+          {/* Chat feed */}
+          <div ref={feedScrollRef} className="flex-1 overflow-auto space-y-2 pr-1 min-h-[120px]">
+            {feed.length === 0 ? (
+              <div className="h-full flex flex-col items-center justify-center text-center px-6 py-6">
+                <div className="text-[13px] font-medium text-app-secondary mb-1">
                   Pronto no rádio, piloto.
                 </div>
-                <div className="text-[11.5px] text-slate-500">
+                <div className="text-[11.5px] text-app-muted max-w-sm">
                   Chame “Apex” ou “Engenheiro”, segure seu PTT ou clique numa pergunta rápida abaixo.
                 </div>
               </div>
             ) : (
-              (state?.feed ?? []).map((item, idx) => {
+              feed.map((item, idx) => {
                 const isPilot = item.kind === 'pilot';
                 const isPit = item.kind === 'pit';
                 return (
                   <div
                     key={`${item.time}-${idx}`}
-                    className={`flex ${isPilot ? 'justify-end' : 'justify-start'}`}
+                    className={`animate-msg-enter flex ${isPilot ? 'justify-end' : 'justify-start'}`}
                   >
                     <div
-                      className={`max-w-[88%] rounded-xl px-3 py-2 text-[12px] leading-relaxed ${
+                      className="max-w-[88%] rounded-xl px-3 py-2 text-[12px] leading-relaxed border"
+                      style={
                         isPilot
-                          ? 'bg-sky-500/15 border border-sky-400/25 text-sky-50'
+                          ? {
+                              background: 'var(--accent-sky-soft)',
+                              borderColor: 'var(--accent-sky-border)',
+                              color: 'var(--text-primary)',
+                            }
                           : isPit
-                          ? 'bg-amber-500/10 border border-amber-400/25 text-amber-100'
-                          : 'bg-white/[0.04] border border-white/[0.06] text-slate-100'
-                      }`}
+                          ? {
+                              background: 'var(--accent-warn-soft)',
+                              borderColor: 'var(--accent-warn-border)',
+                              color: 'var(--text-primary)',
+                            }
+                          : {
+                              background: 'var(--bg-tile)',
+                              borderColor: 'var(--border-app)',
+                              color: 'var(--text-primary)',
+                            }
+                      }
                     >
-                      <div className="flex items-center gap-2 mb-0.5 text-[9.5px] font-semibold tracking-wider opacity-65">
+                      <div className="flex items-center gap-2 mb-0.5 text-[9.5px] font-semibold tracking-wider text-app-muted">
                         <span>{item.tag}</span>
                         <span className="tabular">{item.time}</span>
                       </div>
@@ -299,41 +396,40 @@ export const PitWallView: React.FC<{
                 );
               })
             )}
-            <div ref={feedEndRef} />
           </div>
 
-          {/* Chips rapidos */}
-          <div className="flex flex-wrap gap-1.5">
+          {/* 8 chips rapidos */}
+          <div className="flex flex-wrap gap-1.5 shrink-0">
             {QUICK_PROMPTS.map((q) => (
               <button
                 key={q}
                 onClick={() => submitCommand(q)}
-                className="px-2.5 py-1 rounded-full bg-white/[0.035] hover:bg-sky-500/15 border border-white/[0.07] hover:border-sky-400/35 text-[11px] text-slate-300 hover:text-sky-200 transition"
+                className="chip-btn px-2.5 py-1 rounded-full text-[11px] font-medium"
               >
                 {q}
               </button>
             ))}
           </div>
 
-          {/* Input de comando */}
+          {/* Input */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
               submitCommand();
             }}
-            className="flex items-center gap-2"
+            className="flex items-center gap-2 min-w-0 shrink-0"
           >
             <input
               type="text"
               value={cmdText}
               onChange={(e) => setCmdText(e.target.value)}
-              placeholder="Pergunte ao Apex ou peça um comando (ex: apenas abastecer 50 litros)..."
-              className="flex-1 min-w-0 h-10 px-3.5 rounded-xl bg-[#0B0F14] border border-white/[0.09] focus:border-sky-400/60 focus:outline-none text-[12.5px] text-slate-100 placeholder:text-slate-500"
+              placeholder="Pergunte ao Apex ou peça um comando de box..."
+              className="input-field flex-1 min-w-0 h-9 px-3 rounded-xl text-[12px]"
             />
             <button
               type="submit"
               disabled={sending || !cmdText.trim()}
-              className="h-10 px-4 shrink-0 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 font-semibold text-[12px] flex items-center gap-1.5 transition"
+              className="h-9 px-3.5 shrink-0 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-semibold text-[12px] flex items-center gap-1.5 transition disabled:bg-[var(--bg-hover)] disabled:text-[var(--text-muted)] disabled:border disabled:border-[var(--border-strong)] disabled:cursor-not-allowed"
             >
               <Send className="w-3.5 h-3.5" />
               Enviar
@@ -341,88 +437,99 @@ export const PitWallView: React.FC<{
           </form>
         </section>
 
-        {/* Dock Compacto de Box & Chat */}
-        <section className="panel-card p-3 flex flex-col gap-2">
-          <div className="flex items-center justify-between text-[10.5px]">
-            <span className="panel-label">Pit & Chat Rápido</span>
-            <span className="text-slate-400 truncate max-w-[300px]">
-              {sched?.has_any_service
-                ? `Box: ${sched.fuel_enabled ? `${sched.fuel_liters.toFixed(0)}L` : ''} ${
-                    sched.tires.length ? `· ${sched.tires_summary}` : ''
-                  } ${sched.windshield_tearoff ? '· Vidro' : ''} ${sched.fast_repair ? '· Fast Repair' : ''}`
-                : 'Box: nenhum serviço marcado'}
-            </span>
+        {/* Dock Completo de Box & Chat iRacing */}
+        <section className="panel-card p-3 flex flex-col gap-2 shrink-0">
+          <div className="flex items-center justify-between gap-2 text-[10.5px]">
+            <span className="panel-label shrink-0">Pit & Chat Rápido</span>
+            <span className="text-app-muted truncate">{boxSummaryText}</span>
           </div>
 
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-4 gap-2">
             <button
               onClick={() => onPitAction({ action: 'fuel_auto' })}
-              className="h-8 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.07] text-[11px] font-medium text-slate-100 transition flex items-center justify-center gap-1"
+              className="action-tile h-8 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1"
             >
-              <Droplets className="w-3 h-3 text-sky-400" /> Comb. Fim
+              <Droplets className="w-3 h-3" style={{ color: 'var(--accent-sky)' }} /> Comb. Fim
             </button>
             <button
               onClick={() => onPitAction({ action: 'tires_all' })}
-              className="h-8 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.07] text-[11px] font-medium text-slate-100 transition"
+              className="action-tile h-8 rounded-lg text-[11px] font-medium"
             >
               4 Pneus
             </button>
             <button
-              onClick={() => onPitAction({ action: 'tires_none' })}
-              className="h-8 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.07] text-[11px] font-medium text-slate-100 transition"
+              onClick={() => onPitAction({ action: 'tires_front' })}
+              className="action-tile h-8 rounded-lg text-[11px] font-medium"
             >
-              Sem Pneus
+              Diant.
             </button>
             <button
               onClick={() => onPitAction({ action: 'box_this_lap' })}
-              className="h-8 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-[11px] font-semibold text-rose-200 transition flex items-center justify-center gap-1"
+              className="h-8 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1 transition active:scale-95"
+              style={{
+                background: 'var(--accent-bad-soft)',
+                borderColor: 'var(--accent-bad-border)',
+                color: 'var(--accent-bad)',
+              }}
             >
               <Flag className="w-3 h-3" /> Box Volta
             </button>
             <button
+              onClick={() => onPitAction({ action: 'tires_none' })}
+              className="action-tile h-7 rounded-lg text-[10.5px] font-medium"
+            >
+              Sem Pneus
+            </button>
+            <button
               onClick={() => onPitAction({ action: 'windshield' })}
-              className="h-7 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.06] text-[10.5px] text-slate-300 transition"
+              className="action-tile h-7 rounded-lg text-[10.5px] font-medium"
             >
               Para-brisa
             </button>
             <button
               onClick={() => onPitAction({ action: 'fast_repair' })}
-              className="h-7 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.06] text-[10.5px] text-slate-300 transition flex items-center justify-center gap-1"
+              className="action-tile h-7 rounded-lg text-[10.5px] font-medium flex items-center justify-center gap-1"
             >
-              <Wrench className="w-3 h-3 text-amber-400" /> Fast Repair
-            </button>
-            <button
-              onClick={() => onPitAction({ action: 'chat', macro: 5 })}
-              className="h-7 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.06] text-[10.5px] text-slate-300 transition"
-            >
-              Obrigado (#5)
+              <Wrench className="w-3 h-3" style={{ color: 'var(--accent-warn)' }} /> Fast Repair
             </button>
             <button
               onClick={() => onPitAction({ action: 'clear' })}
-              className="h-7 rounded-lg bg-white/[0.03] hover:bg-rose-500/15 border border-white/[0.06] hover:border-rose-400/30 text-[10.5px] text-slate-300 hover:text-rose-200 transition flex items-center justify-center gap-1"
+              className="action-tile h-7 rounded-lg text-[10.5px] font-medium flex items-center justify-center gap-1"
             >
               <XCircle className="w-3 h-3" /> Limpar Box
             </button>
+          </div>
+
+          <div className="grid grid-cols-6 gap-1.5 pt-1 border-t border-app">
+            {CHAT_MACROS.map((m) => (
+              <button
+                key={m.macro}
+                onClick={() => onPitAction({ action: 'chat', macro: m.macro })}
+                className="chip-btn h-7 rounded-lg text-[10px] font-medium truncate px-1"
+              >
+                {m.label}
+              </button>
+            ))}
           </div>
         </section>
       </div>
 
       {/* COLUNA DIREITA — Grid/Relative/Mapa + Combustivel + Direcao de Prova */}
-      <div className="col-span-4 flex flex-col gap-3 min-h-0 min-w-0">
-        {/* Standings / Relative / Mapa */}
-        <section className="panel-card p-3 flex-[1.55] flex flex-col gap-2 min-h-0">
+      <div className="lg:col-span-4 flex flex-col gap-2.5 xl:gap-3 min-h-[420px] lg:min-h-0 min-w-0">
+        <section className="panel-card p-3 flex-1 flex flex-col gap-2 min-h-[200px]">
           <div className="flex items-center justify-between gap-2">
             <span className="panel-label">Pista & Grid</span>
-            <div className="flex bg-[#0B0F14] rounded-lg p-0.5 border border-white/[0.06]">
+            <div className="flex p-0.5 rounded-lg panel-inset">
               {(['standings', 'relative', 'map'] as const).map((t) => (
                 <button
                   key={t}
                   onClick={() => setRightTab(t)}
-                  className={`px-2.5 py-1 rounded-md text-[10px] font-semibold uppercase tracking-wider transition ${
+                  className="px-2.5 py-1 rounded-md text-[10px] font-semibold uppercase tracking-wider transition"
+                  style={
                     rightTab === t
-                      ? 'bg-sky-500/20 text-sky-300'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
+                      ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
+                      : { color: 'var(--text-muted)' }
+                  }
                 >
                   {t === 'standings' ? 'Grid' : t === 'relative' ? 'Relative' : 'Mapa'}
                 </button>
@@ -430,57 +537,83 @@ export const PitWallView: React.FC<{
             </div>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-hidden">
+          <div key={rightTab} className="flex-1 min-h-0 overflow-hidden animate-view-enter">
             {rightTab === 'map' ? (
               <TrackMapCanvas
                 points={state?.track_map_points ?? null}
                 rivals={state?.standings ?? []}
                 pitExit={pit?.exit_projection ?? null}
-                height={260}
+                theme={theme}
               />
             ) : (
               <StandingsTable
                 rows={rightTab === 'relative' ? state?.relative ?? [] : state?.standings ?? []}
                 mode={rightTab}
                 compact
+                theme={theme}
               />
             )}
           </div>
         </section>
 
         {/* Combustivel */}
-        <section className="panel-card p-3.5 flex flex-col gap-2">
+        <section className="panel-card p-3 flex flex-col gap-1.5 shrink-0">
           <div className="flex items-center justify-between">
             <span className="panel-label flex items-center gap-1.5">
-              <Flame className="w-3 h-3 text-amber-400" /> Combustível
+              <Flame className="w-3 h-3" style={{ color: 'var(--accent-warn)' }} /> Combustível
             </span>
             {fuel?.auto_fuel?.enabled && (
-              <span className="px-1.5 py-0.5 rounded text-[9.5px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">
+              <span
+                className="px-1.5 py-0.5 rounded text-[9.5px] font-semibold border"
+                style={{
+                  background: 'var(--accent-good-soft)',
+                  borderColor: 'var(--accent-good-border)',
+                  color: 'var(--accent-good)',
+                }}
+              >
                 AUTO-FUEL
               </span>
             )}
           </div>
 
-          <div className="grid grid-cols-3 gap-2 items-end">
+          <div className="grid grid-cols-4 gap-2 items-end">
             <div>
-              <div className="text-[9.5px] text-slate-500">Tanque</div>
-              <div className="text-[20px] font-bold tabular text-white leading-tight">
+              <div className="text-[9.5px] text-app-muted">Tanque</div>
+              <div className="text-[18px] font-bold tabular text-app-primary leading-tight">
                 {fuel ? fuel.level_l.toFixed(1) : '--'}
-                <span className="text-[11px] font-normal text-slate-500 ml-0.5">L</span>
+                <span className="text-[10px] font-normal text-app-muted ml-0.5">L</span>
               </div>
             </div>
             <div>
-              <div className="text-[9.5px] text-slate-500">Autonomia</div>
-              <div className="text-[20px] font-bold tabular text-sky-300 leading-tight">
+              <div className="text-[9.5px] text-app-muted">Autonomia</div>
+              <div className="text-[18px] font-bold tabular leading-tight" style={{ color: 'var(--accent-sky)' }}>
                 {fuel?.laps_remaining !== null && fuel?.laps_remaining !== undefined
                   ? fuel.laps_remaining.toFixed(1)
                   : '--'}
-                <span className="text-[11px] font-normal text-slate-500 ml-0.5">v</span>
+                <span className="text-[10px] font-normal text-app-muted ml-0.5">v</span>
+              </div>
+            </div>
+            <div>
+              <div className="text-[9.5px] text-app-muted">Margem</div>
+              <div
+                className="text-[15px] font-semibold tabular leading-tight"
+                style={{
+                  color:
+                    fuel?.margin_laps !== null && fuel?.margin_laps !== undefined
+                      ? fuel.margin_laps >= 0
+                        ? 'var(--accent-good)'
+                        : 'var(--accent-bad)'
+                      : 'var(--text-muted)',
+                }}
+              >
+                {fuel?.margin_laps !== null && fuel?.margin_laps !== undefined
+                  ? `${fuel.margin_laps >= 0 ? '+' : ''}${fuel.margin_laps.toFixed(1)}v`
+                  : '--'}
               </div>
             </div>
             <div className="text-right">
-              <div className="text-[9.5px] text-slate-500">Média/v</div>
-              <div className="text-[15px] font-semibold tabular text-slate-200 leading-tight">
+              <div className="text-[9.5px] text-app-muted">Média/v</div>
+              <div className="text-[14px] font-semibold tabular text-app-secondary leading-tight">
                 {fuel?.avg_per_lap_l !== null && fuel?.avg_per_lap_l !== undefined
                   ? `${fuel.avg_per_lap_l.toFixed(2)} L`
                   : '--'}
@@ -488,19 +621,18 @@ export const PitWallView: React.FC<{
             </div>
           </div>
 
-          {/* Sparkline SVG leve */}
           {fuelHistory.length >= 2 && (
-            <svg viewBox="0 0 240 34" className="w-full h-8 overflow-visible">
+            <svg viewBox="0 0 240 30" className="w-full h-7 overflow-visible">
               <polyline
                 fill="none"
-                stroke="#38bdf8"
+                stroke={theme === 'light' ? '#0284c7' : '#38bdf8'}
                 strokeWidth="2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 points={fuelHistory
                   .map((p, i) => {
                     const x = (i / (fuelHistory.length - 1)) * 240;
-                    const y = 30 - (p.fuel_l / maxFuel) * 26;
+                    const y = 26 - (p.fuel_l / maxFuel) * 22;
                     return `${x},${y}`;
                   })
                   .join(' ')}
@@ -510,16 +642,16 @@ export const PitWallView: React.FC<{
         </section>
 
         {/* Direcao de Prova */}
-        <section className="panel-card p-3 flex flex-col gap-1.5 min-h-[104px] max-h-[126px] shrink-0">
+        <section className="panel-card p-3 flex flex-col gap-1.5 shrink-0">
           <span className="panel-label">Direção de Prova</span>
-          <div className="overflow-auto space-y-1.5 pr-1 flex-1 min-h-0">
+          <div className="overflow-y-auto space-y-1 pr-1 h-[84px]">
             {(state?.race_control ?? []).length === 0 ? (
-              <div className="text-[11px] text-slate-500">Sem eventos registrados.</div>
+              <div className="text-[11px] text-app-muted">Sem eventos registrados.</div>
             ) : (
-              [...(state?.race_control ?? [])].reverse().slice(0, 6).map((ev, i) => (
-                <div key={`${ev.time}-${i}`} className="flex items-center gap-2 text-[10.5px] leading-snug tabular">
-                  <span className="text-slate-500 shrink-0">{ev.time}</span>
-                  <span className="text-slate-200 truncate">{ev.text}</span>
+              [...(state?.race_control ?? [])].reverse().slice(0, 12).map((ev, i) => (
+                <div key={`${ev.time}-${i}`} className="flex items-center gap-2 text-[10.5px] h-[18px] leading-[18px] tabular">
+                  <span className="text-app-muted shrink-0">{ev.time}</span>
+                  <span className="text-app-secondary truncate">{ev.text}</span>
                 </div>
               ))
             )}

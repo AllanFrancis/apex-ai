@@ -1,78 +1,96 @@
 import React, { useState } from 'react';
-import type { ApexState } from '../types/telemetry';
+import type { ApexState, ThemeMode } from '../types/telemetry';
 import { StandingsTable } from '../components/StandingsTable';
 import { TrackMapCanvas } from '../components/TrackMapCanvas';
 
-export const GridMapView: React.FC<{ state: ApexState | null }> = ({ state }) => {
+export const GridMapView: React.FC<{ state: ApexState | null; theme: ThemeMode }> = ({
+  state,
+  theme,
+}) => {
   const [mode, setMode] = useState<'standings' | 'relative'>('standings');
   const proj = state?.pit.exit_projection;
+  const sess = state?.session;
 
   return (
-    <div className="h-full grid grid-cols-12 gap-3 min-h-0">
-      <section className="col-span-8 panel-card p-4 flex flex-col gap-3 min-h-0">
-        <div className="flex items-center justify-between">
+    <div className="min-h-full lg:h-full grid grid-cols-1 lg:grid-cols-12 gap-3.5 min-w-0">
+      <section className="lg:col-span-8 panel-card p-4 flex flex-col gap-3 min-h-[380px] lg:min-h-0 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-[15px] font-semibold text-white">
+            <h2 className="text-[16px] font-semibold text-app-primary">
               {mode === 'standings' ? 'Standings BO2 Completo' : 'Relative ao Redor'}
             </h2>
-            <p className="text-[11.5px] text-slate-400">
-              {state?.session.connected
-                ? `${state.session.track_name} · ${state.session.total_cars} carros · SOF ${state.session.sof_k}`
+            <p className="text-[11.5px] text-app-muted tabular">
+              {sess?.connected
+                ? `${sess.track_name} · ${sess.total_cars} carros · SOF ${sess.sof_k} · Incidentes ${sess.incidents}${
+                    sess.incident_limit ? `/${sess.incident_limit}` : ''
+                  }x`
                 : 'Aguardando sessão ativa'}
             </p>
           </div>
-          <div className="flex bg-[#0B0F14] rounded-lg p-0.5 border border-white/[0.06]">
+          <div className="flex p-0.5 rounded-lg panel-inset">
             <button
               onClick={() => setMode('standings')}
-              className={`px-3 py-1.5 rounded-md text-[11px] font-semibold transition ${
-                mode === 'standings' ? 'bg-sky-500/20 text-sky-300' : 'text-slate-400 hover:text-slate-200'
-              }`}
+              className="px-3 py-1.5 rounded-md text-[11px] font-semibold transition"
+              style={
+                mode === 'standings'
+                  ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
+                  : { color: 'var(--text-muted)' }
+              }
             >
               Standings
             </button>
             <button
               onClick={() => setMode('relative')}
-              className={`px-3 py-1.5 rounded-md text-[11px] font-semibold transition ${
-                mode === 'relative' ? 'bg-sky-500/20 text-sky-300' : 'text-slate-400 hover:text-slate-200'
-              }`}
+              className="px-3 py-1.5 rounded-md text-[11px] font-semibold transition"
+              style={
+                mode === 'relative'
+                  ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
+                  : { color: 'var(--text-muted)' }
+              }
             >
               Relative
             </button>
           </div>
         </div>
 
-        <div className="flex-1 min-h-0">
+        <div key={mode} className="flex-1 min-h-0 animate-view-enter">
           <StandingsTable
             rows={mode === 'standings' ? state?.standings ?? [] : state?.relative ?? []}
             mode={mode}
+            theme={theme}
           />
         </div>
       </section>
 
-      <section className="col-span-4 panel-card p-4 flex flex-col gap-3 min-h-0">
+      <section className="lg:col-span-4 panel-card p-4 flex flex-col gap-3 min-h-[340px] lg:min-h-0 min-w-0">
         <div>
-          <h2 className="text-[15px] font-semibold text-white">Mapa da Pista</h2>
-          <p className="text-[11.5px] text-slate-400">Projeção ao vivo + Pit Exit Ghost</p>
+          <h2 className="text-[16px] font-semibold text-app-primary">Mapa da Pista</h2>
+          <p className="text-[11.5px] text-app-muted">Projeção ao vivo + Pit Exit Ghost</p>
         </div>
-        <div className="flex-1 flex items-center justify-center bg-[#0B0F14] rounded-xl border border-white/[0.05] p-2">
+        <div className="flex-1 flex items-center justify-center panel-inset p-3 min-h-[240px]">
           <TrackMapCanvas
             points={state?.track_map_points ?? null}
             rivals={state?.standings ?? []}
             pitExit={proj ?? null}
-            height={360}
+            theme={theme}
           />
         </div>
-        <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3 text-[12px] space-y-1">
+        <div className="panel-inset p-3.5 text-[12px] space-y-1.5">
           <div className="panel-label">Projeção de Saída do Box</div>
           {proj && proj.projected_position ? (
-            <div className="flex items-center justify-between text-slate-200 tabular">
-              <span>Posição estimada: <strong className="text-sky-300">P{proj.projected_position}</strong></span>
-              <span className={proj.in_traffic ? 'text-amber-300 font-semibold' : 'text-emerald-400 font-semibold'}>
+            <div className="flex items-center justify-between text-app-primary tabular">
+              <span>
+                Posição estimada: <strong style={{ color: 'var(--accent-sky)' }}>P{proj.projected_position}</strong>
+              </span>
+              <span
+                className="font-semibold"
+                style={{ color: proj.in_traffic ? 'var(--accent-warn)' : 'var(--accent-good)' }}
+              >
                 {proj.in_traffic ? 'Em tráfego' : 'Ar limpo'}
               </span>
             </div>
           ) : (
-            <div className="text-slate-500">Complete uma volta para ativar a projeção de saída do pit.</div>
+            <div className="text-app-muted">Complete uma volta para ativar a projeção de saída do pit.</div>
           )}
         </div>
       </section>

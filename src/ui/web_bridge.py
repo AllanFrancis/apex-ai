@@ -8,6 +8,7 @@ import socket
 import threading
 import time
 from typing import TYPE_CHECKING, Any
+import webbrowser
 
 from aiohttp import web
 
@@ -94,6 +95,21 @@ HELP_DEMO_ITEMS: tuple[dict[str, str], ...] = (
         "prompt": "“Qual o SOF e o que tá programado no box?”",
     },
 )
+
+
+_ALLOWED_EXACT_URLS = {
+    "https://aistudio.google.com/apikey",
+    "https://discord.gg/dFawEuKMbr",
+    "https://github.com/ErikPervious/apex-ai",
+    "https://www.youtube.com/@PerviousEight47",
+}
+
+
+def is_allowed_external_url(url: str) -> bool:
+    clean = (url or "").strip()
+    if clean in _ALLOWED_EXACT_URLS:
+        return True
+    return clean.startswith("https://github.com/ErikPervious/apex-ai/")
 
 
 def _find_free_port(host: str = "127.0.0.1") -> int:
@@ -359,9 +375,11 @@ class WebUIBridge:
                 "api_key_masked": self.app.strategist.get_api_key_masked(),
                 "last_api_error": self.app.strategist.last_api_error,
             },
+            "ui": pub_cfg.get("ui") or {},
             "overlays": pub_cfg.get("overlays") or {},
             "obs": {
                 **(pub_cfg.get("obs") or {}),
+                "preview_mode": bool(self.app.obs_server.preview_mode),
                 "specs": [
                     {
                         "id": oid,
@@ -392,6 +410,8 @@ class WebUIBridge:
         wapp.router.add_post("/api/sessions/{session_id}/debrief", self._handle_session_debrief)
         wapp.router.add_get("/api/help/demos", self._handle_help_demos)
         wapp.router.add_get("/api/updates/check", self._handle_check_updates)
+        wapp.router.add_post("/api/obs/preview", self._handle_obs_preview)
+        wapp.router.add_post("/api/open-url", self._handle_open_url)
 
         if self.assets_dir.is_dir():
             wapp.router.add_static("/assets/", path=str(self.assets_dir), show_index=False)
@@ -665,6 +685,27 @@ class WebUIBridge:
                 ),
             }
         )
+
+    async def _handle_obs_preview(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "JSON inválido"}, status=400)
+        enabled = bool(body.get("enabled", False))
+        self.app.obs_server.set_preview_mode(enabled)
+        return web.json_response({"ok": True, "preview_mode": bool(self.app.obs_server.preview_mode)})
+
+    async def _handle_open_url(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "JSON inválido"}, status=400)
+        target = str(body.get("url") or "").strip()
+        if not is_allowed_external_url(target):
+            return web.json_response({"ok": False, "error": "URL não autorizada"}, status=400)
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, lambda: webbrowser.open(target))
+        return web.json_response({"ok": True, "url": target})
 
     async def _broadcast_loop(self) -> None:
         tick = 0

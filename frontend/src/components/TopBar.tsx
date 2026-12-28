@@ -1,5 +1,5 @@
-import React from 'react';
-import { AlertTriangle, CloudRain, Mic, MicOff, ShieldAlert } from 'lucide-react';
+import React, { useState } from 'react';
+import { AlertTriangle, CloudRain, KeyRound, Mic, MicOff, ShieldAlert, X } from 'lucide-react';
 import type { ApexState } from '../types/telemetry';
 
 export const TopBar: React.FC<{
@@ -7,48 +7,66 @@ export const TopBar: React.FC<{
   wsConnected: boolean;
   onToggleMic: () => void;
   onOpenSettings: () => void;
-}> = ({ state, wsConnected, onToggleMic, onOpenSettings }) => {
+  onCheckUpdates: () => void;
+}> = ({ state, wsConnected, onToggleMic, onOpenSettings, onCheckUpdates }) => {
+  const [offlineDismissed, setOfflineDismissed] = useState(false);
+
   const sess = state?.session;
   const connected = Boolean(sess?.connected);
   const micOn = Boolean(state?.voice.enabled);
   const hasApiError = Boolean(state?.ai.last_api_error);
+  const aiConfigured = Boolean(state?.ai.configured);
+  const integrityBad = state?.integrity && !state.integrity.verified;
   const banner = state?.banner;
-  const showBanner = banner && banner.level !== 'clear' && banner.text;
+  const showTrackBanner = banner && banner.level !== 'clear' && banner.level !== 'idle' && banner.text;
+  const showOfflineBanner = state && !aiConfigured && !hasApiError && !offlineDismissed;
 
   return (
-    <header className="shrink-0 bg-[#0C1016]/90 border-b border-white/[0.06] px-4">
-      <div className="h-[50px] flex items-center gap-3 min-w-0">
+    <header className="shrink-0 bg-app-chrome border-b border-app px-3.5 lg:px-4">
+      <div className="h-[48px] xl:h-[52px] flex items-center gap-3 min-w-0">
         {/* Status / Pista */}
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1 max-w-[380px]">
           <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              connected
+            className="w-2.5 h-2.5 rounded-full shrink-0"
+            style={{
+              background: connected
                 ? sess?.source === 'mock'
-                  ? 'bg-sky-400 animate-pulse'
-                  : 'bg-emerald-400 shadow-[0_0_8px_rgba(47,214,117,0.7)]'
-                : 'bg-slate-500'
-            }`}
+                  ? 'var(--accent-sky)'
+                  : 'var(--accent-good)'
+                : 'var(--text-muted)',
+              boxShadow: connected ? '0 0 8px var(--accent-sky-border)' : 'none',
+            }}
           />
           <div className="min-w-0">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="text-[12.5px] font-semibold text-slate-100 truncate">
+              <span className="text-[13px] font-semibold text-app-primary truncate">
                 {connected ? sess?.track_name : 'Aguardando sessão do iRacing'}
               </span>
               {sess?.source === 'mock' && (
-                <span className="px-1.5 py-[1px] rounded text-[9px] font-bold tracking-wider bg-sky-500/15 text-sky-300 border border-sky-400/25 shrink-0">
+                <span
+                  className="px-1.5 py-[1px] rounded text-[9px] font-bold tracking-wider shrink-0 border"
+                  style={{
+                    background: 'var(--accent-sky-soft)',
+                    borderColor: 'var(--accent-sky-border)',
+                    color: 'var(--accent-sky)',
+                  }}
+                >
                   MOCK
                 </span>
               )}
               {!wsConnected && (
-                <span className="px-1.5 py-[1px] rounded text-[9px] font-bold bg-rose-500/20 text-rose-300 shrink-0">
+                <span
+                  className="px-1.5 py-[1px] rounded text-[9px] font-bold shrink-0"
+                  style={{ background: 'var(--accent-bad-soft)', color: 'var(--accent-bad)' }}
+                >
                   RECONECTANDO
                 </span>
               )}
             </div>
-            <div className="text-[10.5px] text-slate-400 truncate">
+            <div className="text-[10.5px] text-app-muted truncate">
               {connected
                 ? `${sess?.car_name} · ${sess?.session_type}`
-                : 'Abra uma sessão no iRacing ou execute em modo Mock'}
+                : 'Entre na pista ou execute em modo Mock'}
             </div>
           </div>
         </div>
@@ -57,20 +75,20 @@ export const TopBar: React.FC<{
         <div className="flex-1 flex items-center justify-center gap-2 min-w-0">
           {connected && (
             <>
-              <span className="px-2.5 py-1 rounded-lg bg-white/[0.035] border border-white/[0.06] text-[11px] tabular text-slate-200 whitespace-nowrap">
-                V <strong className="text-white">{sess?.lap}</strong>
+              <span className="px-2.5 py-1 rounded-lg panel-inset text-[11px] tabular text-app-secondary whitespace-nowrap">
+                V <strong className="text-app-primary">{sess?.lap}</strong>
                 {sess?.laps_total ? `/${sess.laps_total}` : ''}
               </span>
-              <span className="px-2.5 py-1 rounded-lg bg-white/[0.035] border border-white/[0.06] text-[11px] tabular text-slate-200 whitespace-nowrap">
+              <span className="px-2.5 py-1 rounded-lg panel-inset text-[11px] tabular text-app-secondary whitespace-nowrap">
                 {sess?.time_str}
               </span>
               {sess && sess.sof > 0 && (
-                <span className="px-2.5 py-1 rounded-lg bg-white/[0.035] border border-white/[0.06] text-[11px] tabular text-slate-200 whitespace-nowrap hidden xl:inline-flex">
-                  SOF <strong className="ml-1 text-white">{sess.sof_k}</strong>
+                <span className="px-2.5 py-1 rounded-lg panel-inset text-[11px] tabular text-app-secondary whitespace-nowrap hidden xl:inline-flex">
+                  SOF <strong className="ml-1 text-app-primary">{sess.sof_k}</strong>
                 </span>
               )}
-              <span className="px-2.5 py-1 rounded-lg bg-white/[0.035] border border-white/[0.06] text-[11px] tabular text-slate-300 whitespace-nowrap hidden lg:inline-flex items-center gap-1.5">
-                <CloudRain className="w-3 h-3 text-sky-400" />
+              <span className="px-2.5 py-1 rounded-lg panel-inset text-[11px] tabular text-app-secondary whitespace-nowrap hidden lg:inline-flex items-center gap-1.5">
+                <CloudRain className="w-3 h-3" style={{ color: 'var(--accent-sky)' }} />
                 {state?.weather.track_temp_c.toFixed(0)}°C · {state?.weather.precipitation_pct.toFixed(0)}%
               </span>
             </>
@@ -82,53 +100,134 @@ export const TopBar: React.FC<{
           <button
             onClick={onToggleMic}
             title="Ligar / Pausar Microfone"
-            className={`h-8 px-3 rounded-lg flex items-center gap-1.5 text-[11px] font-semibold border transition ${
+            className="h-8 px-3 rounded-lg flex items-center gap-1.5 text-[11px] font-semibold border transition-all duration-150 active:scale-95"
+            style={
               micOn
-                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35 hover:bg-emerald-500/25'
-                : 'bg-white/[0.03] text-slate-400 border-white/[0.08] hover:text-slate-100'
-            }`}
+                ? {
+                    background: 'var(--accent-good-soft)',
+                    borderColor: 'var(--accent-good-border)',
+                    color: 'var(--accent-good)',
+                  }
+                : {
+                    background: 'var(--bg-tile)',
+                    borderColor: 'var(--border-app)',
+                    color: 'var(--text-muted)',
+                  }
+            }
           >
             {micOn ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
             <span>{micOn ? 'MIC ON' : 'MIC OFF'}</span>
           </button>
 
-          <span className="px-2 py-1 rounded-lg bg-white/[0.03] border border-white/[0.06] text-[10.5px] font-medium text-slate-400 tabular">
+          <button
+            onClick={onCheckUpdates}
+            title="Verificar atualizações do Apex AI"
+            className="h-8 px-2.5 rounded-lg action-tile text-[11px] font-semibold text-app-secondary tabular"
+          >
             v{state?.version ?? '1.2.0'}
-          </span>
+          </button>
         </div>
       </div>
 
-      {/* Alertas contextuais suaves */}
-      {hasApiError && (
-        <div className="mb-2 px-3 py-1.5 rounded-lg bg-rose-500/15 border border-rose-400/35 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-[11.5px] text-rose-200 min-w-0">
-            <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
-            <span className="truncate">{state?.ai.last_api_error}</span>
-          </div>
-          <button
-            onClick={onOpenSettings}
-            className="text-[11px] font-semibold text-rose-100 underline hover:text-white shrink-0"
+      {/* Banners contextuais (com transicao suave) */}
+      <div className="space-y-1.5 empty:hidden pb-2">
+        {integrityBad && (
+          <div
+            className="animate-msg-enter px-3 py-1 rounded-lg border flex items-center gap-2 text-[11px] font-medium"
+            style={{
+              background: 'var(--accent-bad-soft)',
+              borderColor: 'var(--accent-bad-border)',
+              color: 'var(--accent-bad)',
+            }}
           >
-            Corrigir chave
-          </button>
-        </div>
-      )}
+            <ShieldAlert className="w-4 h-4 shrink-0" />
+            <span className="truncate">
+              Alerta de integridade: {state?.integrity.detail} Baixe apenas do GitHub oficial.
+            </span>
+          </div>
+        )}
 
-      {!hasApiError && showBanner && banner.level !== 'idle' && (
-        <div
-          className={`mb-2 px-3 py-1.5 rounded-lg flex items-center gap-2 text-[11.5px] font-semibold ${
-            banner.level === 'critical'
-              ? 'bg-rose-500/20 border border-rose-400/40 text-rose-100'
-              : banner.level === 'warning'
-              ? 'bg-amber-500/15 border border-amber-400/35 text-amber-200'
-              : 'bg-sky-500/15 border border-sky-400/30 text-sky-200'
-          }`}
-        >
-          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-          <span>{banner.text}</span>
-          {banner.sub && <span className="font-normal opacity-80">· {banner.sub}</span>}
-        </div>
-      )}
+        {hasApiError && (
+          <div
+            className="animate-msg-enter px-3 py-1.5 rounded-lg border flex items-center justify-between gap-3 text-[11.5px]"
+            style={{
+              background: 'var(--accent-bad-soft)',
+              borderColor: 'var(--accent-bad-border)',
+              color: 'var(--accent-bad)',
+            }}
+          >
+            <div className="flex items-center gap-2 min-w-0 font-medium">
+              <ShieldAlert className="w-4 h-4 shrink-0" />
+              <span className="truncate">{state?.ai.last_api_error}</span>
+            </div>
+            <button
+              onClick={onOpenSettings}
+              className="text-[11px] font-semibold underline shrink-0"
+            >
+              Corrigir chave
+            </button>
+          </div>
+        )}
+
+        {showOfflineBanner && (
+          <div
+            className="animate-msg-enter px-3 py-1.5 rounded-lg border flex items-center justify-between gap-3 text-[11.5px]"
+            style={{
+              background: 'var(--accent-warn-soft)',
+              borderColor: 'var(--accent-warn-border)',
+              color: 'var(--accent-warn)',
+            }}
+          >
+            <div className="flex items-center gap-2 min-w-0 font-medium">
+              <KeyRound className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                Modo Offline (sem chave Gemini) · Box, overlays e consultas rápidas funcionam normalmente.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button onClick={onOpenSettings} className="text-[11px] font-semibold underline">
+                Configurar chave
+              </button>
+              <button
+                onClick={() => setOfflineDismissed(true)}
+                aria-label="Fechar aviso"
+                className="p-0.5 rounded hover:bg-black/10"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {showTrackBanner && (
+          <div
+            className="animate-msg-enter px-3 py-1 rounded-lg border flex items-center gap-2 text-[11px] font-semibold"
+            style={
+              banner.level === 'critical'
+                ? {
+                    background: 'var(--accent-bad-soft)',
+                    borderColor: 'var(--accent-bad-border)',
+                    color: 'var(--accent-bad)',
+                  }
+                : banner.level === 'warning'
+                ? {
+                    background: 'var(--accent-warn-soft)',
+                    borderColor: 'var(--accent-warn-border)',
+                    color: 'var(--accent-warn)',
+                  }
+                : {
+                    background: 'var(--accent-sky-soft)',
+                    borderColor: 'var(--accent-sky-border)',
+                    color: 'var(--accent-sky)',
+                  }
+            }
+          >
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>{banner.text}</span>
+            {banner.sub && <span className="font-normal opacity-80">· {banner.sub}</span>}
+          </div>
+        )}
+      </div>
     </header>
   );
 };

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Copy, Lock, Unlock } from 'lucide-react';
+import { Check, Copy, Eye, Lock, Unlock } from 'lucide-react';
 import type { ApexState } from '../types/telemetry';
 
 const OVERLAY_LIST: Array<{ id: string; title: string; desc: string }> = [
@@ -22,11 +22,32 @@ export const OverlaysObsView: React.FC<{
   const locked = Boolean(ov.locked ?? true);
   const scale = Number(ov.scale ?? 1.0);
   const opacity = Number(ov.opacity ?? 0.95);
-  const [sourceMode, setSourceMode] = useState<'url' | 'local'>('url');
+  const standingsRows = Number(ov.standings_rows ?? 10);
+  const relativeSide = Number(ov.relative_each_side ?? 4);
+  const obsEnabled = Boolean(state?.obs.enabled ?? true);
+  const obsPort = Number(state?.obs.port ?? 4747);
+  const obsPreview = Boolean(state?.obs.preview_mode ?? false);
+
+  const [sourceMode, setSourceMode] = useState<'local' | 'url'>('local');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
 
   const toggleOverlay = (id: string, enabled: boolean) => {
-    onPatchSettings({ overlays: { [id]: { enabled } } });
+    onPatchSettings({ overlays: { [id]: { enabled } }, _silent: true });
+  };
+
+  const togglePreview = async () => {
+    if (previewBusy) return;
+    setPreviewBusy(true);
+    try {
+      await fetch('/api/obs/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: !obsPreview }),
+      });
+    } finally {
+      setPreviewBusy(false);
+    }
   };
 
   const copyText = async (id: string, val: string) => {
@@ -38,34 +59,44 @@ export const OverlaysObsView: React.FC<{
   const specs = state?.obs.specs ?? [];
 
   return (
-    <div className="h-full overflow-auto space-y-3 pr-1">
-      {/* Cabecalho e controles globais */}
+    <div className="h-full overflow-auto space-y-3.5 pr-1 pb-4">
       <section className="panel-card p-4 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-[16px] font-semibold text-white">Overlays Transparentes & OBS</h2>
-          <p className="text-[11.5px] text-slate-400">
-            Configure os 9 overlays sobre o iRacing (Borderless) ou copie os links para Browser Source no OBS.
+          <h2 className="text-[16px] font-semibold text-app-primary">Overlays Transparentes & OBS</h2>
+          <p className="text-[11.5px] text-app-muted mt-0.5">
+            Controle os 9 overlays sobre o iRacing (Borderless) ou adicione no OBS Studio sem atualizar cache.
           </p>
         </div>
         <button
-          onClick={() => onPatchSettings({ overlays: { locked: !locked } })}
-          className={`h-9 px-3.5 rounded-xl border text-[12px] font-semibold flex items-center gap-2 transition ${
+          onClick={() => onPatchSettings({ overlays: { locked: !locked }, _silent: true })}
+          className="h-9 px-3.5 rounded-xl border text-[12px] font-semibold flex items-center gap-2 transition active:scale-95"
+          style={
             locked
-              ? 'bg-white/[0.04] border-white/[0.1] text-slate-200 hover:bg-white/[0.08]'
-              : 'bg-amber-500/20 border-amber-400/40 text-amber-200'
-          }`}
+              ? {
+                  background: 'var(--bg-tile)',
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--text-primary)',
+                }
+              : {
+                  background: 'var(--accent-warn-soft)',
+                  borderColor: 'var(--accent-warn-border)',
+                  color: 'var(--accent-warn)',
+                }
+          }
         >
           {locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
           {locked ? 'Travados (click-through)' : 'Destravados (arrastar no jogo)'}
         </button>
       </section>
 
-      {/* Sliders globais */}
-      <section className="panel-card p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+      {/* Customizacao global */}
+      <section className="panel-card p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <label className="space-y-1.5">
           <div className="flex justify-between text-[11.5px]">
-            <span className="text-slate-300 font-medium">Escala geral</span>
-            <span className="tabular text-sky-300 font-semibold">{scale.toFixed(2)}×</span>
+            <span className="text-app-secondary font-medium">Escala geral</span>
+            <span className="tabular font-semibold" style={{ color: 'var(--accent-sky)' }}>
+              {scale.toFixed(2)}×
+            </span>
           </div>
           <input
             type="range"
@@ -73,14 +104,16 @@ export const OverlaysObsView: React.FC<{
             max={1.5}
             step={0.05}
             value={scale}
-            onChange={(e) => onPatchSettings({ overlays: { scale: Number(e.target.value) } })}
-            className="w-full accent-sky-400"
+            onChange={(e) => onPatchSettings({ overlays: { scale: Number(e.target.value) }, _silent: true })}
+            className="w-full accent-sky-500"
           />
         </label>
         <label className="space-y-1.5">
           <div className="flex justify-between text-[11.5px]">
-            <span className="text-slate-300 font-medium">Opacidade geral</span>
-            <span className="tabular text-sky-300 font-semibold">{Math.round(opacity * 100)}%</span>
+            <span className="text-app-secondary font-medium">Opacidade geral</span>
+            <span className="tabular font-semibold" style={{ color: 'var(--accent-sky)' }}>
+              {Math.round(opacity * 100)}%
+            </span>
           </div>
           <input
             type="range"
@@ -88,32 +121,78 @@ export const OverlaysObsView: React.FC<{
             max={1.0}
             step={0.05}
             value={opacity}
-            onChange={(e) => onPatchSettings({ overlays: { opacity: Number(e.target.value) } })}
-            className="w-full accent-sky-400"
+            onChange={(e) => onPatchSettings({ overlays: { opacity: Number(e.target.value) }, _silent: true })}
+            className="w-full accent-sky-500"
+          />
+        </label>
+        <label className="space-y-1.5">
+          <div className="flex justify-between text-[11.5px]">
+            <span className="text-app-secondary font-medium">Linhas no Standings</span>
+            <span className="tabular font-semibold" style={{ color: 'var(--accent-sky)' }}>
+              {standingsRows}
+            </span>
+          </div>
+          <input
+            type="range"
+            min={6}
+            max={20}
+            step={1}
+            value={standingsRows}
+            onChange={(e) =>
+              onPatchSettings({ overlays: { standings_rows: Number(e.target.value) }, _silent: true })
+            }
+            className="w-full accent-sky-500"
+          />
+        </label>
+        <label className="space-y-1.5">
+          <div className="flex justify-between text-[11.5px]">
+            <span className="text-app-secondary font-medium">Carros/lado Relative</span>
+            <span className="tabular font-semibold" style={{ color: 'var(--accent-sky)' }}>
+              {relativeSide}
+            </span>
+          </div>
+          <input
+            type="range"
+            min={2}
+            max={6}
+            step={1}
+            value={relativeSide}
+            onChange={(e) =>
+              onPatchSettings({ overlays: { relative_each_side: Number(e.target.value) }, _silent: true })
+            }
+            className="w-full accent-sky-500"
           />
         </label>
       </section>
 
       {/* Grid de 9 Overlays */}
-      <section className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+      <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
         {OVERLAY_LIST.map((item) => {
           const enabled = Boolean(ov[item.id]?.enabled);
           return (
             <button
               key={item.id}
               onClick={() => toggleOverlay(item.id, !enabled)}
-              className={`panel-card p-3.5 text-left transition flex items-start justify-between gap-3 ${
-                enabled ? 'ring-1 ring-sky-400/40 bg-sky-500/[0.06]' : 'hover:bg-white/[0.03]'
-              }`}
+              className="panel-card p-3.5 text-left transition-all duration-150 flex items-start justify-between gap-3 active:scale-[0.99]"
+              style={
+                enabled
+                  ? {
+                      borderColor: 'var(--accent-sky-border)',
+                      background: 'var(--accent-sky-soft)',
+                    }
+                  : undefined
+              }
             >
               <div>
-                <div className="text-[13px] font-semibold text-white">{item.title}</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">{item.desc}</div>
+                <div className="text-[13px] font-semibold text-app-primary">{item.title}</div>
+                <div className="text-[11px] text-app-muted mt-0.5 leading-snug">{item.desc}</div>
               </div>
               <span
-                className={`mt-0.5 w-9 h-5 rounded-full p-0.5 transition shrink-0 flex items-center ${
-                  enabled ? 'bg-sky-500 justify-end' : 'bg-white/10 justify-start'
-                }`}
+                className="mt-0.5 w-9 h-5 rounded-full p-0.5 transition-colors shrink-0 flex items-center"
+                style={{
+                  background: enabled ? '#0ea5e9' : 'var(--border-strong)',
+                  justifyContent: enabled ? 'flex-end' : 'flex-start',
+                }}
               >
                 <span className="w-4 h-4 rounded-full bg-white shadow" />
               </span>
@@ -123,59 +202,107 @@ export const OverlaysObsView: React.FC<{
       </section>
 
       {/* OBS Browser Source */}
-      <section className="panel-card p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <section className="panel-card p-4 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-[14px] font-semibold text-white">Links para OBS Studio (Browser Source)</h3>
-            <p className="text-[11px] text-slate-400">
-              Servidor local {state?.obs.running ? `ativo na porta ${state.obs.port}` : 'desativado'}.
+            <h3 className="text-[14px] font-semibold text-app-primary">
+              OBS Studio — Browser Source
+            </h3>
+            <p className="text-[11px] text-app-muted mt-0.5">
+              Servidor local {state?.obs.running ? `ativo na porta ${obsPort}` : 'desativado'} ·{' '}
+              aparece e some sozinho ao abrir/fechar o Apex AI.
             </p>
           </div>
-          <div className="flex bg-[#0B0F14] rounded-lg p-0.5 border border-white/[0.06]">
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg panel-inset text-[11px] font-medium text-app-secondary cursor-pointer">
+              <input
+                type="checkbox"
+                checked={obsEnabled}
+                onChange={(e) => onPatchSettings({ obs: { enabled: e.target.checked }, _silent: true })}
+                className="accent-sky-500"
+              />
+              Servidor OBS
+            </label>
+
             <button
-              onClick={() => setSourceMode('url')}
-              className={`px-2.5 py-1 rounded-md text-[10.5px] font-semibold ${
-                sourceMode === 'url' ? 'bg-sky-500/20 text-sky-300' : 'text-slate-400'
-              }`}
+              onClick={togglePreview}
+              disabled={previewBusy}
+              className="h-8 px-3 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 transition"
+              style={
+                obsPreview
+                  ? {
+                      background: 'var(--accent-good-soft)',
+                      borderColor: 'var(--accent-good-border)',
+                      color: 'var(--accent-good)',
+                    }
+                  : {
+                      background: 'var(--bg-tile)',
+                      borderColor: 'var(--border-app)',
+                      color: 'var(--text-secondary)',
+                    }
+              }
             >
-              URL Local (HTTP)
+              <Eye className="w-3.5 h-3.5" />
+              {obsPreview ? 'Preview ON' : 'Modo Preview'}
             </button>
-            <button
-              onClick={() => setSourceMode('local')}
-              className={`px-2.5 py-1 rounded-md text-[10.5px] font-semibold ${
-                sourceMode === 'local' ? 'bg-sky-500/20 text-sky-300' : 'text-slate-400'
-              }`}
-            >
-              Arquivo HTML Local
-            </button>
+
+            <div className="flex p-0.5 rounded-lg panel-inset">
+              <button
+                onClick={() => setSourceMode('local')}
+                className="px-2.5 py-1 rounded-md text-[10.5px] font-semibold transition"
+                style={
+                  sourceMode === 'local'
+                    ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
+                    : { color: 'var(--text-muted)' }
+                }
+              >
+                Arquivo HTML Local
+              </button>
+              <button
+                onClick={() => setSourceMode('url')}
+                className="px-2.5 py-1 rounded-md text-[10.5px] font-semibold transition"
+                style={
+                  sourceMode === 'url'
+                    ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
+                    : { color: 'var(--text-muted)' }
+                }
+              >
+                URL HTTP
+              </button>
+            </div>
           </div>
         </div>
 
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           {specs.map((spec) => {
             const val = sourceMode === 'url' ? spec.url : spec.local_file;
             const copied = copiedId === spec.id;
             return (
               <div
                 key={spec.id}
-                className="flex items-center gap-2 rounded-lg bg-[#0B0F14] border border-white/[0.05] px-3 py-2"
+                className="flex flex-wrap sm:flex-nowrap items-center gap-3 panel-inset px-3 py-2"
               >
-                <div className="w-72 shrink-0">
-                  <div className="text-[11.5px] font-medium text-slate-200 truncate">{spec.label}</div>
-                  <div className="text-[9.5px] text-slate-500 tabular">
-                    {spec.width}×{spec.height}px
+                <div className="w-72 shrink-0 min-w-0">
+                  <div className="text-[11.5px] font-medium text-app-primary truncate">{spec.label}</div>
+                  <div className="text-[9.5px] text-app-muted tabular">
+                    {spec.width} × {spec.height} px
                   </div>
                 </div>
                 <input
                   readOnly
                   value={val}
-                  className="flex-1 bg-transparent text-[11px] text-slate-400 focus:outline-none truncate tabular"
+                  className="flex-1 min-w-0 bg-transparent text-[11px] text-app-muted focus:outline-none truncate tabular"
                 />
                 <button
                   onClick={() => copyText(spec.id, val)}
-                  className="h-7 px-2.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-[10.5px] font-semibold text-slate-100 flex items-center gap-1 shrink-0"
+                  className="h-7 px-2.5 rounded-md action-tile text-[10.5px] font-semibold flex items-center gap-1 shrink-0"
                 >
-                  {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                  {copied ? (
+                    <Check className="w-3 h-3" style={{ color: 'var(--accent-good)' }} />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
                   {copied ? 'Copiado' : 'Copiar'}
                 </button>
               </div>

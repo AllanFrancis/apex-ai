@@ -31,15 +31,86 @@
   font-display: swap;
 }
 
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg-canvas: #090c10;
+  --bg-chrome: #0c1016;
+  --bg-surface: #10151c;
+  --bg-inset: #0b0f14;
+  --bg-tile: rgba(255, 255, 255, 0.035);
+  --bg-hover: rgba(255, 255, 255, 0.075);
+  --bg-sticky: rgba(9, 12, 16, 0.94);
+  --border-app: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.13);
+  --text-primary: #eef3f8;
+  --text-secondary: #cbd5e1;
+  --text-muted: #8496ab;
+  --accent-sky: #38bdf8;
+  --accent-sky-soft: rgba(56, 189, 248, 0.14);
+  --accent-sky-border: rgba(56, 189, 248, 0.32);
+  --accent-good: #2fd675;
+  --accent-good-soft: rgba(47, 214, 117, 0.14);
+  --accent-good-border: rgba(47, 214, 117, 0.32);
+  --accent-warn: #f5b82e;
+  --accent-warn-soft: rgba(245, 184, 46, 0.14);
+  --accent-warn-border: rgba(245, 184, 46, 0.35);
+  --accent-bad: #fb7185;
+  --accent-bad-soft: rgba(239, 68, 68, 0.16);
+  --accent-bad-border: rgba(248, 113, 113, 0.36);
+  --card-shadow: none;
+  --scroll-thumb: rgba(148, 163, 184, 0.24);
+  --scroll-thumb-hover: rgba(148, 163, 184, 0.42);
+  --player-row-bg: rgba(245, 184, 46, 0.12);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg-canvas: #eef2f6;
+  --bg-chrome: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-inset: #f4f7fa;
+  --bg-tile: rgba(15, 23, 42, 0.03);
+  --bg-hover: rgba(15, 23, 42, 0.07);
+  --bg-sticky: rgba(238, 242, 246, 0.95);
+  --border-app: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.16);
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+  --accent-sky: #0284c7;
+  --accent-sky-soft: rgba(2, 132, 199, 0.11);
+  --accent-sky-border: rgba(2, 132, 199, 0.3);
+  --accent-good: #059669;
+  --accent-good-soft: rgba(5, 150, 105, 0.11);
+  --accent-good-border: rgba(5, 150, 105, 0.28);
+  --accent-warn: #b45309;
+  --accent-warn-soft: rgba(217, 119, 6, 0.12);
+  --accent-warn-border: rgba(217, 119, 6, 0.32);
+  --accent-bad: #e11d48;
+  --accent-bad-soft: rgba(225, 29, 72, 0.1);
+  --accent-bad-border: rgba(225, 29, 72, 0.3);
+  --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px rgba(15, 23, 42, 0.03);
+  --scroll-thumb: rgba(100, 116, 139, 0.3);
+  --scroll-thumb-hover: rgba(71, 85, 105, 0.5);
+  --player-row-bg: rgba(217, 119, 6, 0.11);
+}
+
 @layer base {
   html,
   body,
   #root {
     height: 100%;
     overflow: hidden;
-    background: #090c10;
-    color: #eef3f8;
+    background: var(--bg-canvas);
+    color: var(--text-primary);
     font-family: 'Google Sans', 'Segoe UI', system-ui, sans-serif;
+    transition: background-color 200ms ease, color 150ms ease;
+  }
+
+  select option {
+    background: var(--bg-surface);
+    color: var(--text-primary);
   }
 }
 
@@ -47,18 +118,168 @@
   font-variant-numeric: tabular-nums;
 }
 
+.bg-app-canvas {
+  background-color: var(--bg-canvas);
+  transition: background-color 200ms ease;
+}
+
+.bg-app-chrome {
+  background-color: var(--bg-chrome);
+  transition: background-color 200ms ease, border-color 200ms ease;
+}
+
+.bg-app-surface {
+  background-color: var(--bg-surface);
+  transition: background-color 200ms ease, border-color 200ms ease;
+}
+
+.bg-app-inset {
+  background-color: var(--bg-inset);
+  transition: background-color 200ms ease, border-color 200ms ease;
+}
+
+.border-app {
+  border-color: var(--border-app);
+}
+
+.text-app-primary {
+  color: var(--text-primary);
+}
+
+.text-app-secondary {
+  color: var(--text-secondary);
+}
+
+.text-app-muted {
+  color: var(--text-muted);
+}
+
 .panel-card {
-  background: #10151c;
-  border: 1px solid rgba(255, 255, 255, 0.065);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-app);
   border-radius: 12px;
+  box-shadow: var(--card-shadow);
+  transition: background-color 200ms ease, border-color 200ms ease, box-shadow 200ms ease;
+}
+
+.panel-inset {
+  background: var(--bg-inset);
+  border: 1px solid var(--border-app);
+  border-radius: 10px;
+  transition: background-color 200ms ease, border-color 200ms ease;
 }
 
 .panel-label {
   font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
-  color: #7d8ea3;
+  color: var(--text-muted);
+}
+
+.chip-btn {
+  background: var(--bg-tile);
+  border: 1px solid var(--border-app);
+  color: var(--text-secondary);
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 120ms ease;
+}
+
+.chip-btn:hover {
+  background: var(--accent-sky-soft);
+  border-color: var(--accent-sky-border);
+  color: var(--accent-sky);
+}
+
+.chip-btn:active {
+  transform: scale(0.98);
+}
+
+.action-tile {
+  background: var(--bg-tile);
+  border: 1px solid var(--border-app);
+  color: var(--text-primary);
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 100ms ease;
+}
+
+.action-tile:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.action-tile:active {
+  transform: scale(0.98);
+}
+
+.input-field {
+  background: var(--bg-inset);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  transition: border-color 150ms ease, background-color 200ms ease, color 150ms ease;
+}
+
+.input-field::placeholder {
+  color: var(--text-muted);
+}
+
+.input-field:focus {
+  outline: none;
+  border-color: var(--accent-sky);
+}
+
+@keyframes viewEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes msgEnter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes modalEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-view-enter {
+  animation: viewEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-msg-enter {
+  animation: msgEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-modal-enter {
+  animation: modalEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-view-enter,
+  .animate-msg-enter,
+  .animate-modal-enter {
+    animation: none !important;
+  }
+  * {
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* Scrollbar discreta */
@@ -70,9 +291,9 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
+  background: var(--scroll-thumb);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.38);
+  background: var(--scroll-thumb-hover);
 }

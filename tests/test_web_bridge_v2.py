@@ -29,7 +29,10 @@ def _make_mock_app(tmp_path: Path) -> RaceEngineerApp:
     return app
 
 
-def test_web_bridge_rest_assets_and_websocket(tmp_path: Path) -> None:
+def test_web_bridge_rest_assets_and_websocket(tmp_path: Path, monkeypatch) -> None:
+    opened_urls: list[str] = []
+    monkeypatch.setattr("src.ui.web_bridge.webbrowser.open", lambda u: opened_urls.append(u) or True)
+
     app = _make_mock_app(tmp_path)
     bridge = WebUIBridge(app, host="127.0.0.1", port=0)
     app.start(enable_hotkeys=False)
@@ -47,7 +50,25 @@ def test_web_bridge_rest_assets_and_websocket(tmp_path: Path) -> None:
                     st = await r.json()
                     assert st["type"] == "state"
                     assert st["session"]["connected"] is True
+                    assert st["ui"]["theme"] == "dark"
+                    assert "preview_mode" in st["obs"]
                     assert len(st["standings"]) >= 1
+
+                async with session.patch(f"{url}api/settings", json={"ui": {"theme": "light"}, "_silent": True}) as r:
+                    assert r.status == 200
+                    patched = await r.json()
+                    assert patched["settings"]["ui"]["theme"] == "light"
+
+                async with session.post(f"{url}api/obs/preview", json={"enabled": True}) as r:
+                    assert r.status == 200
+                    pv = await r.json()
+                    assert pv["preview_mode"] is True
+
+                async with session.post(f"{url}api/open-url", json={"url": "https://evil.example/hack"}) as r:
+                    assert r.status == 400
+                async with session.post(f"{url}api/open-url", json={"url": "https://discord.gg/dFawEuKMbr"}) as r:
+                    assert r.status == 200
+                assert opened_urls == ["https://discord.gg/dFawEuKMbr"]
 
                 async with session.get(f"{url}api/settings") as r:
                     assert r.status == 200
@@ -102,6 +123,26 @@ def test_web_bridge_rest_assets_and_websocket(tmp_path: Path) -> None:
                     lambda s: s["pit"]["scheduled"]["fuel_enabled"] is True and s["pit"]["scheduled"]["fuel_liters"] == 42.0
                 )
                 assert st_f["pit"]["scheduled"]["fuel_liters"] == 42.0
+
+                async with session.post(f"{url}api/pit", json={"action": "tires_front"}) as r:
+                    assert r.status == 200
+                st_tf = await _wait_state(lambda s: s["pit"]["scheduled"]["tires"] == ["LF", "RF"])
+                assert st_tf["pit"]["scheduled"]["tires"] == ["LF", "RF"]
+
+                async with session.post(f"{url}api/pit", json={"action": "windshield"}) as r:
+                    assert r.status == 200
+                st_ws = await _wait_state(lambda s: s["pit"]["scheduled"]["windshield_tearoff"] is True)
+                assert st_ws["pit"]["scheduled"]["windshield_tearoff"] is True
+
+                async with session.post(f"{url}api/pit", json={"action": "fast_repair"}) as r:
+                    assert r.status == 200
+                st_fr = await _wait_state(lambda s: s["pit"]["scheduled"]["fast_repair"] is True)
+                assert st_fr["pit"]["scheduled"]["fast_repair"] is True
+
+                async with session.post(f"{url}api/pit", json={"action": "chat", "macro": 5}) as r:
+                    assert r.status == 200
+                    d_ch = await r.json()
+                    assert "#5" in d_ch["message"]
 
                 ws_url = url.replace("http://", "ws://") + "ws"
                 async with session.ws_connect(ws_url) as ws:

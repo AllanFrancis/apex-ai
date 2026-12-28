@@ -101,3 +101,8 @@ overlays:
 obs:
   enabled: true
   port: 4747
+ui:
+  theme: dark
+  show_discord_card: true
+  minimize_to_tray: false
+  start_minimized_to_tray: false

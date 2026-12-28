@@ -1,4 +1,5 @@
 export type TabId = 'pitwall' | 'grid' | 'telemetry' | 'overlays' | 'help' | 'settings';
+export type ThemeMode = 'dark' | 'light';
 
 export interface FastTelemetry {
   type: 'fast';
@@ -215,11 +216,18 @@ export interface ApexState {
     api_key_masked: string;
     last_api_error: string | null;
   };
+  ui?: {
+    theme?: ThemeMode;
+    show_discord_card?: boolean;
+    minimize_to_tray?: boolean;
+    start_minimized_to_tray?: boolean;
+  };
   overlays: Record<string, any>;
   obs: {
     enabled?: boolean;
     running?: boolean;
     port?: number;
+    preview_mode?: boolean;
     specs: ObsSpec[];
   };
 }

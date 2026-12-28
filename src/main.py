@@ -366,6 +366,7 @@ class RaceEngineerApp:
                 "port": self.obs_server.port,
             },
             "ui": {
+                "theme": str(ui_raw.get("theme") or "dark") if str(ui_raw.get("theme") or "dark") in ("dark", "light") else "dark",
                 "show_discord_card": bool(ui_raw.get("show_discord_card", True)),
                 "minimize_to_tray": bool(ui_raw.get("minimize_to_tray", False)),
                 "start_minimized_to_tray": bool(ui_raw.get("start_minimized_to_tray", False)),
@@ -491,6 +492,10 @@ class RaceEngineerApp:
             ui_patch = patch.get("ui")
             if isinstance(ui_patch, dict):
                 ui_cfg = self.settings.setdefault("ui", {})
+                if "theme" in ui_patch:
+                    t_val = str(ui_patch["theme"] or "dark").strip().lower()
+                    if t_val in ("dark", "light"):
+                        ui_cfg["theme"] = t_val
                 if "show_discord_card" in ui_patch:
                     ui_cfg["show_discord_card"] = bool(ui_patch["show_discord_card"])
                 if "minimize_to_tray" in ui_patch:

@@ -10,6 +10,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from src.ai.env_config import get_env_api_key, save_env_api_key
 from src.ai.providers import (
+    DEFAULT_PROVIDER_PRIORITY,
     OpenAICompatClient,
     ProviderHTTPStatusError,
     classify_provider_error,
@@ -299,6 +300,7 @@ def test_strategist_respects_isolated_env_path(tmp_path: Path, monkeypatch) -> N
 
 
 def test_deprecated_model_migration_billing_metadata_and_error_classification() -> None:
+    assert DEFAULT_PROVIDER_PRIORITY == ("groq", "gemini", "openrouter", "xai", "openai", "ollama")
     assert normalize_provider_model("groq", "llama-3.3-70b-versatile") == "qwen/qwen3.8-27b"
     assert normalize_provider_model("groq", "llama-3.1-8b-instant") == "qwen/qwen3.8-27b"
     assert normalize_provider_model("groq", "qwen/qwen3-32b") == "qwen/qwen3.8-27b"

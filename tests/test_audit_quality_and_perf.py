@@ -117,6 +117,22 @@ def test_voices_catalog_grid_count_and_compound_query_routing() -> None:
     res_weather = router.try_handle_factual_query("qual a temperatura da pista e chance de chuva?", state)
     assert res_weather.handled is True
 
+    # Frases de clima/combustivel misturadas com pedido de acao devem ir para a IA (handled=False)
+    for action_mixed in (
+        "está chovendo forte, prepara pneu de chuva e combustível automático até o fim",
+        "tá chovendo, coloca pneu de chuva",
+        "quanto de combustível eu tenho e já abastece 30 litros",
+    ):
+        assert router.try_handle_factual_query(action_mixed, state).handled is False, action_mixed
+
+    # Perguntas puramente factuais continuam locais
+    for pure_factual in (
+        "tá chovendo?",
+        "o que está programado no box?",
+        "como trocar de voz?",
+    ):
+        assert router.try_handle_factual_query(pure_factual, state).handled is True, pure_factual
+
 
 def test_whisper_typos_unknown_overlay_and_abs_word_boundary() -> None:
     router = CommandRouter()

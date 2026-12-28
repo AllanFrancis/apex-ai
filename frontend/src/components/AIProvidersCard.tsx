@@ -23,7 +23,7 @@ interface TestResult {
   error?: string;
 }
 
-const DEFAULT_ORDER = ['gemini', 'groq', 'openrouter', 'xai', 'openai', 'ollama'];
+const DEFAULT_ORDER = ['groq', 'gemini', 'openrouter', 'xai', 'openai', 'ollama'];
 
 export interface AIProvidersCardProps {
   providers: AIProviderState[];
@@ -277,7 +277,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
       </div>
 
       <p className="text-[11.5px] text-app-muted leading-relaxed">
-        Cadastre uma ou mais chaves (salvas exclusivamente no arquivo <code>.env</code> local) e defina a ordem de prioridade com as setas. Para usar <strong>100% grátis</strong>, priorize <strong>Google Gemini</strong>, <strong>Groq</strong> (funciona em US$ 0) e <strong>OpenRouter</strong> (usando <code>openrouter/free</code> ou modelos <code>:free</code>) — <strong>xAI Grok</strong> e <strong>OpenAI</strong> são pagos e exigem créditos pré-pagos.
+        Cadastre uma ou mais chaves (salvas exclusivamente no arquivo <code>.env</code> local) e defina a ordem de prioridade com as setas. Para usar <strong>100% grátis</strong>, priorize <strong>Groq</strong> (funciona em US$ 0 e é o mais rápido), <strong>Google Gemini</strong> e <strong>OpenRouter</strong> (usando <code>openrouter/free</code> ou modelos <code>:free</code>) — <strong>xAI Grok</strong> e <strong>OpenAI</strong> são pagos e exigem créditos pré-pagos.
       </p>
 
       <div className="space-y-2">

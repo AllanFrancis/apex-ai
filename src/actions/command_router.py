@@ -315,6 +315,18 @@ _FACTUAL_BLOCK_MARKERS = (
     "faco undercut",
 )
 
+_FACTUAL_ACTION_INTENT_RE = re.compile(
+    r"\b("
+    r"prepara|preparar|agenda|agendar|programa|programar|coloca|colocar|bota|botar|poe|por|"
+    r"troca|trocar|abastece|abastecer|ativa|ativar|desativa|desativar|desmarca|desmarcar|"
+    r"limpa|limpar|zera|zerar|oculta|ocultar|esconde|esconder|mostra|mostrar|abre|abrir|"
+    r"manda|mandar|envia|enviar|avisa|avisar|aumenta|abaixa|diminui|muta|silencia|"
+    r"deixa\s+preparad[oa]|deixa\s+marcad[oa]|deixa\s+programad[oa]"
+    r")\b"
+)
+
+_VOICE_INFO_PHRASES = ("trocar a voz", "trocar de voz", "mudar a voz")
+
 
 def _spoken_lap_time(sec: float | None) -> str:
     if sec is None or sec <= 0:
@@ -1349,6 +1361,10 @@ class CommandRouter:
 
         # Bloqueio estrito anti-falso-positivo para perguntas abertas / estrategicas
         if any(marker in norm for marker in _FACTUAL_BLOCK_MARKERS) or re.search(r"\bdicas?\b", norm):
+            return RoutedExecution(handled=False, reply="")
+
+        # Perguntas factuais misturadas com pedido de acao (ex: "esta chovendo, prepara pneu de chuva") vao para a IA
+        if _FACTUAL_ACTION_INTENT_RE.search(norm) and not any(vp in norm for vp in _VOICE_INFO_PHRASES):
             return RoutedExecution(handled=False, reply="")
 
         # Perguntas compostas com 2+ dominios ("quantas pessoas e qual o SOF?") vao para a IA

@@ -75,8 +75,8 @@ ai:
   language: pt-BR
   history_turns: 6
   provider_priority:
-  - gemini
   - groq
+  - gemini
   - openrouter
   - xai
   - openai

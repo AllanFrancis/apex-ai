@@ -95,7 +95,7 @@ export const SettingsView: React.FC<{
   const [outputs, setOutputs] = useState<AudioDev[]>([]);
   const [controllers, setControllers] = useState<ControllerDev[]>([]);
   const [pttFormatted, setPttFormatted] = useState('');
-  const [aiPriority, setAiPriority] = useState<string[]>(['gemini', 'groq', 'openrouter', 'xai', 'openai', 'ollama']);
+  const [aiPriority, setAiPriority] = useState<string[]>(['groq', 'gemini', 'openrouter', 'xai', 'openai', 'ollama']);
   const [aiKeyDrafts, setAiKeyDrafts] = useState<Record<string, string>>({});
   const [aiDirtyKeys, setAiDirtyKeys] = useState<Record<string, boolean>>({});
   const [aiModelDrafts, setAiModelDrafts] = useState<Record<string, string>>({});
@@ -638,7 +638,7 @@ export const SettingsView: React.FC<{
         enabledDrafts={aiEnabledDrafts}
         baseUrlDrafts={aiBaseUrlDrafts}
         onMovePriority={moveAiPriority}
-        onResetPriority={() => setAiPriority(['gemini', 'groq', 'openrouter', 'xai', 'openai', 'ollama'])}
+        onResetPriority={() => setAiPriority(['groq', 'gemini', 'openrouter', 'xai', 'openai', 'ollama'])}
         onToggleEnabled={(pid, en) => setAiEnabledDrafts((prev) => ({ ...prev, [pid]: en }))}
         onChangeModel={(pid, model) => setAiModelDrafts((prev) => ({ ...prev, [pid]: model }))}
         onChangeBaseUrl={(pid, url) => setAiBaseUrlDrafts((prev) => ({ ...prev, [pid]: url }))}

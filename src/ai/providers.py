@@ -31,22 +31,6 @@ class ProviderSpec:
 
 PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
     ProviderSpec(
-        id="gemini",
-        name="Google Gemini",
-        badge="Gratuito · Sem cartão",
-        billing_tier="free",
-        billing_note="Plano gratuito no Google AI Studio (sem cartão). Pode sofrer limite de requisições por minuto (429) — cadastre Groq ou OpenRouter como backup.",
-        env_var="GEMINI_API_KEY",
-        protocol="gemini_sdk",
-        requires_api_key=True,
-        default_enabled=True,
-        default_model="gemini-3.5-flash-lite",
-        suggested_models=("gemini-3.5-flash-lite", "gemini-3.8-flash"),
-        base_url="",
-        console_url="https://aistudio.google.com/apikey",
-        placeholder="Cole sua chave AIza...",
-    ),
-    ProviderSpec(
         id="groq",
         name="Groq",
         badge="Gratuito · ~700 ms",
@@ -61,6 +45,22 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         base_url="https://api.groq.com/openai/v1",
         console_url="https://console.groq.com/keys",
         placeholder="Cole sua chave gsk_...",
+    ),
+    ProviderSpec(
+        id="gemini",
+        name="Google Gemini",
+        badge="Gratuito · Sem cartão",
+        billing_tier="free",
+        billing_note="Plano gratuito no Google AI Studio (sem cartão). Pode sofrer limite de requisições por minuto (429) — cadastre Groq ou OpenRouter como backup.",
+        env_var="GEMINI_API_KEY",
+        protocol="gemini_sdk",
+        requires_api_key=True,
+        default_enabled=True,
+        default_model="gemini-3.5-flash-lite",
+        suggested_models=("gemini-3.5-flash-lite", "gemini-3.8-flash"),
+        base_url="",
+        console_url="https://aistudio.google.com/apikey",
+        placeholder="Cole sua chave AIza...",
     ),
     ProviderSpec(
         id="openrouter",
@@ -313,7 +313,7 @@ def classify_provider_error(provider_name: str, exc: Exception) -> tuple[str, st
     ):
         return (
             "fatal",
-            f"Sem créditos na API {provider_name} (402) — esta API é paga ou esgotou o saldo pré-pago. Verifique o faturamento ou use um provedor gratuito (Gemini, Groq ou OpenRouter :free).",
+            f"Sem créditos na API {provider_name} (402) — esta API é paga ou esgotou o saldo pré-pago. Verifique o faturamento ou use um provedor gratuito (Groq, Gemini ou OpenRouter :free).",
             300.0,
         )
     if "404" in msg and any(

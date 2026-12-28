@@ -7,6 +7,7 @@ import faulthandler
 import json
 import os
 from pathlib import Path
+import secrets
 import sys
 import threading
 import time
@@ -249,6 +250,13 @@ class RaceEngineerApp:
             port=int(obs_cfg.get("port", 4747)),
             get_track_points=self.get_track_map_points,
         )
+        self._companion_callback: Any = None
+        comp_cfg = settings.setdefault("companion", {})
+        if isinstance(comp_cfg, dict):
+            comp_cfg.setdefault("enabled", False)
+            comp_cfg.setdefault("port", 4780)
+            comp_cfg.setdefault("allow_controls", False)
+            comp_cfg.setdefault("pin", "")
 
     def get_track_map_points(self, track_name: str) -> list[tuple[float, float]] | None:
         m = self.track_map.get_map(track_name)
@@ -434,11 +442,41 @@ class RaceEngineerApp:
         except ValueError:
             pass
 
+    def set_companion_callback(self, cb: Any) -> None:
+        self._companion_callback = cb
+
+    def get_companion_settings(self) -> dict[str, Any]:
+        with self._settings_lock:
+            raw = self.settings.get("companion")
+            comp = dict(raw) if isinstance(raw, dict) else {}
+        try:
+            port = max(1024, min(65535, int(comp.get("port", 4780))))
+        except (TypeError, ValueError):
+            port = 4780
+        raw_pin = str(comp.get("pin") or "").strip()
+        pin = raw_pin if len(raw_pin) == 4 and raw_pin.isdigit() else ""
+        return {
+            "enabled": bool(comp.get("enabled", False)),
+            "port": port,
+            "allow_controls": bool(comp.get("allow_controls", False)),
+            "pin": pin,
+        }
+
+    def regenerate_companion_pin(self) -> str:
+        new_pin = f"{secrets.randbelow(10000):04d}"
+        self.apply_settings_update({"companion": {"pin": new_pin}, "_silent": True})
+        return new_pin
+
     def get_public_settings(self) -> dict[str, Any]:
         with self._settings_lock:
             ui_raw = dict(self.settings.get("ui") or {})
             audio_raw = dict(self.settings.get("audio") or {})
             ov_snap = self._get_overlays_snapshot()
+        comp_snap = self.get_companion_settings()
+        try:
+            font_scale = max(85, min(135, int(round(float(ui_raw.get("font_scale", 100))))))
+        except (TypeError, ValueError):
+            font_scale = 100
         cur_tts_provider = "piper" if isinstance(self.tts, PiperTTSClient) else ("edge" if isinstance(self.tts, EdgeTTSClient) else str(audio_raw.get("tts_provider") or "piper"))
         cur_piper_voice = self.tts.voice_name if isinstance(self.tts, PiperTTSClient) else str(audio_raw.get("piper_voice") or DEFAULT_PIPER_VOICE)
         cur_edge_voice = self.tts.voice_name if isinstance(self.tts, EdgeTTSClient) else str(audio_raw.get("edge_voice") or "pt-BR-AntonioNeural")
@@ -475,8 +513,10 @@ class RaceEngineerApp:
                 "running": self.obs_server.is_running,
                 "port": self.obs_server.port,
             },
+            "companion": comp_snap,
             "ui": {
                 "theme": str(ui_raw.get("theme") or "dark") if str(ui_raw.get("theme") or "dark") in ("dark", "light") else "dark",
+                "font_scale": font_scale,
                 "v2_tour_completed": bool(ui_raw.get("v2_tour_completed", False)),
                 "show_discord_card": bool(ui_raw.get("show_discord_card", True)),
                 "minimize_to_tray": bool(ui_raw.get("minimize_to_tray", False)),
@@ -498,6 +538,7 @@ class RaceEngineerApp:
     def apply_settings_update(self, patch: dict[str, Any]) -> dict[str, Any]:
         """Aplica alteracoes vindas das Configuracoes ao vivo e salva em config/settings.yaml."""
         ov_snapshot: dict[str, Any] | None = None
+        companion_changed = False
         yaml_text: str | None = None
         ai_feed_msg: tuple[str, str] | None = None
 
@@ -633,6 +674,11 @@ class RaceEngineerApp:
                     t_val = str(ui_patch["theme"] or "dark").strip().lower()
                     if t_val in ("dark", "light"):
                         ui_cfg["theme"] = t_val
+                if "font_scale" in ui_patch:
+                    try:
+                        ui_cfg["font_scale"] = max(85, min(135, int(round(float(ui_patch["font_scale"])))))
+                    except (TypeError, ValueError):
+                        pass
                 if "v2_tour_completed" in ui_patch:
                     ui_cfg["v2_tour_completed"] = bool(ui_patch["v2_tour_completed"])
                 if "show_discord_card" in ui_patch:
@@ -641,6 +687,31 @@ class RaceEngineerApp:
                     ui_cfg["minimize_to_tray"] = bool(ui_patch["minimize_to_tray"])
                 if "start_minimized_to_tray" in ui_patch:
                     ui_cfg["start_minimized_to_tray"] = bool(ui_patch["start_minimized_to_tray"])
+
+            comp_patch = patch.get("companion")
+            if isinstance(comp_patch, dict):
+                comp_cfg = self.settings.setdefault("companion", {})
+                if "enabled" in comp_patch:
+                    comp_cfg["enabled"] = bool(comp_patch["enabled"])
+                    companion_changed = True
+                if "port" in comp_patch:
+                    try:
+                        comp_cfg["port"] = max(1024, min(65535, int(comp_patch["port"])))
+                        companion_changed = True
+                    except (TypeError, ValueError):
+                        pass
+                if "allow_controls" in comp_patch:
+                    comp_cfg["allow_controls"] = bool(comp_patch["allow_controls"])
+                if "pin" in comp_patch:
+                    raw_pin = str(comp_patch["pin"] or "").strip()
+                    if len(raw_pin) == 4 and raw_pin.isdigit():
+                        comp_cfg["pin"] = raw_pin
+                    elif raw_pin == "":
+                        comp_cfg["pin"] = ""
+                if bool(comp_cfg.get("allow_controls", False)):
+                    cur_pin = str(comp_cfg.get("pin") or "").strip()
+                    if not (len(cur_pin) == 4 and cur_pin.isdigit()):
+                        comp_cfg["pin"] = f"{secrets.randbelow(10000):04d}"
 
             af_patch = patch.get("auto_fuel")
             if isinstance(af_patch, dict):
@@ -681,6 +752,12 @@ class RaceEngineerApp:
                     cb(ov_snapshot)
                 except Exception:
                     pass
+
+        if companion_changed and self._companion_callback is not None:
+            try:
+                self._companion_callback()
+            except Exception:
+                pass
 
         if ai_feed_msg is not None:
             self._add_feed("pit", "IA GEMINI", ai_feed_msg[0])

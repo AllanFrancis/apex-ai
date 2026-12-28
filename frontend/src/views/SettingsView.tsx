@@ -1,20 +1,44 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
   ClipboardPaste,
+  Copy,
+  Disc,
   ExternalLink,
   Eye,
   EyeOff,
+  Gauge,
   KeyRound,
+  Lock,
   Mic,
   Moon,
+  RefreshCw,
   Save,
+  Smartphone,
   Sun,
   Trash2,
   Tv,
   Volume2,
 } from 'lucide-react';
+import { QrCodeBox } from '../components/QrCodeBox';
 import type { ThemeMode, VoiceOption } from '../types/telemetry';
+
+interface CompanionInfo {
+  enabled: boolean;
+  active: boolean;
+  lan_ip: string;
+  port: number;
+  local_port: number;
+  dash_url: string;
+  focus_url: string;
+  local_dash_url: string;
+  local_focus_url: string;
+  allow_controls: boolean;
+  pin_required: boolean;
+  pin?: string;
+  error?: string;
+}
 
 interface AudioDev {
   index: number;
@@ -45,12 +69,24 @@ const RULE_LABELS: Record<string, string> = {
 export const SettingsView: React.FC<{
   theme: ThemeMode;
   onSetTheme: (theme: ThemeMode) => void;
+  fontScale: number;
+  onChangeFontScale: (next: number) => void;
   onPatchSettings: (patch: Record<string, unknown>) => Promise<any>;
   onOpenUrl: (url: string) => void;
   voices: VoiceOption[];
   onSelectVoice: (voiceId: string) => Promise<void>;
   selectingVoiceId: string | null;
-}> = ({ theme, onSetTheme, onPatchSettings, onOpenUrl, voices, onSelectVoice, selectingVoiceId }) => {
+}> = ({
+  theme,
+  onSetTheme,
+  fontScale,
+  onChangeFontScale,
+  onPatchSettings,
+  onOpenUrl,
+  voices,
+  onSelectVoice,
+  selectingVoiceId,
+}) => {
   const [cfg, setCfg] = useState<any>(null);
   const [inputs, setInputs] = useState<AudioDev[]>([]);
   const [outputs, setOutputs] = useState<AudioDev[]>([]);
@@ -61,17 +97,29 @@ export const SettingsView: React.FC<{
   const [capturingPtt, setCapturingPtt] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
   const [selectedVoiceId, setSelectedVoiceId] = useState<string>('piper:pt_BR-faber-medium');
+  const [compInfo, setCompInfo] = useState<CompanionInfo | null>(null);
+  const [qrTab, setQrTab] = useState<'dash' | 'focus'>('dash');
+  const [copiedUrl, setCopiedUrl] = useState('');
+
+  const refreshCompanionInfo = () => {
+    fetch('/api/companion/info')
+      .then((r) => r.json())
+      .then((info) => setCompInfo(info as CompanionInfo))
+      .catch(() => {});
+  };
 
   useEffect(() => {
     Promise.all([
       fetch('/api/settings').then((r) => r.json()),
       fetch('/api/devices').then((r) => r.json()),
-    ]).then(([s, d]) => {
+      fetch('/api/companion/info').then((r) => r.json()).catch(() => null),
+    ]).then(([s, d, c]) => {
       setCfg(s);
       setWakeText((s.voice?.wake_words ?? ['apex', 'engenheiro']).join(', '));
       setSelectedVoiceId(s.audio?.active_voice_id || 'piper:pt_BR-faber-medium');
       setInputs(d.inputs ?? []);
       setOutputs(d.outputs ?? []);
+      if (c) setCompInfo(c as CompanionInfo);
     });
   }, []);
 
@@ -157,9 +205,15 @@ export const SettingsView: React.FC<{
       },
       ui: {
         theme,
+        font_scale: fontScale,
         show_discord_card: Boolean(cfg.ui?.show_discord_card ?? true),
         minimize_to_tray: Boolean(cfg.ui?.minimize_to_tray ?? false),
         start_minimized_to_tray: Boolean(cfg.ui?.start_minimized_to_tray ?? false),
+      },
+      companion: {
+        enabled: Boolean(cfg.companion?.enabled ?? false),
+        port: Number(cfg.companion?.port ?? 4780),
+        allow_controls: Boolean(cfg.companion?.allow_controls ?? false),
       },
       obs: {
         enabled: Boolean(cfg.obs?.enabled ?? true),
@@ -178,6 +232,7 @@ export const SettingsView: React.FC<{
       setCfg(res.settings);
       setWakeText((res.settings.voice?.wake_words ?? ['apex', 'engenheiro']).join(', '));
     }
+    refreshCompanionInfo();
     if (selectedVoiceId && selectedVoiceId !== prevVoiceId) {
       await onSelectVoice(selectedVoiceId);
     }
@@ -214,37 +269,312 @@ export const SettingsView: React.FC<{
         </div>
       </div>
 
-      {/* Aparencia / Tema */}
-      <section className="panel-card p-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="text-[13px] font-semibold text-app-primary">Aparência</div>
-          <div className="text-[11.5px] text-app-muted">
-            Escolha entre o modo escuro (ideal no simulador) ou claro (estúdio diurno).
+      {/* Aparencia / Tema & Escala de Fonte */}
+      <section className="panel-card p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-[13px] font-semibold text-app-primary">Aparência</div>
+            <div className="text-[11.5px] text-app-muted">
+              Escolha entre o modo escuro (ideal no simulador) ou claro (estúdio diurno).
+            </div>
+          </div>
+          <div className="flex p-1 rounded-xl panel-inset gap-1">
+            <button
+              onClick={() => onSetTheme('dark')}
+              className="h-8 px-3 rounded-lg text-[11.5px] font-semibold flex items-center gap-1.5 transition"
+              style={
+                theme === 'dark'
+                  ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
+                  : { color: 'var(--text-muted)' }
+              }
+            >
+              <Moon className="w-3.5 h-3.5" /> Escuro
+            </button>
+            <button
+              onClick={() => onSetTheme('light')}
+              className="h-8 px-3 rounded-lg text-[11.5px] font-semibold flex items-center gap-1.5 transition"
+              style={
+                theme === 'light'
+                  ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
+                  : { color: 'var(--text-muted)' }
+              }
+            >
+              <Sun className="w-3.5 h-3.5" /> Claro
+            </button>
           </div>
         </div>
-        <div className="flex p-1 rounded-xl panel-inset gap-1">
-          <button
-            onClick={() => onSetTheme('dark')}
-            className="h-8 px-3 rounded-lg text-[11.5px] font-semibold flex items-center gap-1.5 transition"
+
+        <div className="pt-3 border-t border-app flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-[12.5px] font-semibold text-app-primary">Tamanho da Fonte ({fontScale}%)</div>
+            <div className="text-[11px] text-app-muted">
+              Ajuste a leitura global do painel para monitor/TV mais distante (85% a 135%).
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => onChangeFontScale(Math.max(85, fontScale - 5))}
+              className="h-8 px-2.5 rounded-lg action-tile text-xs font-bold"
+            >
+              A-
+            </button>
+            <input
+              type="range"
+              min={85}
+              max={135}
+              step={5}
+              value={fontScale}
+              onChange={(e) => onChangeFontScale(Number(e.target.value))}
+              className="w-32 sm:w-44 accent-sky-500"
+            />
+            <button
+              onClick={() => onChangeFontScale(Math.min(135, fontScale + 5))}
+              className="h-8 px-2.5 rounded-lg action-tile text-xs font-bold"
+            >
+              A+
+            </button>
+            <button
+              onClick={() => onChangeFontScale(100)}
+              className="h-8 px-2.5 rounded-lg chip-btn text-[11px] font-semibold"
+            >
+              100%
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Companion Dash & Modo Foco IA (Issue #2) */}
+      <section className="panel-card p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
+            <Smartphone className="w-4 h-4" style={{ color: 'var(--accent-sky)' }} />
+            Companion Dash & Modo Foco IA (Celular / Tablet / Tela Auxiliar)
+          </div>
+          <span
+            className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold border"
             style={
-              theme === 'dark'
-                ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
-                : { color: 'var(--text-muted)' }
+              compInfo?.active
+                ? {
+                    background: 'var(--accent-good-soft)',
+                    borderColor: 'var(--accent-good-border)',
+                    color: 'var(--accent-good)',
+                  }
+                : {
+                    background: 'var(--bg-tile)',
+                    borderColor: 'var(--border-app)',
+                    color: 'var(--text-muted)',
+                  }
             }
           >
-            <Moon className="w-3.5 h-3.5" /> Escuro
-          </button>
-          <button
-            onClick={() => onSetTheme('light')}
-            className="h-8 px-3 rounded-lg text-[11.5px] font-semibold flex items-center gap-1.5 transition"
-            style={
-              theme === 'light'
-                ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
-                : { color: 'var(--text-muted)' }
-            }
-          >
-            <Sun className="w-3.5 h-3.5" /> Claro
-          </button>
+            {compInfo?.active
+              ? `LAN ATIVA · ${compInfo.lan_ip}:${compInfo.port}`
+              : 'DESATIVADO (APENAS ESTE PC)'}
+          </span>
+        </div>
+
+        <p className="text-[11.5px] text-app-muted leading-relaxed">
+          Use um celular, tablet ou monitor secundário como painel de corrida (<code>/dash</code>) ou tela limpa da orbe IA (<code>/focus</code>). Desativado por padrão por privacidade — quando ativado, aceita conexões apenas na sua rede local.
+        </p>
+
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_auto] gap-4 items-start">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-4 text-[12px]">
+              <label className="inline-flex items-center gap-2 font-semibold text-app-primary cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(cfg.companion?.enabled ?? false)}
+                  onChange={async (e) => {
+                    const next = e.target.checked;
+                    updateSection('companion', { enabled: next });
+                    const res = await onPatchSettings({
+                      companion: { enabled: next, port: Number(cfg.companion?.port ?? 4780) },
+                      _silent: true,
+                    });
+                    if (res?.settings) setCfg(res.settings);
+                    refreshCompanionInfo();
+                  }}
+                  className="accent-sky-500 w-4 h-4"
+                />
+                Permitir acesso na rede local (LAN)
+              </label>
+
+              <label className="inline-flex items-center gap-1.5 text-app-muted">
+                Porta:
+                <input
+                  type="number"
+                  min={1024}
+                  max={65535}
+                  value={Number(cfg.companion?.port ?? 4780)}
+                  onChange={(e) => updateSection('companion', { port: Number(e.target.value) })}
+                  className="input-field w-24 h-8 px-2 rounded-lg tabular"
+                />
+              </label>
+            </div>
+
+            {compInfo?.error && (
+              <div
+                className="px-3 py-2 rounded-lg border text-[11.5px] font-medium"
+                style={{
+                  background: 'var(--accent-bad-soft)',
+                  borderColor: 'var(--accent-bad-border)',
+                  color: 'var(--accent-bad)',
+                }}
+              >
+                {compInfo.error}
+              </div>
+            )}
+
+            <div className="panel-inset p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 text-[12px] font-semibold text-app-primary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(cfg.companion?.allow_controls ?? false)}
+                    onChange={async (e) => {
+                      const next = e.target.checked;
+                      updateSection('companion', { allow_controls: next });
+                      const res = await onPatchSettings({
+                        companion: { allow_controls: next },
+                        _silent: true,
+                      });
+                      if (res?.settings) setCfg(res.settings);
+                      refreshCompanionInfo();
+                    }}
+                    className="accent-sky-500"
+                  />
+                  <Lock className="w-3.5 h-3.5 text-app-muted" />
+                  Permitir comandos táteis pelo celular (Box/Chat protegido por PIN)
+                </label>
+
+                {Boolean(cfg.companion?.allow_controls) && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-app-muted">PIN:</span>
+                    <span className="px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-500/30 text-sm font-bold tracking-[0.25em] tabular text-app-primary">
+                      {compInfo?.pin || cfg.companion?.pin || '----'}
+                    </span>
+                    <button
+                      onClick={async () => {
+                        const r = await fetch('/api/companion/regenerate-pin', { method: 'POST' });
+                        const d = await r.json().catch(() => null);
+                        if (d) {
+                          setCompInfo(d as CompanionInfo);
+                          updateSection('companion', { pin: d.pin });
+                        }
+                      }}
+                      className="h-8 px-2.5 rounded-lg action-tile text-[11px] font-semibold flex items-center gap-1"
+                      title="Gerar novo PIN de 4 dígitos"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" /> Novo PIN
+                    </button>
+                  </div>
+                )}
+              </div>
+              <div className="text-[11px] text-app-muted">
+                {Boolean(cfg.companion?.allow_controls)
+                  ? 'Configurações, chaves de API e downloads permanecem bloqueados (403) para dispositivos na LAN.'
+                  : 'Modo somente leitura ativo: celulares podem visualizar telemetria em tempo real sem enviar comandos.'}
+              </div>
+            </div>
+
+            {/* URLs + copiar + preview local */}
+            <div className="space-y-2">
+              {([
+                {
+                  id: 'dash' as const,
+                  label: 'Companion Dash',
+                  icon: Gauge,
+                  lanUrl: compInfo?.dash_url || '',
+                  localUrl: compInfo?.local_dash_url || '/dash',
+                },
+                {
+                  id: 'focus' as const,
+                  label: 'Modo Foco IA',
+                  icon: Disc,
+                  lanUrl: compInfo?.focus_url || '',
+                  localUrl: compInfo?.local_focus_url || '/focus',
+                },
+              ]).map((item) => {
+                const Icon = item.icon;
+                const displayUrl = compInfo?.active ? item.lanUrl : item.localUrl;
+                return (
+                  <div
+                    key={item.id}
+                    className="panel-inset px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px]"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-sky)' }} />
+                      <span className="font-semibold text-app-primary shrink-0">{item.label}:</span>
+                      <code className="text-app-secondary truncate">{displayUrl}</code>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        onClick={() => {
+                          navigator.clipboard?.writeText(displayUrl).catch(() => {});
+                          setCopiedUrl(item.id);
+                          window.setTimeout(() => setCopiedUrl(''), 1800);
+                        }}
+                        className="h-7 px-2 rounded-md chip-btn text-[10.5px] font-semibold flex items-center gap-1"
+                      >
+                        {copiedUrl === item.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        {copiedUrl === item.id ? 'Copiado' : 'Copiar'}
+                      </button>
+                      <button
+                        onClick={() => window.open(item.localUrl, '_blank', 'noopener')}
+                        className="h-7 px-2 rounded-md action-tile text-[10.5px] font-semibold flex items-center gap-1"
+                      >
+                        <ExternalLink className="w-3 h-3" /> Preview
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* QR Code */}
+          <div className="panel-inset p-3 flex flex-col items-center gap-2 min-w-[200px]">
+            <div className="flex p-0.5 rounded-lg bg-black/20 border border-app w-full">
+              <button
+                onClick={() => setQrTab('dash')}
+                className="flex-1 py-1 rounded-md text-[10.5px] font-bold transition"
+                style={
+                  qrTab === 'dash'
+                    ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
+                    : { color: 'var(--text-muted)' }
+                }
+              >
+                Dash
+              </button>
+              <button
+                onClick={() => setQrTab('focus')}
+                className="flex-1 py-1 rounded-md text-[10.5px] font-bold transition"
+                style={
+                  qrTab === 'focus'
+                    ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
+                    : { color: 'var(--text-muted)' }
+                }
+              >
+                Foco IA
+              </button>
+            </div>
+            <QrCodeBox
+              value={
+                compInfo?.active
+                  ? qrTab === 'dash'
+                    ? compInfo.dash_url
+                    : compInfo.focus_url
+                  : qrTab === 'dash'
+                  ? compInfo?.local_dash_url || `${window.location.origin}/dash`
+                  : compInfo?.local_focus_url || `${window.location.origin}/focus`
+              }
+              size={148}
+              label={
+                compInfo?.active
+                  ? `Escaneie no celular (${qrTab === 'dash' ? '/dash' : '/focus'})`
+                  : 'Ative a LAN acima para acessar do celular'
+              }
+            />
+          </div>
         </div>
       </section>
 

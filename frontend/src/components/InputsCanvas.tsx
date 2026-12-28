@@ -131,27 +131,27 @@ export const InputsCanvas: React.FC<{
   }, [subscribeFast]);
 
   return (
-    <div className="flex-1 flex flex-col gap-1.5 min-h-0">
+    <div className="flex flex-col gap-1 2xl:gap-1.5 shrink-0">
       <div className="flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2">
           <span
             ref={gearRef}
-            className="text-[20px] leading-none font-bold text-app-primary tabular w-8 h-8 inline-flex items-center justify-center panel-inset"
+            className="text-xl 2xl:text-[2rem] leading-none font-bold text-app-primary tabular w-8 h-8 2xl:w-11 2xl:h-11 inline-flex items-center justify-center panel-inset"
           >
             N
           </span>
           <div className="flex items-baseline gap-1">
-            <span ref={speedRef} className="text-[21px] leading-none font-bold text-app-primary tabular">
+            <span ref={speedRef} className="text-xl 2xl:text-[1.85rem] leading-none font-bold text-app-primary tabular">
               0
             </span>
-            <span className="text-[10px] text-app-muted font-medium">km/h</span>
+            <span className="text-[0.65rem] 2xl:text-[0.7rem] text-app-muted font-medium">km/h</span>
           </div>
         </div>
-        <span ref={rpmRef} className="text-[10.5px] font-medium text-app-muted tabular">
+        <span ref={rpmRef} className="text-[0.7rem] 2xl:text-sm font-semibold text-app-muted tabular">
           0 RPM
         </span>
       </div>
-      <canvas ref={canvasRef} className="w-full flex-1 min-h-[56px] block" />
+      <canvas ref={canvasRef} className="w-full h-[58px] 2xl:h-[118px] shrink-0 block" />
     </div>
   );
 };

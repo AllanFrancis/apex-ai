@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+import hmac
 import logging
 from pathlib import Path
 import socket
@@ -120,6 +121,52 @@ def _find_free_port(host: str = "127.0.0.1") -> int:
         return int(s.getsockname()[1])
 
 
+def detect_lan_ip() -> str:
+    """Detecta o IP local da maquina na LAN sem enviar pacotes."""
+    sock: socket.socket | None = None
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.connect(("8.8.8.8", 80))
+        ip = str(sock.getsockname()[0] or "").strip()
+        return ip if ip else "127.0.0.1"
+    except OSError:
+        try:
+            ip = socket.gethostbyname(socket.gethostname())
+            return ip if ip and not ip.startswith("127.") else "127.0.0.1"
+        except OSError:
+            return "127.0.0.1"
+    finally:
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+
+def is_loopback_remote(remote: str | None) -> bool:
+    if not remote:
+        return False
+    addr = remote.strip().lower()
+    return addr in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+
+_LAN_ADMIN_ROUTES: set[tuple[str, str]] = {
+    ("GET", "/api/settings"),
+    ("PATCH", "/api/settings"),
+    ("POST", "/api/open-url"),
+    ("POST", "/api/ptt/capture"),
+    ("POST", "/api/voices/select"),
+    ("POST", "/api/obs/preview"),
+    ("POST", "/api/companion/regenerate-pin"),
+}
+
+_LAN_CONTROL_ROUTES: set[tuple[str, str]] = {
+    ("POST", "/api/pit"),
+    ("POST", "/api/command"),
+    ("POST", "/api/mic/toggle"),
+}
+
+
 def _safe_frontend_dist() -> Path:
     return get_resource_path("frontend", "dist")
 
@@ -183,10 +230,17 @@ class WebUIBridge:
         self._ws_clients: set[web.WebSocketResponse] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._runner: web.AppRunner | None = None
+        self._lan_site: web.TCPSite | None = None
+        self._lan_port: int | None = None
+        self._lan_error: str = ""
+        self._lan_lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
         self._ready_event = threading.Event()
         self._start_error: Exception | None = None
+
+        if hasattr(self.app, "set_companion_callback"):
+            self.app.set_companion_callback(self.sync_companion_site)
 
     @property
     def url(self) -> str:
@@ -219,6 +273,8 @@ class WebUIBridge:
             "rpm": round(s.rpm, 0),
             "rpm_shift": round(s.rpm_shift or 7600.0, 0),
             "rpm_redline": round(s.rpm_redline or 8200.0, 0),
+            "rpm_pct": round(max(0.0, min(1.0, float(s.rpm) / float(s.rpm_redline or s.rpm_shift or 8000.0))), 4),
+            "car_left_right": int(s.car_left_right or 0),
             "throttle": round(s.inputs.throttle, 4),
             "brake": round(s.inputs.brake, 4),
             "clutch": round(s.inputs.clutch, 4),
@@ -393,6 +449,11 @@ class WebUIBridge:
             },
             "ui": pub_cfg.get("ui") or {},
             "ui_nav": self.app.get_ui_navigation_state(),
+            "companion": {
+                "enabled": bool(self._get_companion_cfg().get("enabled", False)),
+                "allow_controls": bool(self._get_companion_cfg().get("allow_controls", False)),
+                "port": int(self._get_companion_cfg().get("port", 4780)),
+            },
             "overlays": pub_cfg.get("overlays") or {},
             "obs": {
                 **(pub_cfg.get("obs") or {}),
@@ -411,10 +472,150 @@ class WebUIBridge:
             },
         }
 
+    def _get_companion_cfg(self) -> dict[str, Any]:
+        if hasattr(self.app, "get_companion_settings"):
+            return self.app.get_companion_settings()
+        pub = self.app.get_public_settings()
+        raw = pub.get("companion")
+        comp = dict(raw) if isinstance(raw, dict) else {}
+        return {
+            "enabled": bool(comp.get("enabled", False)),
+            "port": int(comp.get("port", 4780) or 4780),
+            "allow_controls": bool(comp.get("allow_controls", False)),
+            "pin": str(comp.get("pin") or "").strip(),
+        }
+
+    def build_companion_info(self, *, is_loopback: bool) -> dict[str, Any]:
+        comp = self._get_companion_cfg()
+        lan_ip = detect_lan_ip()
+        port = int(comp.get("port", 4780))
+        with self._lan_lock:
+            active = self._lan_site is not None and self._lan_port == port
+            err = self._lan_error
+        allow_controls = bool(comp.get("allow_controls", False))
+        pin = str(comp.get("pin") or "").strip()
+        info: dict[str, Any] = {
+            "enabled": bool(comp.get("enabled", False)),
+            "active": active,
+            "lan_ip": lan_ip,
+            "port": port,
+            "local_port": self.port,
+            "dash_url": f"http://{lan_ip}:{port}/dash",
+            "focus_url": f"http://{lan_ip}:{port}/focus",
+            "local_dash_url": f"http://127.0.0.1:{self.port}/dash",
+            "local_focus_url": f"http://127.0.0.1:{self.port}/focus",
+            "allow_controls": allow_controls,
+            "pin_required": allow_controls and bool(pin),
+            "error": err,
+        }
+        if is_loopback:
+            info["pin"] = pin
+        return info
+
+    async def _apply_companion_site_async(self) -> dict[str, Any]:
+        if self._runner is None:
+            return self.build_companion_info(is_loopback=True)
+        comp = self._get_companion_cfg()
+        want_enabled = bool(comp.get("enabled", False))
+        want_port = int(comp.get("port", 4780))
+
+        with self._lan_lock:
+            cur_site = self._lan_site
+            cur_port = self._lan_port
+
+        need_stop = cur_site is not None and (not want_enabled or cur_port != want_port)
+        if need_stop and cur_site is not None:
+            try:
+                await cur_site.stop()
+            except Exception as exc:
+                logger.warning("Falha ao parar listener LAN do Companion: %s", exc)
+            with self._lan_lock:
+                self._lan_site = None
+                self._lan_port = None
+                self._lan_error = ""
+            cur_site = None
+
+        if want_enabled and cur_site is None:
+            try:
+                new_site = web.TCPSite(self._runner, host="0.0.0.0", port=want_port)
+                await new_site.start()
+                with self._lan_lock:
+                    self._lan_site = new_site
+                    self._lan_port = want_port
+                    self._lan_error = ""
+                logger.info("Companion LAN ativo em http://%s:%d/dash", detect_lan_ip(), want_port)
+            except OSError as exc:
+                msg = f"Porta {want_port} indisponível: {exc}"
+                with self._lan_lock:
+                    self._lan_site = None
+                    self._lan_port = None
+                    self._lan_error = msg
+                logger.warning("Falha ao abrir Companion LAN: %s", msg)
+        elif not want_enabled:
+            with self._lan_lock:
+                self._lan_error = ""
+
+        return self.build_companion_info(is_loopback=True)
+
+    def sync_companion_site(self) -> dict[str, Any]:
+        loop = self._loop
+        if loop is None or not loop.is_running():
+            return self.build_companion_info(is_loopback=True)
+        fut = asyncio.run_coroutine_threadsafe(self._apply_companion_site_async(), loop)
+        try:
+            return fut.result(timeout=4.0)
+        except Exception as exc:
+            with self._lan_lock:
+                self._lan_error = str(exc)
+            return self.build_companion_info(is_loopback=True)
+
+    @web.middleware
+    async def _lan_security_middleware(self, request: web.Request, handler: Any) -> web.StreamResponse:
+        if is_loopback_remote(request.remote):
+            return await handler(request)
+
+        route_key = (request.method.upper(), request.path)
+        if route_key in _LAN_ADMIN_ROUTES:
+            return web.json_response(
+                {"ok": False, "error": "Ação administrativa permitida apenas no PC principal."},
+                status=403,
+            )
+
+        if route_key in _LAN_CONTROL_ROUTES:
+            comp = self._get_companion_cfg()
+            if not bool(comp.get("allow_controls", False)):
+                return web.json_response(
+                    {"ok": False, "error": "Modo somente leitura ativo no Companion.", "read_only": True},
+                    status=403,
+                )
+            expected_pin = str(comp.get("pin") or "").strip()
+            if not expected_pin:
+                return web.json_response(
+                    {"ok": False, "error": "Configure um PIN de 4 dígitos no PC principal.", "pin_required": True},
+                    status=403,
+                )
+            supplied_pin = str(request.headers.get("X-Apex-Pin") or "").strip()
+            if not supplied_pin:
+                try:
+                    body = await request.json()
+                    if isinstance(body, dict):
+                        supplied_pin = str(body.get("pin") or "").strip()
+                except Exception:
+                    supplied_pin = ""
+            if not hmac.compare_digest(supplied_pin, expected_pin):
+                return web.json_response(
+                    {"ok": False, "error": "PIN inválido ou ausente.", "pin_required": True},
+                    status=403,
+                )
+
+        return await handler(request)
+
     def _create_aiohttp_app(self) -> web.Application:
-        wapp = web.Application()
+        wapp = web.Application(middlewares=[self._lan_security_middleware])
         wapp.router.add_get("/ws", self._handle_ws)
         wapp.router.add_get("/api/state", self._handle_get_state)
+        wapp.router.add_get("/api/companion/info", self._handle_companion_info)
+        wapp.router.add_post("/api/companion/regenerate-pin", self._handle_companion_regenerate_pin)
         wapp.router.add_post("/api/command", self._handle_command)
         wapp.router.add_post("/api/pit", self._handle_pit)
         wapp.router.add_post("/api/mic/toggle", self._handle_mic_toggle)
@@ -431,6 +632,8 @@ class WebUIBridge:
         wapp.router.add_post("/api/voices/select", self._handle_select_voice)
         wapp.router.add_post("/api/obs/preview", self._handle_obs_preview)
         wapp.router.add_post("/api/open-url", self._handle_open_url)
+        wapp.router.add_get("/dash", self._handle_spa)
+        wapp.router.add_get("/focus", self._handle_spa)
 
         if self.assets_dir.is_dir():
             wapp.router.add_static("/assets/", path=str(self.assets_dir), show_index=False)
@@ -441,6 +644,14 @@ class WebUIBridge:
 
         wapp.router.add_get("/{tail:.*}", self._handle_spa)
         return wapp
+
+    async def _handle_companion_info(self, request: web.Request) -> web.Response:
+        return web.json_response(self.build_companion_info(is_loopback=is_loopback_remote(request.remote)))
+
+    async def _handle_companion_regenerate_pin(self, _request: web.Request) -> web.Response:
+        if hasattr(self.app, "regenerate_companion_pin"):
+            self.app.regenerate_companion_pin()
+        return web.json_response({"ok": True, **self.build_companion_info(is_loopback=True)})
 
     async def _handle_spa(self, request: web.Request) -> web.StreamResponse:
         tail = request.match_info.get("tail", "").lstrip("/")
@@ -793,6 +1004,8 @@ class WebUIBridge:
             loop.run_until_complete(runner.setup())
             site = web.TCPSite(runner, host=self.host, port=self.port)
             loop.run_until_complete(site.start())
+            if bool(self._get_companion_cfg().get("enabled", False)):
+                loop.run_until_complete(self._apply_companion_site_async())
             bcast_task = loop.create_task(self._broadcast_loop())
             self._ready_event.set()
             loop.run_until_complete(bcast_task)
@@ -809,6 +1022,9 @@ class WebUIBridge:
                 except Exception:
                     pass
             self._ws_clients.clear()
+            with self._lan_lock:
+                self._lan_site = None
+                self._lan_port = None
             if self._runner is not None:
                 try:
                     loop.run_until_complete(self._runner.cleanup())

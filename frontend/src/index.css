@@ -34,6 +34,7 @@
 :root,
 :root[data-theme='dark'] {
   color-scheme: dark;
+  --font-scale: 1;
   --bg-canvas: #090c10;
   --bg-chrome: #0c1016;
   --bg-surface: #10151c;
@@ -97,6 +98,10 @@
 }
 
 @layer base {
+  html {
+    font-size: calc(16px * var(--font-scale, 1));
+  }
+
   html,
   body,
   #root {
@@ -105,7 +110,10 @@
     background: var(--bg-canvas);
     color: var(--text-primary);
     font-family: 'Google Sans', 'Segoe UI', system-ui, sans-serif;
-    transition: background-color 200ms ease, color 150ms ease;
+  }
+
+  body {
+    font-size: 0.875rem;
   }
 
   select option {
@@ -120,22 +128,18 @@
 
 .bg-app-canvas {
   background-color: var(--bg-canvas);
-  transition: background-color 200ms ease;
 }
 
 .bg-app-chrome {
   background-color: var(--bg-chrome);
-  transition: background-color 200ms ease, border-color 200ms ease;
 }
 
 .bg-app-surface {
   background-color: var(--bg-surface);
-  transition: background-color 200ms ease, border-color 200ms ease;
 }
 
 .bg-app-inset {
   background-color: var(--bg-inset);
-  transition: background-color 200ms ease, border-color 200ms ease;
 }
 
 .border-app {
@@ -159,20 +163,18 @@
   border: 1px solid var(--border-app);
   border-radius: 12px;
   box-shadow: var(--card-shadow);
-  transition: background-color 200ms ease, border-color 200ms ease, box-shadow 200ms ease;
 }
 
 .panel-inset {
   background: var(--bg-inset);
   border: 1px solid var(--border-app);
   border-radius: 10px;
-  transition: background-color 200ms ease, border-color 200ms ease;
 }
 
 .panel-label {
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.09em;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-muted);
 }
@@ -268,6 +270,17 @@ select.input-field {
   }
 }
 
+@keyframes focusCardEnter {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .animate-view-enter {
   animation: viewEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -280,10 +293,15 @@ select.input-field {
   animation: modalEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.animate-focus-card {
+  animation: focusCardEnter 260ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-view-enter,
   .animate-msg-enter,
-  .animate-modal-enter {
+  .animate-modal-enter,
+  .animate-focus-card {
     animation: none !important;
   }
   * {

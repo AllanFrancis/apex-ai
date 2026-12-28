@@ -7,7 +7,9 @@ import { VoiceOrbDock } from './components/VoiceOrbDock';
 import { WhatsNewTourModal } from './components/WhatsNewTourModal';
 import { useApexBridge } from './hooks/useApexBridge';
 import type { TabId, ThemeMode, VoiceOption } from './types/telemetry';
+import { CompanionDashView } from './views/CompanionDashView';
 import { DiscordView } from './views/DiscordView';
+import { FocusModeView } from './views/FocusModeView';
 import { GridMapView } from './views/GridMapView';
 import { HelpView } from './views/HelpView';
 import { OverlaysObsView } from './views/OverlaysObsView';
@@ -15,13 +17,23 @@ import { PitWallView } from './views/PitWallView';
 import { SettingsView } from './views/SettingsView';
 import { TelemetryView } from './views/TelemetryView';
 
+function detectStandaloneRoute(): 'app' | 'dash' | 'focus' {
+  const path = (window.location.pathname || '/').toLowerCase();
+  if (path.startsWith('/dash')) return 'dash';
+  if (path.startsWith('/focus')) return 'focus';
+  return 'app';
+}
+
 export function App() {
+  const [route, setRoute] = useState<'app' | 'dash' | 'focus'>(detectStandaloneRoute);
+  const [focusModeDesktop, setFocusModeDesktop] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>('pitwall');
   const [navSubView, setNavSubView] = useState<string | null>(null);
   const [navSeq, setNavSeq] = useState(0);
   const lastUiNavSeqRef = useRef<number>(0);
 
   const [theme, setTheme] = useState<ThemeMode>('dark');
+  const [fontScale, setFontScale] = useState<number>(100);
   const [themeSynced, setThemeSynced] = useState(false);
   const [updateOpen, setUpdateOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
@@ -41,17 +53,40 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
+    document.documentElement.style.setProperty('--font-scale', String(fontScale / 100));
+  }, [fontScale]);
+
+  useEffect(() => {
+    const onPop = () => setRoute(detectStandaloneRoute());
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const navigateStandalone = useCallback((next: 'dash' | 'focus') => {
+    const targetPath = next === 'dash' ? '/dash' : '/focus';
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+    setRoute(next);
+  }, []);
+
+  useEffect(() => {
+    if (route !== 'app') return;
     fetch('/api/voices')
       .then((r) => r.json())
       .then((d) => setVoices(d.voices ?? []))
       .catch(() => {});
-  }, []);
+  }, [route]);
 
   useEffect(() => {
     if (!state || themeSynced) return;
     const saved = state.ui?.theme;
     if (saved === 'light' || saved === 'dark') {
       setTheme(saved);
+    }
+    const savedScale = Number(state.ui?.font_scale);
+    if (Number.isFinite(savedScale) && savedScale >= 85 && savedScale <= 135) {
+      setFontScale(Math.round(savedScale));
     }
     setThemeSynced(true);
   }, [state, themeSynced]);
@@ -67,25 +102,27 @@ export function App() {
   }, [state?.ui_nav]);
 
   useEffect(() => {
-    if (!state || welcomeCheckedRef.current) return;
+    if (!state || welcomeCheckedRef.current || route !== 'app') return;
     welcomeCheckedRef.current = true;
     if (state.ui?.v2_tour_completed === false) {
       window.setTimeout(() => setTourOpen(true), 350);
     } else if (state.ui?.show_discord_card) {
       window.setTimeout(() => setDiscordOpen(true), 450);
     }
-  }, [state]);
+  }, [state, route]);
 
-  // Atalhos globais (F1 Ajuda, Esc fecha modais)
+  // Atalhos globais (F1 Ajuda, Esc fecha modais / sai do Modo Foco)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'F1') {
         e.preventDefault();
+        setFocusModeDesktop(false);
         setActiveTab('help');
       } else if (e.key === 'Escape') {
         setUpdateOpen(false);
         setTourOpen(false);
         setDiscordOpen(false);
+        setFocusModeDesktop(false);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -96,6 +133,15 @@ export function App() {
     (next: ThemeMode) => {
       setTheme(next);
       patchSettings({ ui: { theme: next }, _silent: true });
+    },
+    [patchSettings]
+  );
+
+  const handleChangeFontScale = useCallback(
+    (next: number) => {
+      const clamped = Math.max(85, Math.min(135, Math.round(next)));
+      setFontScale(clamped);
+      patchSettings({ ui: { font_scale: clamped }, _silent: true });
     },
     [patchSettings]
   );
@@ -165,6 +211,46 @@ export function App() {
     }
   }, []);
 
+  if (route === 'dash') {
+    return (
+      <CompanionDashView
+        state={state}
+        wsConnected={wsConnected}
+        subscribeFast={subscribeFast}
+        onPitAction={sendPitAction}
+        onSwitchToFocus={() => navigateStandalone('focus')}
+      />
+    );
+  }
+
+  if (route === 'focus') {
+    return (
+      <FocusModeView
+        state={state}
+        theme={theme}
+        isStandalone
+        subscribeFast={subscribeFast}
+        onSendCommand={sendCommand}
+        onToggleMic={toggleMic}
+        onExit={() => navigateStandalone('dash')}
+        onSwitchToDash={() => navigateStandalone('dash')}
+      />
+    );
+  }
+
+  if (focusModeDesktop) {
+    return (
+      <FocusModeView
+        state={state}
+        theme={theme}
+        subscribeFast={subscribeFast}
+        onSendCommand={sendCommand}
+        onToggleMic={toggleMic}
+        onExit={() => setFocusModeDesktop(false)}
+      />
+    );
+  }
+
   return (
     <div className="h-screen w-screen overflow-hidden flex bg-app-canvas text-app-primary">
       <Sidebar
@@ -179,7 +265,10 @@ export function App() {
         <TopBar
           state={state}
           wsConnected={wsConnected}
-          onToggleMic={toggleMic}
+          fontScale={fontScale}
+          onChangeFontScale={handleChangeFontScale}
+          onOpenFocusMode={() => setFocusModeDesktop(true)}
+          onToggleMic={() => toggleMic()}
           onOpenSettings={() => setActiveTab('settings')}
           onCheckUpdates={() => setUpdateOpen(true)}
         />
@@ -223,6 +312,8 @@ export function App() {
               <SettingsView
                 theme={theme}
                 onSetTheme={handleSetTheme}
+                fontScale={fontScale}
+                onChangeFontScale={handleChangeFontScale}
                 onPatchSettings={patchSettings}
                 onOpenUrl={handleOpenUrl}
                 voices={voices}

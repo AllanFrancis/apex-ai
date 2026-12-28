@@ -198,3 +198,112 @@ def test_web_bridge_rest_assets_and_websocket(tmp_path: Path, monkeypatch) -> No
     finally:
         bridge.stop()
         app.stop()
+
+
+def test_font_scale_and_companion_lan_security(tmp_path: Path, monkeypatch) -> None:
+    app = _make_mock_app(tmp_path)
+    bridge = WebUIBridge(app, host="127.0.0.1", port=0)
+    app.start(enable_hotkeys=False)
+    url = bridge.start()
+    try:
+        for _ in range(30):
+            if app.latest_state.connected:
+                break
+            time.sleep(0.05)
+
+        async def _verify() -> None:
+            async with aiohttp.ClientSession() as session:
+                # Escala de fonte: clamp 85..135
+                async with session.patch(f"{url}api/settings", json={"ui": {"font_scale": 200}, "_silent": True}) as r:
+                    assert r.status == 200
+                    d = await r.json()
+                    assert d["settings"]["ui"]["font_scale"] == 135
+                async with session.patch(f"{url}api/settings", json={"ui": {"font_scale": 50}, "_silent": True}) as r:
+                    assert r.status == 200
+                    d = await r.json()
+                    assert d["settings"]["ui"]["font_scale"] == 85
+                async with session.patch(f"{url}api/settings", json={"ui": {"font_scale": 115}, "_silent": True}) as r:
+                    assert r.status == 200
+                    d = await r.json()
+                    assert d["settings"]["ui"]["font_scale"] == 115
+
+                # State broadcast nunca vaza PIN e expoe fast car_left_right / rpm_pct
+                st = bridge.build_state_payload()
+                assert st["ui"]["font_scale"] == 115
+                assert "pin" not in st["companion"]
+                fast = bridge.build_fast_payload()
+                assert "car_left_right" in fast and "rpm_pct" in fast
+
+                # Rotas SPA /dash e /focus respondem (200 se build existir, 503 caso contrario)
+                for route in ("dash", "focus"):
+                    async with session.get(f"{url}{route}") as r:
+                        assert r.status in (200, 503)
+
+                # Info local retorna PIN quando controles habilitados
+                async with session.get(f"{url}api/companion/info") as r:
+                    assert r.status == 200
+                    info = await r.json()
+                    assert info["enabled"] is False
+                    assert "pin" in info
+
+                # Habilitar controles gera PIN de 4 digitos automaticamente
+                async with session.patch(
+                    f"{url}api/settings",
+                    json={"companion": {"allow_controls": True}, "_silent": True},
+                ) as r:
+                    assert r.status == 200
+                    d_ctrl = await r.json()
+                    pin = d_ctrl["settings"]["companion"]["pin"]
+                    assert len(pin) == 4 and pin.isdigit()
+
+                # Regenerar PIN funciona via loopback
+                async with session.post(f"{url}api/companion/regenerate-pin") as r:
+                    assert r.status == 200
+                    regen = await r.json()
+                    assert len(regen["pin"]) == 4 and regen["pin"].isdigit()
+                    active_pin = regen["pin"]
+
+            # Simula cliente LAN (nao-loopback) direto no TestClient da aiohttp app
+            from aiohttp.test_utils import TestClient, TestServer
+
+            monkeypatch.setattr("src.ui.web_bridge.is_loopback_remote", lambda _remote: False)
+            wapp = bridge._create_aiohttp_app()
+            async with TestClient(TestServer(wapp)) as cli:
+                # Admin endpoints sempre bloqueados (403)
+                r = await cli.get("/api/settings")
+                assert r.status == 403
+                r = await cli.patch("/api/settings", json={"ui": {"theme": "light"}})
+                assert r.status == 403
+                r = await cli.post("/api/companion/regenerate-pin")
+                assert r.status == 403
+                r = await cli.post("/api/open-url", json={"url": "https://discord.gg/dFawEuKMbr"})
+                assert r.status == 403
+
+                # /api/companion/info na LAN nunca expoe PIN
+                r = await cli.get("/api/companion/info")
+                assert r.status == 200
+                lan_info = await r.json()
+                assert "pin" not in lan_info
+                assert lan_info["pin_required"] is True
+
+                # Controle com allow_controls=True sem PIN / PIN errado -> 403
+                r = await cli.post("/api/pit", json={"action": "clear"})
+                assert r.status == 403
+                assert (await r.json()).get("pin_required") is True
+                r = await cli.post("/api/pit", json={"action": "clear"}, headers={"X-Apex-Pin": "0000" if active_pin != "0000" else "9999"})
+                assert r.status == 403
+
+                # Controle com PIN valido -> 200
+                r = await cli.post("/api/pit", json={"action": "clear"}, headers={"X-Apex-Pin": active_pin})
+                assert r.status == 200
+
+                # Modo somente leitura bloqueia ate com PIN valido -> 403
+                app.apply_settings_update({"companion": {"allow_controls": False}, "_silent": True})
+                r = await cli.post("/api/pit", json={"action": "clear"}, headers={"X-Apex-Pin": active_pin})
+                assert r.status == 403
+                assert (await r.json()).get("read_only") is True
+
+        asyncio.run(_verify())
+    finally:
+        bridge.stop()
+        app.stop()

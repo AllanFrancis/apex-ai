@@ -30,7 +30,7 @@ export const StandingsTable: React.FC<{
 
   if (!rows.length) {
     return (
-      <div className="py-10 text-center text-[12px] text-app-muted">
+      <div className="py-10 text-center text-sm text-app-muted">
         Nenhum carro registrado na sessão ainda.
       </div>
     );
@@ -38,19 +38,19 @@ export const StandingsTable: React.FC<{
 
   return (
     <div className="overflow-auto h-full pr-1">
-      <table className="w-full border-collapse text-[11.5px] tabular">
+      <table className="w-full border-collapse text-[0.8125rem] 2xl:text-[0.875rem] tabular">
         <thead
-          className="sticky top-0 z-10 text-[9.5px] uppercase tracking-wider text-app-muted border-b border-app"
+          className="sticky top-0 z-10 text-[0.65rem] uppercase tracking-wider text-app-muted border-b border-app"
           style={{ background: 'var(--bg-surface)' }}
         >
           <tr>
-            <th className="py-2 pl-2 text-left w-7">P</th>
-            <th className="py-2 text-left w-9">#</th>
-            <th className="py-2 text-left">Piloto</th>
-            {!compact && <th className="py-2 text-center w-32">Lic · iR</th>}
-            <th className="py-2 text-right w-14">Gap</th>
-            {!compact && <th className="py-2 text-right w-16">Última</th>}
-            <th className="py-2 pr-2 text-right w-12">Stint</th>
+            <th className="py-1.5 pl-1.5 text-left w-6">P</th>
+            <th className="py-1.5 text-left w-8">#</th>
+            <th className="py-1.5 text-left">Piloto</th>
+            {!compact && <th className="py-1.5 text-center w-36">Lic · iR</th>}
+            <th className="py-1.5 text-right w-12">Gap</th>
+            {!compact && <th className="py-1.5 text-right w-20">Última</th>}
+            <th className="py-1.5 pr-1.5 text-right w-12">Stint</th>
           </tr>
         </thead>
         <tbody>
@@ -95,21 +95,21 @@ export const StandingsTable: React.FC<{
                     : 'hover:bg-[var(--bg-hover)] transition-colors'
                 }
               >
-                <td className="py-1.5 pl-2 font-semibold text-app-primary">{r.pos}</td>
+                <td className="py-1.5 pl-1.5 font-bold text-app-primary">{r.pos}</td>
                 <td className="py-1.5">
                   <span
-                    className="inline-block px-1.5 py-[1px] rounded text-[10px] font-semibold text-app-secondary"
+                    className="inline-block px-1 py-[1px] rounded text-[0.68rem] font-semibold text-app-secondary"
                     style={{ background: 'var(--bg-tile)' }}
                   >
                     {r.num}
                   </span>
                 </td>
                 <td className="py-1.5 min-w-0">
-                  <div className="flex items-center gap-1.5 min-w-0">
+                  <div className="flex items-center gap-1 min-w-0">
                     <FlagBadge code={r.cc} />
                     {r.logo &&
                       (isLight ? (
-                        <span className="w-[18px] h-[18px] rounded-[4px] bg-slate-800 flex items-center justify-center shrink-0 p-[2px]">
+                        <span className="w-[16px] h-[16px] rounded-[3px] bg-slate-800 flex items-center justify-center shrink-0 p-[2px]">
                           <img
                             src={`/assets/car_logos/${r.logo}`}
                             alt=""
@@ -130,10 +130,10 @@ export const StandingsTable: React.FC<{
                           }}
                         />
                       ))}
-                    <span className={`truncate max-w-[140px] ${nameColor}`}>{r.name}</span>
+                    <span className={`truncate max-w-[110px] xl:max-w-[155px] 2xl:max-w-[230px] ${nameColor}`}>{r.name}</span>
                     {r.towing && (
                       <span
-                        className={`px-1 rounded text-[9px] font-bold ${
+                        className={`px-1 rounded text-[0.6rem] font-bold ${
                           isLight ? 'bg-rose-100 text-rose-700' : 'bg-rose-500/20 text-rose-300'
                         }`}
                       >
@@ -142,7 +142,7 @@ export const StandingsTable: React.FC<{
                     )}
                     {r.in_pit && !r.towing && (
                       <span
-                        className={`px-1 rounded text-[9px] font-bold ${
+                        className={`px-1 rounded text-[0.6rem] font-bold ${
                           isLight ? 'bg-sky-100 text-sky-700' : 'bg-sky-500/20 text-sky-300'
                         }`}
                       >
@@ -158,7 +158,7 @@ export const StandingsTable: React.FC<{
                   </div>
                 </td>
                 {!compact && (
-                  <td className="py-1.5 text-center">
+                  <td className="py-2 text-center">
                     <LicensePill
                       letter={r.lic_letter}
                       licStr={r.lic_str}
@@ -168,16 +168,16 @@ export const StandingsTable: React.FC<{
                     />
                   </td>
                 )}
-                <td className="py-1.5 text-right text-app-secondary font-medium">{gapStr}</td>
-                {!compact && <td className="py-1.5 text-right text-app-secondary">{r.last}</td>}
-                <td className="py-1.5 pr-2 text-right">
+                <td className="py-2 text-right text-app-secondary font-semibold">{gapStr}</td>
+                {!compact && <td className="py-2 text-right text-app-secondary">{r.last}</td>}
+                <td className="py-2 pr-2 text-right">
                   <span className="inline-flex items-center justify-end gap-1">
                     <span
-                      className={`inline-flex items-center justify-center w-3.5 h-3.5 rounded-full border text-[8px] font-bold ${tireCls}`}
+                      className={`inline-flex items-center justify-center w-4 h-4 rounded-full border text-[0.55rem] font-bold ${tireCls}`}
                     >
                       {tireKey === 'D' ? 'S' : tireKey}
                     </span>
-                    <span className="text-app-muted text-[10.5px]">L{r.stint}</span>
+                    <span className="text-app-muted text-[0.72rem]">L{r.stint}</span>
                   </span>
                 </td>
               </tr>

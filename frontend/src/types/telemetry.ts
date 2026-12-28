@@ -23,6 +23,8 @@ export interface FastTelemetry {
   rpm: number;
   rpm_shift: number;
   rpm_redline: number;
+  rpm_pct?: number;
+  car_left_right?: number;
   throttle: number;
   brake: number;
   clutch: number;
@@ -242,10 +244,16 @@ export interface ApexState {
   };
   ui?: {
     theme?: ThemeMode;
+    font_scale?: number;
     v2_tour_completed?: boolean;
     show_discord_card?: boolean;
     minimize_to_tray?: boolean;
     start_minimized_to_tray?: boolean;
+  };
+  companion?: {
+    enabled: boolean;
+    allow_controls: boolean;
+    port: number;
   };
   ui_nav?: {
     seq: number;

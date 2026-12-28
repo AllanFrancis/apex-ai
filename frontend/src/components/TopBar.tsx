@@ -1,14 +1,26 @@
 import React, { useState } from 'react';
-import { AlertTriangle, CloudRain, KeyRound, Mic, MicOff, ShieldAlert, X } from 'lucide-react';
+import { AlertTriangle, CloudRain, Disc, KeyRound, Mic, MicOff, ShieldAlert, X } from 'lucide-react';
 import type { ApexState } from '../types/telemetry';
 
 export const TopBar: React.FC<{
   state: ApexState | null;
   wsConnected: boolean;
+  fontScale: number;
+  onChangeFontScale: (next: number) => void;
+  onOpenFocusMode: () => void;
   onToggleMic: () => void;
   onOpenSettings: () => void;
   onCheckUpdates: () => void;
-}> = ({ state, wsConnected, onToggleMic, onOpenSettings, onCheckUpdates }) => {
+}> = ({
+  state,
+  wsConnected,
+  fontScale,
+  onChangeFontScale,
+  onOpenFocusMode,
+  onToggleMic,
+  onOpenSettings,
+  onCheckUpdates,
+}) => {
   const [offlineDismissed, setOfflineDismissed] = useState(false);
 
   const sess = state?.session;
@@ -96,11 +108,47 @@ export const TopBar: React.FC<{
         </div>
 
         {/* Controles rapidos */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <div
+            className="h-8 rounded-lg panel-inset flex items-center overflow-hidden shrink-0"
+            title="Ajustar tamanho da fonte (85% a 135%)"
+          >
+            <button
+              onClick={() => onChangeFontScale(Math.max(85, fontScale - 5))}
+              disabled={fontScale <= 85}
+              aria-label="Diminuir fonte"
+              title="Diminuir fonte (A-)"
+              className="h-full px-2 text-[0.7rem] font-bold text-app-secondary hover:bg-[var(--bg-hover)] disabled:opacity-40 transition"
+            >
+              A-
+            </button>
+            <span className="px-1 text-[0.65rem] font-semibold tabular text-app-muted select-none">
+              {fontScale}%
+            </span>
+            <button
+              onClick={() => onChangeFontScale(Math.min(135, fontScale + 5))}
+              disabled={fontScale >= 135}
+              aria-label="Aumentar fonte"
+              title="Aumentar fonte (A+)"
+              className="h-full px-2 text-[0.7rem] font-bold text-app-secondary hover:bg-[var(--bg-hover)] disabled:opacity-40 transition"
+            >
+              A+
+            </button>
+          </div>
+
+          <button
+            onClick={onOpenFocusMode}
+            title="Abrir Modo Foco IA (orbe centralizada)"
+            className="h-8 px-2.5 rounded-lg action-tile text-[0.7rem] font-semibold text-app-secondary flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Disc className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-sky)' }} />
+            <span className="hidden sm:inline">Foco IA</span>
+          </button>
+
           <button
             onClick={onToggleMic}
             title="Ligar / Pausar Microfone"
-            className="h-8 px-3 rounded-lg flex items-center gap-1.5 text-[11px] font-semibold border transition-all duration-150 active:scale-95"
+            className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-[0.7rem] font-semibold border transition-all duration-150 active:scale-95 whitespace-nowrap"
             style={
               micOn
                 ? {
@@ -122,7 +170,7 @@ export const TopBar: React.FC<{
           <button
             onClick={onCheckUpdates}
             title="Verificar atualizações do Apex AI"
-            className="h-8 px-2.5 rounded-lg action-tile text-[11px] font-semibold text-app-secondary tabular"
+            className="h-8 px-2 rounded-lg action-tile text-[0.7rem] font-semibold text-app-secondary tabular"
           >
             v{state?.version ?? '1.2.0'}
           </button>

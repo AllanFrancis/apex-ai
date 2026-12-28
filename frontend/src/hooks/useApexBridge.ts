@@ -92,31 +92,42 @@ export function useApexBridge() {
     };
   }, []);
 
-  const sendCommand = useCallback(async (text: string) => {
+  const buildAuthHeaders = (pin?: string, includeJson = true): Record<string, string> => {
+    const h: Record<string, string> = {};
+    if (includeJson) h['Content-Type'] = 'application/json';
+    if (pin) h['X-Apex-Pin'] = pin;
+    return h;
+  };
+
+  const sendCommand = useCallback(async (text: string, pin?: string) => {
     const res = await fetch('/api/command', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildAuthHeaders(pin, true),
       body: JSON.stringify({ text }),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (data?.state) setState(data.state as ApexState);
-    return data;
+    return { ...data, status: res.status };
   }, []);
 
-  const sendPitAction = useCallback(async (payload: Record<string, unknown>) => {
+  const sendPitAction = useCallback(async (payload: Record<string, unknown>, pin?: string) => {
     const res = await fetch('/api/pit', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildAuthHeaders(pin, true),
       body: JSON.stringify(payload),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (data?.state) setState(data.state as ApexState);
-    return data;
+    return { ...data, status: res.status };
   }, []);
 
-  const toggleMic = useCallback(async () => {
-    const res = await fetch('/api/mic/toggle', { method: 'POST' });
-    return res.json();
+  const toggleMic = useCallback(async (pin?: string) => {
+    const res = await fetch('/api/mic/toggle', {
+      method: 'POST',
+      headers: buildAuthHeaders(pin, false),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ...data, status: res.status };
   }, []);
 
   const patchSettings = useCallback(async (patch: Record<string, unknown>) => {

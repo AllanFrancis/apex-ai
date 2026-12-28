@@ -103,8 +103,14 @@ overlays:
 obs:
   enabled: true
   port: 4747
+companion:
+  enabled: false
+  port: 4780
+  allow_controls: false
+  pin: ''
 ui:
   theme: dark
+  font_scale: 100
   v2_tour_completed: false
   show_discord_card: true
   minimize_to_tray: false

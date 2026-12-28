@@ -53,7 +53,52 @@ def test_free_chat_vs_macros_and_safety() -> None:
     assert len(acts_exit) == 1 and acts_exit[0].name == "send_chat_macro" and acts_exit[0].params["macro_index"] == 2
 
     acts_obg = CommandRouter.parse_local_actions("manda obrigado no chat")
-    assert len(acts_obg) == 1 and acts_obg[0].name == "send_chat_macro" and acts_obg[0].params["macro_index"] == 5
+    assert len(acts_obg) == 1 and acts_obg[0].name == "send_chat_macro" and acts_obg[0].params["macro_index"] == 6
+
+    acts_thanks = CommandRouter.parse_local_actions("manda thanks no chat")
+    assert len(acts_thanks) == 1 and acts_thanks[0].name == "send_chat_macro" and acts_thanks[0].params["macro_index"] == 6
+
+    for sorry_phrase in (
+        "manda sorry no chat",
+        "envia a mensagem sorry no chat",
+        "manda desculpa no chat",
+        "pede desculpa no chat",
+    ):
+        acts_sorry = CommandRouter.parse_local_actions(sorry_phrase)
+        assert len(acts_sorry) == 1 and acts_sorry[0].name == "send_chat_macro", sorry_phrase
+        assert acts_sorry[0].params["macro_index"] == 5, sorry_phrase
+
+    acts_left = CommandRouter.parse_local_actions("avisa passa esquerda no chat")
+    assert len(acts_left) == 1 and acts_left[0].name == "send_chat_macro" and acts_left[0].params["macro_index"] == 3
+
+    acts_right = CommandRouter.parse_local_actions("avisa passa direita no chat")
+    assert len(acts_right) == 1 and acts_right[0].name == "send_chat_macro" and acts_right[0].params["macro_index"] == 4
+
+    # Chat livre bloqueado no iRacing real fora de foco deve reportar bloqueio honestamente
+    from src.actions.pit_controller import PitCommandRecord
+
+    class _FakeBlockedPit:
+        _announce_confirmations = False
+
+        @staticmethod
+        def _get_live_sdk():
+            return object()
+
+        @staticmethod
+        def send_chat_text(message: str):
+            return PitCommandRecord(
+                timestamp_sec=0.0,
+                command_type="chat_text",
+                action=message,
+                value=0,
+                sent_to_sim=False,
+            )
+
+    res_blocked = router.try_handle_local("manda boa noite no chat", state, _FakeBlockedPit())  # type: ignore[arg-type]
+    assert res_blocked.handled is True
+    assert "bloqueada" in res_blocked.reply.lower()
+    assert "iracing" in res_blocked.reply.lower()
+    assert "enviada" not in res_blocked.reply.lower()
 
     # Frases sem intencao explicita de chat / box nunca disparam macro
     assert CommandRouter.parse_local_actions("saindo") == []

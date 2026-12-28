@@ -462,10 +462,10 @@ export const CompanionDashView: React.FC<{
                 Saindo #2
               </button>
               <button
-                onClick={() => executePit({ action: 'chat', macro: 5 })}
+                onClick={() => executePit({ action: 'chat', macro: 6 })}
                 className="h-9 landscape:h-8 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold flex items-center justify-center gap-1 active:scale-95"
               >
-                <Wrench className="w-3.5 h-3.5 text-amber-400" /> Obrig. #5
+                <Wrench className="w-3.5 h-3.5 text-amber-400" /> Obrig. #6
               </button>
             </div>
           </div>

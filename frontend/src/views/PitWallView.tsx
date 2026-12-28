@@ -27,10 +27,10 @@ const QUICK_PROMPTS: Array<{ label: string; prompt: string }> = [
 const CHAT_MACROS: Array<{ macro: number; label: string }> = [
   { macro: 1, label: 'Box #1' },
   { macro: 2, label: 'Sai #2' },
-  { macro: 3, label: 'Dir #3' },
-  { macro: 4, label: 'Esq #4' },
-  { macro: 5, label: 'Obr #5' },
-  { macro: 6, label: 'Des #6' },
+  { macro: 3, label: 'Esq #3' },
+  { macro: 4, label: 'Dir #4' },
+  { macro: 5, label: 'Desc #5' },
+  { macro: 6, label: 'Obrig #6' },
 ];
 
 function fmtLap(sec: number | null | undefined): string {

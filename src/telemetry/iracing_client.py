@@ -59,6 +59,73 @@ def parse_pit_speed_limit_kph(raw: Any) -> float | None:
     return round(val, 1) if 10.0 <= val <= 200.0 else None
 
 
+def compute_live_race_progress(
+    *,
+    lap: int,
+    laps_completed: int,
+    lap_dist_pct: float,
+    prev_progress: float | None = None,
+) -> float | None:
+    """Calcula progresso continuo da volta em corridas (ex.: 3.42) sem flicker na linha S/F."""
+    if not math.isfinite(lap_dist_pct) or lap_dist_pct < 0.0:
+        return None
+    dist = float(lap_dist_pct) if lap_dist_pct > 1.0 else max(0.0, min(0.999999, float(lap_dist_pct)))
+    if laps_completed >= 0:
+        if lap == laps_completed and dist >= 0.85:
+            base_lap = laps_completed - 1
+        elif lap == laps_completed and dist < 0.15:
+            base_lap = laps_completed
+        elif lap > laps_completed + 1 and dist < 0.15:
+            base_lap = lap - 1
+        elif lap > laps_completed + 1 and dist >= 0.85:
+            base_lap = laps_completed
+        else:
+            base_lap = laps_completed
+    else:
+        base_lap = max(-1, lap - 1)
+
+    progress = float(base_lap) + dist
+    if prev_progress is not None:
+        if progress - prev_progress > 0.75:
+            progress -= 1.0
+        elif prev_progress - progress > 0.75:
+            progress += 1.0
+    return progress
+
+
+def compute_live_gap_sec(
+    *,
+    prog_a: float | None,
+    est_a: float | None,
+    prog_b: float | None,
+    est_b: float | None,
+    est_lap_sec: float,
+) -> float | None:
+    """Tempo em segundos que o carro A esta a frente do carro B (+ a frente, - atras)."""
+    if prog_a is None or prog_b is None:
+        return None
+    lap_s = max(20.0, float(est_lap_sec or 90.0))
+    if (
+        est_a is not None
+        and est_b is not None
+        and est_a > 0.0
+        and est_b > 0.0
+        and math.isfinite(est_a)
+        and math.isfinite(est_b)
+    ):
+        def _abs_time(prog: float, est: float) -> float:
+            lap_i = math.floor(prog)
+            dist = prog - lap_i
+            if dist > 0.85 and est < lap_s * 0.15:
+                return (lap_i + 1) * lap_s + est
+            if dist < 0.15 and est > lap_s * 0.85:
+                return (lap_i - 1) * lap_s + est
+            return lap_i * lap_s + est
+
+        return _abs_time(prog_a, est_a) - _abs_time(prog_b, est_b)
+    return (prog_a - prog_b) * lap_s
+
+
 class IRacingClient(TelemetryClient):
     """Wrapper seguro e somente-leitura para a SDK oficial do iRacing (pyirsdk).
 
@@ -95,6 +162,8 @@ class IRacingClient(TelemetryClient):
         self._track_rubber_state: str | None = None
         self._rpm_redline: float = 8200.0
         self._rpm_shift: float = 7600.0
+        self._car_est_lap_time: float = 0.0
+        self._car_live_progress: dict[int, float] = {}
         self._start_pos_by_idx: dict[int, int] = {}
         self._car_stint_laps: dict[int, int] = {}
         self._car_last_lap: dict[int, int] = {}
@@ -171,6 +240,8 @@ class IRacingClient(TelemetryClient):
         self._track_rubber_state = None
         self._drivers_by_idx.clear()
         self._start_pos_by_idx.clear()
+        self._car_live_progress.clear()
+        self._car_est_lap_time = 0.0
         self._car_stint_laps.clear()
         self._car_last_lap.clear()
         self._car_was_in_pit.clear()
@@ -213,6 +284,7 @@ class IRacingClient(TelemetryClient):
 
         if session_num_changed and self._last_session_num != -1:
             self._start_pos_by_idx.clear()
+            self._car_live_progress.clear()
             self._last_lap_seen = -1
             self._last_player_dist_pct = 0.0
             self._stint_laps = 0
@@ -247,6 +319,9 @@ class IRacingClient(TelemetryClient):
 
         fuel_max = driver_info.get("DriverCarFuelMaxLtr")
         self._fuel_max_l = float(fuel_max) if isinstance(fuel_max, (int, float)) and fuel_max > 0 else None
+        est_lap = driver_info.get("DriverCarEstLapTime")
+        if isinstance(est_lap, (int, float)) and math.isfinite(float(est_lap)) and float(est_lap) > 5.0:
+            self._car_est_lap_time = float(est_lap)
         redline = driver_info.get("DriverCarRedLine")
         if isinstance(redline, (int, float)) and redline > 1000:
             self._rpm_redline = float(redline)
@@ -387,6 +462,7 @@ class IRacingClient(TelemetryClient):
         str,
         str,
         int,
+        int,
     ]:
         positions = self._get("CarIdxPosition") or []
         class_positions = self._get("CarIdxClassPosition") or []
@@ -398,14 +474,21 @@ class IRacingClient(TelemetryClient):
         last_laps = self._get("CarIdxLastLapTime") or []
         best_laps = self._get("CarIdxBestLapTime") or []
         f2_times = self._get("CarIdxF2Time") or []
+        est_times = self._get("CarIdxEstTime") or []
         compounds = self._get("CarIdxTireCompound") or []
         car_flags = self._get("CarIdxSessionFlags") or []
+        raw_session_state = self._get("SessionState")
+        session_state = int(raw_session_state) if raw_session_state is not None else None
+        est_lap_sec = self._car_est_lap_time if self._car_est_lap_time > 5.0 else max(30.0, float(ref_lap_time or 90.0))
 
         player_f2: float | None = None
         if 0 <= player_idx < len(f2_times) and isinstance(f2_times[player_idx], (int, float)):
             player_f2 = float(f2_times[player_idx])
 
         all_entries: list[RivalInfo] = []
+        live_meta: dict[int, tuple[int, float | None, float | None, bool, int]] = {}
+        active_on_track_dists: list[float] = []
+        active_on_track_lap_ge1 = 0
         player_class_id = int(self._drivers_by_idx.get(player_idx, {}).get("car_class_id", 0))
 
         for idx, meta in self._drivers_by_idx.items():
@@ -424,6 +507,35 @@ class IRacingClient(TelemetryClient):
             l_time = float(last_laps[idx]) if idx < len(last_laps) and last_laps[idx] and last_laps[idx] > 0 else None
             b_time = float(best_laps[idx]) if idx < len(best_laps) and best_laps[idx] and best_laps[idx] > 0 else None
             c_flg = int(car_flags[idx]) if idx < len(car_flags) and car_flags[idx] is not None else 0
+            est_sec: float | None = None
+            if (
+                idx < len(est_times)
+                and isinstance(est_times[idx], (int, float))
+                and math.isfinite(float(est_times[idx]))
+                and float(est_times[idx]) > 0.0
+            ):
+                est_sec = float(est_times[idx])
+
+            if surf != -1 and dist >= 0.0:
+                live_prog = compute_live_race_progress(
+                    lap=lap_v,
+                    laps_completed=lap_c,
+                    lap_dist_pct=dist,
+                    prev_progress=self._car_live_progress.get(idx),
+                )
+                if live_prog is not None:
+                    self._car_live_progress[idx] = live_prog
+                else:
+                    self._car_live_progress.pop(idx, None)
+                if lap_v >= 1:
+                    active_on_track_lap_ge1 += 1
+                    active_on_track_dists.append(round(dist, 4))
+            else:
+                live_prog = None
+                self._car_live_progress.pop(idx, None)
+
+            is_finished = session_state == 5 and (bool(c_flg & 0x0001) or (pos > 0 and surf == -1))
+            live_meta[idx] = (pos, live_prog, est_sec, is_finished, lap_c)
 
             prev_pit = self._car_was_in_pit.get(idx, False)
             prev_lap = self._car_last_lap.get(idx, lap_v)
@@ -495,6 +607,103 @@ class IRacingClient(TelemetryClient):
                 )
             )
 
+        is_race = "race" in self._session_type.lower()
+        if session_state is not None:
+            use_live_race_order = is_race and session_state in (4, 5)
+        else:
+            use_live_race_order = is_race and active_on_track_lap_ge1 >= 2 and len(set(active_on_track_dists)) >= 2
+
+        live_player_pos = player_pos
+        if use_live_race_order:
+            eligible = [
+                e
+                for e in all_entries
+                if (live_meta[e.car_idx][0] > 0 or live_meta[e.car_idx][1] is not None or live_meta[e.car_idx][4] > 0)
+            ]
+
+            def _live_sort_key(entry: RivalInfo) -> tuple[int, float, int, int]:
+                official_pos, live_prog, _est_sec, is_finished, lap_c = live_meta[entry.car_idx]
+                if is_finished and official_pos > 0:
+                    return (0, float(official_pos), official_pos, entry.car_idx)
+                if live_prog is not None:
+                    return (1, -live_prog, official_pos if official_pos > 0 else 999, entry.car_idx)
+                return (2, -float(max(0, lap_c)), official_pos if official_pos > 0 else 999, entry.car_idx)
+
+            standings = sorted(eligible, key=_live_sort_key)
+            class_rank_counter: dict[int, int] = {}
+            for rank, entry in enumerate(standings, start=1):
+                entry.position = rank
+                entry.pos_delta = (entry.start_position - rank) if entry.start_position > 0 else 0
+                c_rank = class_rank_counter.get(entry.car_class_id, 0) + 1
+                class_rank_counter[entry.car_class_id] = c_rank
+                entry.class_position = c_rank
+                if entry.is_player:
+                    live_player_pos = rank
+
+            player_entry = next((e for e in all_entries if e.is_player), None)
+            player_prog = live_meta[player_entry.car_idx][1] if player_entry else None
+            player_est_live = live_meta[player_entry.car_idx][2] if player_entry else None
+
+            if standings:
+                leader = standings[0]
+                leader_prog = live_meta[leader.car_idx][1]
+                leader_est = live_meta[leader.car_idx][2]
+                for i, entry in enumerate(standings):
+                    entry_prog = live_meta[entry.car_idx][1]
+                    entry_est = live_meta[entry.car_idx][2]
+                    if i == 0:
+                        entry.gap_to_leader_sec = 0.0
+                        entry.interval_sec = 0.0
+                    else:
+                        live_gap_leader = compute_live_gap_sec(
+                            prog_a=leader_prog,
+                            est_a=leader_est,
+                            prog_b=entry_prog,
+                            est_b=entry_est,
+                            est_lap_sec=est_lap_sec,
+                        )
+                        if live_gap_leader is not None:
+                            entry.gap_to_leader_sec = max(0.0, live_gap_leader)
+                        prev = standings[i - 1]
+                        prev_prog = live_meta[prev.car_idx][1]
+                        prev_est = live_meta[prev.car_idx][2]
+                        live_interval = compute_live_gap_sec(
+                            prog_a=prev_prog,
+                            est_a=prev_est,
+                            prog_b=entry_prog,
+                            est_b=entry_est,
+                            est_lap_sec=est_lap_sec,
+                        )
+                        if live_interval is not None:
+                            entry.interval_sec = max(0.0, live_interval)
+                        elif entry.gap_to_leader_sec is not None and prev.gap_to_leader_sec is not None:
+                            entry.interval_sec = max(0.0, entry.gap_to_leader_sec - prev.gap_to_leader_sec)
+
+                    if entry.is_player:
+                        entry.gap_to_player_sec = 0.0
+                    else:
+                        live_gap_player = compute_live_gap_sec(
+                            prog_a=entry_prog,
+                            est_a=entry_est,
+                            prog_b=player_prog,
+                            est_b=player_est_live,
+                            est_lap_sec=est_lap_sec,
+                        )
+                        if live_gap_player is not None:
+                            entry.gap_to_player_sec = live_gap_player
+        else:
+            standings = [e for e in all_entries if e.position > 0]
+            standings.sort(key=lambda r: (r.position, r.car_idx))
+            for i, entry in enumerate(standings):
+                if i == 0:
+                    entry.interval_sec = 0.0
+                else:
+                    prev = standings[i - 1]
+                    if entry.gap_to_leader_sec is not None and prev.gap_to_leader_sec is not None:
+                        entry.interval_sec = max(0.0, entry.gap_to_leader_sec - prev.gap_to_leader_sec)
+            player_entry = next((e for e in all_entries if e.is_player), None)
+            player_est_live = live_meta[player_entry.car_idx][2] if player_entry else None
+
         # Calcula ±iR por classe (Elo par-a-par) e SOF da classe do piloto
         by_class: dict[int, list[RivalInfo]] = {}
         for entry in all_entries:
@@ -516,23 +725,11 @@ class IRacingClient(TelemetryClient):
         sof_pool = by_class.get(player_class_id) or all_entries
         sof = compute_sof([e.irating for e in sof_pool if e.irating])
 
-        standings = [e for e in all_entries if e.position > 0]
-        standings.sort(key=lambda r: (r.position, r.car_idx))
-
-        for i, entry in enumerate(standings):
-            if i == 0:
-                entry.interval_sec = 0.0
-            else:
-                prev = standings[i - 1]
-                if entry.gap_to_leader_sec is not None and prev.gap_to_leader_sec is not None:
-                    entry.interval_sec = max(0.0, entry.gap_to_leader_sec - prev.gap_to_leader_sec)
-
         rivals = [e for e in standings if not e.is_player]
-        rival_ahead = next((r for r in rivals if r.position == player_pos - 1), None) if player_pos > 1 else None
-        rival_behind = next((r for r in rivals if r.position == player_pos + 1), None) if player_pos > 0 else None
+        rival_ahead = next((r for r in rivals if r.position == live_player_pos - 1), None) if live_player_pos > 1 else None
+        rival_behind = next((r for r in rivals if r.position == live_player_pos + 1), None) if live_player_pos > 0 else None
 
         relative: list[RivalInfo] = []
-        est_lap = max(40.0, float(ref_lap_time or 90.0))
         player_total_dist = float(max(0, player_lap)) + max(0.0, player_dist)
         for entry in all_entries:
             if entry.lap_dist_pct < 0.0:
@@ -541,9 +738,13 @@ class IRacingClient(TelemetryClient):
                 rel_gap = 0.0
                 lap_rel = 0
             else:
-                # Diferenca circular em [-0.5, +0.5]: positivo = a frente na pista, negativo = atras
-                raw_diff = (entry.lap_dist_pct - player_dist + 0.5) % 1.0 - 0.5
-                rel_gap = raw_diff * est_lap
+                entry_est = live_meta[entry.car_idx][2]
+                if entry_est is not None and player_est_live is not None and entry_est > 0.0 and player_est_live > 0.0:
+                    rel_gap = (entry_est - player_est_live + est_lap_sec * 0.5) % est_lap_sec - est_lap_sec * 0.5
+                else:
+                    # Diferenca circular em [-0.5, +0.5]: positivo = a frente na pista, negativo = atras
+                    raw_diff = (entry.lap_dist_pct - player_dist + 0.5) % 1.0 - 0.5
+                    rel_gap = raw_diff * est_lap_sec
                 car_total_dist = float(max(0, entry.lap)) + entry.lap_dist_pct
                 lap_diff = car_total_dist - player_total_dist
                 if lap_diff >= 0.75:
@@ -590,7 +791,6 @@ class IRacingClient(TelemetryClient):
 
         relative.sort(key=lambda r: -(r.gap_to_player_sec if r.gap_to_player_sec is not None else -9999.0))
 
-        player_entry = next((e for e in all_entries if e.is_player), None)
         p_ir = player_entry.irating if player_entry else None
         p_ir_d = player_entry.irating_delta if player_entry else None
         p_lic = player_entry.license_str if player_entry else "R 2.5"
@@ -608,6 +808,7 @@ class IRacingClient(TelemetryClient):
             p_lic,
             p_cc,
             len(all_entries),
+            live_player_pos,
         )
 
     def read_state(self) -> RaceState:
@@ -699,6 +900,7 @@ class IRacingClient(TelemetryClient):
             p_lic,
             p_cc,
             registered_cars,
+            live_player_pos,
         ) = self._build_field(player_idx, player_pos, current_lap, lap_dist_pct, ref_lap_time)
 
         raw_time_remain = float(self._get("SessionTimeRemain", -1.0))
@@ -819,8 +1021,8 @@ class IRacingClient(TelemetryClient):
             track_name=self._track_name,
             car_name=self._car_name,
             player_car_idx=player_idx,
-            player_position=player_pos,
-            total_cars=max(registered_cars, len(rivals) + (1 if player_pos > 0 else 0)),
+            player_position=live_player_pos,
+            total_cars=max(registered_cars, len(rivals) + (1 if live_player_pos > 0 else 0)),
             session_time_remain_sec=time_remain,
             session_laps_remain=laps_remain,
             session_flags=raw_flags,

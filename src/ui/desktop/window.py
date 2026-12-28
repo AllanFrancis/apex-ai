@@ -599,10 +599,10 @@ class PitWallWindow(QMainWindow):
         for lbl, cmd in (
             ("Box (#1)", "/chat 1"),
             ("Saindo (#2)", "/chat 2"),
-            ("→ Dir (#3)", "/chat 3"),
-            ("← Esq (#4)", "/chat 4"),
-            ("Obrigado (#5)", "/chat 5"),
-            ("Desculpa (#6)", "/chat 6"),
+            ("← Esq (#3)", "/chat 3"),
+            ("→ Dir (#4)", "/chat 4"),
+            ("Desculpa (#5)", "/chat 5"),
+            ("Obrigado (#6)", "/chat 6"),
         ):
             b = QPushButton(lbl)
             b.setProperty("qkind", "chat")

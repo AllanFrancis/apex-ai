@@ -144,21 +144,35 @@ _MACRO_TEXT_ALIASES: dict[str, int] = {
     "entrando no box": 1,
     "entrando nos boxes": 1,
     "entrar no box": 1,
+    "pitting in": 1,
     "saindo do box": 2,
     "saindo dos boxes": 2,
     "sair do box": 2,
-    "passa pela direita": 3,
-    "passa direita": 3,
-    "direita": 3,
-    "passa pela esquerda": 4,
-    "passa esquerda": 4,
-    "esquerda": 4,
-    "obrigado": 5,
-    "desculpa": 6,
+    "pitting out": 2,
+    "passa pela esquerda": 3,
+    "passa esquerda": 3,
+    "pass left": 3,
+    "esquerda": 3,
+    "passa pela direita": 4,
+    "passa direita": 4,
+    "pass right": 4,
+    "direita": 4,
+    "desculpa": 5,
+    "desculpe": 5,
+    "desculpas": 5,
+    "foi mal": 5,
+    "perdao": 5,
+    "sorry": 5,
+    "sory": 5,
+    "obrigado": 6,
+    "obrigada": 6,
+    "valeu": 6,
+    "thanks": 6,
+    "thank you": 6,
 }
 
 _CHAT_PREFIX_STRIP_RE = re.compile(
-    r"^(?:uma?\s+mensagem\s+|uma?\s+|dizendo\s+|escrito\s+|que\s+|pra\s+|para\s+|pro\s+)+",
+    r"^(?:a\s+mensagem\s+|o\s+texto\s+|uma?\s+mensagem\s+|mensagem\s+|texto\s+|uma?\s+|dizendo\s+|escrito\s+|que\s+|pra\s+|para\s+|pro\s+|enviar\s+|mandar\s+)+",
     re.IGNORECASE,
 )
 
@@ -407,12 +421,12 @@ class CommandRouter:
         cleaned_raw = re.sub(r"\b(?:xat|chete)\b", "chat", cleaned_raw, flags=re.IGNORECASE)
         extracted = ""
         m_before = re.search(
-            r"\b(?:manda|mandar|mande|escreve|escrever|escreva|digita|digitar|digite|fala|falar|fale|envia|enviar|envie|avisa|avisar|avise|coloca|colocar)\s+(.+?)\s+(?:no|pro|para\s+o|ao)\s+chat\b",
+            r"\b(?:manda|mandar|mande|escreve|escrever|escreva|digita|digitar|digite|fala|falar|fale|envia|enviar|envie|avisa|avisar|avise|coloca|colocar|pede|pedir|peca|diga|diz)\s+(.+?)\s+(?:no|pro|para\s+o|ao)\s+chat\b",
             cleaned_raw,
             flags=re.IGNORECASE,
         )
         m_after = re.search(
-            r"\b(?:manda|mandar|mande|escreve|escrever|escreva|digita|digitar|digite|fala|falar|fale|envia|enviar|envie|avisa|avisar|avise|coloca|colocar)\s+(?:no|pro|para\s+o|ao)\s+chat(?:\s*[:,-])?\s+(.+)$",
+            r"\b(?:manda|mandar|mande|escreve|escrever|escreva|digita|digitar|digite|fala|falar|fale|envia|enviar|envie|avisa|avisar|avise|coloca|colocar|pede|pedir|peca|diga|diz)\s+(?:no|pro|para\s+o|ao)\s+chat(?:\s*[:,-])?\s+(.+)$",
             cleaned_raw,
             flags=re.IGNORECASE,
         )
@@ -430,14 +444,14 @@ class CommandRouter:
                 return CommandAction("send_chat_text", {"text": candidate})
             return None
 
-        # Macros diretas quando nao ha texto livre extraido ("avisa passa direita", "manda obrigado")
-        if "direita" in norm:
+        # Macros diretas oficiais do iRacing (#3 Pass Left, #4 Pass Right, #5 Sorry!, #6 Thanks!)
+        if "esquerda" in norm or "pass left" in norm:
             return CommandAction("send_chat_macro", {"macro_index": 3})
-        if "esquerda" in norm:
+        if "direita" in norm or "pass right" in norm:
             return CommandAction("send_chat_macro", {"macro_index": 4})
-        if "obrigado" in norm:
+        if any(w in norm for w in ("desculp", "sorry", "sory", "foi mal", "perdao")):
             return CommandAction("send_chat_macro", {"macro_index": 5})
-        if "desculpa" in norm:
+        if any(w in norm for w in ("obrigad", "thanks", "thank you", "valeu")):
             return CommandAction("send_chat_macro", {"macro_index": 6})
         return None
 
@@ -968,13 +982,22 @@ class CommandRouter:
                     executed.append("reparo rápido ativado")
                 elif act.name == "send_chat_macro":
                     idx = int(act.params["macro_index"])
-                    pit.send_chat_macro(idx)
-                    executed.append(f"macro de chat {idx} enviada")
+                    rec = pit.send_chat_macro(idx)
+                    if rec is None:
+                        executed.append("chat em cooldown, aguarde alguns segundos")
+                    else:
+                        executed.append(f"macro de chat {idx} enviada")
                 elif act.name == "send_chat_text":
                     txt = str(act.params.get("text") or "").strip()
                     if txt:
                         rec = pit.send_chat_text(txt)
-                        if rec is not None:
+                        if rec is None:
+                            executed.append("chat em cooldown, aguarde alguns segundos")
+                        elif pit._get_live_sdk() is not None and not rec.sent_to_sim:
+                            executed.append(
+                                f'mensagem "{rec.action}" bloqueada (clique na janela do iRacing para enviar chat livre)'
+                            )
+                        else:
                             executed.append(f'mensagem "{rec.action}" enviada no chat')
         finally:
             if pit is not None:

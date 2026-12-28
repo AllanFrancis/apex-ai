@@ -32,7 +32,8 @@ RACING_STT_PROMPT = (
     "Apex, engenheiro, box, pit, combustível, litros, pneus, composto seco, chuva, "
     "SOF, iRating, overlay, grid, relative, radar, delta, mapa da pista, mapa no programa, "
     "fast repair, para-brisa, undercut, stint, incidente, volume, aumentar, abaixar, mutar, "
-    "chat, boa noite, boa corrida, telemetria, discord, configurações, entrar no box, "
+    "chat, boa noite, boa corrida, sorry, thanks, desculpa, obrigado, passa esquerda, passa direita, "
+    "telemetria, discord, configurações, entrar no box, "
     "apenas abastecer, trocar pneus."
 )
 

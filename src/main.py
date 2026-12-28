@@ -941,6 +941,8 @@ def main() -> None:
     parser.add_argument("--config", type=Path, default=None, help="Arquivo settings.yaml")
     parser.add_argument("--dry-run-audio", action="store_true", help="Executa sem reproduzir audio no dispositivo")
     parser.add_argument("--no-ui", action="store_true", help="Executa apenas no terminal (sem janela desktop)")
+    parser.add_argument("--ui", choices=("auto", "v2", "legacy"), default="auto", help="Motor de interface (v2=React/WebView2, legacy=PySide6)")
+    parser.add_argument("--ui-dev", type=str, default=None, help="URL do Vite dev server para desenvolvimento da UI v2")
     parser.add_argument("--no-voice", action="store_true", help="Nao inicia a escuta continua do microfone")
     parser.add_argument("--ask", type=str, default=None, help="Executa uma pergunta/comando unico e encerra")
     args = parser.parse_args()
@@ -988,6 +990,31 @@ def main() -> None:
         )
 
         if not one_shot and not args.no_ui:
+            use_v2 = False
+            if args.ui == "v2":
+                use_v2 = True
+            elif args.ui == "auto":
+                has_dist = get_resource_path("frontend", "dist", "index.html").is_file()
+                if has_dist or args.ui_dev:
+                    try:
+                        import webview  # noqa: F401
+                        use_v2 = True
+                    except ImportError:
+                        use_v2 = False
+
+            if use_v2:
+                from src.ui.desktop_v2 import run_desktop_v2_app
+
+                print("Abrindo Apex AI v2 (React + Edge WebView2)...", flush=True)
+                run_desktop_v2_app(
+                    app,
+                    on_ready=lambda: app.start(enable_hotkeys=True),
+                    dev_url=args.ui_dev,
+                    crash_manager=crash_manager,
+                    single_instance=single_instance,
+                )
+                return
+
             try:
                 from src.ui.desktop.window import run_desktop_app
             except ModuleNotFoundError as exc:

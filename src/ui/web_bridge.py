@@ -1,0 +1,746 @@
+from __future__ import annotations
+
+import asyncio
+from collections import deque
+import logging
+from pathlib import Path
+import socket
+import threading
+import time
+from typing import TYPE_CHECKING, Any
+
+from aiohttp import web
+
+from src.input.ptt import capture_next_ptt_binding, format_ptt_binding
+from src.obs.overlay_server import OBS_LOCAL_DIR, OBS_OVERLAY_SPECS, _serialize_rival
+from src.rules.engine import RulesEngine
+from src.telemetry.irating_calc import format_irating_k
+from src.telemetry.session_store import SessionStore
+from src.telemetry.state import RaceState, decode_pit_service_plan, format_lap_time
+from src.updater.integrity import verify_self_integrity
+from src.updater.updater import check_for_updates
+from src.version import __version__, get_resource_path
+
+if TYPE_CHECKING:
+    from src.main import RaceEngineerApp
+
+logger = logging.getLogger(__name__)
+
+HELP_DEMO_ITEMS: tuple[dict[str, str], ...] = (
+    {
+        "id": "intro",
+        "category": "intro",
+        "title": "Apresentação do Apex AI",
+        "prompt": "Como funciona o rádio offline + IA estratégica",
+    },
+    {
+        "id": "offline_fuel_low",
+        "category": "offline",
+        "title": "Alerta de Combustível Baixo",
+        "prompt": "Automático (0 tokens)",
+    },
+    {
+        "id": "offline_rejoin_hold",
+        "category": "offline",
+        "title": "Assistente de Rejoin (Segurar)",
+        "prompt": "Automático ao sair da pista",
+    },
+    {
+        "id": "offline_fuel_tires",
+        "category": "offline",
+        "title": "Abastecer + Trocar Pneus",
+        "prompt": "“Coloca 40 litros e troca os quatro pneus”",
+    },
+    {
+        "id": "offline_box_exclusive",
+        "category": "offline",
+        "title": "Box Exclusivo (Só Combustível)",
+        "prompt": "“Quero entrar no box e apenas abastecer 50”",
+    },
+    {
+        "id": "offline_wet_repair",
+        "category": "offline",
+        "title": "Pneus de Chuva + Fast Repair",
+        "prompt": "“Coloca pneu de chuva e ativa reparo rápido”",
+    },
+    {
+        "id": "offline_overlay_hide",
+        "category": "offline",
+        "title": "Controlar Overlays por Voz",
+        "prompt": "“Oculta o overlay de grid”",
+    },
+    {
+        "id": "ai_undercut",
+        "category": "ai",
+        "title": "Estratégia de Undercut (IA)",
+        "prompt": "“Vale a pena parar agora pro undercut no P3?”",
+    },
+    {
+        "id": "ai_corners",
+        "category": "ai",
+        "title": "Análise de Curvas e Apex (IA)",
+        "prompt": "“Onde estou perdendo mais tempo na volta?”",
+    },
+    {
+        "id": "ai_memory_tires",
+        "category": "ai",
+        "title": "Memória de Contexto — Pneus (IA)",
+        "prompt": "“E eles aguentam até o fim do stint?”",
+    },
+    {
+        "id": "ai_sof_box",
+        "category": "ai",
+        "title": "SOF, iRating e Plano de Box (IA)",
+        "prompt": "“Qual o SOF e o que tá programado no box?”",
+    },
+)
+
+
+def _find_free_port(host: str = "127.0.0.1") -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind((host, 0))
+        return int(s.getsockname()[1])
+
+
+def _safe_frontend_dist() -> Path:
+    return get_resource_path("frontend", "dist")
+
+
+def _build_banner(state: RaceState) -> dict[str, str]:
+    if not state.connected:
+        return {"level": "idle", "text": "AGUARDANDO SESSÃO DO IRACING", "sub": "Entre na pista ou abra no modo Mock"}
+    if "repair" in state.active_flags:
+        return {"level": "critical", "text": "BANDEIRA DE REPARO OBRIGATÓRIO", "sub": "Entre nos boxes imediatamente"}
+    if "black" in state.active_flags:
+        return {"level": "critical", "text": "BANDEIRA PRETA ATIVA", "sub": "Verifique penalidade / direção de prova"}
+    if state.fuel.laps_remaining is not None and state.fuel.laps_remaining <= 1.5:
+        return {
+            "level": "critical",
+            "text": "COMBUSTÍVEL CRÍTICO — BOX NESTA VOLTA",
+            "sub": f"Restam apenas {state.fuel.laps_remaining:.1f} voltas",
+        }
+    if state.fuel.laps_remaining is not None and state.fuel.laps_remaining <= 3.0:
+        return {
+            "level": "warning",
+            "text": "COMBUSTÍVEL BAIXO — PLANEJE O BOX",
+            "sub": f"Autonomia: {state.fuel.laps_remaining:.1f} voltas",
+        }
+    if "yellow" in state.active_flags or "yellow_waving" in state.active_flags or "caution" in state.active_flags:
+        return {"level": "warning", "text": "BANDEIRA AMARELA NA PISTA", "sub": "Atenção à frente"}
+    if state.rejoin_status == "hold":
+        return {"level": "critical", "text": "REJOIN: SEGURE!", "sub": "Tráfego se aproximando"}
+    if "blue" in state.active_flags:
+        return {"level": "info", "text": "BANDEIRA AZUL", "sub": "Carro rápido atrás"}
+    if state.weather.precipitation_pct >= 20:
+        return {
+            "level": "info",
+            "text": f"CONDIÇÃO DE CHUVA ({state.weather.precipitation_pct:.0f}%)",
+            "sub": state.weather.track_wetness.label_pt,
+        }
+    return {"level": "clear", "text": "", "sub": ""}
+
+
+class WebUIBridge:
+    """Ponte local (127.0.0.1) entre o backend Python e o frontend React em WebView2."""
+
+    def __init__(
+        self,
+        app: RaceEngineerApp,
+        host: str = "127.0.0.1",
+        port: int = 0,
+        frontend_dist: Path | None = None,
+    ) -> None:
+        self.app = app
+        self.host = host
+        self.requested_port = int(port)
+        self.port = int(port)
+        self.frontend_dist = frontend_dist or _safe_frontend_dist()
+        self.assets_dir = get_resource_path("assets")
+        self._integrity = verify_self_integrity()
+
+        self._fuel_history: deque[dict[str, float | int]] = deque(maxlen=12)
+        self._last_fuel_lap = -1
+        self._sessions_cache: dict[str, dict[str, Any]] = {}
+
+        self._ws_clients: set[web.WebSocketResponse] = set()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._runner: web.AppRunner | None = None
+        self._thread: threading.Thread | None = None
+        self._stop_event = threading.Event()
+        self._ready_event = threading.Event()
+        self._start_error: Exception | None = None
+
+    @property
+    def url(self) -> str:
+        return f"http://{self.host}:{self.port}/"
+
+    @property
+    def is_running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def _track_fuel_history(self, state: RaceState) -> None:
+        if not state.connected:
+            if self._last_fuel_lap != -1:
+                self._fuel_history.clear()
+                self._last_fuel_lap = -1
+            return
+        lap = state.timing.current_lap
+        if lap != self._last_fuel_lap and lap >= 0:
+            self._last_fuel_lap = lap
+            self._fuel_history.append({"lap": lap, "fuel_l": round(state.fuel.level_l, 2)})
+
+    def build_fast_payload(self) -> dict[str, Any]:
+        s = self.app.latest_state
+        voice = self.app.voice
+        return {
+            "type": "fast",
+            "connected": s.connected,
+            "is_on_track": s.is_on_track,
+            "speed_kph": round(s.speed_kph, 1),
+            "gear": s.gear,
+            "rpm": round(s.rpm, 0),
+            "rpm_shift": round(s.rpm_shift or 7600.0, 0),
+            "rpm_redline": round(s.rpm_redline or 8200.0, 0),
+            "throttle": round(s.inputs.throttle, 4),
+            "brake": round(s.inputs.brake, 4),
+            "clutch": round(s.inputs.clutch, 4),
+            "steering_rad": round(s.inputs.steering_rad, 4),
+            "abs_active": s.incidents.brake_abs_active,
+            "delta_best_sec": round(s.timing.delta_to_best_sec, 3) if s.timing.delta_to_best_sec is not None else None,
+            "delta_opt_sec": round(s.timing.delta_to_optimal_sec, 3) if s.timing.delta_to_optimal_sec is not None else None,
+            "lap_dist_pct": round(s.timing.lap_dist_pct, 4),
+            "voice_rms": round(float(voice.last_rms), 4) if voice is not None else 0.0,
+            "voice_status": voice.status if voice is not None else "disabled",
+            "is_speaking": bool(self.app.audio.is_speaking),
+        }
+
+    def build_state_payload(self) -> dict[str, Any]:
+        s = self.app.latest_state
+        self._track_fuel_history(s)
+        stint = RulesEngine.estimate_stint_status(s)
+        pit_plan = decode_pit_service_plan(s.pit.pit_sv_flags, s.pit.pit_sv_fuel_l, s.pit.pit_sv_tire_compound)
+        pub_cfg = self.app.get_public_settings()
+        voice = self.app.voice
+
+        laps_total = (
+            s.timing.current_lap + s.session_laps_remain
+            if s.session_laps_remain is not None and 0 <= s.session_laps_remain < 500
+            else None
+        )
+        time_str = "--:--"
+        if s.session_time_remain_sec is not None and s.session_time_remain_sec > 0:
+            tot = max(0, int(s.session_time_remain_sec))
+            hh, rem = divmod(tot, 3600)
+            mm, ss = divmod(rem, 60)
+            time_str = f"{hh}:{mm:02d}:{ss:02d}" if hh > 0 else f"{mm:02d}:{ss:02d}"
+
+        margin_laps: float | None = None
+        if s.fuel.laps_remaining is not None and s.session_laps_remain is not None and s.session_laps_remain < 500:
+            margin_laps = round(s.fuel.laps_remaining - s.session_laps_remain, 1)
+
+        track_pts = self.app.get_track_map_points(s.track_name) if s.connected and s.track_name != "Unknown" else None
+
+        def _tire(corner: Any) -> dict[str, Any]:
+            return {
+                "cold_pressure_bar": round(corner.cold_pressure_bar, 2) if corner.cold_pressure_bar is not None else None,
+                "last_pit_temp_c": round(corner.last_pit_temp_c, 0) if corner.last_pit_temp_c is not None else None,
+                "last_pit_wear_pct": round(corner.last_pit_wear_pct, 0) if corner.last_pit_wear_pct is not None else None,
+            }
+
+        return {
+            "type": "state",
+            "version": __version__,
+            "integrity": {
+                "verified": self._integrity.verified,
+                "status": self._integrity.status,
+                "detail": self._integrity.detail,
+            },
+            "session": {
+                "connected": s.connected,
+                "is_on_track": s.is_on_track,
+                "source": s.source,
+                "session_type": s.session_type,
+                "environment": s.session_environment,
+                "track_name": s.track_name,
+                "car_name": s.car_name,
+                "position": s.player_position,
+                "total_cars": s.total_cars,
+                "lap": s.timing.current_lap,
+                "laps_remain": s.session_laps_remain,
+                "laps_total": laps_total,
+                "time_str": time_str,
+                "sof": s.sof,
+                "sof_k": format_irating_k(s.sof) if s.sof > 0 else "-.-k",
+                "player_irating": s.player_irating,
+                "player_irating_delta": s.player_irating_delta,
+                "active_flags": list(s.active_flags),
+                "rejoin_status": s.rejoin_status,
+                "rejoin_gap_sec": round(s.rejoin_gap_sec, 1) if s.rejoin_gap_sec is not None else None,
+                "car_left_right": s.car_left_right,
+                "incidents": s.incidents.my_incident_count,
+                "incident_limit": s.incidents.incident_limit,
+            },
+            "weather": {
+                "track_temp_c": round(s.weather.track_temp_c, 1),
+                "air_temp_c": round(s.weather.air_temp_c, 1),
+                "wetness": s.weather.track_wetness.label_pt,
+                "precipitation_pct": round(s.weather.precipitation_pct, 0),
+                "skies": s.weather.skies_label,
+            },
+            "banner": _build_banner(s),
+            "diagnostics": {
+                "water_temp_c": round(s.diagnostics.water_temp_c, 1) if s.diagnostics.water_temp_c is not None else None,
+                "oil_temp_c": round(s.diagnostics.oil_temp_c, 1) if s.diagnostics.oil_temp_c is not None else None,
+                "brake_bias_pct": round(s.diagnostics.brake_bias_pct, 1) if s.diagnostics.brake_bias_pct is not None else None,
+                "tc_level": s.diagnostics.tc_level,
+                "abs_level": s.diagnostics.abs_level,
+                "ers_battery_pct": round(s.diagnostics.ers_battery_pct, 0) if s.diagnostics.ers_battery_pct is not None else None,
+                "pit_repair_left_sec": round(s.diagnostics.pit_repair_left_sec, 0),
+                "pit_opt_repair_left_sec": round(s.diagnostics.pit_opt_repair_left_sec, 0),
+                "engine_warnings": list(s.diagnostics.engine_warning_labels),
+            },
+            "tires": {
+                "compound": s.tires.compound_label or "D",
+                "stint_laps": stint.stint_laps,
+                "wear_level": stint.wear_level,
+                "pace_drop_sec": round(stint.pace_drop_sec, 3) if stint.pace_drop_sec is not None else 0.0,
+                "fl": _tire(s.tires.fl),
+                "fr": _tire(s.tires.fr),
+                "rl": _tire(s.tires.rl),
+                "rr": _tire(s.tires.rr),
+            },
+            "fuel": {
+                "level_l": round(s.fuel.level_l, 1),
+                "max_capacity_l": round(s.fuel.max_capacity_l, 1) if s.fuel.max_capacity_l else 100.0,
+                "avg_per_lap_l": round(s.fuel.avg_per_lap_l, 2) if s.fuel.avg_per_lap_l is not None else None,
+                "laps_remaining": round(s.fuel.laps_remaining, 1) if s.fuel.laps_remaining is not None else None,
+                "margin_laps": margin_laps,
+                "pit_sv_fuel_l": round(s.pit.pit_sv_fuel_l, 1) if (s.pit.pit_sv_flags & 0x10) else 0.0,
+                "history": list(self._fuel_history),
+                "auto_fuel": pub_cfg.get("auto_fuel") or {},
+            },
+            "timing": {
+                "last_lap_sec": round(s.timing.last_lap_time_sec, 3) if s.timing.last_lap_time_sec else None,
+                "best_lap_sec": round(s.timing.best_lap_time_sec, 3) if s.timing.best_lap_time_sec else None,
+                "last_lap_str": format_lap_time(s.timing.last_lap_time_sec) if s.timing.last_lap_time_sec else "-:--.---",
+                "best_lap_str": format_lap_time(s.timing.best_lap_time_sec) if s.timing.best_lap_time_sec else "-:--.---",
+                "delta_best_sec": round(s.timing.delta_to_best_sec, 3) if s.timing.delta_to_best_sec is not None else None,
+                "delta_opt_sec": round(s.timing.delta_to_optimal_sec, 3) if s.timing.delta_to_optimal_sec is not None else None,
+                "recent_laps": [round(t, 3) for t in s.timing.recent_lap_times_sec[-8:]],
+            },
+            "pit": {
+                "on_pit_road": s.pit.on_pit_road,
+                "in_pit_stall": s.pit.in_pit_stall,
+                "pit_limiter_on": s.pit.pit_limiter_on,
+                "pit_speed_limit_kph": round(s.pit.pit_speed_limit_kph, 0) if s.pit.pit_speed_limit_kph else None,
+                "fast_repairs_remaining": s.pit.fast_repairs_remaining,
+                "scheduled": pit_plan,
+                "exit_projection": s.pit_exit_projection,
+            },
+            "standings": [_serialize_rival(r) for r in s.standings],
+            "relative": [_serialize_rival(r) for r in s.relative],
+            "track_map_points": [[round(x, 4), round(y, 4)] for x, y in track_pts] if track_pts else None,
+            "feed": self.app.get_recent_feed()[-40:],
+            "race_control": self.app.get_race_control_log()[-20:],
+            "voice": {
+                "enabled": bool(voice and voice.is_running),
+                "mode": voice.mode if voice else "wake_word",
+                "status": voice.status if voice else "disabled",
+                "stt_provider": voice.stt_provider if voice else "whisper",
+                "ptt_binding": self.app.ptt.binding,
+                "ptt_formatted": format_ptt_binding(self.app.ptt.binding),
+                "last_heard": voice.last_heard if voice else "",
+                "is_speaking": bool(self.app.audio.is_speaking),
+                "tts_provider": (pub_cfg.get("audio") or {}).get("tts_provider", "piper"),
+            },
+            "ai": {
+                "configured": self.app.strategist.is_configured,
+                "model": self.app.strategist.model,
+                "api_key_masked": self.app.strategist.get_api_key_masked(),
+                "last_api_error": self.app.strategist.last_api_error,
+            },
+            "overlays": pub_cfg.get("overlays") or {},
+            "obs": {
+                **(pub_cfg.get("obs") or {}),
+                "specs": [
+                    {
+                        "id": oid,
+                        "label": label,
+                        "width": w,
+                        "height": h,
+                        "url": f"http://127.0.0.1:{self.app.obs_server.port}/overlay/{oid}",
+                        "local_file": str((OBS_LOCAL_DIR / f"{oid}.html").resolve()),
+                    }
+                    for oid, label, w, h in OBS_OVERLAY_SPECS
+                ],
+            },
+        }
+
+    def _create_aiohttp_app(self) -> web.Application:
+        wapp = web.Application()
+        wapp.router.add_get("/ws", self._handle_ws)
+        wapp.router.add_get("/api/state", self._handle_get_state)
+        wapp.router.add_post("/api/command", self._handle_command)
+        wapp.router.add_post("/api/pit", self._handle_pit)
+        wapp.router.add_post("/api/mic/toggle", self._handle_mic_toggle)
+        wapp.router.add_get("/api/settings", self._handle_get_settings)
+        wapp.router.add_patch("/api/settings", self._handle_patch_settings)
+        wapp.router.add_get("/api/devices", self._handle_devices)
+        wapp.router.add_post("/api/ptt/capture", self._handle_ptt_capture)
+        wapp.router.add_get("/api/sessions", self._handle_list_sessions)
+        wapp.router.add_get("/api/sessions/{session_id}", self._handle_session_detail)
+        wapp.router.add_post("/api/sessions/{session_id}/debrief", self._handle_session_debrief)
+        wapp.router.add_get("/api/help/demos", self._handle_help_demos)
+        wapp.router.add_get("/api/updates/check", self._handle_check_updates)
+
+        if self.assets_dir.is_dir():
+            wapp.router.add_static("/assets/", path=str(self.assets_dir), show_index=False)
+
+        dist_assets = self.frontend_dist / "app-assets"
+        if dist_assets.is_dir():
+            wapp.router.add_static("/app-assets/", path=str(dist_assets), show_index=False)
+
+        wapp.router.add_get("/{tail:.*}", self._handle_spa)
+        return wapp
+
+    async def _handle_spa(self, request: web.Request) -> web.StreamResponse:
+        tail = request.match_info.get("tail", "").lstrip("/")
+        if self.frontend_dist.is_dir():
+            if tail:
+                cand = (self.frontend_dist / tail).resolve()
+                try:
+                    cand.relative_to(self.frontend_dist.resolve())
+                    if cand.is_file():
+                        return web.FileResponse(cand)
+                except ValueError:
+                    return web.Response(status=403, text="Forbidden")
+            index_file = self.frontend_dist / "index.html"
+            if index_file.is_file():
+                return web.FileResponse(
+                    index_file,
+                    headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+                )
+        return web.Response(
+            text="Frontend build ausente. Execute: cd frontend && npm run build",
+            content_type="text/plain",
+            status=503,
+        )
+
+    async def _handle_ws(self, request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse(heartbeat=20.0)
+        await ws.prepare(request)
+        self._ws_clients.add(ws)
+        try:
+            await ws.send_json(self.build_state_payload())
+            await ws.send_json(self.build_fast_payload())
+            async for _msg in ws:
+                pass
+        finally:
+            self._ws_clients.discard(ws)
+        return ws
+
+    async def _handle_get_state(self, _request: web.Request) -> web.Response:
+        return web.json_response(self.build_state_payload())
+
+    async def _handle_command(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "JSON inválido"}, status=400)
+        text = str(body.get("text") or "").strip()
+        if not text:
+            return web.json_response({"ok": False, "error": "Texto vazio"}, status=400)
+        self.app._add_feed("pilot", "PILOTO", text)
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, lambda: self.app.handle_command(text))
+        return web.json_response({"ok": True, "state": self.build_state_payload()})
+
+    async def _handle_pit(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "JSON inválido"}, status=400)
+        action = str(body.get("action") or "").strip().lower()
+        state = self.app.latest_state
+        pit = self.app.pit
+
+        def _exec() -> str:
+            if not state.connected:
+                return "Simulador desconectado."
+            if action == "fuel_auto":
+                liters = pit.set_fuel_to_finish(state)
+                if liters is not None:
+                    self.app.auto_fuel.notify_manual_override()
+                    return f"Combustível automático ajustado para {liters:.0f} L."
+                return "Ainda sem média por volta."
+            if action == "fuel":
+                liters = float(body.get("liters", 0))
+                pit.set_fuel(liters)
+                self.app.auto_fuel.notify_manual_override()
+                return f"Combustível ajustado para {liters:.0f} L."
+            if action == "tires_all":
+                pit.change_all_tires()
+                return "Troca dos 4 pneus ativada."
+            if action == "tires_front":
+                pit.change_tires(lf=True, rf=True, lr=False, rr=False)
+                return "Troca dos pneus dianteiros ativada."
+            if action == "tires_none":
+                pit.clear_tires()
+                return "Troca de pneus desmarcada."
+            if action == "windshield":
+                pit.tearoff_windshield()
+                return "Limpeza de para-brisa ativada."
+            if action == "fast_repair":
+                pit.fast_repair()
+                return "Fast Repair ativado."
+            if action == "clear":
+                pit.clear_all()
+                self.app.auto_fuel.notify_manual_override()
+                return "Serviços de box limpos."
+            if action == "box_this_lap":
+                pit.send_chat_macro(1)
+                return "Macro #1 (Entrando Box) enviada."
+            if action == "chat":
+                idx = int(body.get("macro", 1))
+                if 1 <= idx <= 15:
+                    pit.send_chat_macro(idx)
+                    return f"Macro de chat #{idx} enviada."
+            raise ValueError(f"Ação desconhecida: {action}")
+
+        loop = asyncio.get_running_loop()
+        try:
+            msg = await loop.run_in_executor(None, _exec)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        self.app._add_feed("pit", "PIT", msg)
+        self.app.add_race_control_event(msg)
+        return web.json_response({"ok": True, "message": msg, "state": self.build_state_payload()})
+
+    async def _handle_mic_toggle(self, _request: web.Request) -> web.Response:
+        voice = self.app.voice
+        if voice is None:
+            return web.json_response({"ok": False, "error": "Microfone indisponível"}, status=400)
+        want_on = not voice.is_running
+        self.app.apply_settings_update({"voice": {"enabled": want_on}, "_silent": True})
+        return web.json_response({"ok": True, "enabled": voice.is_running})
+
+    async def _handle_get_settings(self, _request: web.Request) -> web.Response:
+        return web.json_response(self.app.get_public_settings())
+
+    async def _handle_patch_settings(self, request: web.Request) -> web.Response:
+        try:
+            patch = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "JSON inválido"}, status=400)
+        if not isinstance(patch, dict):
+            return web.json_response({"ok": False, "error": "Payload deve ser objeto JSON"}, status=400)
+        loop = asyncio.get_running_loop()
+        updated = await loop.run_in_executor(None, lambda: self.app.apply_settings_update(patch))
+        return web.json_response({"ok": True, "settings": updated})
+
+    async def _handle_devices(self, _request: web.Request) -> web.Response:
+        from src.audio.player import AudioPlayer
+        from src.audio.voice_listener import WakeWordVoiceListener
+
+        loop = asyncio.get_running_loop()
+        inputs = await loop.run_in_executor(None, WakeWordVoiceListener.list_input_devices)
+        outputs = await loop.run_in_executor(None, AudioPlayer.list_output_devices)
+        return web.json_response({"inputs": inputs, "outputs": outputs})
+
+    async def _handle_ptt_capture(self, _request: web.Request) -> web.Response:
+        loop = asyncio.get_running_loop()
+        captured = await loop.run_in_executor(None, lambda: capture_next_ptt_binding(timeout_sec=10.0))
+        return web.json_response(
+            {
+                "ok": bool(captured),
+                "binding": captured,
+                "formatted": format_ptt_binding(captured),
+            }
+        )
+
+    def _collect_sessions(self) -> list[dict[str, Any]]:
+        store = self.app.session_store
+        catalog = store.list_car_track_catalog()
+        rows: list[dict[str, Any]] = []
+        new_cache: dict[str, dict[str, Any]] = {}
+        for item in catalog:
+            car_slug = str(item.get("car_slug") or "")
+            track_slug = str(item.get("track_slug") or "")
+            if not car_slug or not track_slug:
+                continue
+            prof = store.load_profile(str(item.get("car") or car_slug), str(item.get("track") or track_slug))
+            sessions = store.list_sessions(car_slug, track_slug)
+            for idx, sess in enumerate(sessions):
+                sid = f"{car_slug}__{track_slug}__{idx}"
+                new_cache[sid] = {"meta": sess, "profile": prof, "car": item.get("car"), "track": item.get("track")}
+                rows.append(
+                    {
+                        "id": sid,
+                        "car": item.get("car") or car_slug,
+                        "track": item.get("track") or track_slug,
+                        "date": sess.get("date"),
+                        "session_type": sess.get("session_type") or "Race",
+                        "environment": sess.get("environment") or "offline",
+                        "best_lap_sec": sess.get("best_lap_sec"),
+                        "laps_completed": sess.get("laps_completed") or 0,
+                        "incidents": sess.get("incidents") or 0,
+                        "final_position": sess.get("final_position") or 0,
+                        "total_cars": sess.get("total_cars") or 0,
+                    }
+                )
+        rows.sort(key=lambda r: str(r.get("date") or ""), reverse=True)
+        self._sessions_cache = new_cache
+        return rows
+
+    async def _handle_list_sessions(self, _request: web.Request) -> web.Response:
+        loop = asyncio.get_running_loop()
+        sessions = await loop.run_in_executor(None, self._collect_sessions)
+        return web.json_response({"sessions": sessions})
+
+    async def _handle_session_detail(self, request: web.Request) -> web.Response:
+        sid = request.match_info.get("session_id", "")
+        if sid not in self._sessions_cache:
+            await asyncio.get_running_loop().run_in_executor(None, self._collect_sessions)
+        entry = self._sessions_cache.get(sid)
+        if entry is None:
+            return web.json_response({"error": "Sessão não encontrada"}, status=404)
+        meta = entry["meta"]
+        tel = SessionStore.load_session_telemetry(meta.get("telemetry_path"))
+        radio = SessionStore.load_session_radio(meta.get("radio_path"))
+        kpis = SessionStore.compute_session_kpis(tel, entry.get("profile"))
+        return web.json_response(
+            {
+                "id": sid,
+                "car": entry.get("car"),
+                "track": entry.get("track"),
+                "meta": {k: v for k, v in meta.items() if k not in ("telemetry_path", "radio_path")},
+                "kpis": kpis,
+                "laps": tel.get("laps") or [],
+                "corner_summary": tel.get("corner_summary") or [],
+                "radio": radio[-80:],
+            }
+        )
+
+    async def _handle_session_debrief(self, request: web.Request) -> web.Response:
+        sid = request.match_info.get("session_id", "")
+        if sid not in self._sessions_cache:
+            await asyncio.get_running_loop().run_in_executor(None, self._collect_sessions)
+        entry = self._sessions_cache.get(sid)
+        if entry is None:
+            return web.json_response({"error": "Sessão não encontrada"}, status=404)
+        tel = SessionStore.load_session_telemetry(entry["meta"].get("telemetry_path"))
+        loop = asyncio.get_running_loop()
+        debrief = await loop.run_in_executor(
+            None,
+            lambda: self.app.strategist.generate_post_race_debrief(tel, entry.get("profile")),
+        )
+        return web.json_response({"ok": True, "debrief": debrief})
+
+    async def _handle_help_demos(self, _request: web.Request) -> web.Response:
+        demos_dir = self.assets_dir / "audio" / "help_demos"
+        items = []
+        for item in HELP_DEMO_ITEMS:
+            mp3 = demos_dir / f"{item['id']}.mp3"
+            items.append({**item, "url": f"/assets/audio/help_demos/{item['id']}.mp3", "available": mp3.is_file()})
+        return web.json_response({"demos": items})
+
+    async def _handle_check_updates(self, _request: web.Request) -> web.Response:
+        loop = asyncio.get_running_loop()
+        res = await loop.run_in_executor(None, check_for_updates)
+        rel = res.release
+        return web.json_response(
+            {
+                "update_available": res.update_available,
+                "current_version": res.current_version,
+                "error": res.error,
+                "release": (
+                    {
+                        "version": rel.version,
+                        "title": rel.title,
+                        "changelog": rel.changelog,
+                        "release_url": rel.release_url,
+                    }
+                    if rel is not None
+                    else None
+                ),
+            }
+        )
+
+    async def _broadcast_loop(self) -> None:
+        tick = 0
+        while not self._stop_event.is_set():
+            if self._ws_clients:
+                fast = self.build_fast_payload()
+                state_msg = self.build_state_payload() if (tick % 6 == 0) else None
+                dead: list[web.WebSocketResponse] = []
+                for ws in list(self._ws_clients):
+                    if ws.closed:
+                        dead.append(ws)
+                        continue
+                    try:
+                        await ws.send_json(fast)
+                        if state_msg is not None:
+                            await ws.send_json(state_msg)
+                    except Exception:
+                        dead.append(ws)
+                for ws in dead:
+                    self._ws_clients.discard(ws)
+            tick += 1
+            await asyncio.sleep(0.033)
+
+    def _run_server(self) -> None:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        self._loop = loop
+        bcast_task: asyncio.Task[None] | None = None
+        try:
+            chosen_port = self.requested_port if self.requested_port > 0 else _find_free_port(self.host)
+            self.port = chosen_port
+            wapp = self._create_aiohttp_app()
+            runner = web.AppRunner(wapp, access_log=None)
+            self._runner = runner
+            loop.run_until_complete(runner.setup())
+            site = web.TCPSite(runner, host=self.host, port=self.port)
+            loop.run_until_complete(site.start())
+            bcast_task = loop.create_task(self._broadcast_loop())
+            self._ready_event.set()
+            loop.run_until_complete(bcast_task)
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            self._start_error = exc
+            self._ready_event.set()
+            logger.exception("Erro no servidor WebUIBridge: %s", exc)
+        finally:
+            for ws in list(self._ws_clients):
+                try:
+                    loop.run_until_complete(ws.close())
+                except Exception:
+                    pass
+            self._ws_clients.clear()
+            if self._runner is not None:
+                try:
+                    loop.run_until_complete(self._runner.cleanup())
+                except Exception:
+                    pass
+            loop.close()
+            self._loop = None
+
+    def start(self) -> str:
+        if self.is_running:
+            return self.url
+        self._stop_event.clear()
+        self._ready_event.clear()
+        self._start_error = None
+        self._thread = threading.Thread(target=self._run_server, name="ApexWebUIBridge", daemon=True)
+        self._thread.start()
+        self._ready_event.wait(timeout=5.0)
+        if self._start_error is not None:
+            raise RuntimeError(f"Falha ao iniciar WebUIBridge: {self._start_error}") from self._start_error
+        return self.url
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=3.0)
+            self._thread = None

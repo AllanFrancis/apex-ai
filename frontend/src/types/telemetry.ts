@@ -1,0 +1,281 @@
+export type TabId = 'pitwall' | 'grid' | 'telemetry' | 'overlays' | 'help' | 'settings';
+
+export interface FastTelemetry {
+  type: 'fast';
+  connected: boolean;
+  is_on_track: boolean;
+  speed_kph: number;
+  gear: number;
+  rpm: number;
+  rpm_shift: number;
+  rpm_redline: number;
+  throttle: number;
+  brake: number;
+  clutch: number;
+  steering_rad: number;
+  abs_active: boolean;
+  delta_best_sec: number | null;
+  delta_opt_sec: number | null;
+  lap_dist_pct: number;
+  voice_rms: number;
+  voice_status: string;
+  is_speaking: boolean;
+}
+
+export interface RivalRow {
+  pos: number;
+  pos_delta: number;
+  num: string;
+  name: string;
+  cc: string;
+  logo: string | null;
+  lic_letter: string;
+  lic_str: string;
+  ir_k: string;
+  ir_delta: number | null;
+  gap_leader: number | null;
+  gap_player: number | null;
+  last: string;
+  last_sec: number | null;
+  tire: string;
+  stint: number;
+  lap: number;
+  in_pit: boolean;
+  towing: boolean;
+  meatball: boolean;
+  is_player: boolean;
+  lap_rel: number;
+  dist_pct: number;
+  class_color: string;
+  class_name: string;
+}
+
+export interface TireCorner {
+  cold_pressure_bar: number | null;
+  last_pit_temp_c: number | null;
+  last_pit_wear_pct: number | null;
+}
+
+export interface FeedItem {
+  kind: 'pilot' | 'radio' | 'pit' | string;
+  tag: string;
+  text: string;
+  time: string;
+}
+
+export interface RaceControlItem {
+  text: string;
+  time: string;
+}
+
+export interface ObsSpec {
+  id: string;
+  label: string;
+  width: number;
+  height: number;
+  url: string;
+  local_file: string;
+}
+
+export interface PitExitProjection {
+  exit_lap_dist_pct?: number;
+  projected_position?: number;
+  gap_ahead_sec?: number | null;
+  gap_behind_sec?: number | null;
+  in_traffic?: boolean;
+}
+
+export interface ApexState {
+  type: 'state';
+  version: string;
+  integrity: {
+    verified: boolean;
+    status: string;
+    detail: string;
+  };
+  session: {
+    connected: boolean;
+    is_on_track: boolean;
+    source: string;
+    session_type: string;
+    environment: string;
+    track_name: string;
+    car_name: string;
+    position: number;
+    total_cars: number;
+    lap: number;
+    laps_remain: number | null;
+    laps_total: number | null;
+    time_str: string;
+    sof: number;
+    sof_k: string;
+    player_irating: number | null;
+    player_irating_delta: number | null;
+    active_flags: string[];
+    rejoin_status: string;
+    rejoin_gap_sec: number | null;
+    car_left_right: number;
+    incidents: number;
+    incident_limit: number | null;
+  };
+  weather: {
+    track_temp_c: number;
+    air_temp_c: number;
+    wetness: string;
+    precipitation_pct: number;
+    skies: string | null;
+  };
+  banner: {
+    level: 'idle' | 'clear' | 'info' | 'warning' | 'critical' | string;
+    text: string;
+    sub: string;
+  };
+  diagnostics: {
+    water_temp_c: number | null;
+    oil_temp_c: number | null;
+    brake_bias_pct: number | null;
+    tc_level: number | null;
+    abs_level: number | null;
+    ers_battery_pct: number | null;
+    pit_repair_left_sec: number;
+    pit_opt_repair_left_sec: number;
+    engine_warnings: string[];
+  };
+  tires: {
+    compound: string;
+    stint_laps: number;
+    wear_level: string;
+    pace_drop_sec: number;
+    fl: TireCorner;
+    fr: TireCorner;
+    rl: TireCorner;
+    rr: TireCorner;
+  };
+  fuel: {
+    level_l: number;
+    max_capacity_l: number;
+    avg_per_lap_l: number | null;
+    laps_remaining: number | null;
+    margin_laps: number | null;
+    pit_sv_fuel_l: number;
+    history: Array<{ lap: number; fuel_l: number }>;
+    auto_fuel: {
+      enabled?: boolean;
+      safety_margin_laps?: number;
+      trigger_mode?: string;
+      manual_override?: boolean;
+    };
+  };
+  timing: {
+    last_lap_sec: number | null;
+    best_lap_sec: number | null;
+    last_lap_str: string;
+    best_lap_str: string;
+    delta_best_sec: number | null;
+    delta_opt_sec: number | null;
+    recent_laps: number[];
+  };
+  pit: {
+    on_pit_road: boolean;
+    in_pit_stall: boolean;
+    pit_limiter_on: boolean;
+    pit_speed_limit_kph: number | null;
+    fast_repairs_remaining: number;
+    scheduled: {
+      has_any_service: boolean;
+      fuel_enabled: boolean;
+      fuel_liters: number;
+      tires: string[];
+      tires_summary: string;
+      tire_compound?: string | null;
+      windshield_tearoff: boolean;
+      fast_repair: boolean;
+    };
+    exit_projection: PitExitProjection | null;
+  };
+  standings: RivalRow[];
+  relative: RivalRow[];
+  track_map_points: Array<[number, number]> | null;
+  feed: FeedItem[];
+  race_control: RaceControlItem[];
+  voice: {
+    enabled: boolean;
+    mode: string;
+    status: string;
+    stt_provider: string;
+    ptt_binding: string | null;
+    ptt_formatted: string;
+    last_heard: string;
+    is_speaking: boolean;
+    tts_provider: string;
+  };
+  ai: {
+    configured: boolean;
+    model: string;
+    api_key_masked: string;
+    last_api_error: string | null;
+  };
+  overlays: Record<string, any>;
+  obs: {
+    enabled?: boolean;
+    running?: boolean;
+    port?: number;
+    specs: ObsSpec[];
+  };
+}
+
+export interface SessionListItem {
+  id: string;
+  car: string;
+  track: string;
+  date: string | null;
+  session_type: string;
+  environment: string;
+  best_lap_sec: number | null;
+  laps_completed: number;
+  incidents: number;
+  final_position: number;
+  total_cars: number;
+}
+
+export interface SessionDetail {
+  id: string;
+  car: string;
+  track: string;
+  kpis: {
+    total_laps: number;
+    clean_laps: number;
+    best_lap_sec: number | null;
+    avg_clean_lap_sec: number | null;
+    consistency_sigma_sec: number | null;
+    incidents: number;
+    final_position: number;
+    total_cars: number;
+    potential_gain_total_sec: number;
+    pressure_delta_sec: number | null;
+  };
+  laps: Array<{
+    lap?: number;
+    lap_time_sec?: number | null;
+    clean?: boolean;
+    incidents?: number;
+  }>;
+  corner_summary: Array<{
+    corner_id?: number;
+    best_time_sec?: number | null;
+    median_time_sec?: number | null;
+    potential_gain_sec?: number | null;
+    best_apex?: { apex_kph?: number | null };
+    best_exit?: { exit_kph?: number | null };
+  }>;
+  radio: Array<Record<string, any>>;
+}
+
+export interface HelpDemo {
+  id: string;
+  category: 'intro' | 'offline' | 'ai' | string;
+  title: string;
+  prompt: string;
+  url: string;
+  available: boolean;
+}

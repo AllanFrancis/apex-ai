@@ -230,15 +230,15 @@ def test_tire_compound_dry_wet_and_box_this_lap_actions() -> None:
     valid = router.validate_raw_actions([{"name": "set_tire_compound", "params": {"compound": "dry"}}])
     assert len(valid) == 1 and valid[0].name == "set_tire_compound" and valid[0].params["compound"] == "dry"
 
-    # Bug #4: "box nessa volta" dispara macro de chat #1 e informa servico programado
+    # "box nessa volta" confirma servicos programados SEM enviar macro de chat #1 automaticamente
     pit._history.clear()
     pit._last_chat_time = 0.0
     state_planned = mock.read_state()
     res_box = router.try_handle_local("box nessa volta", state_planned, pit)
     assert res_box.handled is True
-    assert any(h.command_type == "chat_macro" and h.value == 1 for h in pit.history)
-    assert "Box nesta volta confirmado" in res_box.reply
-    assert "Programado:" in res_box.reply
+    assert not any(h.command_type == "chat_macro" for h in pit.history)
+    assert "box confirmado" in res_box.reply.lower()
+    assert "Programado no pit:" in res_box.reply
 
 
 def test_high_speed_steering_corners_detected_and_prompt_honesty(tmp_path: Path) -> None:

@@ -30,8 +30,10 @@ logger = logging.getLogger(__name__)
 
 RACING_STT_PROMPT = (
     "Apex, engenheiro, box, pit, combustível, litros, pneus, composto seco, chuva, "
-    "SOF, iRating, overlay, grid, relative, radar, delta, mapa da pista, "
-    "fast repair, para-brisa, undercut, stint, incidente."
+    "SOF, iRating, overlay, grid, relative, radar, delta, mapa da pista, mapa no programa, "
+    "fast repair, para-brisa, undercut, stint, incidente, volume, aumentar, abaixar, mutar, "
+    "chat, boa noite, boa corrida, telemetria, discord, configurações, entrar no box, "
+    "apenas abastecer, trocar pneus."
 )
 
 # Alucinacoes classicas do Whisper quando recebe silencio / ruido baixo
@@ -204,6 +206,13 @@ class LocalWhisperSTT:
             x_new = np.linspace(0.0, 1.0, n_out, endpoint=False)
             audio = np.interp(x_new, x_old, audio).astype(np.float32)
 
+        # Normalizacao suave de ganho + padding silencioso nas pontas para melhorar 1a e ultima palavra
+        if rms > 0.004:
+            gain = min(4.0, 0.08 / rms)
+            audio = np.clip(audio * gain, -0.98, 0.98).astype(np.float32)
+        pad = np.zeros(int(16000 * 0.15), dtype=np.float32)
+        audio = np.concatenate([pad, audio, pad])
+
         lang_code = (language or "pt").split("-")[0].strip().lower() or "pt"
         model = self._ensure_model()
         with self._infer_lock:
@@ -211,7 +220,7 @@ class LocalWhisperSTT:
                 audio,
                 language=lang_code,
                 task="transcribe",
-                beam_size=1,
+                beam_size=3,
                 best_of=1,
                 temperature=0.0,
                 vad_filter=False,

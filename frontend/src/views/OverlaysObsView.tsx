@@ -274,7 +274,7 @@ export const OverlaysObsView: React.FC<{
           </div>
         </div>
 
-        <div className="space-y-2">
+        <div className="grid grid-cols-1 2xl:grid-cols-2 gap-2">
           {specs.map((spec) => {
             const val = sourceMode === 'url' ? spec.url : spec.local_file;
             const copied = copiedId === spec.id;
@@ -292,7 +292,7 @@ export const OverlaysObsView: React.FC<{
                 <input
                   readOnly
                   value={val}
-                  className="flex-1 min-w-0 bg-transparent text-[11px] text-app-muted focus:outline-none truncate tabular"
+                  className="flex-1 min-w-0 bg-transparent text-[11px] text-app-secondary focus:outline-none truncate tabular"
                 />
                 <button
                   onClick={() => copyText(spec.id, val)}

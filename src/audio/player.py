@@ -7,6 +7,7 @@ import itertools
 import logging
 from pathlib import Path
 import queue
+import re
 import threading
 import time
 import wave
@@ -217,13 +218,28 @@ class AudioPlayer:
             return True
 
     def enqueue_alert(self, alert_id: str, fallback_to_tts: bool = True) -> bool:
-        """Enfileira um alerta fixo do catalogo (toca .wav do cache ou faz fallback para TTS)."""
+        """Enfileira um alerta fixo do catalogo sempre usando a voz ativa do engenheiro."""
         alert = FIXED_ALERTS.get(alert_id)
         if alert is None:
             raise KeyError(f"Alerta desconhecido: {alert_id}")
 
-        wav_path = self.cache_dir / f"{alert.alert_id}.wav"
-        if wav_path.exists():
+        active_voice = str(getattr(self.tts_client, "voice_name", "") or "").strip()
+        wav_path: Path | None = None
+        if active_voice:
+            voice_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", active_voice).strip("_")
+            voice_wav = self.cache_dir / voice_slug / f"{alert.alert_id}.wav"
+            if voice_wav.exists():
+                wav_path = voice_wav
+            elif active_voice == "pt-BR-AntonioNeural":
+                legacy_wav = self.cache_dir / f"{alert.alert_id}.wav"
+                if legacy_wav.exists():
+                    wav_path = legacy_wav
+        else:
+            legacy_wav = self.cache_dir / f"{alert.alert_id}.wav"
+            if legacy_wav.exists():
+                wav_path = legacy_wav
+
+        if wav_path is not None:
             return self.enqueue_wav(
                 wav_path=wav_path,
                 key=alert.alert_id,
@@ -252,7 +268,7 @@ class AudioPlayer:
                 label=alert.text,
             )
 
-        logger.warning("Cache %s ausente e Gemini TTS nao configurado; alerta '%s' ignorado.", wav_path, alert_id)
+        logger.warning("Cache para alerta '%s' (voz=%s) ausente e TTS nao configurado; alerta ignorado.", alert_id, active_voice or "none")
         return False
 
     def enqueue_wav(

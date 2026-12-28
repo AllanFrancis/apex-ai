@@ -15,12 +15,14 @@ export const CarSilhouette: React.FC<{
   repairOptionalSec?: number;
   meatball?: boolean;
   theme?: ThemeMode;
+  size?: 'md' | 'lg';
 }> = ({
   category = 'gt',
   repairRequiredSec = 0,
   repairOptionalSec = 0,
   meatball = false,
   theme = 'dark',
+  size = 'md',
 }) => {
   const isLight = theme === 'light';
   const bodyFill = isLight ? '#cbd5e1' : '#334155';
@@ -41,10 +43,10 @@ export const CarSilhouette: React.FC<{
   const cat: CarCategory = CATEGORY_LABEL[category] ? category : 'gt';
 
   return (
-    <div className="flex flex-col items-center justify-center gap-0.5 select-none">
+    <div className="flex flex-col items-center justify-center gap-1 select-none">
       <svg
         viewBox="0 0 64 116"
-        className="w-[46px] h-[82px] shrink-0"
+        className={size === 'lg' ? 'w-[78px] h-[132px] shrink-0' : 'w-[64px] h-[110px] shrink-0'}
         aria-label={`Silhueta ${CATEGORY_LABEL[cat]}`}
       >
         {cat === 'formula' && (
@@ -142,11 +144,11 @@ export const CarSilhouette: React.FC<{
         )}
       </svg>
       <span
-        className="px-1.5 py-[1px] rounded text-[8.5px] font-bold tracking-wider leading-tight border"
+        className="px-2 py-0.5 rounded text-[10px] font-bold tracking-wider leading-none border"
         style={{
           color: statusColor,
           borderColor: statusColor,
-          background: isLight ? 'rgba(255,255,255,0.75)' : 'rgba(9,12,16,0.7)',
+          background: isLight ? 'rgba(255,255,255,0.85)' : 'rgba(9,12,16,0.78)',
         }}
       >
         {CATEGORY_LABEL[cat]}

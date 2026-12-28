@@ -140,6 +140,7 @@ export const SettingsView: React.FC<{
         wake_words: wakeWords.length ? wakeWords : ['apex', 'engenheiro'],
         mic_device: cfg.voice.mic_device,
         energy_threshold: Number(cfg.voice.energy_threshold),
+        silence_timeout_sec: Number(cfg.voice.silence_timeout_sec ?? 1.15),
       },
       audio: {
         radio_filter: Boolean(cfg.audio.radio_filter),
@@ -383,6 +384,20 @@ export const SettingsView: React.FC<{
               step={0.002}
               value={Number(cfg.voice.energy_threshold ?? 0.015)}
               onChange={(e) => updateSection('voice', { energy_threshold: Number(e.target.value) })}
+              className="w-full h-9 accent-sky-500"
+            />
+          </label>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[11px] text-app-muted">
+              Pausa antes de enviar ({Number(cfg.voice.silence_timeout_sec ?? 1.15).toFixed(2)}s)
+            </span>
+            <input
+              type="range"
+              min={0.6}
+              max={2.2}
+              step={0.05}
+              value={Number(cfg.voice.silence_timeout_sec ?? 1.15)}
+              onChange={(e) => updateSection('voice', { silence_timeout_sec: Number(e.target.value) })}
               className="w-full h-9 accent-sky-500"
             />
           </label>
@@ -635,7 +650,7 @@ export const SettingsView: React.FC<{
       {/* Regras de alerta (18 regras) */}
       <section className="panel-card p-4 space-y-2.5">
         <div className="text-[13px] font-semibold text-app-primary">Alertas Automáticos de Rádio (18 regras)</div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 2xl:grid-cols-4 gap-2">
           {Object.entries(RULE_LABELS).map(([rid, lbl]) => {
             const on = Boolean(cfg.alerts?.rules?.[rid]);
             return (

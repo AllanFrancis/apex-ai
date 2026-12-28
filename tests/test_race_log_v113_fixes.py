@@ -262,7 +262,7 @@ def test_command_router_fuel_only_without_liters_and_nao_trocar_os_pneus() -> No
     actions1 = [(h.action, h.value) for h in pit_prac.history]
     assert actions1[0] == ("clear", 0)
     assert ("fuel", 45) in actions1
-    assert ("chat_macro", 1) in [((h.command_type, h.value)) for h in pit_prac.history]
+    assert not any(h.command_type == "chat_macro" for h in pit_prac.history)
     assert "45 litros mantidos" in res1.reply
 
     # 2) Race with laps_remain + avg -> clear_all + auto fuel + chat macro 1
@@ -287,7 +287,7 @@ def test_command_router_fuel_only_without_liters_and_nao_trocar_os_pneus() -> No
     assert names3[0] == "clear_all"
     assert "clear_tires" not in names3
     assert "set_fuel_only" in names3
-    assert "send_chat_macro" in names3
+    assert "send_chat_macro" not in names3
 
     # 4) Standalone "nao quero trocar os pneus" resolves locally to clear_tires
     mock_t = MockTelemetryClient()

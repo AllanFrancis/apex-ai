@@ -64,12 +64,8 @@ def migrate_settings_for_offline_voice(settings: dict[str, Any]) -> bool:
     voice_cfg = settings.setdefault("voice", {})
 
     piper_voice = str(audio_cfg.get("piper_voice") or DEFAULT_PIPER_VOICE)
-    if is_piper_model_available(piper_voice):
-        cur_tts = str(audio_cfg.get("tts_provider") or "").strip().lower()
-        if not cur_tts or cur_tts == "edge":
-            audio_cfg["tts_provider"] = "piper"
-        audio_cfg.setdefault("piper_voice", piper_voice)
-        audio_cfg.setdefault("piper_speed", 1.18)
+    audio_cfg.setdefault("piper_voice", piper_voice)
+    audio_cfg.setdefault("piper_speed", 1.18)
 
     whisper_model = str(voice_cfg.get("whisper_model") or DEFAULT_WHISPER_MODEL)
     if is_whisper_model_available(whisper_model):
@@ -235,6 +231,7 @@ class RaceEngineerApp:
             mode=voice_mode,
             stt_provider=stt_provider,
             whisper_model=whisper_model,
+            silence_timeout_sec=float(voice_cfg.get("silence_timeout_sec", 1.15)),
             should_listen=lambda: self.latest_state.connected,
             should_pause_wake=lambda: self.audio.is_speaking,
         )
@@ -456,6 +453,7 @@ class RaceEngineerApp:
                 "wake_words": list(self.voice.wake_words) if self.voice else [],
                 "mic_device": self.voice.mic_device if self.voice else None,
                 "energy_threshold": self.voice.energy_threshold if self.voice else 0.015,
+                "silence_timeout_sec": self.voice.silence_timeout_sec if self.voice else 1.15,
             },
             "audio": {
                 "radio_filter": self.audio.radio_filter,
@@ -479,6 +477,7 @@ class RaceEngineerApp:
             },
             "ui": {
                 "theme": str(ui_raw.get("theme") or "dark") if str(ui_raw.get("theme") or "dark") in ("dark", "light") else "dark",
+                "v2_tour_completed": bool(ui_raw.get("v2_tour_completed", False)),
                 "show_discord_card": bool(ui_raw.get("show_discord_card", True)),
                 "minimize_to_tray": bool(ui_raw.get("minimize_to_tray", False)),
                 "start_minimized_to_tray": bool(ui_raw.get("start_minimized_to_tray", False)),
@@ -578,6 +577,7 @@ class RaceEngineerApp:
                     mode=voice_patch.get("mode"),
                     stt_provider=voice_patch.get("stt_provider"),
                     whisper_model=voice_patch.get("whisper_model"),
+                    silence_timeout_sec=voice_patch.get("silence_timeout_sec"),
                 )
                 if "ptt_binding" in voice_patch:
                     self.ptt.set_binding(voice_patch.get("ptt_binding"))
@@ -597,6 +597,7 @@ class RaceEngineerApp:
                 v_cfg["wake_words"] = list(self.voice.wake_words)
                 v_cfg["mic_device"] = self.voice.mic_device
                 v_cfg["energy_threshold"] = self.voice.energy_threshold
+                v_cfg["silence_timeout_sec"] = self.voice.silence_timeout_sec
 
             overlays_patch = patch.get("overlays")
             if isinstance(overlays_patch, dict):
@@ -632,6 +633,8 @@ class RaceEngineerApp:
                     t_val = str(ui_patch["theme"] or "dark").strip().lower()
                     if t_val in ("dark", "light"):
                         ui_cfg["theme"] = t_val
+                if "v2_tour_completed" in ui_patch:
+                    ui_cfg["v2_tour_completed"] = bool(ui_patch["v2_tour_completed"])
                 if "show_discord_card" in ui_patch:
                     ui_cfg["show_discord_card"] = bool(ui_patch["show_discord_card"])
                 if "minimize_to_tray" in ui_patch:

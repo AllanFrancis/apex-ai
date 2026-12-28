@@ -4,6 +4,7 @@ import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { UpdateModal } from './components/UpdateModal';
 import { VoiceOrbDock } from './components/VoiceOrbDock';
+import { WhatsNewTourModal } from './components/WhatsNewTourModal';
 import { useApexBridge } from './hooks/useApexBridge';
 import type { TabId, ThemeMode, VoiceOption } from './types/telemetry';
 import { DiscordView } from './views/DiscordView';
@@ -23,8 +24,9 @@ export function App() {
   const [theme, setTheme] = useState<ThemeMode>('dark');
   const [themeSynced, setThemeSynced] = useState(false);
   const [updateOpen, setUpdateOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
   const [discordOpen, setDiscordOpen] = useState(false);
-  const [discordChecked, setDiscordChecked] = useState(false);
+  const welcomeCheckedRef = useRef(false);
 
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [selectingVoiceId, setSelectingVoiceId] = useState<string | null>(null);
@@ -65,13 +67,14 @@ export function App() {
   }, [state?.ui_nav]);
 
   useEffect(() => {
-    if (!state || discordChecked) return;
-    setDiscordChecked(true);
-    if (state.ui?.show_discord_card) {
-      const t = window.setTimeout(() => setDiscordOpen(true), 450);
-      return () => window.clearTimeout(t);
+    if (!state || welcomeCheckedRef.current) return;
+    welcomeCheckedRef.current = true;
+    if (state.ui?.v2_tour_completed === false) {
+      window.setTimeout(() => setTourOpen(true), 350);
+    } else if (state.ui?.show_discord_card) {
+      window.setTimeout(() => setDiscordOpen(true), 450);
     }
-  }, [state, discordChecked]);
+  }, [state]);
 
   // Atalhos globais (F1 Ajuda, Esc fecha modais)
   useEffect(() => {
@@ -81,6 +84,7 @@ export function App() {
         setActiveTab('help');
       } else if (e.key === 'Escape') {
         setUpdateOpen(false);
+        setTourOpen(false);
         setDiscordOpen(false);
       }
     };
@@ -107,6 +111,11 @@ export function App() {
       body: JSON.stringify({ url }),
     }).catch(() => {});
   }, []);
+
+  const handleFinishTour = useCallback(() => {
+    setTourOpen(false);
+    patchSettings({ ui: { v2_tour_completed: true }, _silent: true });
+  }, [patchSettings]);
 
   const handleCloseDiscord = useCallback(
     (dontShowAgain: boolean) => {
@@ -207,6 +216,7 @@ export function App() {
                 onOpenSettings={() => setActiveTab('settings')}
                 onCheckUpdates={() => setUpdateOpen(true)}
                 onOpenUrl={handleOpenUrl}
+                onOpenTour={() => setTourOpen(true)}
               />
             )}
             {activeTab === 'settings' && (
@@ -237,6 +247,7 @@ export function App() {
         />
       </div>
 
+      <WhatsNewTourModal open={tourOpen} onFinish={handleFinishTour} />
       <UpdateModal
         open={updateOpen}
         onClose={() => setUpdateOpen(false)}

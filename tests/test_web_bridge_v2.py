@@ -52,10 +52,18 @@ def test_web_bridge_rest_assets_and_websocket(tmp_path: Path, monkeypatch) -> No
                     assert st["session"]["connected"] is True
                     assert st["session"]["car_category"] == "gt"
                     assert st["ui"]["theme"] == "dark"
+                    assert st["ui"]["v2_tour_completed"] is False
                     assert st["ui_nav"]["tab"] == "pitwall"
                     assert st["voice"]["volume"] == 100
+                    assert st["voice"]["active_voice_id"] == "edge:pt-BR-AntonioNeural"
+                    assert "wind_vel_kph" in st["weather"]
                     assert "preview_mode" in st["obs"]
                     assert len(st["standings"]) >= 1
+
+                async with session.patch(f"{url}api/settings", json={"ui": {"v2_tour_completed": True}, "_silent": True}) as r:
+                    assert r.status == 200
+                    p_tour = await r.json()
+                    assert p_tour["settings"]["ui"]["v2_tour_completed"] is True
 
                 async with session.get(f"{url}api/voices") as r:
                     assert r.status == 200

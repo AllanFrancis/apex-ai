@@ -195,7 +195,7 @@ def test_settings_migration_and_create_tts_defaults_to_piper() -> None:
     changed = migrate_settings_for_offline_voice(legacy_cfg)
     assert changed is True
     assert legacy_cfg["settings_schema_version"] == 2
-    assert legacy_cfg["audio"]["tts_provider"] == "piper"
+    assert legacy_cfg["audio"]["tts_provider"] == "edge"
     assert legacy_cfg["audio"]["piper_voice"] == "pt_BR-faber-medium"
     assert legacy_cfg["voice"]["stt_provider"] == "whisper"
     assert legacy_cfg["voice"]["whisper_model"] == "base"

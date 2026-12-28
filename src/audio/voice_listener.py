@@ -58,6 +58,7 @@ class WakeWordVoiceListener:
         mode: str = "wake_word",
         stt_provider: str = "whisper",
         whisper_model: str = DEFAULT_WHISPER_MODEL,
+        silence_timeout_sec: float = 1.15,
         should_listen: Callable[[], bool] | None = None,
         should_pause_wake: Callable[[], bool] | None = None,
     ) -> None:
@@ -72,6 +73,7 @@ class WakeWordVoiceListener:
         prov = (stt_provider or "whisper").strip().lower()
         self.stt_provider = prov if prov in VALID_STT_PROVIDERS else "whisper"
         self.whisper_model = (whisper_model or DEFAULT_WHISPER_MODEL).strip()
+        self.silence_timeout_sec = max(0.5, min(2.5, float(silence_timeout_sec)))
         self.should_listen = should_listen
         self.should_pause_wake = should_pause_wake
 
@@ -192,11 +194,17 @@ class WakeWordVoiceListener:
         mode: str | None = None,
         stt_provider: str | None = None,
         whisper_model: str | None = None,
+        silence_timeout_sec: float | None = None,
     ) -> None:
         if wake_words is not None:
             self.wake_words = [w.strip() for w in wake_words if w.strip()] or ["apex", "engenheiro"]
         if energy_threshold is not None:
             self.energy_threshold = max(0.002, float(energy_threshold))
+        if silence_timeout_sec is not None:
+            try:
+                self.silence_timeout_sec = max(0.5, min(2.5, float(silence_timeout_sec)))
+            except (TypeError, ValueError):
+                pass
         if mode is not None and mode in VALID_VOICE_MODES:
             self.mode = mode
         if stt_provider is not None:
@@ -249,14 +257,12 @@ class WakeWordVoiceListener:
         assert sd is not None
         block_sec = 0.08
         blocksize = int(self.sample_rate * block_sec)
-        pre_buffer: deque[bytes] = deque(maxlen=6)
+        pre_buffer: deque[bytes] = deque(maxlen=9)
         recording_chunks: list[bytes] = []
         is_recording = False
         silence_blocks = 0
-        max_blocks = int(6.5 / block_sec)
+        max_blocks = int(12.0 / block_sec)
         use_silero = self._silero_vad.is_available
-        silence_sec = 0.42 if use_silero else 0.70
-        silence_limit = max(1, int(round(silence_sec / block_sec)))
         max_ptt_blocks = int(12.0 / block_sec)
         noise_floor = self.energy_threshold * 0.45
         if use_silero:
@@ -335,7 +341,7 @@ class WakeWordVoiceListener:
                     recording_chunks.append(raw)
                     if use_silero:
                         speech_prob = self._silero_vad.speech_probability(pcm, self.sample_rate)
-                        is_silent = speech_prob < 0.35 or rms < eff_thresh * 0.55
+                        is_silent = speech_prob < 0.28 and rms < eff_thresh * 0.65
                     else:
                         is_silent = rms < eff_thresh * 0.72
                     if is_silent:
@@ -343,6 +349,8 @@ class WakeWordVoiceListener:
                     else:
                         silence_blocks = 0
 
+                    eff_silence_sec = self.silence_timeout_sec if use_silero else max(self.silence_timeout_sec, 1.25)
+                    silence_limit = max(1, int(round(eff_silence_sec / block_sec)))
                     if silence_blocks >= silence_limit or len(recording_chunks) >= max_blocks:
                         utterance = b"".join(recording_chunks)
                         vad_wait_sec = silence_blocks * block_sec

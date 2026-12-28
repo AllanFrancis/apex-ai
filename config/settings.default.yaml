@@ -47,7 +47,7 @@ audio:
   volume: 100
   radio_filter: true
   cache_dir: cache/audio
-  tts_provider: piper
+  tts_provider: edge
   piper_voice: pt_BR-faber-medium
   piper_speed: 1.18
   edge_voice: pt-BR-AntonioNeural
@@ -57,6 +57,7 @@ voice:
   mode: wake_word
   stt_provider: whisper
   whisper_model: base
+  silence_timeout_sec: 1.15
   ptt_binding: null
   wake_words:
   - apex
@@ -104,6 +105,7 @@ obs:
   port: 4747
 ui:
   theme: dark
+  v2_tour_completed: false
   show_discord_card: true
   minimize_to_tray: false
   start_minimized_to_tray: false

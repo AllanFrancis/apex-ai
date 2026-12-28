@@ -151,7 +151,7 @@ export const InputsCanvas: React.FC<{
           0 RPM
         </span>
       </div>
-      <canvas ref={canvasRef} className="w-full flex-1 min-h-[68px] block" />
+      <canvas ref={canvasRef} className="w-full flex-1 min-h-[56px] block" />
     </div>
   );
 };

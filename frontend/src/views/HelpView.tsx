@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  Cpu,
   ExternalLink,
   Headphones,
   KeyRound,
@@ -8,7 +9,6 @@ import {
   Play,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
   Square,
   Volume2,
   WifiOff,
@@ -77,7 +77,8 @@ export const HelpView: React.FC<{
   onOpenSettings: () => void;
   onCheckUpdates: () => void;
   onOpenUrl: (url: string) => void;
-}> = ({ state, onOpenSettings, onCheckUpdates, onOpenUrl }) => {
+  onOpenTour: () => void;
+}> = ({ state, onOpenSettings, onCheckUpdates, onOpenUrl, onOpenTour }) => {
   const [section, setSection] = useState<HelpSection>('overview');
   const [demos, setDemos] = useState<HelpDemo[]>([]);
   const [playingId, setPlayingId] = useState<string | null>(null);
@@ -197,6 +198,12 @@ export const HelpView: React.FC<{
 
         <div className="mt-auto pt-3 space-y-2 border-t border-app">
           <button
+            onClick={onOpenTour}
+            className="w-full h-9 rounded-xl action-tile text-[11.5px] font-semibold flex items-center justify-center gap-1.5"
+          >
+            Rever guia das novidades (v2)
+          </button>
+          <button
             onClick={onCheckUpdates}
             className="w-full h-9 rounded-xl action-tile text-[11.5px] font-semibold flex items-center justify-center gap-1.5"
           >
@@ -239,7 +246,7 @@ export const HelpView: React.FC<{
                   alt="Apex AI"
                   className="w-full h-40 object-cover"
                 />
-                <div className="absolute inset-0 bg-gradient-to-r from-[#090C10]/95 via-[#090C10]/70 to-transparent flex items-center px-6">
+                <div className="absolute inset-0 bg-gradient-to-r from-[#090C10]/95 via-[#090C10]/88 to-[#090C10]/55 flex items-center px-6">
                   <div>
                     <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-sky-300 mb-1">
                       <Volume2 className="w-3.5 h-3.5" /> Documentação Interativa
@@ -299,7 +306,7 @@ export const HelpView: React.FC<{
                 </div>
                 <div className="panel-card p-4 space-y-1.5">
                   <div className="flex items-center gap-2 text-[13px] font-semibold" style={{ color: 'var(--accent-warn)' }}>
-                    <Sparkles className="w-4 h-4" /> Com IA Gemini (Opcional)
+                    <Cpu className="w-4 h-4" /> Com IA Gemini (Opcional)
                   </div>
                   <p className="text-[12px] text-app-secondary leading-relaxed">
                     Cole uma chave gratuita do Google AI Studio em Configurações para liberar perguntas

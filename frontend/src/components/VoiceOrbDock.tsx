@@ -82,8 +82,8 @@ export const VoiceOrbDock: React.FC<{
       const canvas = canvasRef.current;
       if (canvas) {
         const dpr = Math.min(2, window.devicePixelRatio || 1);
-        const w = 40;
-        const h = 40;
+        const w = 56;
+        const h = 56;
         if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
           canvas.width = w * dpr;
           canvas.height = h * dpr;
@@ -110,39 +110,39 @@ export const VoiceOrbDock: React.FC<{
 
           const cx = w / 2;
           const cy = h / 2;
-          const breath = Math.sin(phase * 0.85) * 0.7;
-          const baseR = 11.2 + breath * 0.55 + smoothLevel * 3.8;
+          const breath = Math.sin(phase * 0.85) * 0.85;
+          const baseR = 16.0 + breath * 0.75 + smoothLevel * 4.8;
 
           // Halo externo
-          const haloGrad = ctx.createRadialGradient(cx, cy, baseR * 0.4, cx, cy, baseR + 6.5);
+          const haloGrad = ctx.createRadialGradient(cx, cy, baseR * 0.35, cx, cy, baseR + 9.0);
           if (isSpeaking) {
-            haloGrad.addColorStop(0, 'rgba(56, 189, 248, 0.55)');
-            haloGrad.addColorStop(0.6, 'rgba(99, 102, 241, 0.25)');
+            haloGrad.addColorStop(0, 'rgba(56, 189, 248, 0.58)');
+            haloGrad.addColorStop(0.55, 'rgba(99, 102, 241, 0.28)');
             haloGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
           } else if (isPtt || (isListening && smoothLevel > 0.08)) {
-            haloGrad.addColorStop(0, 'rgba(16, 185, 129, 0.50)');
-            haloGrad.addColorStop(0.6, 'rgba(45, 212, 191, 0.22)');
+            haloGrad.addColorStop(0, 'rgba(16, 185, 129, 0.52)');
+            haloGrad.addColorStop(0.55, 'rgba(45, 212, 191, 0.24)');
             haloGrad.addColorStop(1, 'rgba(16, 185, 129, 0)');
           } else if (isListening) {
-            haloGrad.addColorStop(0, isLight ? 'rgba(5, 150, 105, 0.22)' : 'rgba(47, 214, 117, 0.22)');
+            haloGrad.addColorStop(0, isLight ? 'rgba(5, 150, 105, 0.26)' : 'rgba(47, 214, 117, 0.26)');
             haloGrad.addColorStop(1, 'rgba(16, 185, 129, 0)');
           } else {
-            haloGrad.addColorStop(0, isLight ? 'rgba(100, 116, 139, 0.16)' : 'rgba(148, 163, 184, 0.16)');
+            haloGrad.addColorStop(0, isLight ? 'rgba(100, 116, 139, 0.20)' : 'rgba(148, 163, 184, 0.20)');
             haloGrad.addColorStop(1, 'rgba(148, 163, 184, 0)');
           }
           ctx.fillStyle = haloGrad;
           ctx.beginPath();
-          ctx.arc(cx, cy, baseR + 6.5, 0, Math.PI * 2);
+          ctx.arc(cx, cy, baseR + 9.0, 0, Math.PI * 2);
           ctx.fill();
 
           // Forma organica ondulada (estilo ChatGPT Voice Mode)
           ctx.beginPath();
-          const pts = 32;
+          const pts = 40;
           for (let i = 0; i <= pts; i++) {
             const ang = (i / pts) * Math.PI * 2;
             const wave =
-              Math.sin(ang * 3 + phase * 1.9) * (smoothLevel * 2.1) +
-              Math.cos(ang * 5 - phase * 1.3) * (smoothLevel * 0.9);
+              Math.sin(ang * 3 + phase * 1.9) * (smoothLevel * 2.8) +
+              Math.cos(ang * 5 - phase * 1.3) * (smoothLevel * 1.2);
             const r = baseR + wave;
             const x = cx + Math.cos(ang) * r;
             const y = cy + Math.sin(ang) * r;
@@ -151,7 +151,7 @@ export const VoiceOrbDock: React.FC<{
           }
           ctx.closePath();
 
-          const orbGrad = ctx.createRadialGradient(cx - 3.5, cy - 3.5, 2, cx, cy, baseR + 2);
+          const orbGrad = ctx.createRadialGradient(cx - 5, cy - 5, 2.5, cx, cy, baseR + 3);
           if (isSpeaking) {
             orbGrad.addColorStop(0, '#e0f2fe');
             orbGrad.addColorStop(0.45, '#38bdf8');
@@ -198,9 +198,9 @@ export const VoiceOrbDock: React.FC<{
     ? { color: 'var(--accent-good)' }
     : { color: 'var(--text-muted)' };
 
-  const activeVoiceId = state?.voice.active_voice_id || 'piper:pt_BR-faber-medium';
+  const activeVoiceId = state?.voice.active_voice_id || 'edge:pt-BR-AntonioNeural';
   const activeVoice = voices.find((v) => v.id === activeVoiceId);
-  const shortVoiceLabel = activeVoice ? activeVoice.label.split('(')[0].trim() : 'Faber';
+  const shortVoiceLabel = activeVoice ? activeVoice.label.split('(')[0].trim() : 'Antônio';
 
   const lastFeed = state?.feed?.length ? state.feed[state.feed.length - 1] : null;
   const caption = voiceError
@@ -231,13 +231,13 @@ export const VoiceOrbDock: React.FC<{
   };
 
   return (
-    <footer className="h-[50px] shrink-0 bg-app-chrome border-t border-app px-3.5 lg:px-4 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 z-20">
+    <footer className="h-[72px] shrink-0 bg-app-chrome border-t border-app px-4 lg:px-5 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 z-20">
       {/* Esquerda: Gadget rapido de voz + MIC */}
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center gap-2.5 min-w-0">
         <button
           onClick={onToggleMic}
           title="Ligar / Pausar Microfone"
-          className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-[10.5px] font-semibold border transition active:scale-95 shrink-0"
+          className="h-9 px-3 rounded-xl flex items-center gap-1.5 text-[11px] font-semibold border transition active:scale-95 shrink-0"
           style={
             micOn
               ? {
@@ -261,7 +261,7 @@ export const VoiceOrbDock: React.FC<{
             onClick={() => setMenuOpen((o) => !o)}
             disabled={Boolean(selectingVoiceId)}
             aria-label="Trocar voz da IA"
-            className="h-8 px-2.5 rounded-lg action-tile flex items-center gap-1.5 text-[11px] font-medium max-w-[175px]"
+            className="h-9 px-3 rounded-xl action-tile flex items-center gap-2 text-[11.5px] font-medium max-w-[195px]"
           >
             {selectingVoiceId ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" style={{ color: 'var(--accent-sky)' }} />
@@ -279,7 +279,7 @@ export const VoiceOrbDock: React.FC<{
 
           {menuOpen && (
             <div
-              className="animate-modal-enter absolute bottom-10 left-0 w-64 panel-card p-1.5 shadow-xl z-50 space-y-0.5"
+              className="animate-modal-enter absolute bottom-12 left-0 w-72 panel-card p-1.5 shadow-xl z-50 space-y-0.5"
               role="menu"
             >
               <div className="px-2 py-1 text-[9.5px] font-semibold uppercase tracking-wider text-app-muted">
@@ -328,15 +328,15 @@ export const VoiceOrbDock: React.FC<{
       <button
         onClick={onOpenPitWall}
         title="Abrir Rádio no Pit Wall"
-        className="flex items-center gap-2.5 min-w-0 px-2 py-0.5 rounded-full hover:bg-[var(--bg-tile)] transition"
+        className="flex items-center gap-3 min-w-0 px-3 py-1 rounded-full hover:bg-[var(--bg-tile)] transition"
       >
-        <canvas ref={canvasRef} className="w-10 h-10 shrink-0 block" />
-        <div className="text-left min-w-0 max-w-[200px] lg:max-w-[300px] hidden sm:block">
-          <div className="text-[9.5px] font-bold tracking-widest leading-none" style={statusStyle}>
+        <canvas ref={canvasRef} className="w-14 h-14 shrink-0 block" />
+        <div className="text-left min-w-0 max-w-[260px] lg:max-w-[420px] xl:max-w-[520px] hidden sm:block">
+          <div className="text-[11px] font-bold tracking-widest leading-none" style={statusStyle}>
             {statusLabel}
           </div>
           <div
-            className="text-[11px] truncate leading-tight mt-0.5"
+            className="text-[12.5px] truncate leading-snug mt-1"
             style={{ color: voiceError ? 'var(--accent-bad)' : 'var(--text-secondary)' }}
           >
             {caption}
@@ -345,12 +345,12 @@ export const VoiceOrbDock: React.FC<{
       </button>
 
       {/* Direita: Volume da IA */}
-      <div className="flex items-center justify-end gap-2 min-w-0">
+      <div className="flex items-center justify-end gap-2.5 min-w-0">
         <button
           onClick={handleMuteToggle}
           title={localVol === 0 ? 'Ativar áudio da IA' : 'Silenciar IA'}
           aria-label={localVol === 0 ? 'Ativar áudio da IA' : 'Silenciar IA'}
-          className="w-8 h-8 rounded-lg action-tile flex items-center justify-center shrink-0"
+          className="w-9 h-9 rounded-xl action-tile flex items-center justify-center shrink-0"
         >
           {localVol === 0 ? (
             <VolumeX className="w-4 h-4" style={{ color: 'var(--accent-bad)' }} />
@@ -368,9 +368,9 @@ export const VoiceOrbDock: React.FC<{
           value={localVol}
           aria-label="Volume do Engenheiro"
           onChange={(e) => handleSlider(Number(e.target.value))}
-          className="w-20 lg:w-28 accent-sky-500 cursor-pointer"
+          className="w-24 lg:w-32 accent-sky-500 cursor-pointer"
         />
-        <span className="text-[11px] font-semibold tabular text-app-secondary w-9 text-right shrink-0">
+        <span className="text-[12px] font-semibold tabular text-app-secondary w-10 text-right shrink-0">
           {localVol}%
         </span>
       </div>

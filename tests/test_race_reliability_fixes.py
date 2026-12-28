@@ -83,13 +83,15 @@ def test_command_router_overlay_stt_variants_and_box_intent() -> None:
     assert len(acts_all) == 1
     assert acts_all[0].params == {"target": "all", "enabled": False}
 
-    # 5) "eu quero entrar no box e fazer reparo rapido" deve acionar fast_repair E macro #1 de entrada no box
+    # 5) "eu quero entrar no box e fazer reparo rapido" aciona fast_repair SEM enviar chat_macro #1 automaticamente
     acts_box = CommandRouter.parse_local_actions("eu quero entrar no box e fazer reparo rapido")
     names = [a.name for a in acts_box]
     assert "fast_repair" in names
-    assert "send_chat_macro" in names
-    chat_act = next(a for a in acts_box if a.name == "send_chat_macro")
-    assert chat_act.params == {"macro_index": 1}
+    assert "send_chat_macro" not in names
+
+    # Pedido explicito no chat continua acionando macro #1
+    acts_chat = CommandRouter.parse_local_actions("avisa no chat entrando no box")
+    assert any(a.name == "send_chat_macro" and a.params == {"macro_index": 1} for a in acts_chat)
 
 
 def test_rules_engine_no_false_alerts_in_garage_grid_or_practice() -> None:

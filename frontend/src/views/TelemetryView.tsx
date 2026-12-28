@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { RefreshCw, Sparkles } from 'lucide-react';
+import { FileBarChart2, RefreshCw } from 'lucide-react';
 import type { SessionDetail, SessionListItem, ThemeMode } from '../types/telemetry';
 
 function fmtLap(sec: number | null | undefined): string {
@@ -197,7 +197,7 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
                   disabled={loadingDebrief}
                   className="h-9 px-3.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-white font-semibold text-[12px] flex items-center gap-1.5 transition"
                 >
-                  <Sparkles className="w-3.5 h-3.5" />
+                  <FileBarChart2 className="w-3.5 h-3.5" />
                   {loadingDebrief ? 'Analisando...' : 'Gerar Debriefing IA'}
                 </button>
               </div>

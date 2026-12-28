@@ -139,6 +139,9 @@ export interface ApexState {
     air_temp_c: number;
     wetness: string;
     precipitation_pct: number;
+    wind_vel_kph?: number | null;
+    wind_dir_deg?: number | null;
+    track_rubber?: string | null;
     skies: string | null;
   };
   banner: {
@@ -228,6 +231,7 @@ export interface ApexState {
     edge_voice?: string;
     active_voice_id?: string;
     volume?: number;
+    silence_timeout_sec?: number;
     downloading_voice?: string | null;
   };
   ai: {
@@ -238,6 +242,7 @@ export interface ApexState {
   };
   ui?: {
     theme?: ThemeMode;
+    v2_tour_completed?: boolean;
     show_discord_card?: boolean;
     minimize_to_tray?: boolean;
     start_minimized_to_tray?: boolean;

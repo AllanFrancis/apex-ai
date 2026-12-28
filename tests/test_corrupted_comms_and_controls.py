@@ -9,7 +9,10 @@ import numpy as np
 from src.actions.command_router import CommandRouter
 from src.actions.pit_controller import PitController
 from src.audio import model_paths
+from src.audio.local_stt import LocalWhisperSTT
 from src.audio.player import AudioPlayer
+from src.audio.tts_client import EdgeTTSClient, PiperTTSClient, create_tts_client
+from src.audio.voice_listener import WakeWordVoiceListener
 from src.telemetry.car_brands import detect_car_category, resolve_car_logo_filename
 from src.telemetry.mock_client import MockTelemetryClient
 from src.telemetry.state import RaceState
@@ -200,3 +203,75 @@ def test_download_piper_voice_whitelist_and_atomic_write(tmp_path: Path) -> None
         onnx_p, cfg_p = model_paths.download_piper_voice("pt_BR-cadu-medium")
         assert onnx_p.is_file() and onnx_p.read_bytes() == b"fake-model-data"
         assert cfg_p.is_file() and cfg_p.read_bytes() == b"{}"
+
+
+def test_default_voice_is_stable_antonio_and_alerts_unify_voice(tmp_path: Path) -> None:
+    tts_default = create_tts_client({})
+    assert isinstance(tts_default, EdgeTTSClient)
+    assert tts_default.voice_name == "pt-BR-AntonioNeural"
+
+    # Quando a voz ativa for Piper (Faber), alertas NAO podem usar cache legado de Antonio
+    legacy_wav = tmp_path / "fuel_low.wav"
+    legacy_wav.write_bytes(b"legacy-antonio-wav")
+    piper_dir = tmp_path / "pt_BR-faber-medium"
+    piper_dir.mkdir()
+    piper_wav = piper_dir / "fuel_low.wav"
+    piper_wav.write_bytes(b"piper-faber-wav")
+
+    fake_piper = PiperTTSClient(voice_name="pt_BR-faber-medium")
+    player = AudioPlayer(cache_dir=tmp_path, tts_client=fake_piper, dry_run=True)
+    assert player.enqueue_alert("fuel_low", fallback_to_tts=False) is True
+    queued = player._queue.get_nowait()
+    assert queued is not None and queued.wav_path == piper_wav
+
+    # Quando nao ha cache da voz ativa nova, cai no TTS da voz ativa em vez do wav legado
+    piper_wav.unlink()
+    player2 = AudioPlayer(cache_dir=tmp_path, tts_client=fake_piper, dry_run=True)
+    with patch.object(PiperTTSClient, "is_configured", new_callable=lambda: property(lambda self: True)):
+        assert player2.enqueue_alert("fuel_low", fallback_to_tts=True) is True
+        queued2 = player2._queue.get_nowait()
+        assert queued2 is not None and queued2.kind == "tts_stream"
+
+    # Para a voz estavel padrao (Antonio), o cache legado plano continua sendo usado
+    player3 = AudioPlayer(cache_dir=tmp_path, tts_client=tts_default, dry_run=True)
+    assert player3.enqueue_alert("fuel_low", fallback_to_tts=False) is True
+    queued3 = player3._queue.get_nowait()
+    assert queued3 is not None and queued3.wav_path == legacy_wav
+
+
+def test_box_phrase_never_sends_chat_macro_and_stt_tuning() -> None:
+    router = CommandRouter()
+    state = _make_state()
+    pit = PitController(MockTelemetryClient(), announce_confirmations=False)
+
+    res = router.try_handle_local("quero entrar no box", state, pit)
+    assert res.handled is True
+    assert res.executed_descriptions == []
+    assert not any(h.command_type == "chat_macro" for h in pit.history)
+    assert "box confirmado" in res.reply.lower()
+
+    # silence_timeout_sec configuravel e com limites seguros
+    listener = WakeWordVoiceListener(silence_timeout_sec=1.35)
+    assert listener.silence_timeout_sec == 1.35
+    listener.update_config(silence_timeout_sec=9.9)
+    assert listener.silence_timeout_sec == 2.5
+    listener.update_config(silence_timeout_sec=0.1)
+    assert listener.silence_timeout_sec == 0.5
+
+    # LocalWhisperSTT aplica normalizacao de ganho + padding silencioso (0.15s cada lado)
+    captured: dict[str, np.ndarray] = {}
+
+    class _FakeModel:
+        def transcribe(self, audio, **kwargs):
+            captured["audio"] = audio
+            captured["beam_size"] = kwargs.get("beam_size")
+            return [], None
+
+    stt = LocalWhisperSTT()
+    stt._model = _FakeModel()
+    quiet_pcm = (np.full(16000, 300, dtype=np.int16)).tobytes()
+    stt.transcribe_pcm16(quiet_pcm, sample_rate=16000, language="pt-BR")
+    assert captured["beam_size"] == 3
+    assert len(captured["audio"]) == 16000 + 2 * int(16000 * 0.15)
+    assert float(np.sqrt(np.mean(captured["audio"][2400:-2400] ** 2))) > 0.02
+

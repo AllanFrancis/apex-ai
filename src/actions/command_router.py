@@ -394,27 +394,6 @@ class CommandRouter:
             if 1 <= macro_id <= 15:
                 return CommandAction("send_chat_macro", {"macro_index": macro_id})
 
-        if any(
-            p in norm
-            for p in (
-                "box nessa volta",
-                "box nesta volta",
-                "entrar no box nessa volta",
-                "entrar no box nesta volta",
-                "vou entrar no box",
-                "vou pro box",
-                "quero entrar no box",
-                "quero ir pro box",
-                "entrar nos boxes",
-                "entrando no box",
-                "entrando nos boxes",
-                "box agora",
-                "pit nessa volta",
-                "pit nesta volta",
-            )
-        ):
-            return CommandAction("send_chat_macro", {"macro_index": 1})
-
         if not any(p in norm for p in ("avisa", "avisar", "manda no chat", "mandar no chat", "fala no chat", "falar no chat", "escreve no chat", "escrever no chat", "digita no chat", "envia no chat", "enviar no chat", "no chat", "chat")):
             return None
 
@@ -1020,6 +999,45 @@ class CommandRouter:
             )
         actions = self.parse_local_actions(text)
         if not actions:
+            norm_box = _fix_stt_typos(_normalize(_strip_wake_prefix(text)))
+            if any(
+                p in norm_box
+                for p in (
+                    "quero entrar no box",
+                    "vou entrar no box",
+                    "vou pro box",
+                    "quero ir pro box",
+                    "box nessa volta",
+                    "box nesta volta",
+                    "pit nessa volta",
+                    "pit nesta volta",
+                    "entrando no box",
+                    "entrando nos boxes",
+                )
+            ):
+                plan = decode_pit_service_plan(
+                    state.pit.pit_sv_flags,
+                    state.pit.pit_sv_fuel_l,
+                    state.pit.pit_sv_tire_compound,
+                )
+                parts: list[str] = []
+                if plan["fuel_enabled"]:
+                    parts.append(f"{plan['fuel_liters']:.0f} litros")
+                if plan["tires"]:
+                    t_txt = plan["tires_summary"]
+                    if plan.get("tire_compound"):
+                        t_txt += f" ({plan['tire_compound']})"
+                    parts.append(t_txt)
+                if plan["windshield_tearoff"]:
+                    parts.append("para-brisa")
+                if plan["fast_repair"]:
+                    parts.append("reparo rápido")
+                svc_txt = ", ".join(parts) if parts else "sem serviços marcados"
+                return RoutedExecution(
+                    handled=True,
+                    reply=f"Entendido, box confirmado. Programado no pit: {svc_txt}.",
+                    executed_descriptions=[],
+                )
             return RoutedExecution(handled=False, reply="")
 
         executed = self.execute_actions(

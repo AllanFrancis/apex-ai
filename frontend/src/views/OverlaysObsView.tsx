@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Copy, Eye, Lock, Unlock } from 'lucide-react';
+import { Check, Copy, Eye, Lock, RotateCcw, Unlock } from 'lucide-react';
 import type { ApexState } from '../types/telemetry';
 
 const OVERLAY_LIST: Array<{ id: string; title: string; desc: string }> = [
@@ -31,9 +31,31 @@ export const OverlaysObsView: React.FC<{
   const [sourceMode, setSourceMode] = useState<'local' | 'url'>('local');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetMsg, setResetMsg] = useState('');
 
   const toggleOverlay = (id: string, enabled: boolean) => {
     onPatchSettings({ overlays: { [id]: { enabled } }, _silent: true });
+  };
+
+  const resetPositions = async () => {
+    if (resetBusy) return;
+    setResetBusy(true);
+    setResetMsg('');
+    try {
+      const res = await fetch('/api/overlays/reset', { method: 'POST' });
+      if (res.ok) {
+        setResetMsg('Posições resetadas para o monitor principal');
+      } else {
+        setResetMsg('Não foi possível resetar agora.');
+      }
+      window.setTimeout(() => setResetMsg(''), 3000);
+    } catch {
+      setResetMsg('Erro ao contatar o servidor local.');
+      window.setTimeout(() => setResetMsg(''), 3000);
+    } finally {
+      setResetBusy(false);
+    }
   };
 
   const togglePreview = async () => {
@@ -60,33 +82,57 @@ export const OverlaysObsView: React.FC<{
 
   return (
     <div className="h-full overflow-auto space-y-3.5 pr-1 pb-4">
-      <section className="panel-card p-4 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-[16px] font-semibold text-app-primary">Overlays Transparentes & OBS</h2>
-          <p className="text-[11.5px] text-app-muted mt-0.5">
-            Controle os 9 overlays sobre o iRacing (Borderless) ou adicione no OBS Studio sem atualizar cache.
-          </p>
+      <section className="panel-card p-4 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-[16px] font-semibold text-app-primary">Overlays Transparentes & OBS</h2>
+            <p className="text-[11.5px] text-app-muted mt-0.5">
+              Controle os 9 overlays sobre o iRacing (Borderless) ou adicione no OBS Studio sem atualizar cache.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={resetPositions}
+              disabled={resetBusy}
+              title="Restaura escala 1.0×, opacidade 95% e traz todos os overlays para o monitor principal"
+              className="h-9 px-3.5 rounded-xl action-tile text-[12px] font-semibold flex items-center gap-2 transition active:scale-95 disabled:opacity-50"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Resetar Posições
+            </button>
+            <button
+              onClick={() => onPatchSettings({ overlays: { locked: !locked }, _silent: true })}
+              className="h-9 px-3.5 rounded-xl border text-[12px] font-semibold flex items-center gap-2 transition active:scale-95"
+              style={
+                locked
+                  ? {
+                      background: 'var(--bg-tile)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }
+                  : {
+                      background: 'var(--accent-warn-soft)',
+                      borderColor: 'var(--accent-warn-border)',
+                      color: 'var(--accent-warn)',
+                    }
+              }
+            >
+              {locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+              {locked ? 'Travados (click-through)' : 'Destravados (arrastar no jogo)'}
+            </button>
+          </div>
         </div>
-        <button
-          onClick={() => onPatchSettings({ overlays: { locked: !locked }, _silent: true })}
-          className="h-9 px-3.5 rounded-xl border text-[12px] font-semibold flex items-center gap-2 transition active:scale-95"
-          style={
-            locked
-              ? {
-                  background: 'var(--bg-tile)',
-                  borderColor: 'var(--border-strong)',
-                  color: 'var(--text-primary)',
-                }
-              : {
-                  background: 'var(--accent-warn-soft)',
-                  borderColor: 'var(--accent-warn-border)',
-                  color: 'var(--accent-warn)',
-                }
-          }
-        >
-          {locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
-          {locked ? 'Travados (click-through)' : 'Destravados (arrastar no jogo)'}
-        </button>
+        {resetMsg && (
+          <div className="text-[11.5px] font-semibold" style={{ color: 'var(--accent-good)' }}>
+            {resetMsg}
+          </div>
+        )}
+        {locked && (
+          <div className="text-[11px] text-app-muted panel-inset px-3 py-1.5">
+            Os overlays flutuantes aparecem automaticamente em pista (ou no modo Mock). Clique em{' '}
+            <strong className="text-app-secondary">Travados</strong> para destravar e exibir todos na tela para arrastar e posicionar.
+          </div>
+        )}
       </section>
 
       {/* Customizacao global */}

@@ -251,6 +251,7 @@ class RaceEngineerApp:
             get_track_points=self.get_track_map_points,
         )
         self._companion_callback: Any = None
+        self._overlays_reset_seq: int = 0
         comp_cfg = settings.setdefault("companion", {})
         if isinstance(comp_cfg, dict):
             comp_cfg.setdefault("enabled", False)
@@ -278,6 +279,32 @@ class RaceEngineerApp:
 
     def _apply_overlay_action(self, ov_patch: dict[str, Any]) -> None:
         self.apply_settings_update({"overlays": ov_patch, "_silent": True})
+
+    @property
+    def overlays_reset_seq(self) -> int:
+        with self._settings_lock:
+            return self._overlays_reset_seq
+
+    def reset_overlay_positions(self) -> dict[str, Any]:
+        """Limpa as coordenadas salvas de todos os overlays e incrementa o sinal de reset."""
+        overlay_ids = (
+            "standings",
+            "relative",
+            "spotter_rejoin",
+            "inputs",
+            "radar",
+            "pit_lane",
+            "delta_bar",
+            "mini_fuel",
+            "track_map",
+        )
+        ov_patch: dict[str, Any] = {"scale": 1.0, "opacity": 0.95}
+        for oid in overlay_ids:
+            ov_patch[oid] = {"x": None, "y": None}
+        with self._settings_lock:
+            self._overlays_reset_seq += 1
+        self.apply_settings_update({"overlays": ov_patch, "_silent": True})
+        return self._get_overlays_snapshot()
 
     @property
     def downloading_voice_id(self) -> str | None:
@@ -1166,7 +1193,15 @@ def main() -> None:
     parser.add_argument("--ui-dev", type=str, default=None, help="URL do Vite dev server para desenvolvimento da UI v2")
     parser.add_argument("--no-voice", action="store_true", help="Nao inicia a escuta continua do microfone")
     parser.add_argument("--ask", type=str, default=None, help="Executa uma pergunta/comando unico e encerra")
+    parser.add_argument("--overlay-host", type=str, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--parent-pid", type=int, default=None, help=argparse.SUPPRESS)
     args = parser.parse_args()
+
+    if args.overlay_host:
+        from src.ui.overlay_host import run_overlay_host
+
+        run_overlay_host(args.overlay_host, parent_pid=args.parent_pid)
+        return
 
     cfg_path, env_path = _resolve_runtime_paths(args.config)
     load_dotenv(env_path)

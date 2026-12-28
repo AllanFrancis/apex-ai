@@ -1,0 +1,350 @@
+from __future__ import annotations
+
+import asyncio
+import ctypes
+import logging
+import os
+from pathlib import Path
+import threading
+import time
+from typing import Any
+
+import aiohttp
+
+from src.telemetry.state import RaceState, RivalInfo
+
+logger = logging.getLogger(__name__)
+
+
+def _parse_ir_k(raw: Any) -> int | None:
+    if raw is None:
+        return None
+    s = str(raw).strip().lower()
+    if not s or "-" in s:
+        return None
+    try:
+        if s.endswith("k"):
+            return int(round(float(s[:-1]) * 1000.0))
+        return int(round(float(s)))
+    except ValueError:
+        return None
+
+
+def _deserialize_rival(d: dict[str, Any]) -> RivalInfo:
+    logo = str(d.get("logo") or "").strip()
+    car_screen = Path(logo).stem if logo else str(d.get("class_name") or "")
+    pos = int(d.get("pos") or 0)
+    num = str(d.get("num") or "")
+    try:
+        car_idx = int(num) if num.isdigit() else pos
+    except ValueError:
+        car_idx = pos
+    return RivalInfo(
+        car_idx=car_idx,
+        driver_name=str(d.get("name") or ""),
+        car_number=num,
+        position=pos,
+        lap_dist_pct=float(d.get("dist_pct") or 0.0),
+        on_pit_road=bool(d.get("in_pit", False)),
+        last_lap_time_sec=float(d["last_sec"]) if d.get("last_sec") is not None else None,
+        gap_to_player_sec=float(d["gap_player"]) if d.get("gap_player") is not None else None,
+        irating=_parse_ir_k(d.get("ir_k")),
+        is_player=bool(d.get("is_player", False)),
+        pos_delta=int(d.get("pos_delta") or 0),
+        country_code=str(d.get("cc") or "IR"),
+        license_letter=str(d.get("lic_letter") or "R"),
+        license_str=str(d.get("lic_str") or "R 2.5"),
+        irating_delta=int(d["ir_delta"]) if d.get("ir_delta") is not None else None,
+        car_class_name=str(d.get("class_name") or ""),
+        car_class_color=str(d.get("class_color") or "#38bdf8"),
+        car_screen_name=car_screen,
+        gap_to_leader_sec=float(d["gap_leader"]) if d.get("gap_leader") is not None else None,
+        lap=int(d.get("lap") or 0),
+        stint_laps=int(d.get("stint") or 1),
+        tire_compound=str(d.get("tire") or "D"),
+        is_towing=bool(d.get("towing", False)),
+        has_meatball=bool(d.get("meatball", False)),
+        lap_rel=int(d.get("lap_rel") or 0),
+    )
+
+
+def apply_bridge_messages_to_state(state: RaceState, msg: dict[str, Any]) -> None:
+    """Atualiza um RaceState em memoria com payloads `fast` (30Hz) e `state` (5Hz) do WebUIBridge."""
+    mtype = msg.get("type")
+    if mtype == "fast":
+        state.connected = bool(msg.get("connected", state.connected))
+        state.is_on_track = bool(msg.get("is_on_track", state.is_on_track))
+        state.speed_kph = float(msg.get("speed_kph") or 0.0)
+        state.gear = int(msg.get("gear") or 0)
+        state.rpm = float(msg.get("rpm") or 0.0)
+        state.rpm_shift = float(msg.get("rpm_shift") or 7600.0)
+        state.rpm_redline = float(msg.get("rpm_redline") or 8200.0)
+        state.car_left_right = int(msg.get("car_left_right") or 0)
+        state.inputs.throttle = float(msg.get("throttle") or 0.0)
+        state.inputs.brake = float(msg.get("brake") or 0.0)
+        state.inputs.clutch = float(msg.get("clutch") or 0.0)
+        state.inputs.steering_rad = float(msg.get("steering_rad") or 0.0)
+        state.incidents.brake_abs_active = bool(msg.get("abs_active", False))
+        state.timing.delta_to_best_sec = (
+            float(msg["delta_best_sec"]) if msg.get("delta_best_sec") is not None else None
+        )
+        state.timing.delta_to_optimal_sec = (
+            float(msg["delta_opt_sec"]) if msg.get("delta_opt_sec") is not None else None
+        )
+        state.timing.lap_dist_pct = float(msg.get("lap_dist_pct") or 0.0)
+        return
+
+    if mtype != "state":
+        return
+
+    sess = msg.get("session") or {}
+    state.connected = bool(sess.get("connected", False))
+    state.is_on_track = bool(sess.get("is_on_track", False))
+    state.source = str(sess.get("source") or "disconnected")
+    state.session_type = str(sess.get("session_type") or "Unknown")
+    state.session_environment = str(sess.get("environment") or "offline")
+    state.track_name = str(sess.get("track_name") or "Unknown")
+    state.car_name = str(sess.get("car_name") or "Unknown")
+    state.player_position = int(sess.get("position") or 0)
+    state.total_cars = int(sess.get("total_cars") or 0)
+    state.timing.current_lap = int(sess.get("lap") or 0)
+    state.session_laps_remain = int(sess["laps_remain"]) if sess.get("laps_remain") is not None else None
+    state.sof = int(sess.get("sof") or 0)
+    state.player_irating = int(sess["player_irating"]) if sess.get("player_irating") is not None else None
+    state.player_irating_delta = (
+        int(sess["player_irating_delta"]) if sess.get("player_irating_delta") is not None else None
+    )
+    state.active_flags = [str(f) for f in (sess.get("active_flags") or [])]
+    state.rejoin_status = str(sess.get("rejoin_status") or "inactive")
+    state.rejoin_active = state.rejoin_status != "inactive"
+    state.rejoin_gap_sec = float(sess["rejoin_gap_sec"]) if sess.get("rejoin_gap_sec") is not None else None
+    state.car_left_right = int(sess.get("car_left_right") or 0)
+    state.incidents.my_incident_count = int(sess.get("incidents") or 0)
+    state.incidents.incident_limit = int(sess["incident_limit"]) if sess.get("incident_limit") is not None else None
+
+    weather = msg.get("weather") or {}
+    if weather.get("track_temp_c") is not None:
+        state.weather.track_temp_c = float(weather["track_temp_c"])
+    if weather.get("air_temp_c") is not None:
+        state.weather.air_temp_c = float(weather["air_temp_c"])
+    if weather.get("precipitation_pct") is not None:
+        state.weather.precipitation_pct = float(weather["precipitation_pct"])
+
+    diag = msg.get("diagnostics") or {}
+    state.diagnostics.pit_repair_left_sec = float(diag.get("pit_repair_left_sec") or 0.0)
+    state.diagnostics.pit_opt_repair_left_sec = float(diag.get("pit_opt_repair_left_sec") or 0.0)
+
+    fuel = msg.get("fuel") or {}
+    state.fuel.level_l = float(fuel.get("level_l") or 0.0)
+    state.fuel.max_capacity_l = float(fuel["max_capacity_l"]) if fuel.get("max_capacity_l") is not None else None
+    state.fuel.avg_per_lap_l = float(fuel["avg_per_lap_l"]) if fuel.get("avg_per_lap_l") is not None else None
+    state.fuel.laps_remaining = float(fuel["laps_remaining"]) if fuel.get("laps_remaining") is not None else None
+
+    timing = msg.get("timing") or {}
+    state.timing.last_lap_time_sec = float(timing["last_lap_sec"]) if timing.get("last_lap_sec") is not None else None
+    state.timing.best_lap_time_sec = float(timing["best_lap_sec"]) if timing.get("best_lap_sec") is not None else None
+    state.timing.delta_to_best_sec = (
+        float(timing["delta_best_sec"]) if timing.get("delta_best_sec") is not None else state.timing.delta_to_best_sec
+    )
+    state.timing.delta_to_optimal_sec = (
+        float(timing["delta_opt_sec"]) if timing.get("delta_opt_sec") is not None else state.timing.delta_to_optimal_sec
+    )
+
+    pit = msg.get("pit") or {}
+    state.pit.on_pit_road = bool(pit.get("on_pit_road", False))
+    state.pit.in_pit_stall = bool(pit.get("in_pit_stall", False))
+    state.pit.pit_limiter_on = bool(pit.get("pit_limiter_on", False))
+    state.pit.pit_speed_limit_kph = (
+        float(pit["pit_speed_limit_kph"]) if pit.get("pit_speed_limit_kph") is not None else None
+    )
+    state.pit.fast_repairs_remaining = int(pit.get("fast_repairs_remaining") or 0)
+    pit_fuel = float(fuel.get("pit_sv_fuel_l") or 0.0)
+    sched = pit.get("scheduled") or {}
+    if pit_fuel > 0 or sched.get("fuel_enabled"):
+        state.pit.pit_sv_flags = 0x10
+        state.pit.pit_sv_fuel_l = pit_fuel or float(sched.get("fuel_liters") or 0.0)
+    else:
+        state.pit.pit_sv_flags = 0
+        state.pit.pit_sv_fuel_l = 0.0
+    state.pit_exit_projection = pit.get("exit_projection")
+
+    state.standings = [_deserialize_rival(r) for r in (msg.get("standings") or []) if isinstance(r, dict)]
+    state.relative = [_deserialize_rival(r) for r in (msg.get("relative") or []) if isinstance(r, dict)]
+
+
+def _is_pid_alive(pid: int | None) -> bool:
+    if pid is None or pid <= 0:
+        return True
+    if os.name == "nt":
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        handle = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            if ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return int(code.value) == STILL_ACTIVE
+            return False
+        finally:
+            ctypes.windll.kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
+    """Processo auxiliar Qt dedicado aos overlays nativos do Apex AI v2."""
+    from PySide6.QtCore import QObject, QTimer, Signal
+    from PySide6.QtWidgets import QApplication
+
+    from src.ui.desktop.assets import load_app_fonts
+    from src.ui.desktop.overlays import OverlayManager
+
+    base_url = bridge_url.rstrip("/")
+    ws_url = base_url.replace("http://", "ws://").replace("https://", "wss://") + "/ws"
+
+    qt_app = QApplication([])
+    qt_app.setQuitOnLastWindowClosed(False)
+    load_app_fonts()
+
+    state_lock = threading.Lock()
+    shared_state = RaceState()
+    track_points_cache: dict[str, list[tuple[float, float]]] = {}
+    stop_event = threading.Event()
+    last_reset_seq = {"value": 0}
+    last_cfg_json = {"value": ""}
+    ws_status = {"ever_connected": False, "last_ok_mono": time.monotonic()}
+    patch_loop_ref: dict[str, asyncio.AbstractEventLoop | None] = {"loop": None}
+
+    def _get_state() -> RaceState:
+        with state_lock:
+            return shared_state
+
+    def _get_track_points(track_name: str) -> list[tuple[float, float]] | None:
+        with state_lock:
+            return track_points_cache.get(track_name)
+
+    def _schedule_patch(payload: dict[str, Any]) -> None:
+        loop = patch_loop_ref["loop"]
+        if loop is None or not loop.is_running():
+            return
+
+        async def _send() -> None:
+            try:
+                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=2.0)) as sess:
+                    await sess.patch(f"{base_url}/api/settings", json=payload)
+            except Exception:
+                pass
+
+        asyncio.run_coroutine_threadsafe(_send(), loop)
+
+    class _BridgeSignals(QObject):
+        config_changed = Signal(dict)
+        reset_requested = Signal()
+        quit_requested = Signal()
+
+    sigs = _BridgeSignals()
+
+    def _on_overlay_moved(oid: str, x: int, y: int) -> None:
+        _schedule_patch({"overlays": {oid: {"x": x, "y": y}}, "_silent": True, "_skip_overlay_callbacks": True})
+
+    manager = OverlayManager(
+        get_state=_get_state,
+        initial_config={},
+        on_position_changed=_on_overlay_moved,
+        get_track_points=_get_track_points,
+    )
+
+    def _apply_cfg(cfg: dict[str, Any]) -> None:
+        manager.apply_config(cfg)
+
+    def _do_reset() -> None:
+        new_cfg = manager.reset_positions()
+        _schedule_patch({"overlays": new_cfg, "_silent": True, "_skip_overlay_callbacks": True})
+
+    sigs.config_changed.connect(_apply_cfg)
+    sigs.reset_requested.connect(_do_reset)
+    sigs.quit_requested.connect(qt_app.quit)
+
+    def _ws_thread() -> None:
+        import json
+
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        patch_loop_ref["loop"] = loop
+
+        async def _run() -> None:
+            while not stop_event.is_set():
+                try:
+                    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10.0)) as sess:
+                        async with sess.ws_connect(ws_url, heartbeat=15.0) as ws:
+                            ws_status["ever_connected"] = True
+                            ws_status["last_ok_mono"] = time.monotonic()
+                            async for raw in ws:
+                                if stop_event.is_set():
+                                    break
+                                if raw.type != aiohttp.WSMsgType.TEXT:
+                                    continue
+                                ws_status["last_ok_mono"] = time.monotonic()
+                                try:
+                                    msg = json.loads(raw.data)
+                                except ValueError:
+                                    continue
+                                with state_lock:
+                                    apply_bridge_messages_to_state(shared_state, msg)
+                                    if msg.get("type") == "state":
+                                        pts = msg.get("track_map_points")
+                                        tname = shared_state.track_name
+                                        if isinstance(pts, list) and tname and tname != "Unknown":
+                                            track_points_cache[tname] = [(float(p[0]), float(p[1])) for p in pts if len(p) >= 2]
+                                if msg.get("type") == "state":
+                                    ov_cfg = msg.get("overlays")
+                                    if isinstance(ov_cfg, dict):
+                                        serialized = json.dumps(ov_cfg, sort_keys=True)
+                                        if serialized != last_cfg_json["value"]:
+                                            last_cfg_json["value"] = serialized
+                                            sigs.config_changed.emit(ov_cfg)
+                                    reset_seq = int(msg.get("overlays_reset_seq") or 0)
+                                    if reset_seq > last_reset_seq["value"]:
+                                        last_reset_seq["value"] = reset_seq
+                                        sigs.reset_requested.emit()
+                except Exception:
+                    await asyncio.sleep(0.4)
+
+        try:
+            loop.run_until_complete(_run())
+        finally:
+            patch_loop_ref["loop"] = None
+            loop.close()
+
+    worker = threading.Thread(target=_ws_thread, name="ApexOverlayHostWS", daemon=True)
+    worker.start()
+
+    watchdog = QTimer()
+
+    def _check_alive() -> None:
+        if not _is_pid_alive(parent_pid):
+            stop_event.set()
+            sigs.quit_requested.emit()
+            return
+        idle = time.monotonic() - ws_status["last_ok_mono"]
+        if ws_status["ever_connected"] and idle > 3.0:
+            stop_event.set()
+            sigs.quit_requested.emit()
+        elif not ws_status["ever_connected"] and idle > 8.0:
+            stop_event.set()
+            sigs.quit_requested.emit()
+
+    watchdog.timeout.connect(_check_alive)
+    watchdog.start(500)
+
+    try:
+        qt_app.exec()
+    finally:
+        stop_event.set()
+        watchdog.stop()
+        manager.close_all()
+        worker.join(timeout=1.5)

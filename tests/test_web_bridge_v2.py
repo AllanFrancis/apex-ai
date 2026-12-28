@@ -303,7 +303,78 @@ def test_font_scale_and_companion_lan_security(tmp_path: Path, monkeypatch) -> N
                 assert r.status == 403
                 assert (await r.json()).get("read_only") is True
 
+                # Reset de overlays e rota administrativa (403 na LAN)
+                r = await cli.post("/api/overlays/reset")
+                assert r.status == 403
+
         asyncio.run(_verify())
     finally:
         bridge.stop()
         app.stop()
+
+
+def test_overlay_reset_endpoint_and_host_state_mapping(tmp_path: Path) -> None:
+    from src.telemetry.state import RaceState
+    from src.ui.overlay_host import apply_bridge_messages_to_state
+
+    app = _make_mock_app(tmp_path)
+    bridge = WebUIBridge(app, host="127.0.0.1", port=0)
+    app.start(enable_hotkeys=False)
+    url = bridge.start()
+    try:
+        for _ in range(30):
+            if app.latest_state.connected:
+                break
+            time.sleep(0.05)
+
+        async def _verify() -> None:
+            async with aiohttp.ClientSession() as session:
+                async with session.patch(
+                    f"{url}api/settings",
+                    json={"overlays": {"scale": 1.3, "standings": {"enabled": True, "x": 3800, "y": 2100}}, "_silent": True},
+                ) as r:
+                    assert r.status == 200
+
+                async with session.post(f"{url}api/overlays/reset") as r:
+                    assert r.status == 200
+                    data = await r.json()
+                    assert data["ok"] is True
+                    assert data["overlays_reset_seq"] >= 1
+                    assert data["overlays"]["scale"] == 1.0
+                    assert data["overlays"]["opacity"] == 0.95
+                    assert data["overlays"]["standings"]["x"] is None
+                    assert data["overlays"]["standings"]["y"] is None
+
+                async with session.get(f"{url}api/state") as r:
+                    assert r.status == 200
+                    st_msg = await r.json()
+                    assert st_msg["overlays_reset_seq"] >= 1
+
+                fast_msg = bridge.build_fast_payload()
+                rebuilt = RaceState()
+                apply_bridge_messages_to_state(rebuilt, st_msg)
+                apply_bridge_messages_to_state(rebuilt, fast_msg)
+                assert rebuilt.connected is True
+                assert rebuilt.is_on_track == fast_msg["is_on_track"]
+                assert len(rebuilt.standings) == len(st_msg["standings"])
+                assert len(rebuilt.relative) == len(st_msg["relative"])
+                assert rebuilt.fuel.level_l == st_msg["fuel"]["level_l"]
+                assert rebuilt.car_left_right == fast_msg["car_left_right"]
+                assert rebuilt.inputs.throttle == fast_msg["throttle"]
+
+        asyncio.run(_verify())
+    finally:
+        bridge.stop()
+        app.stop()
+
+
+def test_overlay_manager_offscreen_guard() -> None:
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    from src.ui.desktop.overlays import OverlayManager
+
+    qa = QApplication.instance() or QApplication([])
+    _ = qa
+    assert OverlayManager._is_rect_visible_on_any_screen(100, 100, 200, 120) is True
+    assert OverlayManager._is_rect_visible_on_any_screen(25000, 25000, 200, 120) is False

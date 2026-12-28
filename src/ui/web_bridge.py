@@ -157,6 +157,7 @@ _LAN_ADMIN_ROUTES: set[tuple[str, str]] = {
     ("POST", "/api/ptt/capture"),
     ("POST", "/api/voices/select"),
     ("POST", "/api/obs/preview"),
+    ("POST", "/api/overlays/reset"),
     ("POST", "/api/companion/regenerate-pin"),
 }
 
@@ -455,6 +456,7 @@ class WebUIBridge:
                 "port": int(self._get_companion_cfg().get("port", 4780)),
             },
             "overlays": pub_cfg.get("overlays") or {},
+            "overlays_reset_seq": int(getattr(self.app, "overlays_reset_seq", 0)),
             "obs": {
                 **(pub_cfg.get("obs") or {}),
                 "preview_mode": bool(self.app.obs_server.preview_mode),
@@ -631,6 +633,7 @@ class WebUIBridge:
         wapp.router.add_get("/api/voices", self._handle_list_voices)
         wapp.router.add_post("/api/voices/select", self._handle_select_voice)
         wapp.router.add_post("/api/obs/preview", self._handle_obs_preview)
+        wapp.router.add_post("/api/overlays/reset", self._handle_overlays_reset)
         wapp.router.add_post("/api/open-url", self._handle_open_url)
         wapp.router.add_get("/dash", self._handle_spa)
         wapp.router.add_get("/focus", self._handle_spa)
@@ -955,6 +958,21 @@ class WebUIBridge:
         enabled = bool(body.get("enabled", False))
         self.app.obs_server.set_preview_mode(enabled)
         return web.json_response({"ok": True, "preview_mode": bool(self.app.obs_server.preview_mode)})
+
+    async def _handle_overlays_reset(self, _request: web.Request) -> web.Response:
+        loop = asyncio.get_running_loop()
+        if hasattr(self.app, "reset_overlay_positions"):
+            ov_snap = await loop.run_in_executor(None, self.app.reset_overlay_positions)
+        else:
+            ov_snap = {}
+        return web.json_response(
+            {
+                "ok": True,
+                "overlays": ov_snap,
+                "overlays_reset_seq": int(getattr(self.app, "overlays_reset_seq", 0)),
+                "state": self.build_state_payload(),
+            }
+        )
 
     async def _handle_open_url(self, request: web.Request) -> web.Response:
         try:

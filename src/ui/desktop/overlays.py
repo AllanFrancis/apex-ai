@@ -232,6 +232,20 @@ class OverlayManager:
             return geo.x() + 24, geo.y() + max(20, (geo.height() - h) // 2)
         return geo.x() + max(20, (geo.width() - w) // 2), geo.y() + max(20, geo.height() - h - 26)
 
+    @staticmethod
+    def _is_rect_visible_on_any_screen(x: int, y: int, w: int, h: int) -> bool:
+        screens = QGuiApplication.screens()
+        if not screens:
+            return True
+        rect = QRectF(float(x), float(y), float(max(1, w)), float(max(1, h))).toRect()
+        min_w = min(40, max(1, w))
+        min_h = min(40, max(1, h))
+        for scr in screens:
+            inter = scr.availableGeometry().intersected(rect)
+            if inter.width() >= min_w and inter.height() >= min_h:
+                return True
+        return False
+
     def _handle_move(self, oid: str, x: int, y: int) -> None:
         if oid in self._config and isinstance(self._config[oid], dict):
             self._config[oid]["x"] = x
@@ -287,9 +301,18 @@ class OverlayManager:
             win.content.setMinimumSize(0, 0)
             win.resize(w, h)
             x, y = ocfg.get("x"), ocfg.get("y")
-            if x is None or y is None:
-                x, y = self._default_position(oid, w, h)
-            win.move(int(x), int(y))
+            needs_reset = x is None or y is None
+            if not needs_reset:
+                try:
+                    ix, iy = int(x), int(y)
+                    needs_reset = not self._is_rect_visible_on_any_screen(ix, iy, w, h)
+                except (TypeError, ValueError):
+                    needs_reset = True
+            if needs_reset:
+                ix, iy = self._default_position(oid, w, h)
+                self._config[oid]["x"] = ix
+                self._config[oid]["y"] = iy
+            win.move(int(ix), int(iy))
             win.set_locked(self._locked)
             if oid == "radar":
                 rad_op = float(ocfg.get("opacity", 0.80))

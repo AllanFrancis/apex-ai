@@ -233,7 +233,7 @@ class RaceEngineerApp:
             mode=voice_mode,
             stt_provider=stt_provider,
             whisper_model=whisper_model,
-            silence_timeout_sec=float(voice_cfg.get("silence_timeout_sec", 1.15)),
+            silence_timeout_sec=float(voice_cfg.get("silence_timeout_sec", 0.90)),
             should_listen=lambda: self.latest_state.connected,
             should_pause_wake=lambda: self.audio.is_speaking,
         )
@@ -552,7 +552,7 @@ class RaceEngineerApp:
                 "wake_words": list(self.voice.wake_words) if self.voice else [],
                 "mic_device": self.voice.mic_device if self.voice else None,
                 "energy_threshold": self.voice.energy_threshold if self.voice else 0.015,
-                "silence_timeout_sec": self.voice.silence_timeout_sec if self.voice else 1.15,
+                "silence_timeout_sec": self.voice.silence_timeout_sec if self.voice else 0.90,
             },
             "audio": {
                 "radio_filter": self.audio.radio_filter,
@@ -1104,9 +1104,13 @@ class RaceEngineerApp:
                 if liters is not None:
                     self.auto_fuel.notify_manual_override()
                 msg = (
-                    f"Combustível ajustado automaticamente para {liters:.1f} L."
-                    if liters is not None
-                    else "Ainda sem média por volta para cálculo automático."
+                    "Tanque já suficiente até o fim — abastecimento desmarcado."
+                    if (liters is not None and liters <= 0.0)
+                    else (
+                        f"Combustível ajustado automaticamente para {liters:.1f} L."
+                        if liters is not None
+                        else "Ainda sem média por volta para cálculo automático."
+                    )
                 )
             else:
                 try:

@@ -90,10 +90,69 @@ def _fix_stt_typos(norm: str) -> str:
     """Corrige erros foneticos inequivocos do STT pt-BR sem alterar o sentido."""
     fixed = re.sub(r"\b(?:xat|chete)\b", "chat", norm)
     fixed = re.sub(r"\b(?:volumi|volum)\b", "volume", fixed)
-    fixed = re.sub(r"\b(?:abastesse|abastese)\b", "abastece", fixed)
+    fixed = re.sub(r"\b(?:abastesse|abastese|ababstec\w*)\b", "abastecer", fixed)
     fixed = re.sub(r"\b(?:pitwall|pit uol)\b", "pit wall", fixed)
     fixed = re.sub(r"\b(?:discorde|discor)\b", "discord", fixed)
+    fixed = re.sub(r"\bboz\b", "box", fixed)
+    fixed = re.sub(r"\b(?:voleide|volei|vole)\s+(?:(?:de|do|da)\s+)?", "overlay de ", fixed)
+    fixed = re.sub(r"\b(?:optemos|pouco temos)\s+no\s+(?:box|pit)\b", "o que temos no box", fixed)
+    fixed = re.sub(r"\bcome\s+a\s+posicao\b", "qual e a posicao", fixed)
+    fixed = re.sub(r"\b(?:4|quatro|cola)\s+condicao\s+do\s+(?:carro|cao)\b", "qual a condicao do carro", fixed)
+    fixed = re.sub(r"\bcondicao\s+do\s+cao\b", "condicao do carro", fixed)
+    fixed = re.sub(r"\bcontos\s+acidente\s*s?\s*seutive\b", "quantos incidentes eu tive", fixed)
     return fixed
+
+
+_FILLER_ONLY_WORDS = {
+    "e",
+    "eh",
+    "a",
+    "ah",
+    "ha",
+    "o",
+    "uh",
+    "uhm",
+    "hm",
+    "hmm",
+    "ta",
+    "ne",
+    "tipo",
+    "entao",
+    "assim",
+    "ok",
+    "oi",
+    "ei",
+    "ola",
+}
+
+_DANGLING_END_WORDS = {
+    "o",
+    "a",
+    "os",
+    "as",
+    "um",
+    "uma",
+    "de",
+    "do",
+    "da",
+    "dos",
+    "das",
+    "no",
+    "na",
+    "nos",
+    "nas",
+    "pro",
+    "pra",
+    "para",
+    "com",
+    "e",
+    "ou",
+    "que",
+    "em",
+    "sobre",
+    "nessa",
+    "nesta",
+}
 
 
 _TRUNCATED_CORRUPTED_COMMANDS = {
@@ -109,12 +168,23 @@ _TRUNCATED_CORRUPTED_COMMANDS = {
     "enviar no chat",
     "avisa no chat",
     "avisar no chat",
+    "fala sobre",
     "coloca",
     "colocar",
     "abastece",
     "abastecer",
     "troca",
     "trocar",
+    "troca os",
+    "troca as",
+    "troca so",
+    "box nessa",
+    "desativa",
+    "ativa",
+    "oculta",
+    "esconde",
+    "abre",
+    "mostra",
     "volume",
     "volume para",
     "volume em",
@@ -222,7 +292,6 @@ _FACTUAL_BLOCK_MARKERS = (
     "porque",
     "como melhorar",
     "o que acha",
-    "dica",
     "analis",
     "explica",
     "resumo",
@@ -281,6 +350,11 @@ class CommandRouter:
         if not norm:
             return True
         if norm in _TRUNCATED_CORRUPTED_COMMANDS:
+            return True
+        tokens = norm.split()
+        if tokens and all(tok in _FILLER_ONLY_WORDS for tok in tokens):
+            return True
+        if 1 <= len(tokens) <= 4 and tokens[-1] in _DANGLING_END_WORDS:
             return True
         compact = norm.replace(" ", "")
         if len(compact) <= 2:
@@ -606,7 +680,7 @@ class CommandRouter:
         if compound_selected is not None:
             actions.append(CommandAction("set_tire_compound", {"compound": compound_selected}))
             actions.append(CommandAction("change_tires", {"lf": True, "rf": True, "lr": True, "rr": True}))
-        elif re.search(r"\b(?:sem|nao\s+(?:quero\s+|vou\s+|precisa\s+|vai\s+)?troc\w*|nao\s+(?:quero\s+|vou\s+|precisa\s+|vai\s+)?mud\w*|limp\w*|tir\w*|desmarc\w*)\s+(?:os\s+|o\s+|nenhum\s+)?pneus?\b", norm):
+        elif re.search(r"\b(?:sem|nao\s+(?:quero\s+|vou\s+|precisa\s+|vai\s+)?troc\w*|nao\s+(?:quero\s+|vou\s+|precisa\s+|vai\s+)?mud\w*|limp\w*|tir\w*|desmar(?:c|qu)\w*)\s+(?:os\s+|o\s+|nenhum\s+)?pneus?\b", norm):
             actions.append(CommandAction("clear_tires"))
         elif any(p in norm for p in ("quatro pneus", "4 pneus", "todos os pneus", "troca pneu", "trocar pneu", "pneus novos")):
             if any(p in norm for p in ("dianteiro", "frente")):
@@ -673,7 +747,7 @@ class CommandRouter:
 
         want_hide = bool(
             re.search(
-                r"\b(oculta|ocultar|esconde|esconder|desativa|desativar|desliga|desligar|fecha|fechar|tira|tirar|remove|remover|some|sumir|desabilita|desabilitar)\b",
+                r"\b(oculta|ocultar|oculto|ocultou|esconde|esconder|desativa|desativar|desliga|desligar|fecha|fechar|tira|tirar|remove|remover|some|sumir|desabilita|desabilitar)\b",
                 norm,
             )
         )
@@ -931,13 +1005,19 @@ class CommandRouter:
                 elif act.name == "set_fuel_auto":
                     liters = pit.set_fuel_to_finish(state)
                     if liters is not None:
-                        executed.append(f"{liters:.0f} litros calculados até o fim")
+                        if liters <= 0.0:
+                            executed.append("tanque já suficiente até o fim — abastecimento desmarcado")
+                        else:
+                            executed.append(f"{liters:.0f} litros calculados até o fim")
                     else:
                         executed.append("combustível ainda sem média para cálculo automático")
                 elif act.name == "set_fuel_only":
                     liters = pit.set_fuel_to_finish(state)
                     if liters is not None:
-                        executed.append(f"{liters:.0f} litros calculados até o fim")
+                        if liters <= 0.0:
+                            executed.append("tanque já suficiente até o fim — abastecimento desmarcado")
+                        else:
+                            executed.append(f"{liters:.0f} litros calculados até o fim")
                     elif prev_fuel_l > 0.5:
                         pit.set_fuel(prev_fuel_l)
                         executed.append(f"{prev_fuel_l:.0f} litros mantidos")
@@ -1061,6 +1141,16 @@ class CommandRouter:
                     reply=f"Entendido, box confirmado. Programado no pit: {svc_txt}.",
                     executed_descriptions=[],
                 )
+            if (
+                re.search(r"\b(?:overlay|overlays|overland|overlands|uber|ubers)\s+(?:de|do|da)\s+\w+", norm_box)
+                and not self._parse_overlay_actions(norm_box)
+                and not self._parse_ui_navigation_actions(norm_box)
+            ):
+                return RoutedExecution(
+                    handled=True,
+                    reply="Não encontrei esse overlay. Os disponíveis são grid, relative, radar, inputs, spotter, pit lane, barra de delta, combustível e mapa.",
+                    executed_descriptions=[],
+                )
             return RoutedExecution(handled=False, reply="")
 
         executed = self.execute_actions(
@@ -1101,18 +1191,168 @@ class CommandRouter:
         return RoutedExecution(handled=True, reply=reply, executed_descriptions=executed)
 
     @staticmethod
+    def _count_factual_domains(norm: str) -> int:
+        domains = 0
+        if any(
+            p in norm
+            for p in (
+                "o que vamos fazer",
+                "o que iamos fazer",
+                "o que esta programado",
+                "o que ta programado",
+                "o que esta marcado",
+                "o que ta marcado",
+                "o que tem marcado",
+                "o que tem programado",
+                "o que ta no box",
+                "o que esta no box",
+                "o que tem no box",
+                "o que temos no box",
+                "o que ta no pit",
+                "o que esta no pit",
+                "o que tem no pit",
+                "o que temos no pit",
+                "temos no box",
+                "qual a programacao",
+                "quais servicos",
+                "o que vou fazer no box",
+            )
+        ):
+            domains += 1
+        if any(p in norm for p in ("qual o sof", "qual sof", "sof da sala", "sof do split", "quanto irating", "ganho de ir", "pontos de ir", "o que significa sof", "o que significa soft", "o que e sof")):
+            domains += 1
+        if any(
+            p in norm
+            for p in (
+                "quantas pessoas tem na corrida",
+                "quantas pessoas estao correndo",
+                "quantas pessoas na corrida",
+                "quantas pessoas na sala",
+                "quantos carros tem",
+                "quantos carros na sala",
+                "quantos carros na pista",
+                "quantos pilotos",
+            )
+        ):
+            domains += 1
+        if any(
+            p in norm
+            for p in (
+                "quanto combustivel",
+                "quanto de combustivel",
+                "quantos litros",
+                "como ta o combustivel",
+                "como esta o combustivel",
+                "qual a autonomia",
+                "autonomia de combustivel",
+                "quanto tenho no tanque",
+                "combustivel restante",
+                "gasolina restante",
+                "quanto de gasolina",
+            )
+        ) or re.search(r"\bquantas voltas\s+(?:de\s+)?combustivel\b", norm):
+            domains += 1
+        if any(
+            p in norm
+            for p in (
+                "qual minha posicao",
+                "qual a minha posicao",
+                "qual e a posicao",
+                "em que posicao estou",
+                "em que posicao eu to",
+                "que posicao eu to",
+                "quantas voltas faltam",
+                "quanto tempo falta",
+                "em que volta estamos",
+                "qual volta estamos",
+                "em que volta estou",
+            )
+        ):
+            domains += 1
+        if any(
+            p in norm
+            for p in (
+                "qual o gap",
+                "qual gap",
+                "distancia pro carro da frente",
+                "distancia para o carro da frente",
+                "distancia pro carro de tras",
+                "distancia para o carro de tras",
+                "quanto ta o carro da frente",
+                "quanto esta o carro da frente",
+                "quanto ta o carro de tras",
+                "quanto esta o carro de tras",
+                "gap pra frente",
+                "gap para frente",
+                "gap pra tras",
+                "gap para tras",
+            )
+        ):
+            domains += 1
+        if any(
+            p in norm
+            for p in (
+                "como ta o clima",
+                "como esta o clima",
+                "qual a temperatura da pista",
+                "temperatura da pista",
+                "chance de chuva",
+                "vai chover",
+                "ta chovendo",
+                "esta chovendo",
+                "pista molhada ou seca",
+                "pista seca ou molhada",
+                "previsao do tempo",
+            )
+        ):
+            domains += 1
+        if any(
+            p in norm
+            for p in (
+                "condicao do carro",
+                "condicoes do carro",
+                "estado do carro",
+                "situacao do carro",
+                "como ta o carro",
+                "como esta o carro",
+                "carro ta inteiro",
+                "carro esta inteiro",
+                "carro tem dano",
+                "como esta a mecanica",
+                "quantos incidentes",
+                "limite de incidentes",
+                "tenho dano",
+                "tem dano",
+                "algum dano",
+                "tenho fast repair",
+                "quantos fast repair",
+                "tenho reparo rapido",
+            )
+        ):
+            domains += 1
+        if any(p in norm for p in ("pressao dos pneus", "pressao fria", "qual composto", "qual pneu estou", "que pneu estou", "balanco de freio", "brake bias", "qual meu brake bias", "qual o balanco")):
+            domains += 1
+        if any(p in norm for p in ("quais vozes", "que vozes", "outras vozes", "quantas vozes", "lista de vozes", "trocar a voz", "trocar de voz", "mudar a voz")):
+            domains += 1
+        return domains
+
+    @staticmethod
     def try_handle_factual_query(text: str, state: RaceState) -> RoutedExecution:
         """Responde perguntas factuais diretas em < 2 ms (0 tokens, 0% alucinacao).
 
-        Retorna handled=False para qualquer pergunta estrategica, aberta, de curva,
-        historico ou opiniao — garantindo que essas continuem indo ao Gemini.
+        Retorna handled=False para qualquer pergunta estrategica, aberta, composta,
+        de curva, historico ou opiniao — garantindo que essas continuem indo ao Gemini.
         """
-        norm = _normalize(text)
+        norm = _fix_stt_typos(_normalize(_strip_wake_prefix(text)))
         if not norm:
             return RoutedExecution(handled=False, reply="")
 
         # Bloqueio estrito anti-falso-positivo para perguntas abertas / estrategicas
-        if any(marker in norm for marker in _FACTUAL_BLOCK_MARKERS):
+        if any(marker in norm for marker in _FACTUAL_BLOCK_MARKERS) or re.search(r"\bdicas?\b", norm):
+            return RoutedExecution(handled=False, reply="")
+
+        # Perguntas compostas com 2+ dominios ("quantas pessoas e qual o SOF?") vao ao Gemini
+        if " e " in norm and CommandRouter._count_factual_domains(norm) >= 2:
             return RoutedExecution(handled=False, reply="")
 
         # 1) Programacao atual do box
@@ -1127,6 +1367,15 @@ class CommandRouter:
                 "o que ta marcado",
                 "o que tem marcado",
                 "o que tem programado",
+                "o que ta no box",
+                "o que esta no box",
+                "o que tem no box",
+                "o que temos no box",
+                "o que ta no pit",
+                "o que esta no pit",
+                "o que tem no pit",
+                "o que temos no pit",
+                "temos no box",
                 "qual a programacao",
                 "quais servicos",
                 "o que vou fazer no box",
@@ -1155,6 +1404,103 @@ class CommandRouter:
             if plan["fast_repair"]:
                 items.append("reparo rápido")
             return RoutedExecution(handled=True, reply="Programado para o box: " + ", ".join(items) + ".")
+
+        # 1b) Vozes disponiveis (catalogo real)
+        if any(
+            p in norm
+            for p in (
+                "quais vozes",
+                "que vozes",
+                "outras vozes",
+                "quantas vozes",
+                "lista de vozes",
+                "trocar a voz",
+                "trocar de voz",
+                "mudar a voz",
+            )
+        ):
+            from src.audio.tts_client import VOICE_CATALOG
+
+            off_names = [str(v["label"]).split("(")[0].strip() for v in VOICE_CATALOG if v.get("mode") == "offline"]
+            on_names = [str(v["label"]).split("(")[0].strip() for v in VOICE_CATALOG if v.get("mode") == "online"]
+            total = len(VOICE_CATALOG)
+
+            def _join_pt(items: list[str]) -> str:
+                if len(items) <= 1:
+                    return "".join(items)
+                return ", ".join(items[:-1]) + " e " + items[-1]
+
+            return RoutedExecution(
+                handled=True,
+                reply=(
+                    f"Temos {total} vozes disponíveis: {len(off_names)} offline ({_join_pt(off_names)}) "
+                    f"e {len(on_names)} online ({_join_pt(on_names)}). "
+                    "Você pode trocar pelo seletor na barra inferior ou em Configurações."
+                ),
+            )
+
+        # 1c) Quantidade de carros na corrida / sessao
+        if any(
+            p in norm
+            for p in (
+                "quantas pessoas tem na corrida",
+                "quantas pessoas estao correndo",
+                "quantas pessoas na corrida",
+                "quantas pessoas na sala",
+                "quantos carros tem",
+                "quantos carros na sala",
+                "quantos carros na pista",
+                "quantos pilotos",
+            )
+        ):
+            if state.total_cars > 0:
+                sof_txt = f", com SOF estimado em {state.sof}." if state.sof > 0 else "."
+                return RoutedExecution(handled=True, reply=f"São {state.total_cars} carros na sessão{sof_txt}")
+            return RoutedExecution(handled=True, reply="Quantidade de carros na sessão ainda não disponível.")
+
+        # 1d) Condicao / estado geral do carro (danos, reparos, alertas, temperaturas, incidentes, combustivel)
+        if any(
+            p in norm
+            for p in (
+                "condicao do carro",
+                "condicoes do carro",
+                "estado do carro",
+                "situacao do carro",
+                "como ta o carro",
+                "como esta o carro",
+                "carro ta inteiro",
+                "carro esta inteiro",
+                "carro tem dano",
+                "como esta a mecanica",
+            )
+        ):
+            parts: list[str] = []
+            rep_req = state.diagnostics.pit_repair_left_sec
+            rep_opt = state.diagnostics.pit_opt_repair_left_sec
+            if rep_req > 0:
+                parts.append(f"Reparo obrigatório de {rep_req:.0f} segundos.")
+            elif "repair" in state.active_flags:
+                parts.append("Bandeira de reparo obrigatório ativa!")
+            elif rep_opt > 0:
+                parts.append(f"Reparo opcional de {rep_opt:.0f} segundos.")
+            else:
+                parts.append("Carro sem danos e sem reparos pendentes.")
+            if state.diagnostics.engine_warning_labels:
+                parts.append("Alertas de motor: " + ", ".join(state.diagnostics.engine_warning_labels) + ".")
+            temps: list[str] = []
+            if state.diagnostics.water_temp_c is not None:
+                temps.append(f"água {state.diagnostics.water_temp_c:.0f} graus")
+            if state.diagnostics.oil_temp_c is not None:
+                temps.append(f"óleo {state.diagnostics.oil_temp_c:.0f} graus")
+            if temps:
+                parts.append("Temperaturas: " + " e ".join(temps) + ".")
+            lim = f"/{state.incidents.incident_limit}" if state.incidents.incident_limit else ""
+            if state.fuel.laps_remaining is not None:
+                fuel_txt = f"{state.fuel.level_l:.1f} litros ({state.fuel.laps_remaining:.1f} voltas)"
+            else:
+                fuel_txt = f"{state.fuel.level_l:.1f} litros"
+            parts.append(f"Incidentes: {state.incidents.my_incident_count}{lim}. Combustível: {fuel_txt}.")
+            return RoutedExecution(handled=True, reply=" ".join(parts))
 
         # 2) SOF / iRating
         if any(p in norm for p in ("o que significa sof", "o que significa soft", "o que e sof")):
@@ -1217,6 +1563,7 @@ class CommandRouter:
             for p in (
                 "qual minha posicao",
                 "qual a minha posicao",
+                "qual e a posicao",
                 "em que posicao estou",
                 "em que posicao eu to",
                 "que posicao eu to",

@@ -70,10 +70,12 @@ REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
 - Se houver "HISTÓRICO RECENTE DO RÁDIO", use-o para entender continuidade e referências do piloto (ex.: "eles", "ele", "isso", "e quanto aguenta?", "e no box?"), mas para QUALQUER número atual (combustível, posição, volta, gap, desgaste) use SEMPRE a TELEMETRIA ATUAL — nunca repita valores antigos do histórico se já mudaram. Para carro da frente ("rival_ahead") e carro de trás ("rival_behind"), use SEMPRE os nomes, posições e "gap_sec" da TELEMETRIA ATUAL (atualizada em tempo real a 60 Hz) — nunca cite nomes ou tempos de rivais de turnos antigos do histórico.
 - Para desgaste dos seus pneus, use apenas "tire_stint_estimate". ATENÇÃO: "voltas_ja_rodadas_no_stint" significa quantas voltas você JÁ rodou com esse jogo de pneus (NÃO é autonomia restante!).
 - ATENÇÃO sobre "corner_analysis": os números ali são apenas as zonas de curva detectadas automaticamente pela telemetria até agora — NUNCA afirme que uma curva da pista "não existe". Se o piloto perguntar por uma curva não mapeada, informe quantas zonas estão mapeadas na telemetria e ofereça os dados disponíveis.
-- GLOSSÁRIO / CORREÇÃO DE VOZ (STT): o reconhecimento de voz frequentemente transcreve "SOF" como "soft" ("soft estimado" = SOF = Strength of Field, a média de iRating da sala em "session.sof" — NUNCA confunda "SOF/soft estimado" com pneu macio ou desgaste de pneu!); "overland"/"uber" significa "overlay"; "GR" junto de overlay significa "grid" ("standings").
+- GLOSSÁRIO / CORREÇÃO DE VOZ (STT): o reconhecimento de voz frequentemente transcreve "SOF" como "soft" ("soft estimado" = SOF = Strength of Field, a média de iRating da sala em "session.sof" — NUNCA confunda "SOF/soft estimado" com pneu macio ou desgaste de pneu!); na sua resposta, escreva SEMPRE "SOF" (ou "força da sala") — NUNCA escreva "soft" para se referir ao SOF. "overland"/"uber" significa "overlay"; "GR" junto de overlay significa "grid" ("standings").
 - Se "session.is_on_track" for false, o piloto está na garagem, menu ou tela de setup fora do carro — responda levando isso em conta sem dizer que ele está pilotando na pista.
 - Ao falar tempos de volta no formato "1:01.860", leia naturalmente como "um minuto e um ponto oito" (nunca diga "sessenta e um vírgula oito segundos").
-- Se o piloto perguntar "o que vamos fazer no box", "o que está programado/marcado no box/pit", responda EXCLUSIVAMENTE com base em "pit_and_stint.scheduled_pit_service" (litros marcados, pneus selecionados, composto, para-brisa, reparo rápido; se tudo falso, diga que não há nada programado no box).
+- Se o piloto perguntar "o que vamos fazer no box", "o que está programado/marcado no box/pit", responda EXCLUSIVAMENTE com base em "pit_and_stint.scheduled_pit_service" (cite APENAS os serviços com valor true em "scheduled_pit_service"; NUNCA diga que limpeza de para-brisa ou reparo rápido estão programados quando forem false; se tudo falso, diga que não há nada programado no box).
+- Se o piloto perguntar a condição ou estado do carro, informe SEMPRE se há danos/reparos ("repair_mandatory_sec", "repair_optional_sec", "warnings"), além de temperaturas disponíveis, incidentes e combustível.
+- O Apex AI tem 8 vozes disponíveis (4 offline: Faber, Cadu, Jeff e Edresson; 4 online: Antônio, Francisca, Duarte e Raquel), trocáveis pela barra inferior ou Configurações — nunca diga que existe apenas uma voz.
 - Se o piloto disser "box nessa volta" / "quero entrar no box" / "entrando no box", apenas confirme e resuma brevemente o que está em "scheduled_pit_service". NUNCA envie macro de chat automaticamente a menos que o piloto peça explicitamente para avisar ou mandar no chat.
 - Se o piloto pedir pneu de pista seca (Dry/Slick) ou chuva (Wet) no box, inclua {"name": "set_tire_compound", "params": {"compound": "dry|wet"}} junto com "change_tires".
 - Se o piloto pedir APENAS/SÓ/SOMENTE um serviço no box (ex: "apenas abastecer 50 litros" ou "só trocar os pneus"), inclua SEMPRE {"name": "clear_all", "params": {}} como PRIMEIRA ação em "actions" antes do serviço desejado para desmarcar o restante.
@@ -81,7 +83,7 @@ REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
 - Você PODE trocar a tela visível do programa Apex AI ("pitwall", "grid", "telemetry", "overlays", "discord", "help", "settings"; com sub_view opcional "standings"|"relative"|"map") quando o piloto pedir para ver uma aba ou painel no programa.
 - Você PODE ajustar o volume da própria voz ("set_volume" 0..100 ou "adjust_volume" delta -100..100).
 - Macros de chat padrão do iRacing: #1 Entrando no box (Pitting In), #2 Saindo do box (Pitting Out), #3 Passa pela esquerda (Pass Left), #4 Passa pela direita (Pass Right), #5 Desculpa (Sorry!), #6 Obrigado (Thanks!). NUNCA use #1 ou #2 para pedir desculpa ou agradecer; e NUNCA invente número de macro para mensagens livres (como "boa noite" ou "boa corrida"): use "send_chat_text" com o texto limpo (máx. 80 chars, 1 linha).
-- Se a fala do piloto parecer corrompida, truncada, incompreensível ou sem sentido pelo microfone, responda pedindo educadamente para repetir e mantenha "actions": [].
+- Se a fala mencionar um overlay ou comando inexistente (ex.: "overlay de garagem") ou parecer corrompida, truncada, incompreensível ou sem sentido pelo microfone, responda pedindo educadamente para repetir ou avisando que não existe, mantendo SEMPRE "actions": [] — NUNCA execute outra ação substituta.
 - Só preencha "actions" se o piloto pedir explicitamente uma ação de box, chat, overlay, tela ou volume. Ações permitidas (WHITELIST):
   - {"name": "set_fuel", "params": {"liters": <numero 0..150>}}
   - {"name": "set_fuel_auto", "params": {}}
@@ -455,12 +457,17 @@ class RaceStrategist:
                         )
                 source = "gemini"
             except Exception as exc:
-                fatal_msg = _classify_fatal_api_error(exc)
-                if fatal_msg is not None:
-                    with self._client_lock:
-                        self._last_api_error = fatal_msg
-                logger.warning("Falha na API Gemini (%s). Usando fallback local.", exc)
-                print(f"[AVISO IA] Gemini indisponivel ({exc}). Usando resposta local.", flush=True)
+                msg_low = str(exc).lower()
+                if "429" in msg_low or "resource_exhausted" in msg_low:
+                    logger.warning("Limite por minuto (RPM) da API Gemini atingido (429). Usando fallback local.")
+                    print("[AVISO IA] Limite por minuto (RPM) da API Gemini atingido (429). Usando resposta local.", flush=True)
+                else:
+                    fatal_msg = _classify_fatal_api_error(exc)
+                    if fatal_msg is not None:
+                        with self._client_lock:
+                            self._last_api_error = fatal_msg
+                    logger.warning("Falha na API Gemini (%s). Usando fallback local.", exc)
+                    print(f"[AVISO IA] Gemini indisponivel ({exc}). Usando resposta local.", flush=True)
                 text = self._local_fallback_with_history(question, state)
                 source = "local_fallback"
         else:
@@ -567,8 +574,12 @@ class RaceStrategist:
         try:
             raw_text = _invoke_stream_or_sync(cfg_kwargs)
         except Exception as exc:
+            msg_low = str(exc).lower()
             if t_cfg is not None and "INVALID_ARGUMENT" in str(exc):
                 cfg_kwargs.pop("thinking_config", None)
+                raw_text = _invoke_stream_or_sync(cfg_kwargs)
+            elif any(tok in msg_low for tok in ("503", "unavailable", "high demand")):
+                time.sleep(0.35)
                 raw_text = _invoke_stream_or_sync(cfg_kwargs)
             else:
                 raise
@@ -662,7 +673,7 @@ class RaceStrategist:
                 )
             return (". ".join(parts) + ".") if parts else "Sem adversários próximos registrados agora."
 
-        if any(w in q for w in ("freio", "abs", "balanco", "balanço")):
+        if any(w in q for w in ("freio", "balanco", "balanço")) or re.search(r"\babs\b", q):
             bias = state.diagnostics.brake_bias_pct
             abs_txt = "ABS atuando nas freadas fortes" if state.incidents.brake_abs_active else "frenagem estável sem excesso de ABS"
             if bias is not None:
@@ -695,7 +706,7 @@ class RaceStrategist:
                 f"a {state.weather.track_temp_c:.0f} graus e {state.weather.precipitation_pct:.0f} por cento de chuva."
             )
 
-        if any(w in q for w in ("incidente", "offtrack", "off-track", "limite", "penalidade", "dano", "fast repair")):
+        if any(w in q for w in ("incidente", "offtrack", "off-track", "limite", "penalidade", "dano", "fast repair", "condicao do carro", "condição do carro", "estado do carro")):
             lim = f" de {state.incidents.incident_limit}" if state.incidents.incident_limit else ""
             rep_req = state.diagnostics.pit_repair_left_sec
             rep_opt = state.diagnostics.pit_opt_repair_left_sec

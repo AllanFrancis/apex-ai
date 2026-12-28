@@ -57,7 +57,7 @@ voice:
   mode: wake_word
   stt_provider: whisper
   whisper_model: base
-  silence_timeout_sec: 1.15
+  silence_timeout_sec: 0.90
   ptt_binding: null
   wake_words:
   - apex

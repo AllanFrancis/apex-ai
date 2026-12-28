@@ -233,6 +233,8 @@ class WebUIBridge:
         self._fuel_history: deque[dict[str, float | int]] = deque(maxlen=12)
         self._last_fuel_lap = -1
         self._sessions_cache: dict[str, dict[str, Any]] = {}
+        self._obs_specs_cache: tuple[int, list[dict[str, Any]]] | None = None
+        self._track_map_cache: tuple[str, int, list[list[float]]] | None = None
 
         self._ws_clients: set[web.WebSocketResponse] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -321,6 +323,34 @@ class WebUIBridge:
             margin_laps = round(s.fuel.laps_remaining - s.session_laps_remain, 1)
 
         track_pts = self.app.get_track_map_points(s.track_name) if s.connected and s.track_name != "Unknown" else None
+        track_pts_payload: list[list[float]] | None = None
+        if track_pts:
+            if (
+                self._track_map_cache is not None
+                and self._track_map_cache[0] == s.track_name
+                and self._track_map_cache[1] == len(track_pts)
+            ):
+                track_pts_payload = self._track_map_cache[2]
+            else:
+                track_pts_payload = [[round(x, 4), round(y, 4)] for x, y in track_pts]
+                self._track_map_cache = (s.track_name, len(track_pts), track_pts_payload)
+
+        obs_port = int(self.app.obs_server.port)
+        if self._obs_specs_cache is not None and self._obs_specs_cache[0] == obs_port:
+            obs_specs = self._obs_specs_cache[1]
+        else:
+            obs_specs = [
+                {
+                    "id": oid,
+                    "label": label,
+                    "width": w,
+                    "height": h,
+                    "url": f"http://127.0.0.1:{obs_port}/overlay/{oid}",
+                    "local_file": str((OBS_LOCAL_DIR / f"{oid}.html").resolve()),
+                }
+                for oid, label, w, h in OBS_OVERLAY_SPECS
+            ]
+            self._obs_specs_cache = (obs_port, obs_specs)
 
         def _tire(corner: Any) -> dict[str, Any]:
             return {
@@ -429,7 +459,7 @@ class WebUIBridge:
             },
             "standings": [_serialize_rival(r) for r in s.standings],
             "relative": [_serialize_rival(r) for r in s.relative],
-            "track_map_points": [[round(x, 4), round(y, 4)] for x, y in track_pts] if track_pts else None,
+            "track_map_points": track_pts_payload,
             "feed": self.app.get_recent_feed()[-40:],
             "race_control": self.app.get_race_control_log()[-20:],
             "voice": {
@@ -466,17 +496,7 @@ class WebUIBridge:
             "obs": {
                 **(pub_cfg.get("obs") or {}),
                 "preview_mode": bool(self.app.obs_server.preview_mode),
-                "specs": [
-                    {
-                        "id": oid,
-                        "label": label,
-                        "width": w,
-                        "height": h,
-                        "url": f"http://127.0.0.1:{self.app.obs_server.port}/overlay/{oid}",
-                        "local_file": str((OBS_LOCAL_DIR / f"{oid}.html").resolve()),
-                    }
-                    for oid, label, w, h in OBS_OVERLAY_SPECS
-                ],
+                "specs": obs_specs,
             },
         }
 
@@ -730,6 +750,8 @@ class WebUIBridge:
                 liters = pit.set_fuel_to_finish(state)
                 if liters is not None:
                     self.app.auto_fuel.notify_manual_override()
+                    if liters <= 0.0:
+                        return "Tanque já suficiente até o fim — abastecimento desmarcado."
                     return f"Combustível automático ajustado para {liters:.0f} L."
                 return "Ainda sem média por volta."
             if action == "fuel":

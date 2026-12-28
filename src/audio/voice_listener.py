@@ -58,7 +58,7 @@ class WakeWordVoiceListener:
         mode: str = "wake_word",
         stt_provider: str = "whisper",
         whisper_model: str = DEFAULT_WHISPER_MODEL,
-        silence_timeout_sec: float = 1.15,
+        silence_timeout_sec: float = 0.90,
         should_listen: Callable[[], bool] | None = None,
         should_pause_wake: Callable[[], bool] | None = None,
     ) -> None:

@@ -10,7 +10,10 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from src.ai.env_config import get_env_api_key, save_env_api_key
 from src.ai.providers import (
+    OpenAICompatClient,
     ProviderHTTPStatusError,
+    classify_provider_error,
+    normalize_provider_model,
     parse_structured_engineer_response,
     validate_ollama_base_url,
 )
@@ -293,3 +296,120 @@ def test_strategist_respects_isolated_env_path(tmp_path: Path, monkeypatch) -> N
     finally:
         for var in ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "XAI_API_KEY", "OPENAI_API_KEY"):
             os.environ.pop(var, None)
+
+
+def test_deprecated_model_migration_billing_metadata_and_error_classification() -> None:
+    assert normalize_provider_model("groq", "llama-3.3-70b-versatile") == "qwen/qwen3.8-27b"
+    assert normalize_provider_model("groq", "llama-3.1-8b-instant") == "qwen/qwen3.8-27b"
+    assert normalize_provider_model("groq", "qwen/qwen3-32b") == "qwen/qwen3.8-27b"
+    assert normalize_provider_model("groq", "openai/gpt-oss-20b") == "openai/gpt-oss-20b"
+    assert normalize_provider_model("openrouter", "meta-llama/llama-3.3-70b-instruct:free") == "openrouter/free"
+    assert normalize_provider_model("openrouter", "google/gemini-2.0-flash-exp:free") == "openrouter/free"
+    assert normalize_provider_model("openrouter", "nvidia/nemotron-3.5-lightning:free") == "nvidia/nemotron-3.5-lightning:free"
+    assert normalize_provider_model("gemini", "gemini-2.5-flash") == "gemini-2.5-flash"
+
+    kind_oai, msg_oai, _ = classify_provider_error(
+        "OpenAI",
+        ProviderHTTPStatusError(429, '{"error":{"code":"credit_balance_exhausted","message":"You have no credits remaining."}}'),
+    )
+    assert kind_oai == "fatal"
+    assert "paga" in msg_oai.lower()
+    assert "créditos" in msg_oai.lower()
+
+    kind_404, msg_404, _ = classify_provider_error(
+        "Groq",
+        ProviderHTTPStatusError(404, '{"error":{"message":"The model does not exist"}}'),
+    )
+    assert kind_404 == "fatal"
+    assert "404" in msg_404
+    assert "modelo" in msg_404.lower()
+
+    strat = RaceStrategist(
+        providers_config={
+            "groq": {"enabled": True, "model": "llama-3.3-70b-versatile"},
+            "openrouter": {"enabled": True, "model": "google/gemini-2.0-flash-exp:free"},
+        }
+    )
+    pub = strat.get_providers_public_state()
+    by_id = {p["id"]: p for p in pub["providers"]}
+    assert by_id["groq"]["model"] == "qwen/qwen3.8-27b"
+    assert by_id["openrouter"]["model"] == "openrouter/free"
+    expected_tiers = {
+        "gemini": "free",
+        "groq": "free",
+        "openrouter": "freemium",
+        "xai": "paid",
+        "openai": "paid",
+        "ollama": "local",
+    }
+    for pid, tier in expected_tiers.items():
+        assert by_id[pid]["billing_tier"] == tier
+        assert isinstance(by_id[pid]["billing_note"], str) and len(by_id[pid]["billing_note"]) > 15
+
+
+def test_openai_compat_injects_reasoning_params_and_falls_back_on_400() -> None:
+    class _FakeResp:
+        def __init__(self, status_code: int, text: str = "", data: dict | None = None) -> None:
+            self.status_code = status_code
+            self.text = text
+            self.reason = "error" if status_code >= 400 else "OK"
+            self._data = data or {}
+
+        def json(self) -> dict:
+            return self._data
+
+    sent_payloads: list[dict] = []
+
+    class _FakeSession:
+        def __init__(self, responses: list[_FakeResp]) -> None:
+            self._responses = list(responses)
+
+        def post(self, _url: str, headers=None, json=None, timeout=None):  # noqa: A002
+            sent_payloads.append(dict(json or {}))
+            return self._responses.pop(0)
+
+    client = OpenAICompatClient()
+    fake_ok = _FakeResp(200, data={"choices": [{"message": {"content": '{"reply":"Ok","actions":[]}'}}]})
+
+    with patch.object(client, "_get_session", return_value=_FakeSession([fake_ok])):
+        txt = client.chat_completion(
+            provider_id="groq",
+            base_url="https://api.groq.com/openai/v1",
+            api_key="gsk_test",
+            model="qwen/qwen3.8-27b",
+            system_prompt="sys",
+            user_prompt="usr",
+            max_tokens=160,
+        )
+    assert '"reply":"Ok"' in txt
+    assert sent_payloads[-1]["reasoning_effort"] == "none"
+
+    sent_payloads.clear()
+    with patch.object(client, "_get_session", return_value=_FakeSession([fake_ok])):
+        client.chat_completion(
+            provider_id="groq",
+            base_url="https://api.groq.com/openai/v1",
+            api_key="gsk_test",
+            model="openai/gpt-oss-20b",
+            system_prompt="sys",
+            user_prompt="usr",
+            max_tokens=160,
+        )
+    assert sent_payloads[-1]["reasoning_effort"] == "low"
+
+    sent_payloads.clear()
+    fake_400 = _FakeResp(400, text="Reasoning is mandatory for this endpoint and cannot be disabled.")
+    with patch.object(client, "_get_session", return_value=_FakeSession([fake_400, fake_ok])):
+        out = client.chat_completion(
+            provider_id="openrouter",
+            base_url="https://openrouter.ai/api/v1",
+            api_key="sk-or-v1-test",
+            model="openrouter/free",
+            system_prompt="sys",
+            user_prompt="usr",
+            max_tokens=160,
+        )
+    assert '"reply":"Ok"' in out
+    assert sent_payloads[0]["reasoning"] == {"effort": "none"}
+    assert "reasoning" not in sent_payloads[1]
+    assert sent_payloads[1]["max_tokens"] >= 320

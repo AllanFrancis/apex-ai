@@ -87,10 +87,10 @@ ai:
       model: gemini-3.5-flash-lite
     groq:
       enabled: true
-      model: llama-3.3-70b-versatile
+      model: qwen/qwen3.8-27b
     openrouter:
       enabled: true
-      model: meta-llama/llama-3.3-70b-instruct:free
+      model: openrouter/free
     xai:
       enabled: true
       model: grok-3-mini-fast

@@ -23,6 +23,7 @@ from src.ai.providers import (
     OpenAICompatClient,
     PROVIDER_MAP,
     classify_provider_error,
+    normalize_provider_model,
     normalize_provider_priority,
     parse_structured_engineer_response,
     validate_ollama_base_url,
@@ -255,7 +256,7 @@ class RaceStrategist:
             raw_cfg = (providers_config or {}).get(pid) if isinstance(providers_config, dict) else None
             cfg_dict = raw_cfg if isinstance(raw_cfg, dict) else {}
             default_m = self.model if pid == "gemini" else spec.default_model
-            chosen_model = str(cfg_dict.get("model") or default_m).strip() or default_m
+            chosen_model = normalize_provider_model(pid, str(cfg_dict.get("model") or default_m).strip() or default_m)
             chosen_enabled = bool(cfg_dict.get("enabled", spec.default_enabled))
             chosen_base_url = (
                 validate_ollama_base_url(cfg_dict.get("base_url"))
@@ -373,7 +374,7 @@ class RaceStrategist:
                     if "enabled" in patch:
                         cur["enabled"] = bool(patch["enabled"])
                     if "model" in patch and str(patch["model"] or "").strip():
-                        cur["model"] = str(patch["model"]).strip()
+                        cur["model"] = normalize_provider_model(pid, str(patch["model"]).strip())
                     if pid == "ollama" and "base_url" in patch:
                         cur["base_url"] = validate_ollama_base_url(patch.get("base_url"))
                     else:
@@ -472,6 +473,8 @@ class RaceStrategist:
                         "id": pid,
                         "name": spec.name,
                         "badge": spec.badge,
+                        "billing_tier": spec.billing_tier,
+                        "billing_note": spec.billing_note,
                         "env_var": spec.env_var,
                         "protocol": spec.protocol,
                         "requires_api_key": spec.requires_api_key,
@@ -716,7 +719,7 @@ class RaceStrategist:
                             system_prompt=ENGINEER_SYSTEM_PROMPT,
                             user_prompt=prompt,
                             temperature=self.temperature,
-                            max_tokens=220,
+                            max_tokens=300,
                             json_mode=True,
                         )
                         text, raw_actions = parse_structured_engineer_response(raw_text)
@@ -892,7 +895,7 @@ class RaceStrategist:
             stored_key = self._provider_keys.get(pid, "")
 
         eff_key = normalize_api_key(api_key) if api_key is not None and normalize_api_key(api_key) else stored_key
-        eff_model = str(model or cur_cfg.get("model") or spec.default_model).strip() or spec.default_model
+        eff_model = normalize_provider_model(pid, str(model or cur_cfg.get("model") or spec.default_model).strip() or spec.default_model)
         eff_base_url = validate_ollama_base_url(base_url or cur_cfg.get("base_url")) if pid == "ollama" else spec.base_url
 
         if spec.requires_api_key and not is_valid_api_key(eff_key):
@@ -909,7 +912,7 @@ class RaceStrategist:
                     contents="Responda apenas em JSON válido: {\"reply\":\"Rádio checado!\",\"actions\":[]}",
                     config=types.GenerateContentConfig(
                         temperature=0.0,
-                        max_output_tokens=48,
+                        max_output_tokens=96,
                         response_mime_type="application/json",
                     ),
                 )
@@ -923,9 +926,9 @@ class RaceStrategist:
                     system_prompt='Responda apenas em JSON válido: {"reply":"Rádio checado!","actions":[]}',
                     user_prompt="Teste de rádio",
                     temperature=0.0,
-                    max_tokens=48,
+                    max_tokens=160,
                     json_mode=True,
-                    timeout=(3.0, 8.0),
+                    timeout=(3.0, 12.0),
                 )
             reply, _ = parse_structured_engineer_response(raw_text)
             dt_ms = int((time.monotonic() - t0) * 1000)

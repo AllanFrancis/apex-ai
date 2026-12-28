@@ -16,6 +16,8 @@ class ProviderSpec:
     id: str
     name: str
     badge: str
+    billing_tier: str  # "free" | "freemium" | "paid" | "local"
+    billing_note: str
     env_var: str
     protocol: str  # "gemini_sdk" | "openai_compat"
     requires_api_key: bool
@@ -31,13 +33,15 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
     ProviderSpec(
         id="gemini",
         name="Google Gemini",
-        badge="Grátis · AI Studio",
+        badge="Gratuito · Sem cartão",
+        billing_tier="free",
+        billing_note="Plano gratuito no Google AI Studio (sem cartão). Pode sofrer limite de requisições por minuto (429) — cadastre Groq ou OpenRouter como backup.",
         env_var="GEMINI_API_KEY",
         protocol="gemini_sdk",
         requires_api_key=True,
         default_enabled=True,
         default_model="gemini-3.5-flash-lite",
-        suggested_models=("gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"),
+        suggested_models=("gemini-3.5-flash-lite", "gemini-3.8-flash"),
         base_url="",
         console_url="https://aistudio.google.com/apikey",
         placeholder="Cole sua chave AIza...",
@@ -45,13 +49,15 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
     ProviderSpec(
         id="groq",
         name="Groq",
-        badge="Grátis · ~200 ms",
+        badge="Gratuito · ~700 ms",
+        billing_tier="free",
+        billing_note="Funciona 100% grátis mesmo com limite de crédito em US$ 0 (não exige cartão). Respostas ultrarrápidas.",
         env_var="GROQ_API_KEY",
         protocol="openai_compat",
         requires_api_key=True,
         default_enabled=True,
-        default_model="llama-3.3-70b-versatile",
-        suggested_models=("llama-3.3-70b-versatile", "llama-3.1-8b-instant", "qwen/qwen3-32b"),
+        default_model="qwen/qwen3.8-27b",
+        suggested_models=("qwen/qwen3.8-27b", "openai/gpt-oss-20b", "openai/gpt-oss-120b"),
         base_url="https://api.groq.com/openai/v1",
         console_url="https://console.groq.com/keys",
         placeholder="Cole sua chave gsk_...",
@@ -59,16 +65,19 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
     ProviderSpec(
         id="openrouter",
         name="OpenRouter",
-        badge="Grátis / Pago",
+        badge="Gratuito (modelos :free)",
+        billing_tier="freemium",
+        billing_note="Funciona grátis com saldo US$ 0 usando 'openrouter/free' ou modelos terminados em ':free'. Modelos sem ':free' exigem créditos pagos.",
         env_var="OPENROUTER_API_KEY",
         protocol="openai_compat",
         requires_api_key=True,
         default_enabled=True,
-        default_model="meta-llama/llama-3.3-70b-instruct:free",
+        default_model="openrouter/free",
         suggested_models=(
-            "meta-llama/llama-3.3-70b-instruct:free",
-            "google/gemini-2.0-flash-exp:free",
-            "openai/gpt-4o-mini",
+            "openrouter/free",
+            "nvidia/nemotron-3.5-lightning:free",
+            "google/gemma-4-26b-a4b-it:free",
+            "google/gemma-4-31b-it:free",
         ),
         base_url="https://openrouter.ai/api/v1",
         console_url="https://openrouter.ai/keys",
@@ -77,7 +86,9 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
     ProviderSpec(
         id="xai",
         name="xAI Grok",
-        badge="API Grok",
+        badge="Pago · Exige créditos",
+        billing_tier="paid",
+        billing_note="API paga — a xAI exige recarga pré-paga (mínimo US$ 5) para criar e usar a chave. Use apenas se já tiver créditos lá.",
         env_var="XAI_API_KEY",
         protocol="openai_compat",
         requires_api_key=True,
@@ -91,7 +102,9 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
     ProviderSpec(
         id="openai",
         name="OpenAI",
-        badge="GPT-4o / 4.1",
+        badge="Pago · Exige créditos",
+        billing_tier="paid",
+        billing_note="API paga (não tem plano gratuito). Criar a chave sem limite não cobra nada enquanto o saldo pré-pago for US$ 0, mas só funciona adicionando créditos no billing da OpenAI.",
         env_var="OPENAI_API_KEY",
         protocol="openai_compat",
         requires_api_key=True,
@@ -105,7 +118,9 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
     ProviderSpec(
         id="ollama",
         name="Ollama (Local)",
-        badge="100% Local · Sem chave",
+        badge="100% Local · Grátis",
+        billing_tier="local",
+        billing_note="Roda localmente no seu PC via Ollama, sem chave e sem internet (requer GPU ou boa RAM).",
         env_var="",
         protocol="openai_compat",
         requires_api_key=False,
@@ -120,6 +135,29 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
 
 PROVIDER_MAP: dict[str, ProviderSpec] = {spec.id: spec for spec in PROVIDER_CATALOG}
 DEFAULT_PROVIDER_PRIORITY: tuple[str, ...] = tuple(spec.id for spec in PROVIDER_CATALOG)
+
+DEPRECATED_PROVIDER_MODELS: dict[str, dict[str, str]] = {
+    "groq": {
+        "llama-3.3-70b-versatile": "qwen/qwen3.8-27b",
+        "llama-3.1-8b-instant": "qwen/qwen3.8-27b",
+        "qwen/qwen3-32b": "qwen/qwen3.8-27b",
+    },
+    "openrouter": {
+        "meta-llama/llama-3.3-70b-instruct:free": "openrouter/free",
+        "google/gemini-2.0-flash-exp:free": "openrouter/free",
+    },
+}
+
+
+def normalize_provider_model(provider_id: str, model: str | None) -> str:
+    """Migra modelos descontinuados conhecidos (Groq/OpenRouter) para equivalentes ativos."""
+    pid = str(provider_id or "").strip().lower()
+    spec = PROVIDER_MAP.get(pid)
+    raw = str(model or "").strip()
+    if not raw:
+        return spec.default_model if spec is not None else ""
+    mapping = DEPRECATED_PROVIDER_MODELS.get(pid) or {}
+    return mapping.get(raw, raw)
 
 DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434/v1"
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
@@ -261,11 +299,36 @@ def classify_provider_error(provider_name: str, exc: Exception) -> tuple[str, st
             f"Chave da API {provider_name} recusada (401). Verifique ou gere uma chave válida.",
             300.0,
         )
-    if any(tok in msg for tok in ("402", "prepayment", "billing", "insufficient_quota", "payment required")):
+    if any(
+        tok in msg
+        for tok in (
+            "402",
+            "prepayment",
+            "billing",
+            "insufficient_quota",
+            "credit_balance_exhausted",
+            "no credits remaining",
+            "payment required",
+        )
+    ):
         return (
             "fatal",
-            f"Créditos da API {provider_name} esgotados (402). Verifique o faturamento ou use outro provedor.",
+            f"Sem créditos na API {provider_name} (402) — esta API é paga ou esgotou o saldo pré-pago. Verifique o faturamento ou use um provedor gratuito (Gemini, Groq ou OpenRouter :free).",
             300.0,
+        )
+    if "404" in msg and any(
+        tok in msg
+        for tok in (
+            "does not exist",
+            "no longer available",
+            "not_found",
+            "model",
+        )
+    ):
+        return (
+            "fatal",
+            f"Modelo indisponível ou descontinuado em {provider_name} (404). Selecione outro modelo na lista.",
+            120.0,
         )
     if any(tok in msg for tok in ("403", "permission_denied", "forbidden")):
         return (
@@ -326,6 +389,18 @@ class OpenAICompatClient:
                 self._sessions[provider_id] = sess
             return sess
 
+    @staticmethod
+    def _extract_choice_text(data: dict[str, Any], provider_id: str) -> str:
+        choices = data.get("choices") or []
+        if not choices or not isinstance(choices[0], dict):
+            raise RuntimeError(f"{provider_id} retornou resposta vazia.")
+        msg = choices[0].get("message") or {}
+        content = msg.get("content")
+        if isinstance(content, list):
+            parts = [str(p.get("text") or "") for p in content if isinstance(p, dict)]
+            return "".join(parts).strip()
+        return str(content or "").strip()
+
     def chat_completion(
         self,
         *,
@@ -361,26 +436,49 @@ class OpenAICompatClient:
         }
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
+        if provider_id == "groq":
+            m_low = model.lower()
+            if m_low.startswith("qwen/qwen3"):
+                payload["reasoning_effort"] = "none"
+            elif m_low.startswith("openai/gpt-oss"):
+                payload["reasoning_effort"] = "low"
+        elif provider_id == "openrouter":
+            payload["reasoning"] = {"effort": "none"}
 
         sess = self._get_session(provider_id)
         resp = sess.post(url, headers=headers, json=payload, timeout=timeout)
-        if resp.status_code == 400 and json_mode and "response_format" in (resp.text or "").lower():
-            payload.pop("response_format", None)
+        for _ in range(2):
+            if resp.status_code != 400:
+                break
+            body_low = (resp.text or "").lower()
+            changed = False
+            if "response_format" in body_low and "response_format" in payload:
+                payload.pop("response_format", None)
+                changed = True
+            elif "reasoning" in body_low and ("reasoning" in payload or "reasoning_effort" in payload):
+                payload.pop("reasoning", None)
+                payload.pop("reasoning_effort", None)
+                payload["max_tokens"] = max(int(payload.get("max_tokens", 220)), 320)
+                changed = True
+            elif "json_validate_failed" in body_low and "response_format" in payload:
+                payload.pop("response_format", None)
+                payload["max_tokens"] = max(int(payload.get("max_tokens", 220)), 320)
+                changed = True
+            if not changed:
+                break
             resp = sess.post(url, headers=headers, json=payload, timeout=timeout)
+
         if resp.status_code >= 400:
             raise ProviderHTTPStatusError(resp.status_code, resp.text or resp.reason)
 
-        data = resp.json()
-        choices = data.get("choices") or []
-        if not choices or not isinstance(choices[0], dict):
-            raise RuntimeError(f"{provider_id} retornou resposta vazia.")
-        msg = choices[0].get("message") or {}
-        content = msg.get("content")
-        if isinstance(content, list):
-            parts = [str(p.get("text") or "") for p in content if isinstance(p, dict)]
-            text = "".join(parts).strip()
-        else:
-            text = str(content or "").strip()
+        text = self._extract_choice_text(resp.json(), provider_id)
+        if not text and int(payload.get("max_tokens", 0)) < 360:
+            payload["max_tokens"] = 360
+            payload.pop("response_format", None)
+            retry_resp = sess.post(url, headers=headers, json=payload, timeout=timeout)
+            if retry_resp.status_code >= 400:
+                raise ProviderHTTPStatusError(retry_resp.status_code, retry_resp.text or retry_resp.reason)
+            text = self._extract_choice_text(retry_resp.json(), provider_id)
         if not text:
             raise RuntimeError(f"{provider_id} retornou conteúdo vazio.")
         return text

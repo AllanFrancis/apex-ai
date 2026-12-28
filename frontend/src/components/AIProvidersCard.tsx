@@ -46,6 +46,31 @@ export interface AIProvidersCardProps {
   saveSeq?: number;
 }
 
+function getBillingBadgeStyle(tier?: string): React.CSSProperties {
+  if (tier === 'free' || tier === 'local') {
+    return {
+      background: 'var(--accent-good-soft)',
+      borderColor: 'var(--accent-good-border)',
+      color: 'var(--accent-good)',
+    };
+  }
+  if (tier === 'freemium') {
+    return {
+      background: 'var(--accent-sky-soft)',
+      borderColor: 'var(--accent-sky-border)',
+      color: 'var(--accent-sky)',
+    };
+  }
+  if (tier === 'paid') {
+    return {
+      background: 'var(--accent-warn-soft)',
+      borderColor: 'var(--accent-warn-border)',
+      color: 'var(--accent-warn)',
+    };
+  }
+  return { color: 'var(--text-muted)' };
+}
+
 function getStatusPillStyle(status: string): { label: string; style: React.CSSProperties } {
   switch (status) {
     case 'ok':
@@ -252,7 +277,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
       </div>
 
       <p className="text-[11.5px] text-app-muted leading-relaxed">
-        Cadastre uma ou mais chaves (salvas exclusivamente no arquivo <code>.env</code> local) e defina a ordem de prioridade com as setas. Se o provedor atual atingir limite (429), ficar instável (503) ou der timeout, o Apex AI troca automaticamente para o próximo da fila.
+        Cadastre uma ou mais chaves (salvas exclusivamente no arquivo <code>.env</code> local) e defina a ordem de prioridade com as setas. Para usar <strong>100% grátis</strong>, priorize <strong>Google Gemini</strong>, <strong>Groq</strong> (funciona em US$ 0) e <strong>OpenRouter</strong> (usando <code>openrouter/free</code> ou modelos <code>:free</code>) — <strong>xAI Grok</strong> e <strong>OpenAI</strong> são pagos e exigem créditos pré-pagos.
       </p>
 
       <div className="space-y-2">
@@ -328,7 +353,10 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                 >
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <span className="text-[12.5px] font-semibold text-app-primary truncate">{p.name}</span>
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-medium border border-app text-app-muted whitespace-nowrap">
+                    <span
+                      className="px-2 py-0.5 rounded-md text-[10px] font-semibold border whitespace-nowrap"
+                      style={getBillingBadgeStyle(p.billing_tier)}
+                    >
                       {p.badge}
                     </span>
                     {p.requires_api_key && p.has_key && !pendingClear && (
@@ -360,6 +388,27 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
 
               {isOpen && (
                 <div className="px-3 pb-3 pt-2 border-t border-app space-y-2.5">
+                  {p.billing_note && (
+                    p.billing_tier === 'paid' ? (
+                      <div
+                        className="px-2.5 py-2 rounded-lg border text-[11px] flex items-start gap-2 leading-relaxed"
+                        style={{
+                          background: 'var(--accent-warn-soft)',
+                          borderColor: 'var(--accent-warn-border)',
+                          color: 'var(--accent-warn)',
+                        }}
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span>
+                          <strong>Aviso de cobrança:</strong> {p.billing_note}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="panel-inset px-2.5 py-1.5 rounded-lg border border-app text-[11px] text-app-secondary leading-relaxed">
+                        {p.billing_note}
+                      </div>
+                    )
+                  )}
                   {p.error && (effStatus === 'error' || effStatus === 'cooldown') && (
                     <div
                       className="px-2.5 py-1.5 rounded-lg border text-[11px] flex items-center gap-1.5"
@@ -411,7 +460,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                             clearTestResult(p.id);
                             onChangeModel(p.id, e.target.value);
                           }}
-                          placeholder="ex.: llama-3.3-70b-instruct:free"
+                          placeholder="ex.: nvidia/nemotron-3.5-lightning:free"
                           className="input-field w-full h-9 px-2.5 rounded-lg text-[12px]"
                         />
                       </label>

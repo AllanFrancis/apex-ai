@@ -106,6 +106,8 @@ export interface AIProviderState {
   id: string;
   name: string;
   badge: string;
+  billing_tier?: 'free' | 'freemium' | 'paid' | 'local' | string;
+  billing_note?: string;
   env_var: string;
   protocol: string;
   requires_api_key: boolean;

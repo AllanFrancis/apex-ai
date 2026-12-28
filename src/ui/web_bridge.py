@@ -1188,7 +1188,7 @@ class WebUIBridge:
             chosen_port = self.requested_port if self.requested_port > 0 else _find_free_port(self.host)
             self.port = chosen_port
             wapp = self._create_aiohttp_app()
-            runner = web.AppRunner(wapp, access_log=None)
+            runner = web.AppRunner(wapp, access_log=None, shutdown_timeout=1.5)
             self._runner = runner
             loop.run_until_complete(runner.setup())
             site = web.TCPSite(runner, host=self.host, port=self.port)
@@ -1207,7 +1207,7 @@ class WebUIBridge:
         finally:
             for ws in list(self._ws_clients):
                 try:
-                    loop.run_until_complete(ws.close())
+                    loop.run_until_complete(asyncio.wait_for(ws.close(), timeout=0.5))
                 except Exception:
                     pass
             self._ws_clients.clear()
@@ -1216,7 +1216,7 @@ class WebUIBridge:
                 self._lan_port = None
             if self._runner is not None:
                 try:
-                    loop.run_until_complete(self._runner.cleanup())
+                    loop.run_until_complete(asyncio.wait_for(self._runner.cleanup(), timeout=1.5))
                 except Exception:
                     pass
             loop.close()

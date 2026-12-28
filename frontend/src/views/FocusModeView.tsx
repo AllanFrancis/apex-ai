@@ -263,9 +263,16 @@ export const FocusModeView: React.FC<{
     : 0;
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex flex-col bg-app-canvas text-app-primary">
+    <div className="mobile-app-shell flex flex-col bg-app-canvas text-app-primary">
       {/* Barra superior minimalista */}
-      <header className="shrink-0 h-14 px-4 border-b border-app bg-app-chrome flex items-center justify-between gap-3">
+      <header
+        className="shrink-0 min-h-14 py-2 border-b border-app bg-app-chrome flex items-center justify-between gap-3"
+        style={{
+          paddingTop: 'max(0.5rem, env(safe-area-inset-top))',
+          paddingLeft: 'max(1rem, env(safe-area-inset-left))',
+          paddingRight: 'max(1rem, env(safe-area-inset-right))',
+        }}
+      >
         <div className="flex items-center gap-3 min-w-0">
           {!isStandalone ? (
             <button
@@ -320,7 +327,13 @@ export const FocusModeView: React.FC<{
       </header>
 
       {/* Palco central: Orbe + Transcrição + Cards Contextuais */}
-      <main className="flex-1 min-h-0 overflow-y-auto px-4 py-2.5 2xl:py-4 flex flex-col items-center gap-2.5 2xl:gap-4">
+      <main
+        className="flex-1 min-h-0 overflow-y-auto mobile-scroll-area py-2.5 2xl:py-4 flex flex-col items-center gap-2.5 2xl:gap-4"
+        style={{
+          paddingLeft: 'max(1rem, env(safe-area-inset-left))',
+          paddingRight: 'max(1rem, env(safe-area-inset-right))',
+        }}
+      >
         <div className="w-full max-w-5xl flex flex-col items-center gap-2 2xl:gap-3 my-auto pb-2">
           <canvas
             ref={canvasRef}
@@ -569,7 +582,14 @@ export const FocusModeView: React.FC<{
       </main>
 
       {/* Rodapé: Entrada de texto + Mic */}
-      <footer className="shrink-0 border-t border-app bg-app-chrome px-4 py-3">
+      <footer
+        className="shrink-0 border-t border-app bg-app-chrome pt-2.5"
+        style={{
+          paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))',
+          paddingLeft: 'max(1rem, env(safe-area-inset-left))',
+          paddingRight: 'max(1rem, env(safe-area-inset-right))',
+        }}
+      >
         {!allowControls ? (
           <div className="flex items-center justify-center gap-2 text-xs text-app-muted">
             <Lock className="w-3.5 h-3.5" />

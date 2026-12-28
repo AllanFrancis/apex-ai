@@ -53,6 +53,10 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
+    document.documentElement.dataset.mobileRoute = route === 'app' ? '0' : '1';
+  }, [route]);
+
+  useEffect(() => {
     document.documentElement.style.setProperty('--font-scale', String(fontScale / 100));
   }, [fontScale]);
 

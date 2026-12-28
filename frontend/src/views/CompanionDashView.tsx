@@ -230,7 +230,7 @@ export const CompanionDashView: React.FC<{
   const emptyCorner: TireCorner = { cold_pressure_bar: null, last_pit_temp_c: null, last_pit_wear_pct: null };
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#06080c] text-slate-100 flex flex-col select-none">
+    <div className="relative mobile-app-shell bg-[#06080c] text-slate-100 flex flex-col select-none">
       {/* Glow lateral do Spotter */}
       <div
         ref={leftGlowRef}
@@ -242,8 +242,15 @@ export const CompanionDashView: React.FC<{
       />
 
       {/* Topo: LEDs de RPM + status */}
-      <header className="shrink-0 px-3 pt-2.5 pb-2 landscape:pt-1.5 landscape:pb-1.5 border-b border-white/10 bg-[#090c12]">
-        <div className="grid gap-1 h-3.5 sm:h-4 landscape:h-2.5 mb-2 landscape:mb-1" style={{ gridTemplateColumns: 'repeat(16, minmax(0, 1fr))' }}>
+      <header
+        className="shrink-0 pb-1.5 border-b border-white/10 bg-[#090c12]"
+        style={{
+          paddingTop: 'max(0.5rem, env(safe-area-inset-top))',
+          paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
+          paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
+        }}
+      >
+        <div className="grid gap-1 h-3 sm:h-4 landscape:h-2.5 mb-1.5 landscape:mb-1" style={{ gridTemplateColumns: 'repeat(16, minmax(0, 1fr))' }}>
           {Array.from({ length: 16 }).map((_, i) => (
             <div
               key={i}
@@ -290,16 +297,22 @@ export const CompanionDashView: React.FC<{
         )}
       </header>
 
-      {/* Corpo responsivo: portrait empilha limpo; landscape coloca lado a lado sem cortar RL/RR */}
-      <main className="flex-1 min-h-0 overflow-y-auto p-3 landscape:p-2 flex flex-col landscape:grid landscape:grid-cols-12 landscape:items-stretch gap-3 landscape:gap-2">
+      {/* Corpo responsivo: portrait compacto com rolagem tátil suave; landscape lado a lado */}
+      <main
+        className="flex-1 min-h-0 overflow-y-auto mobile-scroll-area py-2.5 landscape:py-2 flex flex-col landscape:grid landscape:grid-cols-12 landscape:items-stretch gap-2"
+        style={{
+          paddingLeft: 'max(0.625rem, env(safe-area-inset-left))',
+          paddingRight: 'max(0.625rem, env(safe-area-inset-right))',
+        }}
+      >
         {/* Bloco Central: Marcha + Velocidade + Delta + Voltas */}
-        <section className="landscape:col-span-5 flex flex-col justify-between gap-2.5 landscape:gap-1.5 panel-card p-3.5 landscape:p-2.5 border-white/10 bg-[#0d121a]">
+        <section className="landscape:col-span-5 flex flex-col justify-between gap-1.5 panel-card p-2.5 border-white/10 bg-[#0d121a] shrink-0">
           <div className="flex items-center justify-around gap-3 my-auto">
             <div className="text-center">
               <div className="text-[0.65rem] uppercase tracking-widest text-slate-400">Marcha</div>
               <div
                 ref={gearRef}
-                className="text-7xl sm:text-8xl landscape:text-6xl font-extrabold leading-none tabular text-white"
+                className="text-6xl sm:text-7xl landscape:text-6xl font-extrabold leading-none tabular text-white"
               >
                 N
               </div>
@@ -308,36 +321,36 @@ export const CompanionDashView: React.FC<{
               <div className="text-[0.65rem] uppercase tracking-widest text-slate-400">km/h</div>
               <div
                 ref={speedRef}
-                className="text-5xl sm:text-6xl landscape:text-4xl font-bold leading-none tabular text-sky-400"
+                className="text-4xl sm:text-6xl landscape:text-4xl font-bold leading-none tabular text-sky-400"
               >
                 0
               </div>
             </div>
           </div>
 
-          <div className="space-y-1.5 landscape:space-y-1">
+          <div className="space-y-1">
             <div className="flex items-center justify-between">
               <span className="text-[0.65rem] uppercase tracking-wider text-slate-400">Delta</span>
-              <div ref={deltaTextRef} className="text-2xl landscape:text-lg font-bold tabular leading-none text-slate-400">
+              <div ref={deltaTextRef} className="text-xl landscape:text-lg font-bold tabular leading-none text-slate-400">
                 --.---s
               </div>
             </div>
-            <div className="relative h-2.5 landscape:h-2 rounded-full overflow-hidden bg-white/10">
+            <div className="relative h-2 rounded-full overflow-hidden bg-white/10">
               <div className="absolute left-1/2 inset-y-0 w-px bg-white/30 z-10" />
               <div ref={deltaBarRef} className="absolute inset-y-0 transition-all duration-75" />
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 pt-2 landscape:pt-1 border-t border-white/10 tabular">
+          <div className="grid grid-cols-2 gap-2 pt-1.5 landscape:pt-1 border-t border-white/10 tabular">
             <div>
               <div className="text-[0.625rem] uppercase text-slate-400">Última</div>
-              <div className="text-lg landscape:text-base font-bold text-white leading-tight">
+              <div className="text-base sm:text-lg landscape:text-base font-bold text-white leading-tight">
                 {timing?.last_lap_str ?? '-:--.---'}
               </div>
             </div>
             <div className="text-right">
               <div className="text-[0.625rem] uppercase text-slate-400">Melhor</div>
-              <div className="text-lg landscape:text-base font-bold text-sky-400 leading-tight">
+              <div className="text-base sm:text-lg landscape:text-base font-bold text-sky-400 leading-tight">
                 {timing?.best_lap_str ?? '-:--.---'}
               </div>
             </div>
@@ -345,19 +358,19 @@ export const CompanionDashView: React.FC<{
         </section>
 
         {/* Bloco Combustível + 4 Pneus */}
-        <section className="landscape:col-span-7 flex flex-col gap-2.5 landscape:gap-1.5 min-h-0">
-          <div className="panel-card p-3 landscape:p-2 border-white/10 bg-[#0d121a] grid grid-cols-3 gap-2 text-center tabular shrink-0">
+        <section className="landscape:col-span-7 flex flex-col gap-2 landscape:gap-1.5 min-h-0 shrink-0 landscape:shrink">
+          <div className="panel-card p-2.5 landscape:p-2 border-white/10 bg-[#0d121a] grid grid-cols-3 gap-2 text-center tabular shrink-0">
             <div>
               <div className="text-[0.625rem] uppercase text-slate-400 flex items-center justify-center gap-1">
                 <Flame className="w-3 h-3 text-amber-400" /> Tanque
               </div>
-              <div className="text-2xl landscape:text-xl font-bold text-white leading-tight">
+              <div className="text-xl sm:text-2xl landscape:text-xl font-bold text-white leading-tight">
                 {fuel ? `${fuel.level_l.toFixed(1)}L` : '--'}
               </div>
             </div>
             <div>
               <div className="text-[0.625rem] uppercase text-slate-400">Autonomia</div>
-              <div className="text-2xl landscape:text-xl font-bold text-sky-400 leading-tight">
+              <div className="text-xl sm:text-2xl landscape:text-xl font-bold text-sky-400 leading-tight">
                 {fuel?.laps_remaining !== null && fuel?.laps_remaining !== undefined
                   ? `${fuel.laps_remaining.toFixed(1)}v`
                   : '--'}
@@ -366,7 +379,7 @@ export const CompanionDashView: React.FC<{
             <div>
               <div className="text-[0.625rem] uppercase text-slate-400">Margem</div>
               <div
-                className="text-2xl landscape:text-xl font-bold leading-tight"
+                className="text-xl sm:text-2xl landscape:text-xl font-bold leading-tight"
                 style={{
                   color:
                     fuel?.margin_laps !== null && fuel?.margin_laps !== undefined
@@ -383,12 +396,12 @@ export const CompanionDashView: React.FC<{
             </div>
           </div>
 
-          <div className="panel-card p-3 landscape:p-2 border-white/10 bg-[#0d121a] flex-1 flex flex-col justify-center gap-2 landscape:gap-1 min-h-0">
+          <div className="panel-card p-2.5 landscape:p-2 border-white/10 bg-[#0d121a] flex-1 flex flex-col justify-center gap-1.5 landscape:gap-1 min-h-0">
             <div className="flex items-center justify-between text-[0.68rem] landscape:text-[0.62rem] uppercase text-slate-400 shrink-0">
               <span>Pneus · Stint {tires?.stint_laps ?? 0}v</span>
               <span>{tires?.compound === 'W' ? 'CHUVA' : 'SECO'}</span>
             </div>
-            <div className="grid grid-cols-2 gap-2 landscape:gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
               <DashTire label="FL" corner={tires?.fl ?? emptyCorner} compound={tires?.compound ?? 'D'} />
               <DashTire label="FR" corner={tires?.fr ?? emptyCorner} compound={tires?.compound ?? 'D'} />
               <DashTire label="RL" corner={tires?.rl ?? emptyCorner} compound={tires?.compound ?? 'D'} />
@@ -398,8 +411,15 @@ export const CompanionDashView: React.FC<{
         </section>
       </main>
 
-      {/* Barra tátil opcional (Read-only ou protegida por PIN) */}
-      <footer className="shrink-0 px-3 py-2.5 landscape:py-1.5 border-t border-white/10 bg-[#090c12]">
+      {/* Barra tátil opcional (Read-only ou protegida por PIN) — respeita safe-area iOS/Android */}
+      <footer
+        className="shrink-0 pt-2 landscape:pt-1.5 border-t border-white/10 bg-[#090c12]"
+        style={{
+          paddingBottom: 'max(0.625rem, env(safe-area-inset-bottom))',
+          paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
+          paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
+        }}
+      >
         {!allowControls ? (
           <div className="flex items-center justify-center gap-2 text-xs text-slate-400 py-1">
             <Lock className="w-3.5 h-3.5" />
@@ -413,37 +433,37 @@ export const CompanionDashView: React.FC<{
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
               <button
                 onClick={() => executePit({ action: 'fuel_auto' })}
-                className="h-10 landscape:h-8 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold flex items-center justify-center gap-1"
+                className="h-9 landscape:h-8 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold flex items-center justify-center gap-1 active:scale-95"
               >
                 <Droplets className="w-3.5 h-3.5 text-sky-400" /> Comb. Fim
               </button>
               <button
                 onClick={() => executePit({ action: 'tires_all' })}
-                className="h-10 landscape:h-8 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold"
+                className="h-9 landscape:h-8 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold active:scale-95"
               >
                 4 Pneus
               </button>
               <button
                 onClick={() => executePit({ action: 'clear' })}
-                className="h-10 landscape:h-8 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold flex items-center justify-center gap-1"
+                className="h-9 landscape:h-8 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold flex items-center justify-center gap-1 active:scale-95"
               >
                 <XCircle className="w-3.5 h-3.5 text-rose-400" /> Limpar Box
               </button>
               <button
                 onClick={() => executePit({ action: 'chat', macro: 1 })}
-                className="h-10 landscape:h-8 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-xs font-semibold flex items-center justify-center gap-1"
+                className="h-9 landscape:h-8 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-xs font-semibold flex items-center justify-center gap-1 active:scale-95"
               >
                 <Flag className="w-3.5 h-3.5" /> Box #1
               </button>
               <button
                 onClick={() => executePit({ action: 'chat', macro: 2 })}
-                className="h-10 landscape:h-8 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold"
+                className="h-9 landscape:h-8 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold active:scale-95"
               >
                 Saindo #2
               </button>
               <button
                 onClick={() => executePit({ action: 'chat', macro: 5 })}
-                className="h-10 landscape:h-8 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold flex items-center justify-center gap-1"
+                className="h-9 landscape:h-8 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold flex items-center justify-center gap-1 active:scale-95"
               >
                 <Wrench className="w-3.5 h-3.5 text-amber-400" /> Obrig. #5
               </button>

@@ -58,7 +58,11 @@ export const TireCell: React.FC<{
       : 'var(--accent-bad)';
 
   return (
-    <div className={`panel-inset flex flex-col min-w-0 ${compact ? 'px-2 py-1 gap-0.5' : 'px-2 py-1.5 2xl:px-3 2xl:py-2 gap-0.5 2xl:gap-1'}`}>
+    <div
+      className={`panel-inset flex flex-col min-w-0 ${
+        compact ? 'px-2 py-1 gap-0.5' : 'h-full justify-between px-2.5 py-2 2xl:px-3 2xl:py-2.5 gap-1'
+      }`}
+    >
       <div className="flex items-center justify-between">
         <span className="text-[0.625rem] 2xl:text-[0.68rem] font-bold tracking-wider text-app-muted">{label}</span>
         <span
@@ -175,10 +179,10 @@ export const PitWallView: React.FC<{
 
   return (
     <div className="min-h-full lg:h-full grid grid-cols-1 lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)] gap-2 2xl:gap-3 min-w-0">
-      {/* COLUNA 1 — Carro & Inputs (altura fixa), Pneus & Silhueta (protagonista), Ritmo & Delta */}
+      {/* COLUNA 1 — Carro & Inputs (elastico), Pneus & Silhueta (protagonista), Ritmo & Delta */}
       <div className="lg:col-span-4 flex flex-col gap-2 2xl:gap-2.5 min-h-0 lg:overflow-hidden min-w-0">
-        {/* Carro & Inputs 30Hz — SEM flex-1 para nunca esticar */}
-        <section className="panel-card p-2 2xl:p-3 shrink-0 flex flex-col gap-1.5 2xl:gap-2">
+        {/* Carro & Inputs 30Hz */}
+        <section className="panel-card p-2 2xl:p-3 flex-[4_1_0%] min-h-[168px] max-h-[340px] 2xl:max-h-[400px] overflow-hidden flex flex-col gap-1.5 2xl:gap-2">
           <div className="flex items-center justify-between gap-2 shrink-0">
             <span className="panel-label">Carro & Inputs</span>
             <div className="flex items-center gap-1.5">
@@ -240,28 +244,29 @@ export const PitWallView: React.FC<{
         </section>
 
         {/* Pneus & Silhueta Dinamica (protagonista — cabe compacto em 720p e expande em 1080p) */}
-        <section className="panel-card p-2 2xl:p-3 flex-1 flex flex-col gap-2 min-h-0 overflow-hidden">
+        <section className="panel-card p-2.5 2xl:p-3 flex-[5_1_0%] min-h-[188px] flex flex-col gap-2 overflow-hidden">
           <div className="flex items-center justify-between shrink-0">
             <span className="panel-label">Pneus · Stint {tires?.stint_laps ?? 0}v</span>
             <span className="text-[0.65rem] 2xl:text-[0.7rem] font-semibold text-app-muted uppercase">
               {tires?.wear_level ?? 'baixo'} · {tires?.compound === 'W' ? 'CHUVA' : 'SECO'}
             </span>
           </div>
-          <div className="flex-1 min-h-0 grid grid-cols-[minmax(0,1fr)_72px_minmax(0,1fr)] 2xl:grid-cols-[minmax(0,1fr)_104px_minmax(0,1fr)] gap-2 2xl:gap-2.5 items-center content-center">
-            <div className="flex flex-col gap-2 2xl:gap-2.5 min-w-0">
+          <div className="flex-1 min-h-0 w-full max-h-[320px] my-auto grid grid-cols-[minmax(0,1fr)_minmax(72px,0.72fr)_minmax(0,1fr)] 2xl:grid-cols-[minmax(0,1fr)_minmax(96px,0.75fr)_minmax(0,1fr)] gap-2 2xl:gap-2.5 items-stretch">
+            <div className="grid grid-rows-2 gap-2 2xl:gap-2.5 min-w-0 h-full min-h-0">
               <TireCell label="FL" corner={tires?.fl ?? emptyCorner} compound={tires?.compound ?? 'D'} />
               <TireCell label="RL" corner={tires?.rl ?? emptyCorner} compound={tires?.compound ?? 'D'} />
             </div>
-            <div className="flex items-center justify-center max-h-[160px] 2xl:max-h-none">
+            <div className="flex items-center justify-center h-full min-h-0 py-1">
               <CarSilhouette
                 category={sess?.car_category ?? 'gt'}
                 repairRequiredSec={diag?.pit_repair_left_sec ?? 0}
                 repairOptionalSec={diag?.pit_opt_repair_left_sec ?? 0}
                 meatball={Boolean(sess?.active_flags?.includes('repair'))}
                 theme={theme}
+                size="fluid"
               />
             </div>
-            <div className="flex flex-col gap-1.5 2xl:gap-2.5 min-w-0">
+            <div className="grid grid-rows-2 gap-2 2xl:gap-2.5 min-w-0 h-full min-h-0">
               <TireCell label="FR" corner={tires?.fr ?? emptyCorner} compound={tires?.compound ?? 'D'} />
               <TireCell label="RR" corner={tires?.rr ?? emptyCorner} compound={tires?.compound ?? 'D'} />
             </div>

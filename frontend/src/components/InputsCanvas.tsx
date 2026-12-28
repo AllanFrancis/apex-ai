@@ -131,7 +131,7 @@ export const InputsCanvas: React.FC<{
   }, [subscribeFast]);
 
   return (
-    <div className="flex flex-col gap-1 2xl:gap-1.5 shrink-0">
+    <div className="flex-1 min-h-0 flex flex-col gap-1 2xl:gap-1.5">
       <div className="flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2">
           <span
@@ -151,7 +151,9 @@ export const InputsCanvas: React.FC<{
           0 RPM
         </span>
       </div>
-      <canvas ref={canvasRef} className="w-full h-[58px] 2xl:h-[118px] shrink-0 block" />
+      <div className="relative flex-1 min-h-[60px] w-full">
+        <canvas ref={canvasRef} className="absolute inset-0 w-full h-full block" />
+      </div>
     </div>
   );
 };

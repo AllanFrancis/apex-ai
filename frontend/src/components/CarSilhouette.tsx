@@ -15,7 +15,7 @@ export const CarSilhouette: React.FC<{
   repairOptionalSec?: number;
   meatball?: boolean;
   theme?: ThemeMode;
-  size?: 'md' | 'lg';
+  size?: 'md' | 'lg' | 'fluid';
 }> = ({
   category = 'gt',
   repairRequiredSec = 0,
@@ -42,11 +42,24 @@ export const CarSilhouette: React.FC<{
 
   const cat: CarCategory = CATEGORY_LABEL[category] ? category : 'gt';
 
+  const isFluid = size === 'fluid';
   return (
-    <div className="flex flex-col items-center justify-center gap-1 select-none">
+    <div
+      className={
+        isFluid
+          ? 'w-full h-full min-h-0 flex flex-col items-center justify-center gap-1.5 select-none'
+          : 'flex flex-col items-center justify-center gap-1 select-none'
+      }
+    >
       <svg
         viewBox="0 0 64 116"
-        className={size === 'lg' ? 'w-[78px] h-[132px] shrink-0' : 'w-[64px] h-[110px] shrink-0'}
+        className={
+          isFluid
+            ? 'w-auto flex-1 min-h-0 max-h-[200px] max-w-full'
+            : size === 'lg'
+            ? 'w-[78px] h-[132px] shrink-0'
+            : 'w-[64px] h-[110px] shrink-0'
+        }
         aria-label={`Silhueta ${CATEGORY_LABEL[cat]}`}
       >
         {cat === 'formula' && (
@@ -144,7 +157,7 @@ export const CarSilhouette: React.FC<{
         )}
       </svg>
       <span
-        className="px-2 py-0.5 rounded text-[10px] font-bold tracking-wider leading-none border"
+        className="px-2 py-0.5 rounded text-[10px] font-bold tracking-wider leading-none border shrink-0"
         style={{
           color: statusColor,
           borderColor: statusColor,

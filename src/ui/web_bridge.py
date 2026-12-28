@@ -14,7 +14,7 @@ import webbrowser
 from aiohttp import web
 
 from src.audio.tts_client import list_voice_catalog
-from src.input.ptt import capture_next_ptt_binding, format_ptt_binding
+from src.input.ptt import capture_next_ptt_binding, format_ptt_binding, list_ptt_controllers
 from src.obs.overlay_server import OBS_LOCAL_DIR, OBS_OVERLAY_SPECS, _serialize_rival
 from src.rules.engine import RulesEngine
 from src.telemetry.car_brands import detect_car_category
@@ -798,16 +798,19 @@ class WebUIBridge:
         loop = asyncio.get_running_loop()
         inputs = await loop.run_in_executor(None, WakeWordVoiceListener.list_input_devices)
         outputs = await loop.run_in_executor(None, AudioPlayer.list_output_devices)
-        return web.json_response({"inputs": inputs, "outputs": outputs})
+        controllers = await loop.run_in_executor(None, list_ptt_controllers)
+        return web.json_response({"inputs": inputs, "outputs": outputs, "controllers": controllers})
 
     async def _handle_ptt_capture(self, _request: web.Request) -> web.Response:
         loop = asyncio.get_running_loop()
         captured = await loop.run_in_executor(None, lambda: capture_next_ptt_binding(timeout_sec=10.0))
+        controllers = await loop.run_in_executor(None, list_ptt_controllers)
         return web.json_response(
             {
                 "ok": bool(captured),
                 "binding": captured,
                 "formatted": format_ptt_binding(captured),
+                "controllers": controllers,
             }
         )
 

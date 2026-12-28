@@ -45,6 +45,13 @@ interface AudioDev {
   name: string;
 }
 
+interface ControllerDev {
+  id: string;
+  backend: string;
+  name: string;
+  buttons: number;
+}
+
 const RULE_LABELS: Record<string, string> = {
   fuel_low: 'Combustível baixo',
   fuel_critical: 'Combustível crítico',
@@ -90,6 +97,8 @@ export const SettingsView: React.FC<{
   const [cfg, setCfg] = useState<any>(null);
   const [inputs, setInputs] = useState<AudioDev[]>([]);
   const [outputs, setOutputs] = useState<AudioDev[]>([]);
+  const [controllers, setControllers] = useState<ControllerDev[]>([]);
+  const [pttFormatted, setPttFormatted] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [apiDirty, setApiDirty] = useState(false);
   const [showKey, setShowKey] = useState(false);
@@ -119,6 +128,8 @@ export const SettingsView: React.FC<{
       setSelectedVoiceId(s.audio?.active_voice_id || 'piper:pt_BR-faber-medium');
       setInputs(d.inputs ?? []);
       setOutputs(d.outputs ?? []);
+      setControllers(d.controllers ?? []);
+      setPttFormatted(s.voice?.ptt_formatted || '');
       if (c) setCompInfo(c as CompanionInfo);
     });
   }, []);
@@ -162,11 +173,15 @@ export const SettingsView: React.FC<{
     try {
       const res = await fetch('/api/ptt/capture', { method: 'POST' });
       const data = await res.json();
+      if (Array.isArray(data?.controllers)) {
+        setControllers(data.controllers);
+      }
       if (data?.binding) {
         updateSection('voice', {
           ptt_binding: data.binding,
           mode: cfg.voice.mode === 'wake_word' ? 'ptt' : cfg.voice.mode,
         });
+        setPttFormatted(data.formatted || data.binding);
       }
     } finally {
       setCapturingPtt(false);
@@ -754,8 +769,9 @@ export const SettingsView: React.FC<{
               <div
                 className="flex-1 h-9 px-3 rounded-lg panel-inset flex items-center font-semibold text-[11.5px] truncate"
                 style={{ color: 'var(--accent-sky)' }}
+                title={cfg.voice.ptt_binding || ''}
               >
-                {cfg.voice.ptt_binding || 'Não configurado'}
+                {pttFormatted || cfg.voice.ptt_binding || 'Não configurado'}
               </div>
               <button
                 onClick={capturePtt}
@@ -765,12 +781,20 @@ export const SettingsView: React.FC<{
                 {capturingPtt ? 'Segure e solte...' : 'Gravar'}
               </button>
               <button
-                onClick={() => updateSection('voice', { ptt_binding: null })}
+                onClick={() => {
+                  updateSection('voice', { ptt_binding: null });
+                  setPttFormatted('');
+                }}
                 className="h-9 px-2.5 rounded-lg action-tile text-[11px] shrink-0"
               >
                 Limpar
               </button>
             </div>
+            <span className="text-[10.5px] text-app-muted truncate">
+              {controllers.length > 0
+                ? `Controles detectados (${controllers.length}): ${controllers.map((c) => `${c.name} [${c.backend}]`).join(', ')}`
+                : 'Nenhum volante detectado agora — conecte o volante (XInput, DirectInput ou HID) para gravar botões.'}
+            </span>
           </div>
         </div>
       </section>

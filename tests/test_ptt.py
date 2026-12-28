@@ -7,6 +7,7 @@ from src.input.ptt import (
     PushToTalkMonitor,
     capture_next_ptt_binding,
     format_ptt_binding,
+    list_ptt_controllers,
     parse_ptt_binding,
     parse_ptt_combo,
 )
@@ -120,3 +121,154 @@ def test_capture_combo_sequence_wheel() -> None:
 
     assert captured == "joy:0:btn:11+joy:0:btn:1"
     assert progress == ["joy:0:btn:11", "joy:0:btn:11+joy:0:btn:1"]
+
+
+def test_parse_and_format_xinput_and_hid_bindings() -> None:
+    assert parse_ptt_combo("xinput:0:btn:rsb+xinput:0:btn:a") == (
+        PttInput("xinput_btn", 0, "rsb"),
+        PttInput("xinput_btn", 0, "a"),
+    )
+    assert format_ptt_binding("xinput:0:btn:rsb+xinput:0:btn:a") == "Volante Xbox #1 · RSB + A"
+    assert format_ptt_binding("xinput:1:btn:lb") == "Volante Xbox #2 · LB"
+    assert parse_ptt_combo("xinput:4:btn:a") == ()
+
+    assert parse_ptt_combo("hid:046d:c262:btn:11+hid:046d:c262:btn:1") == (
+        PttInput("hid_btn", "046d:c262", 11),
+        PttInput("hid_btn", "046d:c262", 1),
+    )
+    assert format_ptt_binding("hid:046d:c262:btn:11+hid:046d:c262:btn:1") == "Volante Logitech · Botão 11 + Botão 1"
+    assert format_ptt_binding("hid:346e:0002:btn:48") == "Volante Moza · Botão 48"
+    assert parse_ptt_combo("hid:346e:0002:btn:129") == ()
+    assert parse_ptt_combo("hid:zzzz:0002:btn:1") == ()
+
+
+def test_capture_xinput_dedupes_against_hid() -> None:
+    class _FakeHid:
+        def __init__(self, on_change=None) -> None:
+            self._on_change = on_change
+            self._seq = iter(
+                [
+                    {},
+                    {"046d:c262": frozenset({11})},
+                    {"046d:c262": frozenset({11, 1})},
+                    {"046d:c262": frozenset()},
+                ]
+            )
+
+        def start(self) -> bool:
+            return True
+
+        def stop(self) -> None:
+            return None
+
+        def get_all_pressed(self):
+            return next(self._seq, {})
+
+    xi_seq = iter([0, 0x0080, 0x0080 | 0x1000, 0])
+
+    with (
+        patch("src.input.ptt._get_winmm", return_value=None),
+        patch("src.input.ptt._get_xinput", return_value=object()),
+        patch("src.input.ptt._read_xinput_state", side_effect=lambda _xi, slot: next(xi_seq, 0) if slot == 0 else None),
+        patch("src.input.ptt._RawHidReader", _FakeHid),
+        patch("src.input.ptt.pynput_kb", None),
+    ):
+        captured = capture_next_ptt_binding(timeout_sec=3.0)
+
+    assert captured == "xinput:0:btn:rsb+xinput:0:btn:a"
+
+
+def test_capture_hid_only_high_button_number() -> None:
+    class _FakeHidOnly:
+        def __init__(self, on_change=None) -> None:
+            self._seq = iter(
+                [
+                    {},
+                    {"346e:0002": frozenset({48})},
+                    {"346e:0002": frozenset({48, 52})},
+                    {"346e:0002": frozenset()},
+                ]
+            )
+
+        def start(self) -> bool:
+            return True
+
+        def stop(self) -> None:
+            return None
+
+        def get_all_pressed(self):
+            return next(self._seq, {})
+
+    with (
+        patch("src.input.ptt._get_winmm", return_value=None),
+        patch("src.input.ptt._get_xinput", return_value=None),
+        patch("src.input.ptt._RawHidReader", _FakeHidOnly),
+        patch("src.input.ptt.pynput_kb", None),
+    ):
+        captured = capture_next_ptt_binding(timeout_sec=3.0)
+
+    assert captured == "hid:346e:0002:btn:48+hid:346e:0002:btn:52"
+
+
+def test_ptt_monitor_xinput_and_hid_combos() -> None:
+    import time
+
+    events: list[str] = []
+    xi_state = {"mask": 0}
+    mon = PushToTalkMonitor(
+        binding="xinput:0:btn:rsb+xinput:0:btn:a",
+        on_press=lambda: events.append("down"),
+        on_release=lambda: events.append("up"),
+    )
+    with (
+        patch("src.input.ptt._get_xinput", return_value=object()),
+        patch("src.input.ptt._read_xinput_state", side_effect=lambda _xi, slot: xi_state["mask"] if slot == 0 else None),
+    ):
+        assert mon.start() is True
+        xi_state["mask"] = 0x0080
+        time.sleep(0.05)
+        assert events == []
+        xi_state["mask"] = 0x0080 | 0x1000
+        time.sleep(0.05)
+        assert events == ["down"]
+        xi_state["mask"] = 0
+        time.sleep(0.05)
+        assert events == ["down", "up"]
+        mon.stop()
+
+    hid_events: list[str] = []
+    holder: dict[str, object] = {}
+
+    class _MockHidReader:
+        def __init__(self, on_change=None) -> None:
+            holder["cb"] = on_change
+            self._alive = False
+
+        @property
+        def is_running(self) -> bool:
+            return self._alive
+
+        def start(self) -> bool:
+            self._alive = True
+            return True
+
+        def stop(self) -> None:
+            self._alive = False
+
+    hmon = PushToTalkMonitor(
+        binding="hid:346e:0002:btn:48",
+        on_press=lambda: hid_events.append("down"),
+        on_release=lambda: hid_events.append("up"),
+    )
+    with patch("src.input.ptt._RawHidReader", _MockHidReader):
+        assert hmon.start() is True
+        cb = holder["cb"]
+        cb("346e:0002", frozenset({48}))  # type: ignore[misc]
+        cb("346e:0002", frozenset())  # type: ignore[misc]
+        hmon.stop()
+    assert hid_events == ["down", "up"]
+
+
+def test_list_ptt_controllers_safe() -> None:
+    ctrls = list_ptt_controllers()
+    assert isinstance(ctrls, list)

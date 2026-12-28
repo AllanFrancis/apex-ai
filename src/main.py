@@ -40,7 +40,7 @@ from src.audio.voice_listener import WakeWordVoiceListener
 from src.diagnostics.crash_reporter import GlobalCrashManager
 from src.diagnostics.single_instance import SingleInstanceGuard
 from src.input.hotkeys import HotkeyManager
-from src.input.ptt import PushToTalkMonitor
+from src.input.ptt import PushToTalkMonitor, format_ptt_binding
 from src.obs.overlay_server import OBSOverlayServer
 from src.rules.engine import DEFAULT_ENABLED_RULES, RulesConfig, RulesEngine
 from src.telemetry.base import TelemetryClient
@@ -548,6 +548,7 @@ class RaceEngineerApp:
                 "stt_provider": self.voice.stt_provider if self.voice else "whisper",
                 "whisper_model": self.voice.whisper_model if self.voice else DEFAULT_WHISPER_MODEL,
                 "ptt_binding": self.ptt.binding,
+                "ptt_formatted": format_ptt_binding(self.ptt.binding) if self.ptt.binding else "",
                 "wake_words": list(self.voice.wake_words) if self.voice else [],
                 "mic_device": self.voice.mic_device if self.voice else None,
                 "energy_threshold": self.voice.energy_threshold if self.voice else 0.015,

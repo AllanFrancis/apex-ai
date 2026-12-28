@@ -57,19 +57,31 @@ def build_release() -> Path:
 
     py = sys.executable
 
-    # Usa sempre o config/settings.yaml limpo versionado no Git (evita empacotar preferencias locais do dev)
-    clean_settings = work_dir / "config" / "settings.yaml"
-    clean_settings.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        raw_cfg = subprocess.check_output(
-            ["git", "show", "HEAD:config/settings.yaml"],
-            cwd=str(ROOT),
-        )
-        clean_settings.write_bytes(raw_cfg)
-    except Exception:
-        shutil.copy2(ROOT / "config" / "settings.yaml", clean_settings)
+    # Garante modelos offline (Piper pt-BR + faster-whisper base) presentes antes do empacotamento
+    models_dir = ROOT / "models"
+    if not (models_dir / "piper" / "pt_BR-faber-medium.onnx").is_file() or not (
+        models_dir / "whisper" / "base" / "model.bin"
+    ).is_file():
+        print("\n>>> Baixando modelos offline obrigatorios para embutir no instalador...", flush=True)
+        _run([py, str(ROOT / "scripts" / "fetch_models.py")])
 
-    # 1) Empacota o aplicativo principal standalone (ApexAI.exe + _internal com Python + libs)
+    # Usa sempre a configuracao padrao limpa versionada (evita empacotar preferencias pessoais do dev)
+    clean_settings = work_dir / "config" / "settings.default.yaml"
+    clean_settings.parent.mkdir(parents=True, exist_ok=True)
+    default_cfg_src = ROOT / "config" / "settings.default.yaml"
+    if default_cfg_src.is_file():
+        shutil.copy2(default_cfg_src, clean_settings)
+    else:
+        try:
+            raw_cfg = subprocess.check_output(
+                ["git", "show", "HEAD:config/settings.yaml"],
+                cwd=str(ROOT),
+            )
+            clean_settings.write_bytes(raw_cfg)
+        except Exception:
+            shutil.copy2(ROOT / "config" / "settings.yaml", clean_settings)
+
+    # 1) Empacota o aplicativo principal standalone (ApexAI.exe + _internal com Python + libs + modelos offline)
     app_dist = work_dir / "app_dist"
     app_build = work_dir / "app_build"
     _run(
@@ -99,6 +111,8 @@ def build_release() -> Path:
             f"{clean_settings};config",
             "--add-data",
             f"{ROOT / 'obs'};obs",
+            "--add-data",
+            f"{models_dir};models",
             "--hidden-import",
             "pynput.keyboard._win32",
             "--hidden-import",
@@ -111,12 +125,34 @@ def build_release() -> Path:
             "av",
             "--hidden-import",
             "irsdk",
+            "--hidden-import",
+            "piper",
+            "--hidden-import",
+            "piper_tts",
+            "--hidden-import",
+            "faster_whisper",
+            "--hidden-import",
+            "onnxruntime",
+            "--hidden-import",
+            "ctranslate2",
+            "--hidden-import",
+            "tokenizers",
             "--collect-all",
             "av",
             "--collect-all",
             "sounddevice",
             "--collect-all",
             "certifi",
+            "--collect-all",
+            "piper_tts",
+            "--collect-all",
+            "onnxruntime",
+            "--collect-all",
+            "faster_whisper",
+            "--collect-all",
+            "ctranslate2",
+            "--collect-all",
+            "tokenizers",
             str(ROOT / "src" / "main.py"),
         ]
     )

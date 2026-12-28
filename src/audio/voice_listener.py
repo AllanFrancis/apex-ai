@@ -11,6 +11,8 @@ import unicodedata
 
 import numpy as np
 
+from src.audio.local_stt import LocalWhisperSTT, SileroVADDetector
+from src.audio.model_paths import DEFAULT_WHISPER_MODEL
 from src.audio.player import PORTAUDIO_LOCK
 
 try:
@@ -26,6 +28,7 @@ except ImportError:  # pragma: no cover
 logger = logging.getLogger(__name__)
 
 VALID_VOICE_MODES = ("wake_word", "ptt", "both")
+VALID_STT_PROVIDERS = ("whisper", "google")
 
 # Variacoes foneticas comuns devolvidas pelo Google STT pt-BR sob ruido de motor/volante
 _WAKE_ALIASES: dict[str, tuple[str, ...]] = {
@@ -53,6 +56,8 @@ class WakeWordVoiceListener:
         language: str = "pt-BR",
         sample_rate: int = 16000,
         mode: str = "wake_word",
+        stt_provider: str = "whisper",
+        whisper_model: str = DEFAULT_WHISPER_MODEL,
         should_listen: Callable[[], bool] | None = None,
         should_pause_wake: Callable[[], bool] | None = None,
     ) -> None:
@@ -64,6 +69,9 @@ class WakeWordVoiceListener:
         self.language = language
         self.sample_rate = sample_rate
         self.mode = mode if mode in VALID_VOICE_MODES else "wake_word"
+        prov = (stt_provider or "whisper").strip().lower()
+        self.stt_provider = prov if prov in VALID_STT_PROVIDERS else "whisper"
+        self.whisper_model = (whisper_model or DEFAULT_WHISPER_MODEL).strip()
         self.should_listen = should_listen
         self.should_pause_wake = should_pause_wake
 
@@ -76,6 +84,8 @@ class WakeWordVoiceListener:
         self._status: str = "disabled"
         self._last_heard: str = ""
         self._recognizer = sr.Recognizer() if sr is not None else None
+        self._local_stt = LocalWhisperSTT(model_name=self.whisper_model)
+        self._silero_vad = SileroVADDetector()
         self._metrics_lock = threading.Lock()
         self._last_turn_metrics: dict[str, object] | None = None
 
@@ -103,7 +113,11 @@ class WakeWordVoiceListener:
 
     @property
     def is_available(self) -> bool:
-        return sd is not None and sr is not None
+        if sd is None:
+            return False
+        if self.stt_provider == "whisper" and self._local_stt.is_configured:
+            return True
+        return sr is not None
 
     @property
     def is_running(self) -> bool:
@@ -176,6 +190,8 @@ class WakeWordVoiceListener:
         energy_threshold: float | None = None,
         mic_device: int | str | None = ...,
         mode: str | None = None,
+        stt_provider: str | None = None,
+        whisper_model: str | None = None,
     ) -> None:
         if wake_words is not None:
             self.wake_words = [w.strip() for w in wake_words if w.strip()] or ["apex", "engenheiro"]
@@ -183,6 +199,13 @@ class WakeWordVoiceListener:
             self.energy_threshold = max(0.002, float(energy_threshold))
         if mode is not None and mode in VALID_VOICE_MODES:
             self.mode = mode
+        if stt_provider is not None:
+            prov = stt_provider.strip().lower()
+            if prov in VALID_STT_PROVIDERS:
+                self.stt_provider = prov
+        if whisper_model is not None and whisper_model.strip() and whisper_model.strip() != self.whisper_model:
+            self.whisper_model = whisper_model.strip()
+            self._local_stt = LocalWhisperSTT(model_name=self.whisper_model)
         if mic_device is not ... and mic_device != self.mic_device:
             self.mic_device = mic_device
             if self.is_running:
@@ -231,9 +254,13 @@ class WakeWordVoiceListener:
         is_recording = False
         silence_blocks = 0
         max_blocks = int(6.5 / block_sec)
-        silence_limit = max(1, int(round(0.70 / block_sec)))
+        use_silero = self._silero_vad.is_available
+        silence_sec = 0.42 if use_silero else 0.70
+        silence_limit = max(1, int(round(silence_sec / block_sec)))
         max_ptt_blocks = int(12.0 / block_sec)
         noise_floor = self.energy_threshold * 0.45
+        if use_silero:
+            self._silero_vad.reset()
 
         stream = None
         try:
@@ -288,21 +315,30 @@ class WakeWordVoiceListener:
                         pre_buffer.clear()
                     continue
 
-                # Limiar adaptativo suave: evita travar gravando ruido constante de motor/volante sem perder voz baixa
+                # Limiar adaptativo suave + Silero VAD: ignora ronco continuo de motor e reduz espera de silencio
                 if not is_recording:
                     if rms < self.energy_threshold * 2.0:
                         noise_floor = noise_floor * 0.96 + rms * 0.04
                     eff_thresh = max(self.energy_threshold, min(self.energy_threshold * 2.2, noise_floor * 2.1))
                     pre_buffer.append(raw)
                     if rms >= eff_thresh:
-                        is_recording = True
-                        silence_blocks = 0
-                        recording_chunks = list(pre_buffer)
-                        self._set_status("hearing", "Captando voz...")
+                        vad_ok = True
+                        if use_silero:
+                            vad_ok = self._silero_vad.speech_probability(pcm, self.sample_rate) >= 0.45
+                        if vad_ok:
+                            is_recording = True
+                            silence_blocks = 0
+                            recording_chunks = list(pre_buffer)
+                            self._set_status("hearing", "Captando voz...")
                 else:
                     eff_thresh = max(self.energy_threshold, min(self.energy_threshold * 2.2, noise_floor * 2.1))
                     recording_chunks.append(raw)
-                    if rms < eff_thresh * 0.72:
+                    if use_silero:
+                        speech_prob = self._silero_vad.speech_probability(pcm, self.sample_rate)
+                        is_silent = speech_prob < 0.35 or rms < eff_thresh * 0.55
+                    else:
+                        is_silent = rms < eff_thresh * 0.72
+                    if is_silent:
                         silence_blocks += 1
                     else:
                         silence_blocks = 0
@@ -314,6 +350,8 @@ class WakeWordVoiceListener:
                         is_recording = False
                         recording_chunks = []
                         pre_buffer.clear()
+                        if use_silero:
+                            self._silero_vad.reset()
                         if len(utterance) >= self.sample_rate * 2 * 0.35:
                             try:
                                 self._audio_queue.put_nowait(
@@ -364,7 +402,12 @@ class WakeWordVoiceListener:
         return False, ""
 
     def _stt_loop(self) -> None:
-        assert sr is not None and self._recognizer is not None
+        if self.stt_provider == "whisper" and self._local_stt.is_configured:
+            self._set_status("loading", "Carregando reconhecimento de voz local...")
+            self._local_stt.warmup()
+            if not self._stop_event.is_set():
+                self._restore_idle_status()
+
         while not self._stop_event.is_set():
             item = self._audio_queue.get()
             if item is None:
@@ -373,9 +416,18 @@ class WakeWordVoiceListener:
 
             try:
                 self._set_status("transcribing", "Reconhecendo fala...")
-                audio_data = sr.AudioData(utterance, self.sample_rate, 2)
                 t_stt0 = time.monotonic()
-                transcript = self._recognizer.recognize_google(audio_data, language=self.language)
+                if self.stt_provider == "whisper" and self._local_stt.is_configured:
+                    transcript = self._local_stt.transcribe_pcm16(
+                        utterance,
+                        sample_rate=self.sample_rate,
+                        language=self.language,
+                    )
+                else:
+                    if sr is None or self._recognizer is None:
+                        raise RuntimeError("SpeechRecognition indisponivel e modelo Whisper local ausente.")
+                    audio_data = sr.AudioData(utterance, self.sample_rate, 2)
+                    transcript = self._recognizer.recognize_google(audio_data, language=self.language)
                 stt_ms = int(round((time.monotonic() - t_stt0) * 1000))
                 transcript = transcript.strip()
                 self._last_heard = transcript
@@ -414,10 +466,11 @@ class WakeWordVoiceListener:
                     self._dispatch_command(transcript)
                 else:
                     logger.debug("STT ignorado (sem wake word): '%s'", transcript)
-            except sr.UnknownValueError:
-                pass
             except Exception as exc:
-                logger.warning("Erro STT: %s", exc)
+                if sr is not None and isinstance(exc, sr.UnknownValueError):
+                    pass
+                else:
+                    logger.warning("Erro STT: %s", exc)
             finally:
                 if time.monotonic() >= self._armed_until:
                     self._restore_idle_status()

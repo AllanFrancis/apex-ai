@@ -366,14 +366,19 @@ class AudioPlayer:
             if self.tts_client is None or not self.tts_client.is_configured:
                 raise RuntimeError("TTSClient nao configurado.")
             t_tts0 = time.monotonic()
-            pcm_bytes = self.tts_client.synthesize_pcm(item.text)
+            chunk_iter = iter(self.tts_client.stream_pcm(item.text))
+            first_chunk = next(chunk_iter, None)
             tts_ms = int(round((time.monotonic() - t_tts0) * 1000))
             if item.on_audio_ready is not None:
                 try:
                     item.on_audio_ready(tts_ms)
                 except Exception:
                     pass
-            self._play_pcm_bytes(pcm_bytes, item.sample_rate)
+            if not first_chunk:
+                return
+            # Le sample_rate APOS o 1o chunk (Piper carrega a taxa real do .onnx.json no primeiro synthesize)
+            effective_rate = int(getattr(self.tts_client, "sample_rate", item.sample_rate) or item.sample_rate)
+            self._play_stream_overlapped(first_chunk, chunk_iter, effective_rate)
 
     @staticmethod
     def resolve_default_output_device() -> int | None:
@@ -526,6 +531,53 @@ class AudioPlayer:
         if self.radio_filter:
             audio = apply_radio_filter(audio, sample_rate=sample_rate, add_squelch=True)
         self._play_audio_array(audio, sample_rate=sample_rate, channels=1)
+
+    def _play_stream_overlapped(self, first_chunk: bytes, chunk_iter: Iterator[bytes], sample_rate: int) -> None:
+        """Toca a 1a frase imediatamente enquanto sintetiza as proximas em paralelo (squelch unico)."""
+        chunk_q: queue.Queue[bytes | None] = queue.Queue()
+
+        def _producer() -> None:
+            try:
+                for nxt in chunk_iter:
+                    if self._stop_event.is_set():
+                        break
+                    if nxt:
+                        chunk_q.put(nxt)
+            except Exception as exc:
+                logger.warning("Erro ao sintetizar proxima frase do TTS: %s", exc)
+            finally:
+                chunk_q.put(None)
+
+        producer = threading.Thread(target=_producer, name="TTSPrefetch", daemon=True)
+        producer.start()
+
+        if self.radio_filter:
+            first_arr = np.frombuffer(first_chunk, dtype=np.int16)
+            filtered_first = apply_radio_filter(first_arr, sample_rate=sample_rate, add_squelch=False)
+            gap = np.zeros(int(sample_rate * 0.02), dtype=np.int16)
+            click_in = make_squelch_click(sample_rate, opening=True)
+            self._play_audio_array(
+                np.concatenate([click_in, gap, filtered_first]),
+                sample_rate=sample_rate,
+                channels=1,
+            )
+        else:
+            self._play_audio_array(np.frombuffer(first_chunk, dtype=np.int16), sample_rate=sample_rate, channels=1)
+
+        while not self._stop_event.is_set():
+            nxt = chunk_q.get()
+            if nxt is None:
+                break
+            arr = np.frombuffer(nxt, dtype=np.int16)
+            if self.radio_filter:
+                arr = apply_radio_filter(arr, sample_rate=sample_rate, add_squelch=False)
+            self._play_audio_array(arr, sample_rate=sample_rate, channels=1)
+
+        if self.radio_filter and not self._stop_event.is_set():
+            gap = np.zeros(int(sample_rate * 0.02), dtype=np.int16)
+            click_out = make_squelch_click(sample_rate, opening=False)
+            self._play_audio_array(np.concatenate([gap, click_out]), sample_rate=sample_rate, channels=1)
+        producer.join(timeout=2.0)
 
     def _play_pcm_stream(self, chunks: Iterator[bytes], sample_rate: int) -> None:
         assert sd is not None

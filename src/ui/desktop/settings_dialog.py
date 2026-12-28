@@ -193,6 +193,13 @@ class SettingsDialog(QDialog):
         self._select_combo(self.cb_voice_mode, cfg["voice"].get("mode", "wake_word"))
         lay.addWidget(self.cb_voice_mode)
 
+        lay.addWidget(self._lbl("Motor de reconhecimento de voz (STT):"))
+        self.cb_stt_provider = QComboBox()
+        self.cb_stt_provider.addItem("Whisper Local Offline (Recomendado · Zero Internet)", "whisper")
+        self.cb_stt_provider.addItem("Google Speech Online (Legacy)", "google")
+        self._select_combo(self.cb_stt_provider, cfg["voice"].get("stt_provider", "whisper"))
+        lay.addWidget(self.cb_stt_provider)
+
         lay.addWidget(self._lbl("Botão ou combinação Push-to-Talk (ex: RSB + A no volante ou tecla):"))
         self._ptt_binding = cfg["voice"].get("ptt_binding")
         ptt_row = QHBoxLayout()
@@ -238,9 +245,31 @@ class SettingsDialog(QDialog):
         self.chk_radio.setChecked(bool(cfg["audio"]["radio_filter"]))
         lay.addWidget(self.chk_radio)
 
-        lay.addWidget(self._lbl("Velocidade da voz (ex: +30%, +40%):"))
+        lay.addWidget(self._lbl("Motor de voz do engenheiro (TTS):"))
+        self.cb_tts_provider = QComboBox()
+        self.cb_tts_provider.addItem("Piper Neural Local Offline (Recomendado · ~150 ms)", "piper")
+        self.cb_tts_provider.addItem("Microsoft Edge TTS Online (Legacy)", "edge")
+        self._select_combo(self.cb_tts_provider, cfg["audio"].get("tts_provider", "piper"))
+        lay.addWidget(self.cb_tts_provider)
+
+        spd_row = QHBoxLayout()
+        spd_row.setSpacing(10)
+        spd_left = QVBoxLayout()
+        spd_left.addWidget(self._lbl("Velocidade Piper local (0.80–1.60×):"))
+        self.sp_piper_speed = QDoubleSpinBox()
+        self.sp_piper_speed.setRange(0.80, 1.60)
+        self.sp_piper_speed.setSingleStep(0.05)
+        self.sp_piper_speed.setDecimals(2)
+        self.sp_piper_speed.setValue(float(cfg["audio"].get("piper_speed", 1.18)))
+        spd_left.addWidget(self.sp_piper_speed)
+        spd_row.addLayout(spd_left, 1)
+
+        spd_right = QVBoxLayout()
+        spd_right.addWidget(self._lbl("Velocidade Edge online (ex: +40%):"))
         self.ed_rate = QLineEdit(str(cfg["audio"]["edge_rate"]))
-        lay.addWidget(self.ed_rate)
+        spd_right.addWidget(self.ed_rate)
+        spd_row.addLayout(spd_right, 1)
+        lay.addLayout(spd_row)
 
         lay.addWidget(self._lbl("Dispositivo de saída de áudio:"))
         self.cb_out = QComboBox()
@@ -588,6 +617,7 @@ class SettingsDialog(QDialog):
             "voice": {
                 "enabled": self.chk_voice.isChecked(),
                 "mode": self.cb_voice_mode.currentData(),
+                "stt_provider": self.cb_stt_provider.currentData(),
                 "ptt_binding": self._ptt_binding,
                 "wake_words": wake_words or ["apex", "engenheiro"],
                 "mic_device": self.cb_mic.currentData(),
@@ -595,6 +625,8 @@ class SettingsDialog(QDialog):
             },
             "audio": {
                 "radio_filter": self.chk_radio.isChecked(),
+                "tts_provider": self.cb_tts_provider.currentData(),
+                "piper_speed": round(self.sp_piper_speed.value(), 2),
                 "edge_rate": self.ed_rate.text().strip() or "+40%",
                 "output_device": self.cb_out.currentData(),
             },

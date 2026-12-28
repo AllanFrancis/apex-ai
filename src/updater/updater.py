@@ -199,7 +199,7 @@ def download_and_verify_update(
     if on_stage:
         on_stage(f"Baixando {release.installer_name}...")
     installer_path = out_dir / release.installer_name
-    _download_file(release.installer_url, installer_path, timeout=180.0, on_progress=on_progress)
+    _download_file(release.installer_url, installer_path, timeout=300.0, on_progress=on_progress)
 
     if on_stage:
         on_stage("Verificando integridade criptográfica (SHA-256 + Ed25519)...")

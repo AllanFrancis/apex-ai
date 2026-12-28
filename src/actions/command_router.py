@@ -70,6 +70,75 @@ def _normalize(text: str) -> str:
     return re.sub(r"\s+", " ", clean).strip()
 
 
+_FACTUAL_BLOCK_MARKERS = (
+    "vale a pena",
+    "devo ",
+    "compensa",
+    "melhor momento",
+    "estrateg",
+    "undercut",
+    "overcut",
+    "estender",
+    "esticar",
+    "economiz",
+    "poupar",
+    "curva",
+    "setor",
+    "apex",
+    "freada",
+    "entrada",
+    "saida",
+    "historico",
+    "carreira",
+    "evolu",
+    "melhorei",
+    "por que",
+    "porque",
+    "como melhorar",
+    "o que acha",
+    "dica",
+    "analis",
+    "explica",
+    "resumo",
+    "como esta a corrida",
+    "como ta a corrida",
+    "quais overlays",
+    "qual overlay",
+    "quais comandos",
+    "o que voce faz",
+    "e se ",
+    "compar",
+    "diferenca",
+    "ritmo",
+    "mais rapido",
+    "mais lento",
+    "alcancar",
+    "vale parar",
+    "paro agora",
+    "parar agora",
+    "entro agora",
+    "faco undercut",
+)
+
+
+def _spoken_lap_time(sec: float | None) -> str:
+    if sec is None or sec <= 0:
+        return "ainda não registrada"
+    mins = int(sec // 60)
+    rem = sec - mins * 60
+    whole = int(rem)
+    tenth = int(round((rem - whole) * 10))
+    if tenth == 10:
+        whole += 1
+        tenth = 0
+    if whole == 60:
+        mins += 1
+        whole = 0
+    if mins > 0:
+        return f"{mins} minuto{'s' if mins != 1 else ''} e {whole} ponto {tenth}"
+    return f"{whole} ponto {tenth} segundos"
+
+
 class CommandRouter:
     """Parser deterministico rapido em pt-BR + validador estrito anti-alucinacao de comandos."""
 
@@ -616,3 +685,287 @@ class CommandRouter:
         else:
             reply = "Confirmado: " + ", ".join(executed) + "."
         return RoutedExecution(handled=True, reply=reply, executed_descriptions=executed)
+
+    @staticmethod
+    def try_handle_factual_query(text: str, state: RaceState) -> RoutedExecution:
+        """Responde perguntas factuais diretas em < 2 ms (0 tokens, 0% alucinacao).
+
+        Retorna handled=False para qualquer pergunta estrategica, aberta, de curva,
+        historico ou opiniao — garantindo que essas continuem indo ao Gemini.
+        """
+        norm = _normalize(text)
+        if not norm:
+            return RoutedExecution(handled=False, reply="")
+
+        # Bloqueio estrito anti-falso-positivo para perguntas abertas / estrategicas
+        if any(marker in norm for marker in _FACTUAL_BLOCK_MARKERS):
+            return RoutedExecution(handled=False, reply="")
+
+        # 1) Programacao atual do box
+        if any(
+            p in norm
+            for p in (
+                "o que vamos fazer",
+                "o que iamos fazer",
+                "o que esta programado",
+                "o que ta programado",
+                "o que esta marcado",
+                "o que ta marcado",
+                "o que tem marcado",
+                "o que tem programado",
+                "qual a programacao",
+                "quais servicos",
+                "o que vou fazer no box",
+            )
+        ):
+            plan = decode_pit_service_plan(
+                state.pit.pit_sv_flags,
+                state.pit.pit_sv_fuel_l,
+                state.pit.pit_sv_tire_compound,
+            )
+            if not plan["has_any_service"]:
+                return RoutedExecution(
+                    handled=True,
+                    reply="Não há nenhum serviço programado no box agora — tudo está desmarcado.",
+                )
+            items: list[str] = []
+            if plan["fuel_enabled"]:
+                items.append(f"abastecer {plan['fuel_liters']:.0f} litros")
+            if plan["tires"]:
+                t_txt = f"trocar {plan['tires_summary']}"
+                if plan.get("tire_compound"):
+                    t_txt += f" ({plan['tire_compound']})"
+                items.append(t_txt)
+            if plan["windshield_tearoff"]:
+                items.append("limpar o para-brisa")
+            if plan["fast_repair"]:
+                items.append("reparo rápido")
+            return RoutedExecution(handled=True, reply="Programado para o box: " + ", ".join(items) + ".")
+
+        # 2) SOF / iRating
+        if any(p in norm for p in ("o que significa sof", "o que significa soft", "o que e sof")):
+            sof_extra = f" Nesta corrida o SOF está em {state.sof}." if state.sof > 0 else ""
+            return RoutedExecution(
+                handled=True,
+                reply=f"SOF é a força média de iRating da sala — quanto maior o SOF, mais pontos a corrida vale.{sof_extra}",
+            )
+        if any(
+            p in norm
+            for p in ("qual o sof", "qual sof", "sof da sala", "sof do split", "quanto irating", "ganho de ir", "pontos de ir")
+        ) or re.search(r"\b(estou|to)\s+(?:ganhando|perdendo)\s+(?:quanto\s+)?(?:de\s+)?i-?rating\b", norm):
+            parts: list[str] = []
+            if state.sof > 0:
+                parts.append(f"SOF em {state.sof}")
+            if state.player_irating_delta is not None:
+                sign = "ganhando" if state.player_irating_delta >= 0 else "perdendo"
+                parts.append(f"em P{state.player_position} você está {sign} cerca de {abs(state.player_irating_delta)} pontos de iRating")
+            elif state.player_irating:
+                parts.append(f"seu iRating atual é {state.player_irating}")
+            if parts:
+                return RoutedExecution(handled=True, reply=". ".join(parts) + ".")
+            return RoutedExecution(handled=True, reply="Dados de iRating ainda não disponíveis nesta sessão.")
+
+        # 3) Combustivel atual e autonomia
+        if (
+            any(
+                p in norm
+                for p in (
+                    "quanto combustivel",
+                    "quanto de combustivel",
+                    "quantos litros",
+                    "como ta o combustivel",
+                    "como esta o combustivel",
+                    "qual a autonomia",
+                    "autonomia de combustivel",
+                    "quanto tenho no tanque",
+                    "combustivel restante",
+                    "gasolina restante",
+                    "quanto de gasolina",
+                )
+            )
+            or re.search(r"\bquantas voltas\s+(?:de\s+)?combustivel\b", norm)
+        ):
+            lvl = state.fuel.level_l
+            laps = state.fuel.laps_remaining
+            if laps is not None:
+                return RoutedExecution(
+                    handled=True,
+                    reply=f"Você tem {lvl:.1f} litros no tanque, autonomia para {laps:.1f} voltas.",
+                )
+            return RoutedExecution(
+                handled=True,
+                reply=f"Você tem {lvl:.1f} litros no tanque. Ainda calculando a média por volta.",
+            )
+
+        # 4) Posicao, voltas e tempo restante
+        if any(
+            p in norm
+            for p in (
+                "qual minha posicao",
+                "qual a minha posicao",
+                "em que posicao estou",
+                "em que posicao eu to",
+                "que posicao eu to",
+                "quantas voltas faltam",
+                "quanto tempo falta",
+                "em que volta estamos",
+                "qual volta estamos",
+                "em que volta estou",
+            )
+        ):
+            bits: list[str] = []
+            if state.player_position > 0:
+                tot = f" de {state.total_cars}" if state.total_cars > 0 else ""
+                bits.append(f"Você está em P{state.player_position}{tot}")
+            if state.timing.current_lap > 0:
+                bits.append(f"volta {state.timing.current_lap}")
+            if state.session_laps_remain is not None and 0 <= state.session_laps_remain < 500:
+                bits.append(f"faltam {state.session_laps_remain} voltas")
+            elif state.session_time_remain_sec is not None and state.session_time_remain_sec > 0:
+                mins = int(state.session_time_remain_sec // 60)
+                secs = int(state.session_time_remain_sec % 60)
+                if mins > 0:
+                    bits.append(f"restam {mins} minutos e {secs} segundos")
+                else:
+                    bits.append(f"restam {secs} segundos")
+            if bits:
+                return RoutedExecution(handled=True, reply=", ".join(bits) + ".")
+            return RoutedExecution(handled=True, reply="Dados de posição e tempo de sessão ainda não disponíveis.")
+
+        # 5) Gap para carro da frente / atras
+        if any(
+            p in norm
+            for p in (
+                "qual o gap",
+                "qual gap",
+                "distancia pro carro da frente",
+                "distancia para o carro da frente",
+                "distancia pro carro de tras",
+                "distancia para o carro de tras",
+                "quanto ta o carro da frente",
+                "quanto esta o carro da frente",
+                "quanto ta o carro de tras",
+                "quanto esta o carro de tras",
+                "gap pra frente",
+                "gap para frente",
+                "gap pra tras",
+                "gap para tras",
+            )
+        ):
+            parts = []
+            if state.rival_ahead and state.rival_ahead.gap_to_player_sec is not None:
+                pit_txt = " e está nos boxes" if state.rival_ahead.on_pit_road else ""
+                parts.append(
+                    f"Carro da frente em P{state.rival_ahead.position} está a {abs(state.rival_ahead.gap_to_player_sec):.1f} segundos{pit_txt}"
+                )
+            if state.rival_behind and state.rival_behind.gap_to_player_sec is not None:
+                pit_txt = " e entrou nos boxes" if state.rival_behind.on_pit_road else ""
+                parts.append(
+                    f"carro de trás em P{state.rival_behind.position} a {abs(state.rival_behind.gap_to_player_sec):.1f} segundos{pit_txt}"
+                )
+            return RoutedExecution(
+                handled=True,
+                reply=(". ".join(parts) + ".") if parts else "Sem adversários próximos registrados agora.",
+            )
+
+        # 6) Clima / temperatura da pista / chuva
+        if any(
+            p in norm
+            for p in (
+                "como ta o clima",
+                "como esta o clima",
+                "qual a temperatura da pista",
+                "temperatura da pista",
+                "chance de chuva",
+                "vai chover",
+                "ta chovendo",
+                "esta chovendo",
+                "pista molhada ou seca",
+                "pista seca ou molhada",
+                "previsao do tempo",
+            )
+        ):
+            return RoutedExecution(
+                handled=True,
+                reply=(
+                    f"Pista a {state.weather.track_temp_c:.0f} graus, "
+                    f"superfície {state.weather.track_wetness.label_pt.lower()} "
+                    f"com {state.weather.precipitation_pct:.0f} por cento de chuva."
+                ),
+            )
+
+        # 7) Incidentes / limite / danos / fast repair
+        if any(
+            p in norm
+            for p in (
+                "quantos incidentes",
+                "limite de incidentes",
+                "tenho dano",
+                "tem dano",
+                "algum dano",
+                "tenho fast repair",
+                "quantos fast repair",
+                "tenho reparo rapido",
+            )
+        ):
+            lim = f" de {state.incidents.incident_limit}" if state.incidents.incident_limit else ""
+            rep_req = state.diagnostics.pit_repair_left_sec
+            rep_opt = state.diagnostics.pit_opt_repair_left_sec
+            if rep_req > 0:
+                rep_txt = f" Reparo obrigatório de {rep_req:.0f} segundos."
+            elif "repair" in state.active_flags:
+                rep_txt = " Bandeira de reparo obrigatório ativa!"
+            elif rep_opt > 0:
+                rep_txt = f" Reparo opcional de {rep_opt:.0f} segundos."
+            else:
+                rep_txt = " Sem reparos pendentes."
+            fr = state.pit.fast_repairs_remaining
+            fr_txt = "Nenhum reparo rápido disponível." if fr == 0 else ("Um reparo rápido disponível." if fr == 1 else f"{fr} reparos rápidos disponíveis.")
+            return RoutedExecution(
+                handled=True,
+                reply=f"Você está com {state.incidents.my_incident_count} incidentes{lim}.{rep_txt} {fr_txt}",
+            )
+
+        # 8) Pressao fria / composto atual / balanco de freio
+        if any(p in norm for p in ("pressao dos pneus", "pressao fria", "qual composto", "qual pneu estou", "que pneu estou")):
+            comp_pt = "de chuva" if state.tires.compound_label == "W" else "seco"
+            fl = state.tires.fl.cold_pressure_bar
+            rl = state.tires.rl.cold_pressure_bar
+            if fl is not None and rl is not None:
+                return RoutedExecution(
+                    handled=True,
+                    reply=f"Você está com composto {comp_pt}, pressão fria de {fl:.2f} bar na dianteira e {rl:.2f} bar na traseira.",
+                )
+            return RoutedExecution(
+                handled=True,
+                reply=f"Você está com composto {comp_pt}. Pressão fria ainda não reportada pela SDK.",
+            )
+        if any(p in norm for p in ("balanco de freio", "brake bias", "qual meu brake bias", "qual o balanco")):
+            bias = state.diagnostics.brake_bias_pct
+            if bias is not None:
+                return RoutedExecution(handled=True, reply=f"Balanço de freio em {bias:.1f} por cento.")
+            return RoutedExecution(handled=True, reply="Balanço de freio ainda não reportado pela SDK.")
+
+        # 9) Ultima volta / melhor volta pessoal
+        if any(
+            p in norm
+            for p in (
+                "qual minha melhor volta",
+                "qual a minha melhor volta",
+                "minha melhor volta",
+                "qual foi minha ultima volta",
+                "qual minha ultima volta",
+                "qual a minha ultima volta",
+            )
+        ):
+            if "ultima" in norm and "melhor" not in norm:
+                return RoutedExecution(
+                    handled=True,
+                    reply=f"Sua última volta foi {_spoken_lap_time(state.timing.last_lap_time_sec)}.",
+                )
+            return RoutedExecution(
+                handled=True,
+                reply=f"Sua melhor volta pessoal é {_spoken_lap_time(state.timing.best_lap_time_sec)}.",
+            )
+
+        return RoutedExecution(handled=False, reply="")

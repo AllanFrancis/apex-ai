@@ -7,9 +7,11 @@ import itertools
 import json
 import logging
 import os
+import re
 import threading
 import time
 from typing import Any
+import unicodedata
 
 from dotenv import load_dotenv
 
@@ -18,6 +20,7 @@ from src.actions.pit_controller import PitController
 from src.ai.env_config import is_valid_api_key, mask_api_key, normalize_api_key
 from src.audio.alerts import AlertPriority
 from src.audio.player import AudioPlayer
+from src.audio.tts_client import PiperTTSClient
 from src.rules.engine import RulesEngine
 from src.telemetry.lap_analyzer import LapCornerAnalyzer
 from src.telemetry.session_store import SessionStore
@@ -92,10 +95,80 @@ REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
 """
 
 
+_REPLY_KEY_RE = re.compile(r'"reply"\s*:\s*"')
+_FIRST_SENTENCE_RE = re.compile(r"^(.{12,}?[.!?])\s+")
+
+
+def _norm_query(text: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", (text or "").lower())
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch))
+
+
+def _extract_first_reply_sentence(partial_json: str) -> str | None:
+    """Extrai a primeira frase completa do campo JSON 'reply' enquanto o stream ainda chega."""
+    m = _REPLY_KEY_RE.search(partial_json)
+    if not m:
+        return None
+    i = m.end()
+    n = len(partial_json)
+    chars: list[str] = []
+    closed = False
+    while i < n:
+        ch = partial_json[i]
+        if ch == "\\":
+            if i + 1 >= n:
+                break
+            nxt = partial_json[i + 1]
+            if nxt == '"':
+                chars.append('"')
+                i += 2
+            elif nxt == "\\":
+                chars.append("\\")
+                i += 2
+            elif nxt == "n":
+                chars.append(" ")
+                i += 2
+            elif nxt == "t":
+                chars.append(" ")
+                i += 2
+            elif nxt == "r":
+                i += 2
+            elif nxt == "/":
+                chars.append("/")
+                i += 2
+            elif nxt == "u":
+                if i + 6 > n:
+                    break
+                try:
+                    chars.append(chr(int(partial_json[i + 2 : i + 6], 16)))
+                except ValueError:
+                    break
+                i += 6
+            else:
+                chars.append(nxt)
+                i += 2
+        elif ch == '"':
+            closed = True
+            break
+        else:
+            chars.append(ch)
+            i += 1
+
+    decoded = " ".join("".join(chars).split())
+    if not decoded:
+        return None
+    sent_match = _FIRST_SENTENCE_RE.match(decoded)
+    if sent_match:
+        return sent_match.group(1).strip()
+    if closed and len(decoded) >= 4:
+        return decoded
+    return None
+
+
 @dataclass(frozen=True, slots=True)
 class StrategyResponse:
     text: str
-    source: str  # "local_command" | "gemini" | "local_fallback"
+    source: str  # "local_command" | "local_factual" | "gemini" | "local_fallback"
     latency_ms: int
     context_bytes: int
     executed_actions: list[str] = field(default_factory=list)
@@ -210,7 +283,7 @@ class RaceStrategist:
                 self._client = genai.Client(api_key=self._api_key)
             return self._client
 
-    def build_context(self, state: RaceState) -> dict[str, Any]:
+    def build_context(self, state: RaceState, question: str = "") -> dict[str, Any]:
         snapshot = state.to_ai_snapshot()
         stint = RulesEngine.estimate_stint_status(state)
         snapshot["tire_stint_estimate"] = {
@@ -218,7 +291,75 @@ class RaceStrategist:
             "pace_drop_sec": stint.pace_drop_sec,
             "wear_level": stint.wear_level,
         }
-        if self._overlay_state_getter is not None:
+
+        include_all = not (question or "").strip()
+        q_norm = _norm_query(question)
+        if not include_all:
+            recent = self.get_recent_history()
+            if recent:
+                q_norm = f"{_norm_query(str(recent[-1].get('pilot') or ''))} {q_norm}"
+
+        want_overlays = include_all or any(
+            w in q_norm
+            for w in (
+                "overlay",
+                "overland",
+                "uber",
+                "tela",
+                "grid",
+                "standing",
+                "relative",
+                "relativo",
+                "radar",
+                "mapa",
+                "delta",
+                "input",
+                "pedal",
+                "pedais",
+                "travar",
+                "destravar",
+                "ocultar",
+                "mostrar",
+                "esconder",
+            )
+        )
+        want_corners = include_all or any(
+            w in q_norm
+            for w in (
+                "curva",
+                "setor",
+                "apex",
+                "freada",
+                "frenagem",
+                "entrada",
+                "saida",
+                "ritmo",
+                "dica",
+                "tempo",
+                "perda",
+                "ganho",
+                "ganhar",
+                "melhorar",
+                "errando",
+            )
+        )
+        want_career = include_all or any(
+            w in q_norm
+            for w in (
+                "historic",
+                "carreira",
+                "recorde",
+                "evolu",
+                "online",
+                "offline",
+                "compar",
+                "media",
+                "outra corrida",
+                "corridas anteriores",
+            )
+        )
+
+        if self._overlay_state_getter is not None and want_overlays:
             raw_ov = self._overlay_state_getter() or {}
             snapshot["overlays_status"] = {
                 "locked": bool(raw_ov.get("locked", True)),
@@ -227,9 +368,9 @@ class RaceStrategist:
                     for k in ("standings", "relative", "spotter_rejoin", "inputs", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map")
                 },
             }
-        if self._lap_analyzer is not None:
+        if self._lap_analyzer is not None and want_corners:
             snapshot["corner_analysis"] = self._lap_analyzer.to_ai_summary()
-        if self._session_store is not None:
+        if self._session_store is not None and want_career:
             career = self._session_store.get_ai_career_context(
                 state.car_name, state.track_name, state.session_environment
             )
@@ -244,7 +385,7 @@ class RaceStrategist:
         speak: bool = True,
         on_audio_ready: Callable[[int], None] | None = None,
     ) -> StrategyResponse:
-        """Processa comando direto localmente (< 2 ms) ou consulta Gemini Flash com validacao estrita."""
+        """Processa comando/consulta factual localmente (< 2 ms) ou consulta Gemini Flash com streaming."""
         t0 = time.monotonic()
 
         routed = self._router.try_handle_local(
@@ -265,7 +406,20 @@ class RaceStrategist:
                 executed_actions=routed.executed_descriptions,
             )
 
-        context = self.build_context(state)
+        factual = self._router.try_handle_factual_query(question, state)
+        if factual.handled:
+            latency_ms = int((time.monotonic() - t0) * 1000)
+            self._record_turn(state, question, factual.reply, [])
+            self._speak_if_needed(factual.reply, speak, on_audio_ready=on_audio_ready)
+            return StrategyResponse(
+                text=factual.reply,
+                source="local_factual",
+                latency_ms=latency_ms,
+                context_bytes=0,
+                executed_actions=[],
+            )
+
+        context = self.build_context(state, question=question)
         context_json = json.dumps(context, ensure_ascii=False, separators=(",", ":"))
         executed_actions: list[str] = []
 
@@ -343,6 +497,16 @@ class RaceStrategist:
             f"FALA DO PILOTO:\n{question.strip()}"
         )
 
+    def _maybe_prewarm_piper(self, sentence: str) -> None:
+        tts = getattr(self._audio, "tts_client", None) if self._audio is not None else None
+        if isinstance(tts, PiperTTSClient) and tts.is_configured:
+            threading.Thread(
+                target=tts.prewarm_sentence,
+                args=(sentence,),
+                name="PiperPrewarm",
+                daemon=True,
+            ).start()
+
     def _call_gemini_structured(self, question: str, context_json: str) -> tuple[str, list[dict[str, Any]]]:
         assert types is not None
         client = self._get_client()
@@ -356,23 +520,42 @@ class RaceStrategist:
         }
         if t_cfg is not None:
             cfg_kwargs["thinking_config"] = t_cfg
-        try:
+
+        def _invoke_stream_or_sync(kwargs: dict[str, Any]) -> str:
+            gen_cfg = types.GenerateContentConfig(**kwargs)
+            stream_fn = getattr(client.models, "generate_content_stream", None)
+            if callable(stream_fn):
+                parts: list[str] = []
+                prewarmed = False
+                for chunk in stream_fn(
+                    model=self.model,
+                    contents=prompt,
+                    config=gen_cfg,
+                ):
+                    piece = getattr(chunk, "text", None) or ""
+                    if piece:
+                        parts.append(piece)
+                        if not prewarmed:
+                            first_sent = _extract_first_reply_sentence("".join(parts))
+                            if first_sent:
+                                prewarmed = True
+                                self._maybe_prewarm_piper(first_sent)
+                return "".join(parts).strip()
             response = client.models.generate_content(
                 model=self.model,
                 contents=prompt,
-                config=types.GenerateContentConfig(**cfg_kwargs),
+                config=gen_cfg,
             )
+            return (getattr(response, "text", None) or "").strip()
+
+        try:
+            raw_text = _invoke_stream_or_sync(cfg_kwargs)
         except Exception as exc:
             if t_cfg is not None and "INVALID_ARGUMENT" in str(exc):
                 cfg_kwargs.pop("thinking_config", None)
-                response = client.models.generate_content(
-                    model=self.model,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(**cfg_kwargs),
-                )
+                raw_text = _invoke_stream_or_sync(cfg_kwargs)
             else:
                 raise
-        raw_text = (getattr(response, "text", None) or "").strip()
         if not raw_text:
             raise RuntimeError("Gemini Flash retornou resposta vazia.")
 

@@ -18,6 +18,9 @@ REQUIRED_PACKAGES: tuple[tuple[str, str], ...] = (
     ("PySide6", "PySide6"),
     ("speech_recognition", "SpeechRecognition"),
     ("pynput", "pynput"),
+    ("onnxruntime", "onnxruntime"),
+    ("piper", "piper-tts"),
+    ("faster_whisper", "faster-whisper"),
 )
 
 

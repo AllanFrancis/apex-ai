@@ -6,8 +6,10 @@ import asyncio
 from collections import OrderedDict
 from collections.abc import Iterator
 import io
+import logging
 import os
 from pathlib import Path
+import re
 import threading
 import time
 from typing import Any
@@ -16,6 +18,13 @@ import wave
 from dotenv import load_dotenv
 
 from src.audio.alerts import FIXED_ALERTS
+from src.audio.model_paths import (
+    DEFAULT_PIPER_VOICE,
+    configure_espeak_data_env,
+    get_piper_model_paths,
+)
+
+logger = logging.getLogger(__name__)
 
 try:
     import aiohttp
@@ -35,6 +44,34 @@ try:
 except ImportError:  # pragma: no cover
     av = None
     edge_tts = None
+
+try:
+    from piper_tts import PiperVoice, SynthesisConfig
+except ImportError:  # pragma: no cover
+    try:
+        from piper import PiperVoice, SynthesisConfig  # type: ignore[no-redef]
+    except ImportError:  # pragma: no cover
+        PiperVoice = None
+        SynthesisConfig = None
+
+
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+
+
+def split_sentences(text: str) -> list[str]:
+    """Divide texto em frases curtas preservando numeros decimais (ex: 22.5) e tempos (1:33.4)."""
+    clean = " ".join((text or "").strip().split())
+    if not clean:
+        return []
+    parts = [p.strip() for p in _SENTENCE_SPLIT_RE.split(clean) if p.strip()]
+    # Junta fragmentos muito curtos com a frase seguinte para manter prosodia natural no radio
+    merged: list[str] = []
+    for part in parts:
+        if merged and len(merged[-1]) < 12 and not merged[-1].endswith(("?", "!")):
+            merged[-1] = f"{merged[-1]} {part}"
+        else:
+            merged.append(part)
+    return merged or [clean]
 
 
 DEFAULT_STYLE_INSTRUCTION = (
@@ -317,14 +354,162 @@ class GeminiTTSClient(BaseTTSClient):
             raise RuntimeError("Stream Gemini TTS encerrou sem retornar audio.")
 
 
+class PiperTTSClient(BaseTTSClient):
+    """Cliente de voz neural 100% local offline (Piper ONNX) com cache LRU e streaming por frase."""
+
+    def __init__(
+        self,
+        voice_name: str = DEFAULT_PIPER_VOICE,
+        speed: float = 1.18,
+        model_path: Path | None = None,
+        config_path: Path | None = None,
+        sample_rate: int = 22050,
+        cache_max_entries: int = 128,
+    ) -> None:
+        super().__init__(voice_name=voice_name, sample_rate=sample_rate)
+        self.speed = max(0.6, min(2.0, float(speed)))
+        default_onnx, default_cfg = get_piper_model_paths(voice_name)
+        self.model_path = Path(model_path) if model_path is not None else default_onnx
+        self.config_path = Path(config_path) if config_path is not None else default_cfg
+        self._cache_max_entries = max(0, int(cache_max_entries))
+        self._cache_lock = threading.Lock()
+        self._pcm_cache: OrderedDict[tuple[str, float, str], bytes] = OrderedDict()
+        self._load_lock = threading.Lock()
+        self._voice: Any = None
+        self._warmed_up = False
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(
+            PiperVoice is not None
+            and self.model_path.is_file()
+            and self.config_path.is_file()
+        )
+
+    def _ensure_voice(self) -> Any:
+        if self._voice is not None:
+            return self._voice
+        with self._load_lock:
+            if self._voice is not None:
+                return self._voice
+            if not self.is_configured:
+                raise RuntimeError(
+                    f"Piper TTS nao configurado ou modelo ausente: {self.model_path}"
+                )
+            assert PiperVoice is not None
+            espeak_dir = configure_espeak_data_env()
+            load_kwargs: dict[str, Any] = {
+                "config_path": self.config_path,
+                "use_cuda": False,
+            }
+            if espeak_dir is not None:
+                load_kwargs["espeak_data_dir"] = espeak_dir
+            voice = PiperVoice.load(self.model_path, **load_kwargs)
+            cfg = getattr(voice, "config", None)
+            cfg_rate = getattr(cfg, "sample_rate", None)
+            if isinstance(cfg_rate, int) and cfg_rate > 0:
+                self.sample_rate = cfg_rate
+            self._voice = voice
+            return voice
+
+    def warmup(self) -> None:
+        """Pre-carrega o modelo ONNX e executa uma sintese curta para zerar atraso na primeira fala."""
+        if not self.is_configured or self._warmed_up:
+            return
+        try:
+            self._synthesize_uncached("Ok.")
+            self._warmed_up = True
+        except Exception as exc:
+            logger.warning("Falha no warmup do Piper TTS: %s", exc)
+
+    def _synthesize_uncached(self, text: str) -> bytes:
+        voice = self._ensure_voice()
+        # No pt-BR, o espeak-ng interpreta ponto entre digitos (ex: 22.5) como separador de milhar (225)
+        spoken_text = re.sub(r"(?<=\d)\.(?=\d)", ",", text)
+        syn_cfg = None
+        if SynthesisConfig is not None:
+            syn_cfg = SynthesisConfig(
+                length_scale=1.0 / max(0.6, min(2.0, self.speed)),
+                normalize_audio=True,
+                volume=1.0,
+                sentence_silence=0.04,
+            )
+        parts: list[bytes] = []
+        for chunk in voice.synthesize(spoken_text, syn_config=syn_cfg):
+            if getattr(chunk, "sample_rate", None):
+                self.sample_rate = int(chunk.sample_rate)
+            parts.append(bytes(chunk.audio_int16_bytes))
+        return b"".join(parts)
+
+    def _synthesize_cached(self, text: str) -> bytes:
+        norm_text = " ".join((text or "").strip().split())
+        if not norm_text:
+            return b""
+        key = (self.voice_name, round(self.speed, 2), norm_text)
+        if self._cache_max_entries > 0:
+            with self._cache_lock:
+                cached = self._pcm_cache.get(key)
+                if cached is not None:
+                    self._pcm_cache.move_to_end(key)
+                    return cached
+
+        pcm = self._synthesize_uncached(norm_text)
+        if self._cache_max_entries > 0 and pcm:
+            with self._cache_lock:
+                self._pcm_cache[key] = pcm
+                self._pcm_cache.move_to_end(key)
+                while len(self._pcm_cache) > self._cache_max_entries:
+                    self._pcm_cache.popitem(last=False)
+        return pcm
+
+    def synthesize_pcm(self, text: str) -> bytes:
+        sentences = split_sentences(text)
+        if not sentences:
+            return b""
+        if len(sentences) == 1:
+            return self._synthesize_cached(sentences[0])
+        return b"".join(self._synthesize_cached(s) for s in sentences)
+
+    def stream_pcm(self, text: str) -> Iterator[bytes]:
+        sentences = split_sentences(text)
+        for sentence in sentences:
+            pcm = self._synthesize_cached(sentence)
+            if pcm:
+                yield pcm
+
+    def prewarm_sentence(self, sentence: str) -> None:
+        """Sintetiza uma frase em background e armazena no cache LRU para playback instantaneo."""
+        if not self.is_configured:
+            return
+        clean = " ".join((sentence or "").strip().split())
+        if not clean:
+            return
+        try:
+            self._synthesize_cached(clean)
+        except Exception:
+            pass
+
+
 def create_tts_client(settings: dict[str, Any] | None = None, provider: str | None = None) -> BaseTTSClient:
-    """Fabrica o provedor de TTS configurado ('edge', 'gemini' ou 'auto')."""
+    """Fabrica o provedor de TTS configurado ('piper', 'edge', 'gemini' ou 'auto')."""
     cfg = settings or {}
     audio_cfg = cfg.get("audio", {})
     ai_cfg = cfg.get("ai", {})
 
-    chosen = (provider or audio_cfg.get("tts_provider") or "edge").lower()
+    chosen = (provider or audio_cfg.get("tts_provider") or "piper").lower()
     sample_rate = int(audio_cfg.get("sample_rate", 24000))
+
+    if chosen == "piper":
+        piper_client = PiperTTSClient(
+            voice_name=str(audio_cfg.get("piper_voice") or DEFAULT_PIPER_VOICE),
+            speed=float(audio_cfg.get("piper_speed", 1.18)),
+        )
+        if piper_client.is_configured:
+            return piper_client
+        logger.warning(
+            "Piper TTS selecionado, mas modelo '%s' nao encontrado em disco; usando Edge TTS.",
+            piper_client.model_path,
+        )
 
     if chosen == "gemini":
         return GeminiTTSClient(
@@ -334,6 +519,12 @@ def create_tts_client(settings: dict[str, Any] | None = None, provider: str | No
         )
 
     if chosen == "auto":
+        piper_client = PiperTTSClient(
+            voice_name=str(audio_cfg.get("piper_voice") or DEFAULT_PIPER_VOICE),
+            speed=float(audio_cfg.get("piper_speed", 1.18)),
+        )
+        if piper_client.is_configured:
+            return piper_client
         gem = GeminiTTSClient(
             model=str(ai_cfg.get("tts_model", "gemini-2.5-flash-preview-tts")),
             voice_name=str(ai_cfg.get("tts_voice", "Orus")),
@@ -352,9 +543,9 @@ def create_tts_client(settings: dict[str, Any] | None = None, provider: str | No
 def main() -> None:
     from src.telemetry.monitor import load_settings
 
-    parser = argparse.ArgumentParser(description="Gerador de cache e teste de voz (Edge Neural / Gemini TTS)")
+    parser = argparse.ArgumentParser(description="Gerador de cache e teste de voz (Piper Local / Edge / Gemini TTS)")
     parser.add_argument("--config", type=Path, default=Path("config/settings.yaml"), help="Arquivo settings.yaml")
-    parser.add_argument("--provider", choices=("edge", "gemini", "auto"), default=None, help="Provedor de voz")
+    parser.add_argument("--provider", choices=("piper", "edge", "gemini", "auto"), default=None, help="Provedor de voz")
     parser.add_argument("--generate-cache", action="store_true", help="Pre-gera todos os .wav em cache/audio")
     parser.add_argument("--force", action="store_true", help="Sobrescreve arquivos .wav existentes")
     parser.add_argument("--cache-dir", type=Path, default=None, help="Diretorio do cache .wav")
@@ -366,10 +557,15 @@ def main() -> None:
     settings = load_settings(args.config)
     audio_cfg = settings.get("audio", {})
     cache_dir = args.cache_dir or Path(audio_cfg.get("cache_dir", "cache/audio"))
-    provider = args.provider or audio_cfg.get("tts_provider", "edge")
+    provider = args.provider or audio_cfg.get("tts_provider", "piper")
 
-    if provider == "edge":
-        tts: BaseTTSClient = EdgeTTSClient(
+    if provider == "piper":
+        tts: BaseTTSClient = PiperTTSClient(
+            voice_name=args.voice or str(audio_cfg.get("piper_voice") or DEFAULT_PIPER_VOICE),
+            speed=float(audio_cfg.get("piper_speed", 1.18)),
+        )
+    elif provider == "edge":
+        tts = EdgeTTSClient(
             voice_name=args.voice or str(audio_cfg.get("edge_voice", "pt-BR-AntonioNeural")),
             rate=args.rate or str(audio_cfg.get("edge_rate", "+18%")),
             sample_rate=int(audio_cfg.get("sample_rate", 24000)),

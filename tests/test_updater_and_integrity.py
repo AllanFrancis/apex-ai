@@ -118,8 +118,8 @@ def test_check_for_updates_and_verified_download_flow(tmp_path: Path, monkeypatc
     signed_manifest = sign_manifest(
         {
             "app": "Apex AI",
-            "version": "1.2.0",
-            "installer_filename": "ApexAI-Setup-1.2.0.exe",
+            "version": "9.9.0",
+            "installer_filename": "ApexAI-Setup-9.9.0.exe",
             "installer_sha256": setup_sha,
         },
         priv_path,
@@ -127,20 +127,20 @@ def test_check_for_updates_and_verified_download_flow(tmp_path: Path, monkeypatc
 
     def _fake_get_json(_url: str, timeout: float = 8.0) -> dict:
         return {
-            "tag_name": "v1.2.0",
-            "name": "Apex AI v1.2.0",
+            "tag_name": "v9.9.0",
+            "name": "Apex AI v9.9.0",
             "body": "- Novo recurso X\n- Correção Y",
-            "html_url": "https://github.com/ErikPervious/apex-ai/releases/tag/v1.2.0",
+            "html_url": "https://github.com/ErikPervious/apex-ai/releases/tag/v9.9.0",
             "assets": [
                 {
-                    "name": "ApexAI-Setup-1.2.0.exe",
+                    "name": "ApexAI-Setup-9.9.0.exe",
                     "size": len(fake_setup_bytes),
-                    "browser_download_url": "https://github.com/ErikPervious/apex-ai/releases/download/v1.2.0/ApexAI-Setup-1.2.0.exe",
+                    "browser_download_url": "https://github.com/ErikPervious/apex-ai/releases/download/v9.9.0/ApexAI-Setup-9.9.0.exe",
                 },
                 {
                     "name": "release_manifest.json",
                     "size": 300,
-                    "browser_download_url": "https://github.com/ErikPervious/apex-ai/releases/download/v1.2.0/release_manifest.json",
+                    "browser_download_url": "https://github.com/ErikPervious/apex-ai/releases/download/v9.9.0/release_manifest.json",
                 },
             ],
         }
@@ -160,7 +160,7 @@ def test_check_for_updates_and_verified_download_flow(tmp_path: Path, monkeypatc
     res = check_for_updates(current_version=__version__)
     assert res.update_available is True
     assert res.release is not None
-    assert res.release.version == "1.2.0"
+    assert res.release.version == "9.9.0"
     assert "Novo recurso X" in res.release.changelog
 
     # Download com assinatura valida -> sucesso!
@@ -191,7 +191,7 @@ def test_check_for_updates_and_verified_download_flow(tmp_path: Path, monkeypatc
         assert False, "Deveria ter bloqueado instalador adulterado!"
     except RuntimeError as exc:
         assert "SHA-256" in str(exc)
-    assert not (tmp_path / "dl_bad" / "ApexAI-Setup-1.2.0.exe").exists()
+    assert not (tmp_path / "dl_bad" / "ApexAI-Setup-9.9.0.exe").exists()
 
 
 def test_update_dialog_and_branding_assets_exist() -> None:
@@ -202,18 +202,18 @@ def test_update_dialog_and_branding_assets_exist() -> None:
     assert len(list(Path("assets/audio/help_demos").glob("*.mp3"))) == 11
 
     rel = ReleaseInfo(
-        version="1.2.0",
-        tag_name="v1.2.0",
-        title="Apex AI v1.2.0",
+        version="9.9.0",
+        tag_name="v9.9.0",
+        title="Apex AI v9.9.0",
         changelog="- Melhoria 1\n- Melhoria 2",
-        release_url="https://github.com/ErikPervious/apex-ai/releases/tag/v1.2.0",
-        installer_name="ApexAI-Setup-1.2.0.exe",
-        installer_url="https://github.com/ErikPervious/apex-ai/releases/download/v1.2.0/ApexAI-Setup-1.2.0.exe",
-        manifest_url="https://github.com/ErikPervious/apex-ai/releases/download/v1.2.0/release_manifest.json",
+        release_url="https://github.com/ErikPervious/apex-ai/releases/tag/v9.9.0",
+        installer_name="ApexAI-Setup-9.9.0.exe",
+        installer_url="https://github.com/ErikPervious/apex-ai/releases/download/v9.9.0/ApexAI-Setup-9.9.0.exe",
+        manifest_url="https://github.com/ErikPervious/apex-ai/releases/download/v9.9.0/release_manifest.json",
     )
     dlg = UpdateDialog(rel)
     qapp.processEvents()
-    assert "v1.2.0" in dlg.windowTitle()
+    assert "v9.9.0" in dlg.windowTitle()
     assert dlg.btn_update.text() == "Atualizar Agora"
     assert "Melhoria 1" in dlg.txt_notes.toPlainText()
     dlg.close()

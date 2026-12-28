@@ -20,8 +20,14 @@ from src.actions.pit_controller import PitController
 from src.ai.env_config import save_gemini_api_key
 from src.ai.strategist import RaceStrategist
 from src.audio.alerts import AlertPriority
+from src.audio.model_paths import (
+    DEFAULT_PIPER_VOICE,
+    DEFAULT_WHISPER_MODEL,
+    is_piper_model_available,
+    is_whisper_model_available,
+)
 from src.audio.player import AudioPlayer
-from src.audio.tts_client import EdgeTTSClient, create_tts_client
+from src.audio.tts_client import EdgeTTSClient, PiperTTSClient, create_tts_client
 from src.audio.voice_listener import WakeWordVoiceListener
 from src.diagnostics.crash_reporter import GlobalCrashManager
 from src.diagnostics.single_instance import SingleInstanceGuard
@@ -36,6 +42,36 @@ from src.telemetry.monitor import create_client, load_settings, render_plain
 from src.telemetry.session_store import SessionStore
 from src.telemetry.state import RaceState
 from src.version import get_resource_path, get_user_data_dir, is_frozen
+
+
+SETTINGS_SCHEMA_VERSION = 2
+
+
+def migrate_settings_for_offline_voice(settings: dict[str, Any]) -> bool:
+    """Migra configs antigas (v1.1.x) para voz 100% local quando os modelos estao presentes."""
+    cur_ver = int(settings.get("settings_schema_version") or 1)
+    if cur_ver >= SETTINGS_SCHEMA_VERSION:
+        return False
+
+    audio_cfg = settings.setdefault("audio", {})
+    voice_cfg = settings.setdefault("voice", {})
+
+    piper_voice = str(audio_cfg.get("piper_voice") or DEFAULT_PIPER_VOICE)
+    if is_piper_model_available(piper_voice):
+        cur_tts = str(audio_cfg.get("tts_provider") or "").strip().lower()
+        if not cur_tts or cur_tts == "edge":
+            audio_cfg["tts_provider"] = "piper"
+        audio_cfg.setdefault("piper_voice", piper_voice)
+        audio_cfg.setdefault("piper_speed", 1.18)
+
+    whisper_model = str(voice_cfg.get("whisper_model") or DEFAULT_WHISPER_MODEL)
+    if is_whisper_model_available(whisper_model):
+        if not str(voice_cfg.get("stt_provider") or "").strip():
+            voice_cfg["stt_provider"] = "whisper"
+        voice_cfg.setdefault("whisper_model", whisper_model)
+
+    settings["settings_schema_version"] = SETTINGS_SCHEMA_VERSION
+    return True
 
 
 class RaceEngineerApp:
@@ -171,6 +207,8 @@ class RaceEngineerApp:
 
         voice_enabled = voice_cfg.get("enabled", True) if enable_voice is None else enable_voice
         voice_mode = str(voice_cfg.get("mode") or "wake_word")
+        stt_provider = str(voice_cfg.get("stt_provider") or "whisper")
+        whisper_model = str(voice_cfg.get("whisper_model") or DEFAULT_WHISPER_MODEL)
         ptt_binding = voice_cfg.get("ptt_binding")
         self.voice: WakeWordVoiceListener | None = WakeWordVoiceListener(
             wake_words=list(voice_cfg.get("wake_words") or ["apex", "engenheiro"]),
@@ -179,6 +217,8 @@ class RaceEngineerApp:
             energy_threshold=float(voice_cfg.get("energy_threshold", 0.015)),
             language=str(voice_cfg.get("language", "pt-BR")),
             mode=voice_mode,
+            stt_provider=stt_provider,
+            whisper_model=whisper_model,
             should_listen=lambda: self.latest_state.connected,
             should_pause_wake=lambda: self.audio.is_speaking,
         )
@@ -294,11 +334,15 @@ class RaceEngineerApp:
     def get_public_settings(self) -> dict[str, Any]:
         with self._settings_lock:
             ui_raw = dict(self.settings.get("ui") or {})
+            audio_raw = dict(self.settings.get("audio") or {})
             ov_snap = self._get_overlays_snapshot()
+        cur_tts_provider = "piper" if isinstance(self.tts, PiperTTSClient) else ("edge" if isinstance(self.tts, EdgeTTSClient) else str(audio_raw.get("tts_provider") or "piper"))
         return {
             "voice": {
                 "enabled": bool(self.voice and self.voice.is_running),
                 "mode": self.voice.mode if self.voice else "wake_word",
+                "stt_provider": self.voice.stt_provider if self.voice else "whisper",
+                "whisper_model": self.voice.whisper_model if self.voice else DEFAULT_WHISPER_MODEL,
                 "ptt_binding": self.ptt.binding,
                 "wake_words": list(self.voice.wake_words) if self.voice else [],
                 "mic_device": self.voice.mic_device if self.voice else None,
@@ -306,7 +350,10 @@ class RaceEngineerApp:
             },
             "audio": {
                 "radio_filter": self.audio.radio_filter,
-                "edge_rate": self.tts.rate if isinstance(self.tts, EdgeTTSClient) else "+40%",
+                "tts_provider": cur_tts_provider,
+                "piper_voice": self.tts.voice_name if isinstance(self.tts, PiperTTSClient) else str(audio_raw.get("piper_voice") or DEFAULT_PIPER_VOICE),
+                "piper_speed": self.tts.speed if isinstance(self.tts, PiperTTSClient) else float(audio_raw.get("piper_speed", 1.18)),
+                "edge_rate": self.tts.rate if isinstance(self.tts, EdgeTTSClient) else str(audio_raw.get("edge_rate") or "+40%"),
                 "output_device": self.audio.output_device,
             },
             "alerts": {
@@ -357,11 +404,33 @@ class RaceEngineerApp:
             if "output_device" in audio_patch:
                 self.audio.output_device = audio_patch["output_device"]
                 self.settings.setdefault("audio", {})["output_device"] = self.audio.output_device
-            if "edge_rate" in audio_patch and isinstance(self.tts, EdgeTTSClient):
+            if "edge_rate" in audio_patch:
                 rate_str = str(audio_patch["edge_rate"]).strip()
                 if rate_str:
-                    self.tts.rate = rate_str
                     self.settings.setdefault("audio", {})["edge_rate"] = rate_str
+                    if isinstance(self.tts, EdgeTTSClient):
+                        self.tts.rate = rate_str
+            if "piper_speed" in audio_patch:
+                try:
+                    spd = max(0.6, min(2.0, float(audio_patch["piper_speed"])))
+                except (TypeError, ValueError):
+                    spd = 1.18
+                self.settings.setdefault("audio", {})["piper_speed"] = spd
+                if isinstance(self.tts, PiperTTSClient):
+                    self.tts.speed = spd
+            if "tts_provider" in audio_patch:
+                prov = str(audio_patch["tts_provider"]).strip().lower()
+                if prov in ("piper", "edge", "gemini", "auto"):
+                    self.settings.setdefault("audio", {})["tts_provider"] = prov
+                    new_tts = create_tts_client(self.settings, provider=prov)
+                    self.tts = new_tts
+                    self.audio.tts_client = new_tts
+                    if isinstance(new_tts, PiperTTSClient) and new_tts.is_configured:
+                        threading.Thread(
+                            target=new_tts.warmup,
+                            name="PiperWarmup",
+                            daemon=True,
+                        ).start()
 
             voice_patch = patch.get("voice", {})
             if self.voice is not None and voice_patch:
@@ -370,6 +439,8 @@ class RaceEngineerApp:
                     energy_threshold=voice_patch.get("energy_threshold"),
                     mic_device=voice_patch.get("mic_device", ...),
                     mode=voice_patch.get("mode"),
+                    stt_provider=voice_patch.get("stt_provider"),
+                    whisper_model=voice_patch.get("whisper_model"),
                 )
                 if "ptt_binding" in voice_patch:
                     self.ptt.set_binding(voice_patch.get("ptt_binding"))
@@ -383,6 +454,8 @@ class RaceEngineerApp:
                 v_cfg = self.settings.setdefault("voice", {})
                 v_cfg["enabled"] = self.voice.is_running
                 v_cfg["mode"] = self.voice.mode
+                v_cfg["stt_provider"] = self.voice.stt_provider
+                v_cfg["whisper_model"] = self.voice.whisper_model
                 v_cfg["ptt_binding"] = self.ptt.binding
                 v_cfg["wake_words"] = list(self.voice.wake_words)
                 v_cfg["mic_device"] = self.voice.mic_device
@@ -496,6 +569,12 @@ class RaceEngineerApp:
 
     def start(self, enable_hotkeys: bool = True) -> None:
         self.audio.start()
+        if isinstance(self.tts, PiperTTSClient) and self.tts.is_configured:
+            threading.Thread(
+                target=self.tts.warmup,
+                name="PiperWarmup",
+                daemon=True,
+            ).start()
         self._stop_event.clear()
         self._loop_thread = threading.Thread(target=self._telemetry_loop, name="TelemetryLoop", daemon=True)
         self._loop_thread.start()
@@ -810,7 +889,9 @@ def _resolve_runtime_paths(requested_config: Path | None) -> tuple[Path, Path]:
     cfg_path = requested_config or (user_dir / "config" / "settings.yaml")
     if not cfg_path.exists():
         cfg_path.parent.mkdir(parents=True, exist_ok=True)
-        bundled_cfg = get_resource_path("config", "settings.yaml")
+        bundled_cfg = get_resource_path("config", "settings.default.yaml")
+        if not bundled_cfg.is_file():
+            bundled_cfg = get_resource_path("config", "settings.yaml")
         if bundled_cfg.is_file():
             cfg_path.write_bytes(bundled_cfg.read_bytes())
     env_path = user_dir / ".env"
@@ -887,6 +968,16 @@ def main() -> None:
                 print(f"[INSTANCIA] Instancia anterior do Apex AI encerrada (PIDs: {replaced_pids}).", flush=True)
 
         settings = load_settings(cfg_path)
+        if migrate_settings_for_offline_voice(settings):
+            try:
+                tmp_cfg = cfg_path.with_suffix(cfg_path.suffix + ".tmp")
+                tmp_cfg.write_text(
+                    yaml.safe_dump(settings, sort_keys=False, allow_unicode=True),
+                    encoding="utf-8",
+                )
+                os.replace(tmp_cfg, cfg_path)
+            except Exception as exc:
+                print(f"[AVISO] Falha ao salvar migracao de {cfg_path}: {exc}")
         app = RaceEngineerApp(
             settings=settings,
             config_path=cfg_path,

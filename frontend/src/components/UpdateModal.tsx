@@ -30,7 +30,7 @@ export const UpdateModal: React.FC<{
     } catch {
       setInfo({
         update_available: false,
-        current_version: '1.2.0',
+        current_version: '2.0.0',
         error: 'Não foi possível consultar o GitHub Releases agora.',
       });
     } finally {

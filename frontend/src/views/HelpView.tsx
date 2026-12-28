@@ -163,7 +163,7 @@ export const HelpView: React.FC<{
         <div className="px-1 pb-1">
           <div className="panel-label">Manual Interativo</div>
           <div className="text-[15px] font-semibold text-app-primary mt-0.5">
-            Apex AI v{state?.version ?? '1.2.0'}
+            Apex AI v{state?.version ?? '2.0.0'}
           </div>
         </div>
 

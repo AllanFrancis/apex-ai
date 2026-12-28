@@ -169,7 +169,7 @@ export const TopBar: React.FC<{
             title="Verificar atualizações do Apex AI"
             className="h-8 px-2 rounded-lg action-tile text-[0.7rem] font-semibold text-app-secondary tabular"
           >
-            v{state?.version ?? '1.2.0'}
+            v{state?.version ?? '2.0.0'}
           </button>
         </div>
       </div>

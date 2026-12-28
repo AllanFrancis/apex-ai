@@ -25,7 +25,7 @@ def _download_file(url: str, dest: Path, min_bytes: int) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
     print(f"[BAIXANDO] {url} -> {dest.relative_to(ROOT)}...", flush=True)
-    req = urllib.request.Request(url, headers={"User-Agent": "ApexAI-ModelFetcher/1.2.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ApexAI-ModelFetcher/2.0.0"})
     with urllib.request.urlopen(req, timeout=180) as resp, tmp.open("wb") as fh:
         while True:
             chunk = resp.read(1024 * 1024)

@@ -32,6 +32,7 @@ OBS_OVERLAY_SPECS: tuple[tuple[str, str, int, int], ...] = (
     ("delta_bar", "Delta Bar F1 (Melhor + Ótimo)", 360, 74),
     ("mini_fuel", "Mini Combustível (Tanque + Margem + Box)", 300, 84),
     ("track_map", "Mapa da Pista + Pit Exit Ghost", 320, 260),
+    ("apex_ai", "Apex AI Live (Orbe Animada + Voz + Comandos)", 460, 138),
 )
 
 
@@ -218,6 +219,30 @@ def _build_preview_state() -> dict[str, Any]:
         "laps_remain": 5,
         "pit_sv_fuel_l": 12.0,
         "preview": True,
+        "apex_live": {
+            "voice_enabled": True,
+            "voice_status": "speaking",
+            "voice_rms": 0.0,
+            "output_rms": 0.42,
+            "is_speaking": True,
+            "last_pilot": {
+                "tag": "PILOTO (VOZ)",
+                "text": "Apex, prepara o box só pra 45 litros",
+                "time": "00:12:41",
+            },
+            "last_reply": {
+                "tag": "RÁDIO · ai_reply",
+                "text": "Box limpo. Programado apenas 45 litros, sem troca de pneus.",
+                "time": "00:12:42",
+            },
+            "last_action": {
+                "tag": "PIT",
+                "text": "Combustível ajustado para 45 L · Sem pneus",
+                "time": "00:12:42",
+            },
+            "last_activity_ts": time.time(),
+            "feed_count": 3,
+        },
         "standings": rows,
         "relative": rows,
     }
@@ -1032,6 +1057,291 @@ startLoop(renderState, () => ctx.clearRect(0, 0, cv.width, cv.height), 200);
 </script></body></html>"""
 
 
+def _html_apex_ai(api_base: str = "", asset_base: str = "/assets") -> str:
+    return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Apex AI Live</title><style>
+{_shared_css(asset_base)}
+.wrap {{
+  width: 100%; height: 100%;
+  display: flex; align-items: center; gap: 12px;
+  padding: 6px 8px;
+}}
+.orb-box {{
+  position: relative;
+  width: 92px; height: 92px;
+  flex: 0 0 92px;
+  display: flex; align-items: center; justify-content: center;
+}}
+#orb {{
+  width: 92px; height: 92px; display: block;
+}}
+.card {{
+  flex: 1 1 auto; min-width: 0;
+  max-width: 560px;
+  background: rgba(10, 14, 22, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  border-radius: 16px;
+  padding: 9px 13px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(10px);
+  display: flex; flex-direction: column; gap: 5px;
+  transition: opacity 0.28s ease, transform 0.28s ease, border-color 0.22s ease, max-width 0.32s ease, padding 0.28s ease;
+}}
+.wrap.compact .card {{
+  flex: 0 0 auto;
+  max-width: 168px;
+  padding: 7px 12px;
+  border-radius: 999px;
+}}
+.wrap.compact .body,
+.wrap.compact .action-chip {{
+  display: none;
+}}
+.head {{
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}}
+.brand {{
+  display: flex; align-items: center; gap: 7px; min-width: 0;
+}}
+.title {{
+  font-size: 11px; font-weight: 700; letter-spacing: 0.1em; color: #f8fafc;
+  white-space: nowrap;
+}}
+.pill {{
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em;
+  padding: 2px 7px; border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  white-space: nowrap;
+  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}}
+.eq {{
+  display: flex; align-items: center; gap: 2.5px; height: 14px; flex: 0 0 auto;
+}}
+.eq i {{
+  display: block; width: 2.5px; height: 4px; border-radius: 99px;
+  background: #38bdf8;
+  transition: height 0.08s linear, background 0.2s ease;
+}}
+.body {{
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  transition: opacity 0.2s ease;
+}}
+.pilot {{
+  font-size: 11px; font-style: italic; color: #94a3b8;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}}
+.reply {{
+  font-size: 13px; font-weight: 600; color: #f8fafc; line-height: 1.28;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden;
+}}
+.action-chip {{
+  align-self: flex-start;
+  max-width: 100%;
+  font-size: 10.5px; font-weight: 700;
+  color: #86efac;
+  background: rgba(47, 214, 117, 0.14);
+  border: 1px solid rgba(47, 214, 117, 0.34);
+  border-radius: 8px;
+  padding: 2px 8px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}}
+</style></head><body>
+<div id="root" class="wrap hidden">
+  <div class="orb-box"><canvas id="orb" width="184" height="184"></canvas></div>
+  <div id="card" class="card">
+    <div class="head">
+      <div class="brand">
+        <span class="title">APEX AI</span>
+        <span id="status" class="pill">AO VIVO</span>
+      </div>
+      <div id="eq" class="eq"><i></i><i></i><i></i><i></i><i></i></div>
+    </div>
+    <div class="body">
+      <div id="pilot" class="pilot"></div>
+      <div id="reply" class="reply"></div>
+    </div>
+    <div id="action" class="action-chip" style="display:none"></div>
+  </div>
+</div>
+<script>
+{_shared_js_helpers(api_base, asset_base)}
+const root = document.getElementById('root');
+const card = document.getElementById('card');
+const statusEl = document.getElementById('status');
+const pilotEl = document.getElementById('pilot');
+const replyEl = document.getElementById('reply');
+const actionEl = document.getElementById('action');
+const eqBars = Array.from(document.querySelectorAll('#eq i'));
+const cv = document.getElementById('orb');
+const ctx = cv.getContext('2d');
+
+const PALETTES = {{
+  speaking: [56, 189, 248, '#38bdf8', '#7dd3fc', 'FALANDO'],
+  thinking: [245, 184, 46, '#f5b82e', '#fde68a', 'PENSANDO'],
+  listening: [47, 214, 117, '#2fd675', '#86efac', 'OUVINDO'],
+  action: [52, 211, 153, '#34d399', '#a7f3d0', 'COMANDO'],
+  standby: [99, 179, 237, '#63b3ed', '#bae6fd', 'AO VIVO'],
+}};
+
+let live = {{
+  mode: 'standby',
+  level: 0.0,
+  targetRgb: [99, 179, 237],
+  curRgb: [99, 179, 237],
+  smoothLevel: 0.0,
+  phase: 0.0,
+  lastActionSeenAt: 0,
+  lastActionKey: '',
+  lastChangeAt: Date.now(),
+  lastFeedKey: '',
+}};
+
+function escText(v) {{
+  return String(v || '').replace(/[\\r\\n]+/g, ' ').trim();
+}}
+
+function renderState(st) {{
+  if (!st || !st.connected) {{
+    root.className = 'wrap hidden';
+    return;
+  }}
+  const ax = st.apex_live || {{}};
+  const isPrev = Boolean(st.preview);
+  const now = Date.now();
+  const inRms = Number(ax.voice_rms || 0);
+  const outRms = Number(ax.output_rms || 0);
+  const speaking = Boolean(ax.is_speaking);
+  const vStatus = String(ax.voice_status || 'disabled');
+
+  const act = ax.last_action || null;
+  const actKey = act ? `${{act.time}}|${{act.text}}` : '';
+  if (actKey && actKey !== live.lastActionKey) {{
+    live.lastActionKey = actKey;
+    live.lastActionSeenAt = now;
+  }}
+  const recentAction = Boolean(actKey && (isPrev || (now - live.lastActionSeenAt) < 6000));
+
+  const pText = ax.last_pilot ? escText(ax.last_pilot.text) : '';
+  const rText = ax.last_reply ? escText(ax.last_reply.text) : '';
+  const aText = act ? escText(act.text) : '';
+  const feedKey = `${{ax.feed_count || 0}}|${{pText}}|${{rText}}|${{aText}}`;
+  if (feedKey !== live.lastFeedKey) {{
+    live.lastFeedKey = feedKey;
+    live.lastChangeAt = now;
+  }}
+  const actAgeSec = ax.last_activity_ts ? Math.max(0, (now / 1000) - Number(ax.last_activity_ts)) : 999;
+  if (speaking || vStatus === 'thinking' || vStatus === 'ptt_recording' || inRms > 0.025) {{
+    live.lastChangeAt = now;
+  }}
+
+  let mode = 'standby';
+  if (speaking) mode = 'speaking';
+  else if (vStatus === 'thinking') mode = 'thinking';
+  else if (vStatus === 'ptt_recording' || inRms > 0.025) mode = 'listening';
+  else if (recentAction) mode = 'action';
+
+  live.mode = mode;
+  live.level = speaking ? Math.min(1, outRms * 2.1 + 0.18) : (mode === 'thinking' ? 0.36 : Math.min(1, inRms * 5.0));
+  const pal = PALETTES[mode];
+  live.targetRgb = [pal[0], pal[1], pal[2]];
+
+  statusEl.textContent = pal[5];
+  statusEl.style.color = pal[4];
+  statusEl.style.borderColor = `rgba(${{pal[0]}},${{pal[1]}},${{pal[2]}},0.48)`;
+  statusEl.style.background = `rgba(${{pal[0]}},${{pal[1]}},${{pal[2]}},0.16)`;
+  card.style.borderColor = `rgba(${{pal[0]}},${{pal[1]}},${{pal[2]}},0.40)`;
+
+  pilotEl.textContent = pText ? `“${{pText}}”` : '';
+  pilotEl.style.display = pText ? 'block' : 'none';
+  replyEl.textContent = rText || (mode === 'listening' ? 'Escutando você...' : (mode === 'thinking' ? 'Analisando telemetria...' : 'Pronto no rádio.'));
+
+  if (aText && (isPrev || (now - live.lastActionSeenAt) < 14000)) {{
+    const tag = act && act.tag ? `${{escText(act.tag)}} · ` : '';
+    actionEl.textContent = `${{tag}}${{aText}}`;
+    actionEl.style.display = 'block';
+  }} else {{
+    actionEl.style.display = 'none';
+  }}
+
+  const idleMs = now - live.lastChangeAt;
+  const shouldCompact = !isPrev && !speaking && mode === 'standby' && (idleMs > 14000 && actAgeSec > 14);
+  root.className = shouldCompact ? 'wrap visible compact' : 'wrap visible';
+}}
+
+function drawOrb() {{
+  const dpr = Math.max(2, Math.min(3, window.devicePixelRatio || 1));
+  const sz = 92;
+  if (cv.width !== sz * dpr || cv.height !== sz * dpr) {{
+    cv.width = sz * dpr;
+    cv.height = sz * dpr;
+  }}
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, sz, sz);
+
+  live.smoothLevel += (live.level - live.smoothLevel) * 0.16;
+  for (let i = 0; i < 3; i++) {{
+    live.curRgb[i] += (live.targetRgb[i] - live.curRgb[i]) * 0.12;
+  }}
+  const rgb = `${{Math.round(live.curRgb[0])}},${{Math.round(live.curRgb[1])}},${{Math.round(live.curRgb[2])}}`;
+  const lvl = live.smoothLevel;
+  live.phase += live.mode === 'speaking' ? 0.085 : (live.mode === 'thinking' ? 0.10 : (live.mode === 'listening' ? 0.065 : 0.025));
+
+  const cx = sz / 2, cy = sz / 2;
+  const haloR = 29 + lvl * 11;
+  const halo = ctx.createRadialGradient(cx, cy, 6, cx, cy, haloR);
+  halo.addColorStop(0, `rgba(${{rgb}}, ${{0.42 + lvl * 0.24}})`);
+  halo.addColorStop(0.55, `rgba(${{rgb}}, ${{0.14 + lvl * 0.10}})`);
+  halo.addColorStop(1, `rgba(${{rgb}}, 0)`);
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(cx, cy, haloR, 0, Math.PI * 2);
+  ctx.fill();
+
+  for (let ring = 0; ring < 3; ring++) {{
+    const baseR = 19 + ring * 4.5 + lvl * (3.0 + ring * 1.3);
+    ctx.beginPath();
+    for (let a = 0; a <= 60; a++) {{
+      const ang = (a / 60) * Math.PI * 2;
+      const amp = 0.8 + lvl * (2.2 + ring * 0.6);
+      const wave = Math.sin(ang * (3 + ring) + live.phase * (1.2 + ring * 0.45)) * amp;
+      const rr = baseR + wave;
+      const x = cx + Math.cos(ang) * rr;
+      const y = cy + Math.sin(ang) * rr;
+      if (a === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }}
+    ctx.closePath();
+    ctx.strokeStyle = `rgba(${{rgb}}, ${{0.44 - ring * 0.10}})`;
+    ctx.lineWidth = ring === 0 ? 1.8 : 1.15;
+    ctx.stroke();
+  }}
+
+  const coreR = 16 + lvl * 4.2;
+  const core = ctx.createRadialGradient(cx - 5, cy - 5, 2, cx, cy, coreR);
+  core.addColorStop(0, 'rgba(255,255,255,0.92)');
+  core.addColorStop(0.35, `rgba(${{rgb}}, 0.96)`);
+  core.addColorStop(1, `rgba(${{rgb}}, 0.35)`);
+  ctx.fillStyle = core;
+  ctx.beginPath();
+  ctx.arc(cx, cy, coreR, 0, Math.PI * 2);
+  ctx.fill();
+
+  const barActive = live.mode === 'speaking' || live.mode === 'listening' || live.mode === 'thinking';
+  eqBars.forEach((b, idx) => {{
+    const wobble = Math.abs(Math.sin(live.phase * (1.4 + idx * 0.37) + idx * 0.9));
+    const h = barActive ? (4 + wobble * (9 * Math.max(0.35, lvl))) : (3 + wobble * 2.0);
+    b.style.height = `${{h.toFixed(1)}}px`;
+    b.style.background = `rgb(${{rgb}})`;
+  }});
+
+  requestAnimationFrame(drawOrb);
+}}
+requestAnimationFrame(drawOrb);
+startLoop(renderState, () => {{ root.className = 'wrap hidden'; }}, 66);
+</script></body></html>"""
+
+
 _OVERLAY_RENDERERS: dict[str, Callable[[str, str], str]] = {
     "standings": _html_standings,
     "relative": _html_relative,
@@ -1042,6 +1352,7 @@ _OVERLAY_RENDERERS: dict[str, Callable[[str, str], str]] = {
     "delta_bar": _html_delta_bar,
     "mini_fuel": _html_mini_fuel,
     "track_map": _html_track_map,
+    "apex_ai": _html_apex_ai,
 }
 
 
@@ -1074,9 +1385,11 @@ class OBSOverlayServer:
         port: int = 4747,
         local_dir: Path | None = OBS_LOCAL_DIR,
         get_track_points: Callable[[str], list[tuple[float, float]] | None] | None = None,
+        get_apex_live: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self._get_state = get_state
         self._get_track_points = get_track_points
+        self._get_apex_live = get_apex_live
         self.host = host
         self.port = int(port)
         self.local_dir = local_dir
@@ -1160,6 +1473,25 @@ class OBSOverlayServer:
                         if (want_preview and not cur_state.connected)
                         else serialize_obs_state(cur_state)
                     )
+                    if "apex_live" not in data:
+                        if owner._get_apex_live is not None:
+                            try:
+                                data["apex_live"] = owner._get_apex_live()
+                            except Exception:
+                                data["apex_live"] = {}
+                        else:
+                            data["apex_live"] = {
+                                "voice_enabled": False,
+                                "voice_status": "disabled",
+                                "voice_rms": 0.0,
+                                "output_rms": 0.0,
+                                "is_speaking": False,
+                                "last_pilot": None,
+                                "last_reply": None,
+                                "last_action": None,
+                                "last_activity_ts": 0.0,
+                                "feed_count": 0,
+                            }
                     payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
                     self._send_bytes(payload, "application/json; charset=utf-8")
                     return

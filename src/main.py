@@ -114,6 +114,7 @@ class RaceEngineerApp:
         self._feed_lock = threading.Lock()
         self._radio_file_lock = threading.Lock()
         self._feed: deque[dict[str, str]] = deque(maxlen=60)
+        self._last_feed_ts: float = 0.0
         self._rc_log: deque[dict[str, str]] = deque(maxlen=30)
         self.session_store = SessionStore(
             base_dir=data_root / "data" / "sessions",
@@ -249,6 +250,7 @@ class RaceEngineerApp:
             get_state=lambda: self.latest_state,
             port=int(obs_cfg.get("port", 4747)),
             get_track_points=self.get_track_map_points,
+            get_apex_live=self.get_apex_live_snapshot,
         )
         self._companion_callback: Any = None
         self._overlays_reset_seq: int = 0
@@ -415,7 +417,38 @@ class RaceEngineerApp:
         }
         with self._feed_lock:
             self._feed.append(entry)
+            self._last_feed_ts = time.time()
         self._append_radio_audit({"kind": kind, "tag": tag, "text": text})
+
+    def get_apex_live_snapshot(self) -> dict[str, Any]:
+        """Retorna snapshot ao vivo da voz, transcricao e ultima acao para o overlay OBS do Apex AI."""
+        with self._feed_lock:
+            items = list(self._feed)
+            last_ts = self._last_feed_ts
+
+        def _pick(kind: str) -> dict[str, str] | None:
+            for item in reversed(items):
+                if item.get("kind") == kind:
+                    return {
+                        "tag": str(item.get("tag") or ""),
+                        "text": str(item.get("text") or ""),
+                        "time": str(item.get("time") or ""),
+                    }
+            return None
+
+        voice = self.voice
+        return {
+            "voice_enabled": bool(voice and voice.is_running),
+            "voice_status": str(voice.status if voice is not None else "disabled"),
+            "voice_rms": round(float(voice.last_rms), 4) if voice is not None else 0.0,
+            "output_rms": round(float(self.audio.output_rms), 4),
+            "is_speaking": bool(self.audio.is_speaking),
+            "last_pilot": _pick("pilot"),
+            "last_reply": _pick("radio"),
+            "last_action": _pick("pit"),
+            "last_activity_ts": last_ts,
+            "feed_count": len(items),
+        }
 
     def add_race_control_event(self, text: str) -> None:
         entry = {

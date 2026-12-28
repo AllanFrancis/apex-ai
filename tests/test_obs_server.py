@@ -141,9 +141,81 @@ def test_app_toggles_obs_server_and_persists_port(tmp_path: Path) -> None:
         app.stop()
 
 
+def test_apex_ai_live_overlay_and_snapshot(tmp_path: Path) -> None:
+    assert any(spec[0] == "apex_ai" for spec in OBS_OVERLAY_SPECS)
+
+    settings = load_settings(Path("config/settings.default.yaml"))
+    settings["obs"] = {"enabled": False, "port": 14751}
+    app = RaceEngineerApp(
+        settings=settings,
+        config_path=tmp_path / "settings.yaml",
+        env_path=tmp_path / ".env",
+        mode="mock",
+        dry_run_audio=True,
+        enable_voice=False,
+    )
+    app.obs_server.local_dir = tmp_path / "obs"
+    app.lap_analyzer.store.mock_dir = tmp_path / "mock"
+    app.session_store.mock_dir = tmp_path / "mock"
+    app._fallback_radio_log = tmp_path / "radio.jsonl"
+
+    app._add_feed("pilot", "PILOTO (VOZ)", "Apex, prepara o box pra 45 litros")
+    app._add_feed("radio", "RÁDIO · ai_reply", "Box limpo. Programado apenas 45 litros.")
+    app._add_feed("pit", "PIT", "Combustível ajustado para 45 L")
+
+    snap = app.get_apex_live_snapshot()
+    assert snap["last_pilot"]["text"] == "Apex, prepara o box pra 45 litros"
+    assert snap["last_reply"]["text"] == "Box limpo. Programado apenas 45 litros."
+    assert snap["last_action"]["text"] == "Combustível ajustado para 45 L"
+    assert snap["feed_count"] == 3
+    assert snap["last_activity_ts"] > 0
+
+    srv = OBSOverlayServer(
+        get_state=lambda: RaceState(connected=True),
+        port=14752,
+        local_dir=tmp_path / "obs",
+        get_apex_live=app.get_apex_live_snapshot,
+    )
+    assert srv.start() is True
+    try:
+        st, _, raw_html = _get("http://127.0.0.1:14752/overlay/apex_ai")
+        assert st == 200
+        assert b"background: transparent" in raw_html
+        assert b"AbortController" in raw_html
+        assert b"startLoop(" in raw_html
+        assert b"setInterval(" not in raw_html
+        assert b"sparkles" not in raw_html.lower()
+        assert (tmp_path / "obs" / "apex_ai.html").is_file()
+
+        st_api, _, raw_api = _get("http://127.0.0.1:14752/api/state")
+        assert st_api == 200
+        payload = json.loads(raw_api.decode("utf-8"))
+        assert payload["apex_live"]["last_pilot"]["text"] == "Apex, prepara o box pra 45 litros"
+        assert payload["apex_live"]["last_action"]["text"] == "Combustível ajustado para 45 L"
+
+        st_prev, _, raw_prev = _get("http://127.0.0.1:14752/api/state?preview=1")
+        assert st_prev == 200
+        prev_payload = json.loads(raw_prev.decode("utf-8"))
+        assert "apex_live" in prev_payload
+    finally:
+        srv.stop(grace_sec=0.0)
+
+    srv_prev = OBSOverlayServer(get_state=lambda: RaceState(connected=False), port=14753, local_dir=tmp_path / "obs_p")
+    assert srv_prev.start() is True
+    try:
+        st_p, _, raw_p = _get("http://127.0.0.1:14753/api/state?preview=1")
+        assert st_p == 200
+        p_data = json.loads(raw_p.decode("utf-8"))
+        assert p_data["apex_live"]["is_speaking"] is True
+        assert p_data["apex_live"]["last_action"] is not None
+    finally:
+        srv_prev.stop(grace_sec=0.0)
+        app.stop()
+
+
 def test_sync_local_obs_files_idempotent(tmp_path: Path) -> None:
     paths = sync_local_obs_files(port=4747, target_dir=tmp_path)
-    assert set(paths.keys()) == {"standings", "relative", "inputs", "spotter", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map"}
+    assert set(paths.keys()) == {"standings", "relative", "inputs", "spotter", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map", "apex_ai"}
     for p in paths.values():
         assert p.is_file()
 

@@ -463,7 +463,7 @@ export const PitWallView: React.FC<{
               <div className="min-w-0">
                 <div className="text-xs 2xl:text-sm font-semibold text-app-primary leading-tight">Rádio do Engenheiro</div>
                 <div className="text-[0.625rem] 2xl:text-[0.68rem] text-app-muted truncate">
-                  {state?.voice.stt_provider ?? 'whisper'} local · {state?.voice.tts_provider ?? 'edge'}
+                  {state?.voice.stt_provider ?? 'whisper'} local · {state?.voice.tts_provider ?? 'piper'}
                   {state?.voice.ptt_binding ? ` · PTT: ${state.voice.ptt_formatted}` : ''}
                 </div>
               </div>

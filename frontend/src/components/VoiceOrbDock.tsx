@@ -195,7 +195,7 @@ export const VoiceOrbDock: React.FC<{
     ? { color: 'var(--accent-good)' }
     : { color: 'var(--text-muted)' };
 
-  const activeVoiceId = state?.voice.active_voice_id || 'edge:pt-BR-AntonioNeural';
+  const activeVoiceId = state?.voice.active_voice_id || 'piper:pt_BR-faber-medium';
   const activeVoice = voices.find((v) => v.id === activeVoiceId);
   const shortVoiceLabel = activeVoice ? activeVoice.label.split('(')[0].trim() : 'Antônio';
 

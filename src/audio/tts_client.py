@@ -30,7 +30,7 @@ VOICE_CATALOG: tuple[dict[str, Any], ...] = (
         "id": "piper:pt_BR-faber-medium",
         "provider": "piper",
         "voice": "pt_BR-faber-medium",
-        "label": "Faber (Offline Local)",
+        "label": "Faber (Padrão · Offline Local)",
         "lang": "pt-BR",
         "mode": "offline",
         "gender": "M",
@@ -70,7 +70,7 @@ VOICE_CATALOG: tuple[dict[str, Any], ...] = (
         "id": "edge:pt-BR-AntonioNeural",
         "provider": "edge",
         "voice": "pt-BR-AntonioNeural",
-        "label": "Antônio (Padrão Estável)",
+        "label": "Antônio (BR Online)",
         "lang": "pt-BR",
         "mode": "online",
         "gender": "M",
@@ -593,7 +593,7 @@ def create_tts_client(settings: dict[str, Any] | None = None, provider: str | No
     audio_cfg = cfg.get("audio", {})
     ai_cfg = cfg.get("ai", {})
 
-    chosen = (provider or audio_cfg.get("tts_provider") or "edge").lower()
+    chosen = (provider or audio_cfg.get("tts_provider") or "piper").lower()
     sample_rate = int(audio_cfg.get("sample_rate", 24000))
 
     if chosen == "piper":

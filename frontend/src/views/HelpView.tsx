@@ -83,6 +83,7 @@ export const HelpView: React.FC<{
   const [section, setSection] = useState<HelpSection>('overview');
   const [demos, setDemos] = useState<HelpDemo[]>([]);
   const [playingId, setPlayingId] = useState<string | null>(null);
+  const [loadingId, setLoadingId] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
@@ -98,18 +99,36 @@ export const HelpView: React.FC<{
   const togglePlay = (id: string) => {
     const demo = demos.find((d) => d.id === id);
     if (!demo || !demo.available) return;
-    if (playingId === id) {
+    if (playingId === id || loadingId === id) {
       audioRef.current?.pause();
       setPlayingId(null);
+      setLoadingId(null);
       return;
     }
     audioRef.current?.pause();
-    const audio = new Audio(demo.url);
+    const activeVoiceId = state?.voice.active_voice_id || 'piper:pt_BR-faber-medium';
+    const audioUrl = `/api/help/demos/${encodeURIComponent(id)}/audio?v=${encodeURIComponent(activeVoiceId)}`;
+    const audio = new Audio(audioUrl);
+    audio.volume = Math.max(0, Math.min(1, (state?.voice.volume ?? 100) / 100));
     audioRef.current = audio;
-    audio.onended = () => setPlayingId(null);
-    audio.onerror = () => setPlayingId(null);
-    setPlayingId(id);
-    audio.play().catch(() => setPlayingId(null));
+    audio.onplaying = () => {
+      setLoadingId(null);
+      setPlayingId(id);
+    };
+    audio.onended = () => {
+      setLoadingId(null);
+      setPlayingId(null);
+    };
+    audio.onerror = () => {
+      setLoadingId(null);
+      setPlayingId(null);
+    };
+    setLoadingId(id);
+    setPlayingId(null);
+    audio.play().catch(() => {
+      setLoadingId(null);
+      setPlayingId(null);
+    });
   };
 
   const renderDemoCards = (category: 'offline' | 'ai') => {
@@ -140,8 +159,8 @@ export const HelpView: React.FC<{
                         }
                   }
                 >
-                  {active ? <Square className="w-3 h-3 fill-current" /> : <Play className="w-3 h-3 fill-current" />}
-                  {active ? 'Parar' : 'Ouvir'}
+                  {active || loadingId === d.id ? <Square className="w-3 h-3 fill-current" /> : <Play className="w-3 h-3 fill-current" />}
+                  {active ? 'Parar' : loadingId === d.id ? 'Gerando...' : 'Ouvir'}
                 </button>
               </div>
               {meta && (
@@ -282,7 +301,7 @@ export const HelpView: React.FC<{
                   <div>
                     <div className="text-[13px] font-semibold text-app-primary">Teste o som do rádio agora</div>
                     <div className="text-[11.5px] text-app-muted">
-                      Reproduz o áudio local pré-gravado na voz do engenheiro.
+                      Reproduz o exemplo ao vivo usando a voz ativa do engenheiro.
                     </div>
                   </div>
                 </div>
@@ -290,12 +309,12 @@ export const HelpView: React.FC<{
                   onClick={() => togglePlay('intro')}
                   className="h-9 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-semibold text-[12px] flex items-center gap-1.5 transition"
                 >
-                  {playingId === 'intro' ? (
+                  {playingId === 'intro' || loadingId === 'intro' ? (
                     <Square className="w-3.5 h-3.5 fill-current" />
                   ) : (
                     <Play className="w-3.5 h-3.5 fill-current" />
                   )}
-                  {playingId === 'intro' ? 'Parar' : 'Ouvir apresentação'}
+                  {playingId === 'intro' ? 'Parar' : loadingId === 'intro' ? 'Gerando...' : 'Ouvir apresentação'}
                 </button>
               </div>
 

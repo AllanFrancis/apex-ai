@@ -1,17 +1,22 @@
 from __future__ import annotations
 
 import asyncio
-from collections import deque
+from collections import OrderedDict, deque
 import hmac
+import io
 import logging
 from pathlib import Path
 import socket
 import threading
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
+import wave
 import webbrowser
 
 from aiohttp import web
+import numpy as np
 
+from src.audio.radio_fx import apply_radio_filter
 from src.audio.tts_client import list_voice_catalog
 from src.input.ptt import capture_next_ptt_binding, format_ptt_binding, list_ptt_controllers
 from src.obs.overlay_server import OBS_LOCAL_DIR, OBS_OVERLAY_SPECS, _serialize_rival
@@ -35,66 +40,77 @@ HELP_DEMO_ITEMS: tuple[dict[str, str], ...] = (
         "category": "intro",
         "title": "Apresentação do Apex AI",
         "prompt": "Como funciona o rádio offline + IA estratégica",
+        "text": "Olá piloto, eu sou o Apex AI, seu engenheiro de corrida offline e com IA estratégica.",
     },
     {
         "id": "offline_fuel_low",
         "category": "offline",
         "title": "Alerta de Combustível Baixo",
         "prompt": "Automático (0 tokens)",
+        "text": "Atenção, combustível baixo. Três voltas restantes.",
     },
     {
         "id": "offline_rejoin_hold",
         "category": "offline",
         "title": "Assistente de Rejoin (Segurar)",
         "prompt": "Automático ao sair da pista",
+        "text": "Segure! Tráfego se aproximando na pista.",
     },
     {
         "id": "offline_fuel_tires",
         "category": "offline",
         "title": "Abastecer + Trocar Pneus",
         "prompt": "“Coloca 40 litros e troca os quatro pneus”",
+        "text": "Confirmado: 40 litros de combustível, troca dos quatro pneus.",
     },
     {
         "id": "offline_box_exclusive",
         "category": "offline",
         "title": "Box Exclusivo (Só Combustível)",
         "prompt": "“Quero entrar no box e apenas abastecer 50”",
+        "text": "Confirmado: demais serviços desmarcados, apenas 50 litros de combustível.",
     },
     {
         "id": "offline_wet_repair",
         "category": "offline",
         "title": "Pneus de Chuva + Fast Repair",
         "prompt": "“Coloca pneu de chuva e ativa reparo rápido”",
+        "text": "Confirmado: composto chuva, quatro pneus e reparo rápido ativado.",
     },
     {
         "id": "offline_overlay_hide",
         "category": "offline",
         "title": "Controlar Overlays por Voz",
         "prompt": "“Oculta o overlay de grid”",
+        "text": "Confirmado: overlay de grid ocultado.",
     },
     {
         "id": "ai_undercut",
         "category": "ai",
         "title": "Estratégia de Undercut (IA)",
         "prompt": "“Vale a pena parar agora pro undercut no P3?”",
+        "text": "P3 está dois décimos mais lento. Parar agora abre uma janela limpa de undercut.",
     },
     {
         "id": "ai_corners",
         "category": "ai",
         "title": "Análise de Curvas e Apex (IA)",
         "prompt": "“Onde estou perdendo mais tempo na volta?”",
+        "text": "Maior perda na curva 3 por frear cedo demais. Ganho estimado de 0,35 s.",
     },
     {
         "id": "ai_memory_tires",
         "category": "ai",
         "title": "Memória de Contexto — Pneus (IA)",
         "prompt": "“E eles aguentam até o fim do stint?”",
+        "text": "Você já rodou 12 voltas neste jogo. Ainda mantém ritmo estável até o box.",
     },
     {
         "id": "ai_sof_box",
         "category": "ai",
         "title": "SOF, iRating e Plano de Box (IA)",
         "prompt": "“Qual o SOF e o que tá programado no box?”",
+        "text": "SOF em 2.200. No box estão marcados 45 litros sem troca de pneus.",
     },
 )
 
@@ -240,6 +256,8 @@ class WebUIBridge:
         self._sessions_cache: dict[str, dict[str, Any]] = {}
         self._obs_specs_cache: tuple[int, list[dict[str, Any]]] | None = None
         self._track_map_cache: tuple[str, int, list[list[float]]] | None = None
+        self._help_audio_cache: OrderedDict[tuple[str, str, str, bool], bytes] = OrderedDict()
+        self._help_audio_lock = threading.Lock()
 
         self._ws_clients: set[web.WebSocketResponse] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -664,6 +682,7 @@ class WebUIBridge:
         wapp.router.add_get("/api/sessions/{session_id}", self._handle_session_detail)
         wapp.router.add_post("/api/sessions/{session_id}/debrief", self._handle_session_debrief)
         wapp.router.add_get("/api/help/demos", self._handle_help_demos)
+        wapp.router.add_get("/api/help/demos/{demo_id}/audio", self._handle_help_demo_audio)
         wapp.router.add_get("/api/updates/check", self._handle_check_updates)
         wapp.router.add_get("/api/voices", self._handle_list_voices)
         wapp.router.add_post("/api/voices/select", self._handle_select_voice)
@@ -930,13 +949,101 @@ class WebUIBridge:
         )
         return web.json_response({"ok": True, "debrief": debrief})
 
+    def _active_voice_id(self) -> str:
+        pub_audio = (self.app.get_public_settings().get("audio") or {})
+        return str(pub_audio.get("active_voice_id") or "piper:pt_BR-faber-medium")
+
+    def _synthesize_help_demo_wav(self, demo_id: str, text: str) -> bytes | None:
+        tts = getattr(self.app, "tts", None)
+        if tts is None or not getattr(tts, "is_configured", False):
+            return None
+        voice_id = self._active_voice_id()
+        tts_voice_name = str(getattr(tts, "voice_name", "") or "")
+        rate_sig = str(getattr(tts, "speed", getattr(tts, "rate", "")) or "")
+        radio_filter = bool(getattr(getattr(self.app, "audio", None), "radio_filter", False))
+        cache_key = (demo_id, f"{voice_id}|{tts_voice_name}", rate_sig, radio_filter)
+        with self._help_audio_lock:
+            cached = self._help_audio_cache.get(cache_key)
+            if cached is not None:
+                self._help_audio_cache.move_to_end(cache_key)
+                return cached
+
+        pcm = tts.synthesize_pcm(text)
+        if not pcm:
+            return None
+        # Piper ajusta sample_rate real do .onnx.json durante a primeira sintese
+        sr = int(getattr(tts, "sample_rate", 24000) or 24000)
+        if radio_filter:
+            arr = np.frombuffer(pcm, dtype=np.int16)
+            if arr.size:
+                pcm = apply_radio_filter(arr, sample_rate=sr, add_squelch=True).tobytes()
+
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(pcm)
+        wav_bytes = buf.getvalue()
+
+        with self._help_audio_lock:
+            self._help_audio_cache[cache_key] = wav_bytes
+            self._help_audio_cache.move_to_end(cache_key)
+            while len(self._help_audio_cache) > 32:
+                self._help_audio_cache.popitem(last=False)
+        return wav_bytes
+
     async def _handle_help_demos(self, _request: web.Request) -> web.Response:
         demos_dir = self.assets_dir / "audio" / "help_demos"
+        active_voice_id = self._active_voice_id()
+        tts_ready = bool(getattr(getattr(self.app, "tts", None), "is_configured", False))
         items = []
         for item in HELP_DEMO_ITEMS:
             mp3 = demos_dir / f"{item['id']}.mp3"
-            items.append({**item, "url": f"/assets/audio/help_demos/{item['id']}.mp3", "available": mp3.is_file()})
+            items.append(
+                {
+                    "id": item["id"],
+                    "category": item["category"],
+                    "title": item["title"],
+                    "prompt": item["prompt"],
+                    "url": f"/api/help/demos/{item['id']}/audio?v={quote(active_voice_id)}",
+                    "available": tts_ready or mp3.is_file(),
+                }
+            )
         return web.json_response({"demos": items})
+
+    async def _handle_help_demo_audio(self, request: web.Request) -> web.Response:
+        demo_id = request.match_info.get("demo_id", "").strip()
+        demo = next((d for d in HELP_DEMO_ITEMS if d["id"] == demo_id), None)
+        if demo is None:
+            return web.json_response({"error": "Exemplo não encontrado."}, status=404)
+
+        loop = asyncio.get_running_loop()
+        try:
+            wav_bytes = await loop.run_in_executor(
+                None,
+                self._synthesize_help_demo_wav,
+                demo_id,
+                demo["text"],
+            )
+        except Exception as exc:
+            logger.warning("Falha ao sintetizar demo '%s' na voz ativa: %s", demo_id, exc)
+            wav_bytes = None
+
+        if wav_bytes:
+            return web.Response(
+                body=wav_bytes,
+                content_type="audio/wav",
+                headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+            )
+
+        mp3 = self.assets_dir / "audio" / "help_demos" / f"{demo_id}.mp3"
+        if mp3.is_file():
+            return web.FileResponse(
+                mp3,
+                headers={"Content-Type": "audio/mpeg", "Cache-Control": "no-store"},
+            )
+        return web.json_response({"error": "Áudio de exemplo indisponível."}, status=503)
 
     async def _handle_check_updates(self, _request: web.Request) -> web.Response:
         loop = asyncio.get_running_loop()

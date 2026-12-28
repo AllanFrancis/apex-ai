@@ -56,7 +56,7 @@ def test_web_bridge_rest_assets_and_websocket(tmp_path: Path, monkeypatch) -> No
                     assert st["ui"]["v2_tour_completed"] is False
                     assert st["ui_nav"]["tab"] == "pitwall"
                     assert st["voice"]["volume"] == 100
-                    assert st["voice"]["active_voice_id"] == "edge:pt-BR-AntonioNeural"
+                    assert st["voice"]["active_voice_id"] == "piper:pt_BR-faber-medium"
                     assert "wind_vel_kph" in st["weather"]
                     assert "preview_mode" in st["obs"]
                     assert len(st["standings"]) >= 1
@@ -138,6 +138,45 @@ def test_web_bridge_rest_assets_and_websocket(tmp_path: Path, monkeypatch) -> No
                     demos = await r.json()
                     assert len(demos["demos"]) == 11
                     assert all(d["available"] for d in demos["demos"])
+                    assert all("/api/help/demos/" in d["url"] and "/audio?v=" in d["url"] for d in demos["demos"])
+
+                class _FakeTTS:
+                    def __init__(self, voice_name: str, marker: bytes) -> None:
+                        self.voice_name = voice_name
+                        self.sample_rate = 22050
+                        self.speed = 1.18
+                        self.is_configured = True
+                        self._marker = marker
+                        self.calls = 0
+
+                    def synthesize_pcm(self, _text: str) -> bytes:
+                        self.calls += 1
+                        return self._marker
+
+                orig_tts = app.tts
+                try:
+                    t1 = _FakeTTS("pt_BR-faber-medium", b"\x00\x01" * 100)
+                    app.tts = t1
+                    async with session.get(f"{url}api/help/demos/offline_fuel_low/audio") as r:
+                        assert r.status == 200
+                        assert r.content_type == "audio/wav"
+                        wav1 = await r.read()
+                        assert wav1[:4] == b"RIFF" and b"WAVE" in wav1[:16]
+                    assert t1.calls == 1
+
+                    t2 = _FakeTTS("pt_BR-cadu-medium", b"\x00\x02" * 120)
+                    app.tts = t2
+                    app.audio.radio_filter = False
+                    async with session.get(f"{url}api/help/demos/offline_fuel_low/audio") as r:
+                        assert r.status == 200
+                        wav2 = await r.read()
+                        assert wav2[:4] == b"RIFF" and wav2 != wav1
+                    assert t2.calls == 1
+
+                    async with session.get(f"{url}api/help/demos/inexistente/audio") as r:
+                        assert r.status == 404
+                finally:
+                    app.tts = orig_tts
 
                 async with session.get(f"{url}assets/branding/apex_ai_logo.png") as r:
                     assert r.status == 200

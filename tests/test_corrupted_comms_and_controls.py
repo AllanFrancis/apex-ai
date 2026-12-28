@@ -250,10 +250,15 @@ def test_download_piper_voice_whitelist_and_atomic_write(tmp_path: Path) -> None
         assert cfg_p.is_file() and cfg_p.read_bytes() == b"{}"
 
 
-def test_default_voice_is_stable_antonio_and_alerts_unify_voice(tmp_path: Path) -> None:
+def test_default_voice_is_faber_piper_and_alerts_unify_voice(tmp_path: Path) -> None:
     tts_default = create_tts_client({})
-    assert isinstance(tts_default, EdgeTTSClient)
-    assert tts_default.voice_name == "pt-BR-AntonioNeural"
+    assert isinstance(tts_default, PiperTTSClient)
+    assert tts_default.voice_name == "pt_BR-faber-medium"
+
+    with patch("src.audio.tts_client.PiperTTSClient.is_configured", new_callable=lambda: property(lambda _self: False)):
+        tts_fallback = create_tts_client({})
+        assert isinstance(tts_fallback, EdgeTTSClient)
+        assert tts_fallback.voice_name == "pt-BR-AntonioNeural"
 
     # Quando a voz ativa for Piper (Faber), alertas NAO podem usar cache legado de Antonio
     legacy_wav = tmp_path / "fuel_low.wav"
@@ -277,8 +282,8 @@ def test_default_voice_is_stable_antonio_and_alerts_unify_voice(tmp_path: Path) 
         queued2 = player2._queue.get_nowait()
         assert queued2 is not None and queued2.kind == "tts_stream"
 
-    # Para a voz estavel padrao (Antonio), o cache legado plano continua sendo usado
-    player3 = AudioPlayer(cache_dir=tmp_path, tts_client=tts_default, dry_run=True)
+    # Quando a voz selecionada for Antonio (Edge), o cache legado plano continua sendo usado
+    player3 = AudioPlayer(cache_dir=tmp_path, tts_client=tts_fallback, dry_run=True)
     assert player3.enqueue_alert("fuel_low", fallback_to_tts=False) is True
     queued3 = player3._queue.get_nowait()
     assert queued3 is not None and queued3.wav_path == legacy_wav

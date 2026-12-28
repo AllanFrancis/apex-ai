@@ -47,7 +47,7 @@ audio:
   volume: 100
   radio_filter: true
   cache_dir: cache/audio
-  tts_provider: edge
+  tts_provider: piper
   piper_voice: pt_BR-faber-medium
   piper_speed: 1.18
   edge_voice: pt-BR-AntonioNeural

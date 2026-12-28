@@ -474,8 +474,17 @@ class HelpGuideDialog(QDialog):
         seq = next(self._demo_seq)
         played = False
         try:
-            # 1) Prioridade maxima: clipe MP3 local pre-gerado (0 ms offline, zero timeout!)
-            if demo_id:
+            # 1) Prioridade maxima: voz ativa configurada pelo usuario (Faber por padrao)
+            if self.app.tts is not None and getattr(self.app.tts, "is_configured", False):
+                played = self.app.audio.enqueue_tts(
+                    text,
+                    key=f"help_demo_tts_{seq}",
+                    priority=AlertPriority.CRITICAL,
+                    cooldown_sec=0.0,
+                    category="help_demo",
+                )
+            # 2) Fallback: clipe MP3 local pre-gerado caso TTS esteja indisponivel
+            if not played and demo_id:
                 mp3_path = get_resource_path("assets", "audio", "help_demos", f"{demo_id}.mp3")
                 if mp3_path.is_file():
                     pcm = _decode_mp3_file_to_pcm(mp3_path, sample_rate=self.app.audio.sample_rate)
@@ -489,7 +498,7 @@ class HelpGuideDialog(QDialog):
                             sample_rate=self.app.audio.sample_rate,
                             label=text,
                         )
-            # 2) Cache local .wav de alertas fixos
+            # 3) Fallback: cache local .wav de alertas fixos
             if not played and alert_id:
                 wav_path = self.app.audio.cache_dir / f"{alert_id}.wav"
                 if wav_path.exists():
@@ -501,15 +510,6 @@ class HelpGuideDialog(QDialog):
                         category="help_demo",
                         label=text,
                     )
-            # 3) Fallback online via TTS (com timeouts estendidos)
-            if not played:
-                played = self.app.audio.enqueue_tts(
-                    text,
-                    key=f"help_demo_tts_{seq}",
-                    priority=AlertPriority.CRITICAL,
-                    cooldown_sec=0.0,
-                    category="ai",
-                )
         except Exception as exc:
             self._lbl_audio_status.setText(f"⚠ Não foi possível reproduzir o exemplo: {exc}")
             return False

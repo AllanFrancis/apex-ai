@@ -71,6 +71,7 @@ export const ReleaseVideoModal: React.FC<{
                 src={RELEASE_VIDEO.embedUrl}
                 title={RELEASE_VIDEO.title}
                 className="w-full h-full border-0"
+                referrerPolicy="strict-origin-when-cross-origin"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 allowFullScreen
               />

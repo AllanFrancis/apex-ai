@@ -606,6 +606,9 @@ def test_credits_tab_voice_nav_and_attributions() -> None:
     assert "Fernando Neto" in credits_tsx
     assert "@derikdasb" in credits_tsx
     assert "All-in-One" in credits_tsx
+    assert "solicitar a remoção" in credits_tsx
+    assert "comprovação" in credits_tsx
+    assert "YouTube" in credits_tsx
     assert "Star" not in credits_tsx
     assert "Sparkles" not in credits_tsx
 

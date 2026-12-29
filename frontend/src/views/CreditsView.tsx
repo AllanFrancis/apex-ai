@@ -10,6 +10,7 @@ import {
   Layers,
   Lightbulb,
   MessageSquarePlus,
+  ShieldCheck,
   Users,
   Wrench,
 } from 'lucide-react';
@@ -527,6 +528,57 @@ export const CreditsView: React.FC<{
           </div>
         </div>
       </section>
+
+      <aside
+        role="note"
+        aria-label="Aviso de privacidade e remoção de créditos"
+        className="rounded-xl border px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        style={{
+          background: 'var(--accent-warn-soft)',
+          borderColor: 'var(--accent-warn-border)',
+        }}
+      >
+        <div className="flex items-start gap-3 min-w-0">
+          <span
+            className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 mt-0.5"
+            style={{
+              background: 'var(--bg-surface)',
+              borderColor: 'var(--accent-warn-border)',
+              color: 'var(--accent-warn)',
+            }}
+          >
+            <ShieldCheck className="w-4 h-4" />
+          </span>
+          <div className="min-w-0 space-y-0.5">
+            <h3
+              className="text-[13px] font-bold leading-snug"
+              style={{ color: 'var(--accent-warn)' }}
+            >
+              Privacidade — Não quer seu nome ou @ exibido aqui?
+            </h3>
+            <p className="text-[12px] text-app-secondary leading-relaxed">
+              Se você é inscrito ou piloto citado nos créditos e prefere não aparecer no Apex AI,
+              basta solicitar a remoção no grupo do Discord{' '}
+              <strong className="text-app-primary">Paddock 47</strong> apresentando uma comprovação
+              simples de autoria (como enviar mensagem pela mesma conta usada no feedback ou um print
+              logado da conta do YouTube/Discord).
+            </p>
+          </div>
+        </div>
+
+        <button
+          onClick={() => onOpenUrl(DISCORD_URL)}
+          className="h-9 px-3.5 rounded-xl border font-semibold text-[12px] flex items-center justify-center gap-2 shrink-0 transition active:scale-95 hover:brightness-110"
+          style={{
+            background: 'var(--bg-surface)',
+            borderColor: 'var(--accent-warn-border)',
+            color: 'var(--accent-warn)',
+          }}
+        >
+          <ExternalLink className="w-3.5 h-3.5" />
+          Solicitar remoção no Discord
+        </button>
+      </aside>
 
       <section className="space-y-2.5">
         <div className="px-0.5 flex items-center justify-between gap-2">

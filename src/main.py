@@ -357,7 +357,7 @@ class RaceEngineerApp:
             return self._voice_download_id
 
     def request_ui_navigation(self, tab: str, sub_view: str | None = None) -> None:
-        valid_tabs = ("pitwall", "grid", "telemetry", "overlays", "discord", "help", "settings")
+        valid_tabs = ("pitwall", "grid", "telemetry", "overlays", "discord", "help", "settings", "credits")
         clean_tab = str(tab or "").strip().lower()
         if clean_tab not in valid_tabs:
             return

@@ -9,6 +9,7 @@ import { WhatsNewTourModal } from './components/WhatsNewTourModal';
 import { useApexBridge } from './hooks/useApexBridge';
 import type { TabId, ThemeMode, VoiceOption } from './types/telemetry';
 import { CompanionDashView } from './views/CompanionDashView';
+import { CreditsView } from './views/CreditsView';
 import { DiscordView } from './views/DiscordView';
 import { FocusModeView } from './views/FocusModeView';
 import { GridMapView } from './views/GridMapView';
@@ -342,6 +343,7 @@ export function App() {
                 selectingVoiceId={selectingVoiceId}
               />
             )}
+            {activeTab === 'credits' && <CreditsView onOpenUrl={handleOpenUrl} />}
           </div>
         </main>
 

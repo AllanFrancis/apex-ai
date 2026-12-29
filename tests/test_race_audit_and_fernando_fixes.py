@@ -587,3 +587,33 @@ def test_fn5_prompt_allows_general_chat_and_readme_credits_fernando() -> None:
     readme = Path("README.md").read_text(encoding="utf-8")
     assert "Fernando Neto" in readme
     assert "@derikdasb" in readme
+
+
+def test_credits_tab_voice_nav_and_attributions() -> None:
+    from pathlib import Path
+    from src.actions.command_router import CommandAction, CommandRouter, UI_TAB_LABELS, VALID_UI_TABS
+
+    assert "credits" in VALID_UI_TABS
+    assert UI_TAB_LABELS["credits"] == "Créditos"
+    assert CommandRouter.parse_local_actions("abre os créditos") == [
+        CommandAction("navigate_ui", {"tab": "credits"})
+    ]
+    assert CommandRouter.parse_local_actions("mostra os agradecimentos") == [
+        CommandAction("navigate_ui", {"tab": "credits"})
+    ]
+
+    credits_tsx = Path("frontend/src/views/CreditsView.tsx").read_text(encoding="utf-8")
+    assert "Fernando Neto" in credits_tsx
+    assert "@derikdasb" in credits_tsx
+    assert "All-in-One" in credits_tsx
+    assert "Star" not in credits_tsx
+    assert "Sparkles" not in credits_tsx
+
+    sidebar_tsx = Path("frontend/src/components/Sidebar.tsx").read_text(encoding="utf-8")
+    assert sidebar_tsx.index("id: 'settings'") < sidebar_tsx.index("id: 'credits'")
+    assert "Star" not in sidebar_tsx
+    assert "Sparkles" not in sidebar_tsx
+
+    readme = Path("README.md").read_text(encoding="utf-8")
+    assert "Fernando Neto" in readme
+    assert "All-in-One" in readme

@@ -133,7 +133,7 @@ REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
   - {"name": "clear_all", "params": {}}
   - {"name": "send_chat_macro", "params": {"macro_index": <1..15>}}
   - {"name": "send_chat_text", "params": {"text": "<mensagem curta sem quebras de linha, max 80 chars>"}}
-  - {"name": "navigate_ui", "params": {"tab": "pitwall|grid|telemetry|overlays|discord|help|settings", "sub_view": "standings|relative|map"}}
+  - {"name": "navigate_ui", "params": {"tab": "pitwall|grid|telemetry|overlays|discord|help|settings|credits", "sub_view": "standings|relative|map"}}
   - {"name": "set_volume", "params": {"percent": <0..100>}}
   - {"name": "adjust_volume", "params": {"delta": <-100..100>}}
   - {"name": "set_speech_speed", "params": {"speed": <numero 0.75..1.65>}}

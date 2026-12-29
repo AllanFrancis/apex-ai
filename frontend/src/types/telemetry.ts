@@ -1,4 +1,4 @@
-export type TabId = 'pitwall' | 'grid' | 'telemetry' | 'overlays' | 'discord' | 'help' | 'settings';
+export type TabId = 'pitwall' | 'grid' | 'telemetry' | 'overlays' | 'discord' | 'help' | 'settings' | 'credits';
 export type ThemeMode = 'dark' | 'light';
 export type CarCategory = 'formula' | 'gt' | 'prototype' | 'rally' | 'stock';
 

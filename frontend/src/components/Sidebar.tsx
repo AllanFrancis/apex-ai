@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Activity,
+  Award,
   BarChart3,
   HelpCircle,
   Layers,
@@ -25,6 +26,7 @@ const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ComponentType<{ c
   { id: 'discord', label: 'Discord · Paddock 47', icon: DiscordIcon },
   { id: 'help', label: 'Ajuda', icon: HelpCircle },
   { id: 'settings', label: 'Configurações', icon: Settings },
+  { id: 'credits', label: 'Créditos', icon: Award },
 ];
 
 export const Sidebar: React.FC<{

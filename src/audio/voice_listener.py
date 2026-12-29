@@ -61,6 +61,8 @@ class WakeWordVoiceListener:
         silence_timeout_sec: float = 0.90,
         should_listen: Callable[[], bool] | None = None,
         should_pause_wake: Callable[[], bool] | None = None,
+        on_barge_in: Callable[[], None] | None = None,
+        get_spoken_text: Callable[[], str] | None = None,
     ) -> None:
         self.wake_words = [w.strip() for w in (wake_words or ["apex", "engenheiro"]) if w.strip()] or ["apex", "engenheiro"]
         self.on_command = on_command
@@ -76,11 +78,13 @@ class WakeWordVoiceListener:
         self.silence_timeout_sec = max(0.5, min(2.5, float(silence_timeout_sec)))
         self.should_listen = should_listen
         self.should_pause_wake = should_pause_wake
+        self.on_barge_in = on_barge_in
+        self.get_spoken_text = get_spoken_text
 
         self._stop_event = threading.Event()
         self._capture_thread: threading.Thread | None = None
         self._stt_thread: threading.Thread | None = None
-        self._audio_queue: queue.Queue[tuple[bytes, bool, float, int] | None] = queue.Queue(maxsize=6)
+        self._audio_queue: queue.Queue[tuple[bytes, bool, float, int, bool] | None] = queue.Queue(maxsize=6)
         self._armed_until: float = 0.0
         self._last_rms: float = 0.0
         self._status: str = "disabled"
@@ -155,6 +159,22 @@ class WakeWordVoiceListener:
             except Exception:
                 pass
 
+    def _trigger_barge_in(self) -> None:
+        if self.on_barge_in is not None:
+            try:
+                self.on_barge_in()
+            except Exception:
+                pass
+
+    def _is_self_echo(self, transcript: str) -> bool:
+        if self.get_spoken_text is None:
+            return False
+        nt = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", _norm(transcript))).strip()
+        spoken = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", _norm(str(self.get_spoken_text() or "")))).strip()
+        if not nt or not spoken or len(nt.split()) < 2:
+            return False
+        return nt in spoken
+
     def begin_ptt(self) -> None:
         if not self.is_running or self.mode not in ("ptt", "both"):
             return
@@ -165,6 +185,7 @@ class WakeWordVoiceListener:
                 return
             self._ptt_active = True
             self._ptt_chunks = []
+        self._trigger_barge_in()
         self._set_status("ptt_recording", "PTT ativo — fale e solte para enviar...")
 
     def end_ptt(self) -> None:
@@ -179,7 +200,7 @@ class WakeWordVoiceListener:
 
         if utterance and len(utterance) >= self.sample_rate * 2 * 0.20:
             try:
-                self._audio_queue.put_nowait((utterance, True, time.monotonic(), 0))
+                self._audio_queue.put_nowait((utterance, True, time.monotonic(), 0, False))
             except queue.Full:
                 pass
         else:
@@ -264,8 +285,10 @@ class WakeWordVoiceListener:
         pre_buffer: deque[bytes] = deque(maxlen=9)
         recording_chunks: list[bytes] = []
         is_recording = False
+        recording_during_speech = False
         silence_blocks = 0
         max_blocks = int(12.0 / block_sec)
+        max_barge_blocks = int(4.5 / block_sec)
         use_silero = self._silero_vad.is_available
         max_ptt_blocks = int(12.0 / block_sec)
         noise_floor = self.energy_threshold * 0.45
@@ -289,6 +312,7 @@ class WakeWordVoiceListener:
                 if self.should_listen is not None and not self.should_listen():
                     self._last_rms = 0.0
                     is_recording = False
+                    recording_during_speech = False
                     recording_chunks = []
                     pre_buffer.clear()
                     with self._ptt_lock:
@@ -311,6 +335,7 @@ class WakeWordVoiceListener:
 
                 if ptt_now:
                     is_recording = False
+                    recording_during_speech = False
                     recording_chunks = []
                     pre_buffer.clear()
                     continue
@@ -319,59 +344,73 @@ class WakeWordVoiceListener:
                     pre_buffer.append(raw)
                     continue
 
-                # Pausa gravacao de wake word enquanto o proprio engenheiro esta falando (evita gravar eco do radio)
-                if self.should_pause_wake is not None and self.should_pause_wake():
+                speaking_now = bool(self.should_pause_wake is not None and self.should_pause_wake())
+                if speaking_now and self.on_barge_in is None:
                     if not is_recording:
                         pre_buffer.clear()
                     continue
 
-                # Limiar adaptativo suave + Silero VAD: ignora ronco continuo de motor e reduz espera de silencio
+                # Limiar adaptativo suave + Silero VAD: ignora ronco continuo de motor e protege contra eco durante fala
                 if not is_recording:
-                    if rms < self.energy_threshold * 2.0:
+                    if not speaking_now and rms < self.energy_threshold * 2.0:
                         noise_floor = noise_floor * 0.96 + rms * 0.04
                     eff_thresh = max(self.energy_threshold, min(self.energy_threshold * 2.2, noise_floor * 2.1))
+                    start_thresh = max(eff_thresh * 1.35, self.energy_threshold * 1.45) if speaking_now else eff_thresh
+                    vad_min = 0.50 if speaking_now else 0.45
                     pre_buffer.append(raw)
-                    if rms >= eff_thresh:
+                    if rms >= start_thresh:
                         vad_ok = True
                         if use_silero:
-                            vad_ok = self._silero_vad.speech_probability(pcm, self.sample_rate) >= 0.45
+                            vad_ok = self._silero_vad.speech_probability(pcm, self.sample_rate) >= vad_min
                         if vad_ok:
                             is_recording = True
+                            recording_during_speech = speaking_now
                             silence_blocks = 0
                             recording_chunks = list(pre_buffer)
-                            self._set_status("hearing", "Captando voz...")
+                            if not speaking_now:
+                                self._set_status("hearing", "Captando voz...")
                 else:
+                    recording_during_speech = recording_during_speech or speaking_now
                     eff_thresh = max(self.energy_threshold, min(self.energy_threshold * 2.2, noise_floor * 2.1))
+                    active_thresh = max(eff_thresh * 1.35, self.energy_threshold * 1.45) if speaking_now else eff_thresh
                     recording_chunks.append(raw)
                     if use_silero:
                         speech_prob = self._silero_vad.speech_probability(pcm, self.sample_rate)
-                        is_silent = speech_prob < 0.28 and rms < eff_thresh * 0.65
+                        is_silent = speech_prob < 0.28 and rms < active_thresh * 0.65
                     else:
-                        is_silent = rms < eff_thresh * 0.72
+                        is_silent = rms < active_thresh * 0.72
                     if is_silent:
                         silence_blocks += 1
                     else:
                         silence_blocks = 0
 
-                    eff_silence_sec = self.silence_timeout_sec if use_silero else max(self.silence_timeout_sec, 1.25)
+                    if speaking_now and recording_during_speech:
+                        eff_silence_sec = min(self.silence_timeout_sec, 0.55)
+                        eff_max_blocks = max_barge_blocks
+                    else:
+                        eff_silence_sec = self.silence_timeout_sec if use_silero else max(self.silence_timeout_sec, 1.25)
+                        eff_max_blocks = max_blocks
                     silence_limit = max(1, int(round(eff_silence_sec / block_sec)))
-                    if silence_blocks >= silence_limit or len(recording_chunks) >= max_blocks:
+                    if silence_blocks >= silence_limit or len(recording_chunks) >= eff_max_blocks:
                         utterance = b"".join(recording_chunks)
                         vad_wait_sec = silence_blocks * block_sec
                         speech_end_ts = time.monotonic() - vad_wait_sec
+                        was_during_speech = recording_during_speech
                         is_recording = False
+                        recording_during_speech = False
                         recording_chunks = []
                         pre_buffer.clear()
                         if use_silero:
                             self._silero_vad.reset()
-                        if len(utterance) >= self.sample_rate * 2 * 0.35:
+                        min_dur_sec = 0.28 if was_during_speech else 0.35
+                        if len(utterance) >= self.sample_rate * 2 * min_dur_sec:
                             try:
                                 self._audio_queue.put_nowait(
-                                    (utterance, False, speech_end_ts, int(round(vad_wait_sec * 1000)))
+                                    (utterance, False, speech_end_ts, int(round(vad_wait_sec * 1000)), was_during_speech)
                                 )
                             except queue.Full:
                                 pass
-                        else:
+                        elif not was_during_speech:
                             self._restore_idle_status()
         except Exception as exc:
             logger.exception("Erro no microfone: %s", exc)
@@ -427,6 +466,60 @@ class WakeWordVoiceListener:
         unloaded_vad = self._silero_vad.unload()
         return bool(unloaded_stt or unloaded_vad)
 
+    def _handle_transcript(
+        self,
+        transcript: str,
+        *,
+        is_ptt: bool,
+        during_speech: bool,
+        speech_end_ts: float,
+    ) -> bool:
+        """Processa transcricao reconhecida com suporte a barge-in seguro contra eco."""
+        if is_ptt:
+            self._last_heard = transcript
+            self._trigger_barge_in()
+            found_wake, after = self._extract_after_wake_word(transcript)
+            cmd = after if (found_wake and after) else transcript
+            self._armed_until = 0.0
+            self._dispatch_command(cmd)
+            return True
+
+        now = time.monotonic()
+        found_wake, command_after = self._extract_after_wake_word(transcript)
+        if during_speech:
+            if not found_wake or self._is_self_echo(transcript):
+                logger.debug("STT ignorado durante fala (eco/sem wake word): '%s'", transcript)
+                return False
+            self._last_heard = transcript
+            self._trigger_barge_in()
+            if command_after:
+                self._armed_until = 0.0
+                self._dispatch_command(command_after)
+            else:
+                self._armed_until = max(now, speech_end_ts) + 8.5
+                self._set_status("armed", "Sim, piloto? Pode falar o comando...")
+            return True
+
+        self._last_heard = transcript
+        if found_wake:
+            if self.should_pause_wake is not None and self.should_pause_wake():
+                self._trigger_barge_in()
+            if command_after:
+                self._armed_until = 0.0
+                self._dispatch_command(command_after)
+            else:
+                self._armed_until = max(now, speech_end_ts) + 8.5
+                self._set_status("armed", "Sim, piloto? Pode falar o comando...")
+            return True
+        elif now < self._armed_until or speech_end_ts < self._armed_until:
+            if self.should_pause_wake is not None and self.should_pause_wake():
+                self._trigger_barge_in()
+            self._armed_until = 0.0
+            self._dispatch_command(transcript)
+            return True
+        logger.debug("STT ignorado (sem wake word): '%s'", transcript)
+        return False
+
     def _stt_loop(self) -> None:
         can_listen_now = self.should_listen is None or self.should_listen()
         if can_listen_now and self.stt_provider == "whisper" and self._local_stt.is_configured:
@@ -439,10 +532,13 @@ class WakeWordVoiceListener:
             item = self._audio_queue.get()
             if item is None:
                 break
-            utterance, is_ptt, speech_end_ts, vad_wait_ms = item
+            utterance, is_ptt, speech_end_ts, vad_wait_ms = item[0], item[1], item[2], item[3]
+            during_speech = bool(item[4]) if len(item) >= 5 else False
+            handled_barge = False
 
             try:
-                self._set_status("transcribing", "Reconhecendo fala...")
+                if is_ptt or not during_speech:
+                    self._set_status("transcribing", "Reconhecendo fala...")
                 t_stt0 = time.monotonic()
                 if self.stt_provider == "whisper" and self._local_stt.is_configured:
                     transcript = self._local_stt.transcribe_pcm16(
@@ -457,9 +553,9 @@ class WakeWordVoiceListener:
                     transcript = self._recognizer.recognize_google(audio_data, language=self.language)
                 stt_ms = int(round((time.monotonic() - t_stt0) * 1000))
                 transcript = transcript.strip()
-                self._last_heard = transcript
                 if not transcript:
-                    self._restore_idle_status()
+                    if not during_speech or is_ptt:
+                        self._restore_idle_status()
                     continue
 
                 with self._metrics_lock:
@@ -470,36 +566,21 @@ class WakeWordVoiceListener:
                         "stt_ms": stt_ms,
                     }
 
-                if is_ptt:
-                    # No PTT o piloto nao precisa dizer wake word; se disser por habito, limpamos o prefixo
-                    found_wake, after = self._extract_after_wake_word(transcript)
-                    cmd = after if (found_wake and after) else transcript
-                    self._armed_until = 0.0
-                    self._dispatch_command(cmd)
-                    continue
-
-                now = time.monotonic()
-                found_wake, command_after = self._extract_after_wake_word(transcript)
-                if found_wake:
-                    if command_after:
-                        self._armed_until = 0.0
-                        self._dispatch_command(command_after)
-                    else:
-                        self._armed_until = max(now, speech_end_ts) + 8.5
-                        self._set_status("armed", "Sim, piloto? Pode falar o comando...")
-                        continue
-                elif now < self._armed_until or speech_end_ts < self._armed_until:
-                    self._armed_until = 0.0
-                    self._dispatch_command(transcript)
-                else:
-                    logger.debug("STT ignorado (sem wake word): '%s'", transcript)
+                handled = self._handle_transcript(
+                    transcript,
+                    is_ptt=is_ptt,
+                    during_speech=during_speech,
+                    speech_end_ts=speech_end_ts,
+                )
+                if during_speech and handled:
+                    handled_barge = True
             except Exception as exc:
                 if sr is not None and isinstance(exc, sr.UnknownValueError):
                     pass
                 else:
                     logger.warning("Erro STT: %s", exc)
             finally:
-                if time.monotonic() >= self._armed_until:
+                if time.monotonic() >= self._armed_until and (not during_speech or is_ptt or handled_barge):
                     self._restore_idle_status()
 
     def _dispatch_command(self, command: str) -> None:

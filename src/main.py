@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
+from collections.abc import Callable
 from datetime import datetime
 import faulthandler
 import gc
@@ -18,6 +19,7 @@ from dotenv import load_dotenv
 import yaml
 
 from src.actions.auto_fuel import AutoFuelConfig, AutoFuelController
+from src.actions.command_router import CommandAction, REVERSIBLE_ACTION_DOMAINS, UI_TAB_LABELS
 from src.actions.pit_controller import PitController
 from src.ai.env_config import save_env_api_key, save_gemini_api_key
 from src.ai.providers import PROVIDER_MAP, normalize_provider_priority, validate_ollama_base_url
@@ -226,6 +228,8 @@ class RaceEngineerApp:
         self._ui_nav_seq: int = 0
         self._ui_nav_tab: str = "pitwall"
         self._ui_nav_sub_view: str | None = None
+        self._undo_lock = threading.Lock()
+        self._undo_stack: deque[dict[str, Any]] = deque(maxlen=10)
         self.strategist = RaceStrategist(
             model=str(ai_cfg.get("text_model", "gemini-3.5-flash-lite")),
             audio_player=self.audio,
@@ -238,6 +242,8 @@ class RaceEngineerApp:
             volume_handler=self._apply_volume_action,
             speech_speed_handler=self._apply_speech_speed_action,
             voice_switch_handler=self._apply_voice_switch_action,
+            revert_handler=self._apply_revert_last_action,
+            action_batch_recorder=self._begin_reversible_action_batch,
             max_history_turns=int(ai_cfg.get("history_turns", 6)),
             provider_priority=ai_cfg.get("provider_priority"),
             providers_config=ai_cfg.get("providers"),
@@ -275,6 +281,8 @@ class RaceEngineerApp:
             silence_timeout_sec=float(voice_cfg.get("silence_timeout_sec", 0.90)),
             should_listen=lambda: self.latest_state.connected,
             should_pause_wake=lambda: self.audio.is_speaking,
+            on_barge_in=self._on_voice_barge_in,
+            get_spoken_text=lambda: self.audio.current_text,
         )
         self.ptt = PushToTalkMonitor(
             binding=str(ptt_binding) if ptt_binding else None,
@@ -593,6 +601,144 @@ class RaceEngineerApp:
         self._add_feed("radio", f"RÁDIO · {key}", text)
         if key and not key.startswith("ai_reply_") and not key.startswith("voice_sample_"):
             self.strategist.record_radio_callout(self.latest_state, key, text)
+
+    def _on_voice_barge_in(self) -> None:
+        interrupted = self.audio.interrupt_speech(clear_pending=True)
+        if interrupted:
+            print("\n[RADIO] Fala interrompida pelo piloto (barge-in).", flush=True)
+
+    def _clear_undo_stack(self) -> None:
+        with self._undo_lock:
+            self._undo_stack.clear()
+
+    def _begin_reversible_action_batch(
+        self,
+        actions: list[CommandAction],
+        state: RaceState,
+    ) -> Callable[[list[str]], None] | None:
+        domains = {REVERSIBLE_ACTION_DOMAINS[a.name] for a in actions if a.name in REVERSIBLE_ACTION_DOMAINS}
+        if not domains:
+            return None
+        captured: dict[str, Any] = {}
+        if "pit" in domains:
+            captured["pit"] = {
+                "flags": int(state.pit.pit_sv_flags),
+                "fuel_l": float(state.pit.pit_sv_fuel_l),
+                "tire_compound": state.pit.pit_sv_tire_compound,
+            }
+        if "overlays" in domains:
+            ov = self._get_overlays_snapshot()
+            captured["overlays"] = {
+                "locked": bool(ov.get("locked", True)),
+                "enabled": {
+                    oid: bool((ov.get(oid) or {}).get("enabled", False))
+                    for oid in _ALL_OVERLAY_IDS
+                },
+            }
+        if "ui_nav" in domains:
+            nav = self.get_ui_navigation_state()
+            captured["ui_nav"] = {
+                "tab": str(nav.get("tab") or "pitwall"),
+                "sub_view": nav.get("sub_view"),
+            }
+        if "volume" in domains:
+            captured["volume"] = int(self.audio.volume_pct)
+        if "speech_speed" in domains:
+            with self._settings_lock:
+                audio_cfg = dict(self.settings.get("audio") or {})
+            piper_spd = (
+                float(self.tts.speed)
+                if isinstance(self.tts, PiperTTSClient)
+                else float(audio_cfg.get("piper_speed", 1.18))
+            )
+            edge_rate = (
+                str(self.tts.rate or "+40%")
+                if isinstance(self.tts, EdgeTTSClient)
+                else str(audio_cfg.get("edge_rate") or "+40%")
+            )
+            captured["speech_speed"] = {"piper_speed": piper_spd, "edge_rate": edge_rate}
+        if "voice" in domains:
+            captured["voice"] = str(self.get_public_settings()["audio"]["active_voice_id"])
+
+        def _commit(executed_descs: list[str]) -> None:
+            if not executed_descs:
+                return
+            with self._undo_lock:
+                self._undo_stack.append(
+                    {
+                        "domains": captured,
+                        "actions_summary": list(executed_descs),
+                    }
+                )
+
+        return _commit
+
+    def _apply_revert_last_action(self) -> tuple[bool, str]:
+        with self._undo_lock:
+            if not self._undo_stack:
+                return False, "Não há ajustes recentes para reverter."
+            entry = self._undo_stack.pop()
+
+        domains: dict[str, Any] = entry.get("domains") or {}
+        restored_parts: list[str] = []
+
+        if "pit" in domains:
+            p = domains["pit"]
+            self.pit.restore_service_plan(
+                int(p["flags"]),
+                float(p["fuel_l"]),
+                p.get("tire_compound"),
+                announce=False,
+            )
+            restored_parts.append("plano de box restaurado")
+
+        if "overlays" in domains:
+            ov_prev = domains["overlays"]
+            restore_patch: dict[str, Any] = {"locked": bool(ov_prev.get("locked", True))}
+            for oid, en in (ov_prev.get("enabled") or {}).items():
+                if oid in _ALL_OVERLAY_IDS:
+                    restore_patch[oid] = {"enabled": bool(en)}
+            self.apply_settings_update({"overlays": restore_patch, "_silent": True})
+            restored_parts.append("overlays restaurados")
+
+        if "ui_nav" in domains:
+            nav = domains["ui_nav"]
+            tab = str(nav.get("tab") or "pitwall")
+            sub = nav.get("sub_view")
+            self.request_ui_navigation(tab, str(sub) if sub else None)
+            lbl = UI_TAB_LABELS.get(tab, tab)
+            restored_parts.append(f"tela {lbl} restaurada")
+
+        if "volume" in domains:
+            prev_vol = int(domains["volume"])
+            new_vol = self._apply_volume_action("set", prev_vol)
+            restored_parts.append(f"volume restaurado para {new_vol}%")
+
+        if "speech_speed" in domains:
+            spd = domains["speech_speed"]
+            self.apply_settings_update(
+                {
+                    "audio": {
+                        "piper_speed": float(spd.get("piper_speed", 1.18)),
+                        "edge_rate": str(spd.get("edge_rate") or "+40%"),
+                    },
+                    "_silent": True,
+                }
+            )
+            restored_parts.append("velocidade de fala restaurada")
+
+        if "voice" in domains:
+            prev_voice_id = str(domains["voice"] or "")
+            if prev_voice_id:
+                try:
+                    self.select_voice(prev_voice_id, download_if_missing=False, speak_sample=False)
+                    restored_parts.append("voz anterior restaurada")
+                except Exception:
+                    restored_parts.append("voz anterior indisponível para restaurar")
+
+        if not restored_parts:
+            return False, "Não há ajustes recentes para reverter."
+        return True, f"Revertido: {', '.join(restored_parts)}."
 
     def _on_voice_command(self, command: str) -> None:
         if not self.latest_state.connected:
@@ -1290,6 +1436,7 @@ class RaceEngineerApp:
                 self.auto_fuel.reset()
                 self.track_map.reset()
                 self.strategist.clear_history()
+                self._clear_undo_stack()
                 self._warmup_local_voice_async()
                 self.add_race_control_event(f"SIMULADOR CONECTADO · {state.track_name.upper()}")
             elif not state.connected and was_connected:
@@ -1302,6 +1449,7 @@ class RaceEngineerApp:
                 self.track_map.reset()
                 self.lap_analyzer.reset()
                 self.strategist.clear_history()
+                self._clear_undo_stack()
                 self.add_race_control_event("SIMULADOR ENCERRADO · AGUARDANDO PRÓXIMA SESSÃO")
 
             if state.connected:
@@ -1311,6 +1459,7 @@ class RaceEngineerApp:
                     self.auto_fuel.reset()
                     self.track_map.reset()
                     self.strategist.clear_history()
+                    self._clear_undo_stack()
                 last_session_key = cur_key
 
                 af_liters = self.auto_fuel.evaluate(state)
@@ -1393,6 +1542,9 @@ class RaceEngineerApp:
             print(f"[STANDBY] {msg}")
             self._add_feed("pit", "STANDBY", msg)
             return True
+
+        if self.audio.is_speaking:
+            self.audio.interrupt_speech(clear_pending=True)
 
         if low.startswith("/pit"):
             self._handle_pit_command(cmd, state)

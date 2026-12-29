@@ -17,7 +17,7 @@ import unicodedata
 
 from dotenv import load_dotenv
 
-from src.actions.command_router import CommandRouter
+from src.actions.command_router import CommandAction, CommandRouter
 from src.actions.pit_controller import PitController
 from src.ai.env_config import get_env_api_key, is_valid_api_key, mask_api_key, normalize_api_key
 from src.ai.providers import (
@@ -115,6 +115,7 @@ REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
 - Você PODE ligar, ocultar, travar ou destravar os overlays do Monitor 1 ("standings", "relative", "spotter_rejoin", "inputs", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map", "apex_ai" ou "all") quando o piloto pedir.
 - Você PODE trocar a tela visível do programa Apex AI ("pitwall", "grid", "telemetry", "overlays", "discord", "help", "settings"; com sub_view opcional "standings"|"relative"|"map") quando o piloto pedir para ver uma aba ou painel no programa.
 - Você PODE ajustar o volume ("set_volume" 0..100 ou "adjust_volume" delta -100..100), a velocidade da própria fala ("set_speech_speed" 0.75..1.65 ou "adjust_speech_speed" -0.5..0.5) e a voz ativa ("set_voice" com nome da voz ou "feminina"/"masculina"; vozes offline não baixadas NÃO são baixadas durante a corrida).
+- Você PODE reverter o último conjunto de ajustes feitos (box, overlays, tela, volume, velocidade ou voz) usando {"name": "revert_last_action", "params": {}} quando o piloto pedir para reverter, desfazer ou voltar como estava.
 - Macros de chat padrão do iRacing: #1 Entrando no box (Pitting In), #2 Saindo do box (Pitting Out), #3 Passa pela esquerda (Pass Left), #4 Passa pela direita (Pass Right), #5 Desculpa (Sorry!), #6 Obrigado (Thanks!). NUNCA use #1 ou #2 para pedir desculpa ou agradecer; e NUNCA invente número de macro para mensagens livres (como "boa noite" ou "boa corrida"): use "send_chat_text" com o texto limpo (máx. 80 chars, 1 linha).
 - Se a fala mencionar um overlay ou comando inexistente (ex.: "overlay de garagem") ou parecer corrompida, truncada, incompreensível ou sem sentido pelo microfone, responda pedindo educadamente para repetir ou avisando que não existe, mantendo SEMPRE "actions": [] — NUNCA execute outra ação substituta.
 - Só preencha "actions" se o piloto pedir explicitamente uma ação de box, chat, overlay, tela, volume, velocidade ou voz. Ações permitidas (WHITELIST):
@@ -137,6 +138,7 @@ REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
   - {"name": "set_voice", "params": {"voice": "<nome da voz ou feminina|masculina>"}}
   - {"name": "set_overlay", "params": {"target": "standings|relative|spotter_rejoin|inputs|radar|pit_lane|delta_bar|mini_fuel|track_map|apex_ai|all", "enabled": true/false}}
   - {"name": "set_overlays_locked", "params": {"locked": true/false}}
+  - {"name": "revert_last_action", "params": {}}
 - Para perguntas puramente informativas ou estratégicas, mantenha "actions": [].
 """
 
@@ -237,6 +239,8 @@ class RaceStrategist:
         volume_handler: Callable[[str, int], int] | None = None,
         speech_speed_handler: Callable[[str, float], str] | None = None,
         voice_switch_handler: Callable[[str], tuple[bool, str]] | None = None,
+        revert_handler: Callable[[], tuple[bool, str]] | None = None,
+        action_batch_recorder: Callable[[list[CommandAction], RaceState], Callable[[list[str]], None] | None] | None = None,
         temperature: float = 0.1,
         max_history_turns: int = 6,
         history_ttl_sec: float = 300.0,
@@ -262,6 +266,8 @@ class RaceStrategist:
         self._volume_handler = volume_handler
         self._speech_speed_handler = speech_speed_handler
         self._voice_switch_handler = voice_switch_handler
+        self._revert_handler = revert_handler
+        self._action_batch_recorder = action_batch_recorder
         self.temperature = temperature
         self.max_history_turns = max(0, int(max_history_turns))
         self.history_ttl_sec = max(10.0, float(history_ttl_sec))
@@ -747,6 +753,8 @@ class RaceStrategist:
             volume_handler=self._volume_handler,
             speech_speed_handler=self._speech_speed_handler,
             voice_switch_handler=self._voice_switch_handler,
+            revert_handler=self._revert_handler,
+            action_batch_recorder=self._action_batch_recorder,
         )
         if routed.handled:
             latency_ms = int((time.monotonic() - t0) * 1000)
@@ -821,6 +829,8 @@ class RaceStrategist:
                                 speech_speed_handler=self._speech_speed_handler,
                                 voice_switch_handler=self._voice_switch_handler,
                                 out_errors=exec_errors,
+                                revert_handler=self._revert_handler,
+                                action_batch_recorder=self._action_batch_recorder,
                             )
                             if exec_errors:
                                 text = exec_errors[0]

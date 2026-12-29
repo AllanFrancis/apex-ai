@@ -311,6 +311,38 @@ class PitController:
         self._announce("pit_confirmed")
         return rec
 
+    def restore_service_plan(
+        self,
+        flags: int,
+        fuel_l: float,
+        tire_compound: int | None = None,
+        *,
+        announce: bool = False,
+    ) -> list[PitCommandRecord]:
+        """Restaura um plano completo de servicos de box (usado pelo comando reverter)."""
+        records: list[PitCommandRecord] = []
+        prev_announce = self._announce_confirmations
+        self._announce_confirmations = bool(announce)
+        try:
+            records.append(self.clear_all(announce=False))
+            if (flags & 0x10) and fuel_l > 0:
+                records.append(self.set_fuel(fuel_l, announce=False))
+            if tire_compound is not None:
+                records.append(self.set_tire_compound(int(tire_compound)))
+            lf = bool(flags & 0x01)
+            rf = bool(flags & 0x02)
+            lr = bool(flags & 0x04)
+            rr = bool(flags & 0x08)
+            if lf or rf or lr or rr:
+                records.extend(self.change_tires(lf=lf, rf=rf, lr=lr, rr=rr, clear_first=False))
+            if flags & 0x20:
+                records.append(self.tearoff_windshield())
+            if flags & 0x40:
+                records.append(self.fast_repair())
+        finally:
+            self._announce_confirmations = prev_announce
+        return records
+
     def send_chat_macro(self, macro_index: int) -> PitCommandRecord | None:
         """Dispara uma macro de chat pre-configurada no iRacing (1 a 15) com protecao anti-spam."""
         if not 1 <= macro_index <= 15:

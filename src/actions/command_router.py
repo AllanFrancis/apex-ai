@@ -69,6 +69,28 @@ ALLOWED_ACTIONS = {
     "set_speech_speed",
     "adjust_speech_speed",
     "set_voice",
+    "revert_last_action",
+}
+
+REVERSIBLE_ACTION_DOMAINS: dict[str, str] = {
+    "set_fuel": "pit",
+    "set_fuel_auto": "pit",
+    "set_fuel_only": "pit",
+    "clear_fuel": "pit",
+    "change_tires": "pit",
+    "set_tire_compound": "pit",
+    "clear_tires": "pit",
+    "tearoff_windshield": "pit",
+    "fast_repair": "pit",
+    "clear_all": "pit",
+    "set_overlay": "overlays",
+    "set_overlays_locked": "overlays",
+    "navigate_ui": "ui_nav",
+    "set_volume": "volume",
+    "adjust_volume": "volume",
+    "set_speech_speed": "speech_speed",
+    "adjust_speech_speed": "speech_speed",
+    "set_voice": "voice",
 }
 
 
@@ -330,6 +352,7 @@ _FACTUAL_ACTION_INTENT_RE = re.compile(
     r"troca|trocar|abastece|abastecer|ativa|ativar|desativa|desativar|desmarca|desmarcar|"
     r"limpa|limpar|zera|zerar|oculta|ocultar|esconde|esconder|mostra|mostrar|abre|abrir|"
     r"manda|mandar|envia|enviar|avisa|avisar|aumenta|abaixa|diminui|muta|silencia|"
+    r"reverte|reverter|reverta|desfaz|desfazer|desfaca|"
     r"deixa\s+preparad[oa]|deixa\s+marcad[oa]|deixa\s+programad[oa]"
     r")\b"
 )
@@ -372,6 +395,8 @@ class CommandRouter:
             return True
         if norm in _TRUNCATED_CORRUPTED_COMMANDS:
             return True
+        if re.search(r"\b(?:ctrl|control)\s*z\b", norm):
+            return False
         tokens = norm.split()
         if tokens and all(tok in _FILLER_ONLY_WORDS for tok in tokens):
             return True
@@ -386,6 +411,50 @@ class CommandRouter:
         if len(compact) >= 4 and not re.search(r"[aeiouy0-9]", compact):
             return True
         return False
+
+    @staticmethod
+    def _parse_revert_action(norm: str) -> list[CommandAction]:
+        if re.match(r"^(?:como|o\s+que|pra\s+que|para\s+que|qual)\b", norm):
+            return []
+        if re.search(r"\b(?:reverter|reverte|reverta|desfazer|desfaz|desfaca|desfas|undo)\b", norm):
+            return [CommandAction("revert_last_action")]
+        if re.search(r"\b(?:ctrl|control)\s*z\b", norm):
+            return [CommandAction("revert_last_action")]
+        if re.search(r"\bnao\s+era\s+isso\b[\s,.:;-]*\b(?:volta|cancela)\b", norm):
+            return [CommandAction("revert_last_action")]
+        phrases = (
+            "volta como estava",
+            "voltar como estava",
+            "volta como tava",
+            "voltar como tava",
+            "volta ao que estava",
+            "voltar ao que estava",
+            "volta ao estado anterior",
+            "voltar ao estado anterior",
+            "volta pro que estava",
+            "volta para o que estava",
+            "volta o que estava",
+            "volta o que voce fez",
+            "volta o que fez",
+            "voltar o que voce fez",
+            "voltar o que fez",
+            "cancela o que voce fez",
+            "cancela o que fez",
+            "cancelar o que voce fez",
+            "cancelar o que fez",
+            "cancela o ultimo comando",
+            "cancelar o ultimo comando",
+            "cancela a ultima acao",
+            "cancelar a ultima acao",
+            "cancela o ultimo ajuste",
+            "cancelar o ultimo ajuste",
+            "cancela a ultima alteracao",
+            "cancelar a ultima alteracao",
+            "cancela isso que voce fez",
+        )
+        if any(p in norm for p in phrases):
+            return [CommandAction("revert_last_action")]
+        return []
 
     @staticmethod
     def _parse_volume_actions(norm: str) -> list[CommandAction]:
@@ -634,6 +703,10 @@ class CommandRouter:
             )
         ):
             return []
+
+        revert_acts = CommandRouter._parse_revert_action(norm)
+        if revert_acts:
+            return revert_acts
 
         if "overlay" not in norm and any(
             p in norm
@@ -1056,15 +1129,33 @@ class CommandRouter:
         speech_speed_handler: Callable[[str, float], str] | None = None,
         voice_switch_handler: Callable[[str], tuple[bool, str]] | None = None,
         out_errors: list[str] | None = None,
+        revert_handler: Callable[[], tuple[bool, str]] | None = None,
+        action_batch_recorder: Callable[[list[CommandAction], RaceState], Callable[[list[str]], None] | None] | None = None,
     ) -> list[str]:
         """Executa apenas acoes ja validadas no PitController, OverlayManager, UI ou Audio."""
         executed: list[str] = []
+        reversible_succeeded: list[str] = []
+        reversible_actions = [a for a in actions if a.name in REVERSIBLE_ACTION_DOMAINS]
+        commit_snapshot = (
+            action_batch_recorder(reversible_actions, state)
+            if (reversible_actions and action_batch_recorder is not None)
+            else None
+        )
         prev_fuel_l = float(state.pit.pit_sv_fuel_l) if (state.pit.pit_sv_flags & 0x10) else 0.0
         prev_announce = pit._announce_confirmations if pit is not None else False
         if pit is not None:
             pit._announce_confirmations = False
         try:
             for act in actions:
+                if act.name == "revert_last_action":
+                    if revert_handler is None:
+                        ok, msg = False, "Não há ajustes recentes para reverter."
+                    else:
+                        ok, msg = revert_handler()
+                    executed.append(msg)
+                    if not ok and out_errors is not None:
+                        out_errors.append(msg)
+                    continue
                 if act.name == "navigate_ui":
                     if ui_nav_handler is None:
                         continue
@@ -1073,33 +1164,43 @@ class CommandRouter:
                     if tab in VALID_UI_TABS:
                         ui_nav_handler(tab, str(sub) if sub else None)
                         lbl = UI_TAB_LABELS.get(tab, tab)
-                        executed.append(f"tela {lbl} aberta no programa")
+                        desc = f"tela {lbl} aberta no programa"
+                        executed.append(desc)
+                        reversible_succeeded.append(desc)
                     continue
                 if act.name == "set_volume":
                     if volume_handler is None:
                         continue
                     pct = int(act.params.get("percent", 100))
                     new_pct = volume_handler("set", pct)
-                    executed.append("áudio silenciado" if new_pct == 0 else f"volume ajustado para {new_pct}%")
+                    desc = "áudio silenciado" if new_pct == 0 else f"volume ajustado para {new_pct}%"
+                    executed.append(desc)
+                    reversible_succeeded.append(desc)
                     continue
                 if act.name == "adjust_volume":
                     if volume_handler is None:
                         continue
                     delta = int(act.params.get("delta", 0))
                     new_pct = volume_handler("adjust", delta)
-                    executed.append("áudio silenciado" if new_pct == 0 else f"volume ajustado para {new_pct}%")
+                    desc = "áudio silenciado" if new_pct == 0 else f"volume ajustado para {new_pct}%"
+                    executed.append(desc)
+                    reversible_succeeded.append(desc)
                     continue
                 if act.name == "set_speech_speed":
                     if speech_speed_handler is None:
                         continue
                     spd = float(act.params.get("speed", 1.18))
-                    executed.append(speech_speed_handler("set", spd))
+                    desc = speech_speed_handler("set", spd)
+                    executed.append(desc)
+                    reversible_succeeded.append(desc)
                     continue
                 if act.name == "adjust_speech_speed":
                     if speech_speed_handler is None:
                         continue
                     delta = float(act.params.get("delta", 0.0))
-                    executed.append(speech_speed_handler("adjust", delta))
+                    desc = speech_speed_handler("adjust", delta)
+                    executed.append(desc)
+                    reversible_succeeded.append(desc)
                     continue
                 if act.name == "set_voice":
                     if voice_switch_handler is None:
@@ -1108,7 +1209,9 @@ class CommandRouter:
                     if req_voice:
                         ok, msg = voice_switch_handler(req_voice)
                         executed.append(msg)
-                        if not ok and out_errors is not None:
+                        if ok:
+                            reversible_succeeded.append(msg)
+                        elif out_errors is not None:
                             out_errors.append(msg)
                     continue
                 if act.name == "set_overlay":
@@ -1125,68 +1228,92 @@ class CommandRouter:
                     verb = "ativado" if enabled else "ocultado"
                     if target == "all":
                         verb = "ativados" if enabled else "ocultados"
-                    executed.append(f"{lbl} {verb}")
+                    desc = f"{lbl} {verb}"
+                    executed.append(desc)
+                    reversible_succeeded.append(desc)
                     continue
                 if act.name == "set_overlays_locked":
                     if overlay_handler is None:
                         continue
                     locked = bool(act.params.get("locked", True))
                     overlay_handler({"locked": locked})
-                    executed.append("overlays travados" if locked else "overlays destravados para arrastar")
+                    desc = "overlays travados" if locked else "overlays destravados para arrastar"
+                    executed.append(desc)
+                    reversible_succeeded.append(desc)
                     continue
                 if pit is None:
                     continue
                 if act.name == "clear_all":
                     pit.clear_all()
-                    executed.append("serviços de box limpos")
+                    desc = "serviços de box limpos"
+                    executed.append(desc)
+                    reversible_succeeded.append(desc)
                 elif act.name == "clear_fuel":
                     pit.clear_fuel()
-                    executed.append("abastecimento desmarcado")
+                    desc = "abastecimento desmarcado"
+                    executed.append(desc)
+                    reversible_succeeded.append(desc)
                 elif act.name == "set_fuel":
                     liters = float(act.params["liters"])
                     max_cap = min(150.0, float(state.fuel.max_capacity_l)) if state.fuel.max_capacity_l else 150.0
                     if liters > max_cap:
                         liters = max_cap
                         pit.set_fuel(liters)
-                        executed.append(f"{int(round(liters))} litros (limitado à capacidade máxima do tanque)")
+                        desc = f"{int(round(liters))} litros (limitado à capacidade máxima do tanque)"
+                        executed.append(desc)
+                        reversible_succeeded.append(desc)
                     elif liters < 0.0:
                         executed.append("valor de combustível inválido ignorado")
                     else:
                         pit.set_fuel(liters)
-                        executed.append(f"{int(round(liters))} litros de combustível")
+                        desc = f"{int(round(liters))} litros de combustível"
+                        executed.append(desc)
+                        reversible_succeeded.append(desc)
                 elif act.name == "set_fuel_auto":
                     liters = pit.set_fuel_to_finish(state)
                     if liters is not None:
                         if liters <= 0.0:
-                            executed.append("tanque já suficiente até o fim — abastecimento desmarcado")
+                            desc = "tanque já suficiente até o fim — abastecimento desmarcado"
                         else:
-                            executed.append(f"{liters:.0f} litros calculados até o fim")
+                            desc = f"{liters:.0f} litros calculados até o fim"
+                        executed.append(desc)
+                        reversible_succeeded.append(desc)
                     else:
                         executed.append("combustível ainda sem média para cálculo automático")
                 elif act.name == "set_fuel_only":
                     liters = pit.set_fuel_to_finish(state)
                     if liters is not None:
                         if liters <= 0.0:
-                            executed.append("tanque já suficiente até o fim — abastecimento desmarcado")
+                            desc = "tanque já suficiente até o fim — abastecimento desmarcado"
                         else:
-                            executed.append(f"{liters:.0f} litros calculados até o fim")
+                            desc = f"{liters:.0f} litros calculados até o fim"
+                        executed.append(desc)
+                        reversible_succeeded.append(desc)
                     elif prev_fuel_l > 0.5:
                         pit.set_fuel(prev_fuel_l)
-                        executed.append(f"{prev_fuel_l:.0f} litros mantidos")
+                        desc = f"{prev_fuel_l:.0f} litros mantidos"
+                        executed.append(desc)
+                        reversible_succeeded.append(desc)
                     elif state.fuel.max_capacity_l and state.fuel.max_capacity_l > state.fuel.level_l + 0.5:
                         fill_l = min(150.0, max(1.0, state.fuel.max_capacity_l - state.fuel.level_l))
                         pit.set_fuel(fill_l)
-                        executed.append(f"{fill_l:.0f} litros para completar o tanque")
+                        desc = f"{fill_l:.0f} litros para completar o tanque"
+                        executed.append(desc)
+                        reversible_succeeded.append(desc)
                     else:
                         executed.append("combustível sem média — informe a quantidade de litros")
                 elif act.name == "set_tire_compound":
                     comp = str(act.params.get("compound", "dry")).lower()
                     pit.set_tire_compound(comp)
                     comp_lbl = "pneu de pista seca (Dry)" if comp == "dry" else ("pneu de chuva (Wet)" if comp == "wet" else f"composto {comp}")
-                    executed.append(f"composto selecionado: {comp_lbl}")
+                    desc = f"composto selecionado: {comp_lbl}"
+                    executed.append(desc)
+                    reversible_succeeded.append(desc)
                 elif act.name == "clear_tires":
                     pit.clear_tires()
-                    executed.append("troca de pneus desmarcada")
+                    desc = "troca de pneus desmarcada"
+                    executed.append(desc)
+                    reversible_succeeded.append(desc)
                 elif act.name == "change_tires":
                     lf = bool(act.params.get("lf"))
                     rf = bool(act.params.get("rf"))
@@ -1194,24 +1321,30 @@ class CommandRouter:
                     rr = bool(act.params.get("rr"))
                     pit.change_tires(lf=lf, rf=rf, lr=lr, rr=rr)
                     if lf and rf and lr and rr:
-                        executed.append("troca dos quatro pneus")
+                        desc = "troca dos quatro pneus"
                     elif lf and rf and not lr and not rr:
-                        executed.append("troca dos pneus dianteiros")
+                        desc = "troca dos pneus dianteiros"
                     elif lr and rr and not lf and not rf:
-                        executed.append("troca dos pneus traseiros")
+                        desc = "troca dos pneus traseiros"
                     elif lf and lr and not rf and not rr:
-                        executed.append("troca dos pneus esquerdos")
+                        desc = "troca dos pneus esquerdos"
                     elif rf and rr and not lf and not lr:
-                        executed.append("troca dos pneus direitos")
+                        desc = "troca dos pneus direitos"
                     else:
                         wheels = [w for w, on in (("LF", lf), ("RF", rf), ("LR", lr), ("RR", rr)) if on]
-                        executed.append(f"troca de pneus {', '.join(wheels)}" if wheels else "pneus desmarcados")
+                        desc = f"troca de pneus {', '.join(wheels)}" if wheels else "pneus desmarcados"
+                    executed.append(desc)
+                    reversible_succeeded.append(desc)
                 elif act.name == "tearoff_windshield":
                     pit.tearoff_windshield()
-                    executed.append("limpeza de para-brisa")
+                    desc = "limpeza de para-brisa"
+                    executed.append(desc)
+                    reversible_succeeded.append(desc)
                 elif act.name == "fast_repair":
                     pit.fast_repair()
-                    executed.append("reparo rápido ativado")
+                    desc = "reparo rápido ativado"
+                    executed.append(desc)
+                    reversible_succeeded.append(desc)
                 elif act.name == "send_chat_macro":
                     idx = int(act.params["macro_index"])
                     rec = pit.send_chat_macro(idx)
@@ -1231,6 +1364,8 @@ class CommandRouter:
                             )
                         else:
                             executed.append(f'mensagem "{rec.action}" enviada no chat')
+            if commit_snapshot is not None and reversible_succeeded:
+                commit_snapshot(reversible_succeeded)
         finally:
             if pit is not None:
                 pit._announce_confirmations = prev_announce
@@ -1246,6 +1381,8 @@ class CommandRouter:
         volume_handler: Callable[[str, int], int] | None = None,
         speech_speed_handler: Callable[[str, float], str] | None = None,
         voice_switch_handler: Callable[[str], tuple[bool, str]] | None = None,
+        revert_handler: Callable[[], tuple[bool, str]] | None = None,
+        action_batch_recorder: Callable[[list[CommandAction], RaceState], Callable[[list[str]], None] | None] | None = None,
     ) -> RoutedExecution:
         """Tenta resolver comandos diretos de pit/chat/overlays/tela/voz localmente em < 2 ms."""
         if self.is_corrupted_or_noise(text):
@@ -1318,13 +1455,17 @@ class CommandRouter:
             speech_speed_handler=speech_speed_handler,
             voice_switch_handler=voice_switch_handler,
             out_errors=exec_errors,
+            revert_handler=revert_handler,
+            action_batch_recorder=action_batch_recorder,
         )
         if not executed:
             return RoutedExecution(handled=False, reply="")
 
         if len(executed) == 1 and exec_errors:
             return RoutedExecution(handled=True, reply=exec_errors[0], executed_descriptions=executed)
-        if executed and executed[0] == "serviços de box limpos" and len(executed) > 1:
+        if len(actions) == 1 and actions[0].name == "revert_last_action":
+            reply = executed[0]
+        elif executed and executed[0] == "serviços de box limpos" and len(executed) > 1:
             reply = "Confirmado: demais serviços de box desmarcados, apenas " + ", ".join(executed[1:]) + "."
         elif len(actions) == 1 and actions[0].name == "send_chat_macro" and actions[0].params.get("macro_index") == 1:
             plan = decode_pit_service_plan(

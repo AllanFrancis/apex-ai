@@ -111,6 +111,20 @@ export const SettingsView: React.FC<{
   const [qrTab, setQrTab] = useState<'dash' | 'focus'>('dash');
   const [copiedUrl, setCopiedUrl] = useState('');
   const [ecoBusy, setEcoBusy] = useState(false);
+  const [pttMsg, setPttMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [refreshingCtrls, setRefreshingCtrls] = useState(false);
+
+  const refreshControllers = async () => {
+    if (refreshingCtrls) return;
+    setRefreshingCtrls(true);
+    try {
+      const res = await fetch('/api/devices');
+      const data = await res.json();
+      setControllers(data.controllers ?? []);
+    } finally {
+      setRefreshingCtrls(false);
+    }
+  };
 
   const toggleEconomyMode = async (next: boolean) => {
     if (ecoBusy) return;
@@ -214,6 +228,7 @@ export const SettingsView: React.FC<{
   const capturePtt = async () => {
     if (capturingPtt) return;
     setCapturingPtt(true);
+    setPttMsg(null);
     try {
       const res = await fetch('/api/ptt/capture', { method: 'POST' });
       const data = await res.json();
@@ -221,12 +236,31 @@ export const SettingsView: React.FC<{
         setControllers(data.controllers);
       }
       if (data?.binding) {
+        const nextMode = cfg.voice.mode === 'wake_word' ? 'ptt' : cfg.voice.mode;
+        const formatted = data.formatted || data.binding;
         updateSection('voice', {
           ptt_binding: data.binding,
-          mode: cfg.voice.mode === 'wake_word' ? 'ptt' : cfg.voice.mode,
+          mode: nextMode,
         });
-        setPttFormatted(data.formatted || data.binding);
+        setPttFormatted(formatted);
+        const patchRes = await onPatchSettings({
+          voice: { ptt_binding: data.binding, mode: nextMode },
+          _silent: true,
+        });
+        if (patchRes?.settings) {
+          setCfg(patchRes.settings);
+          setPttFormatted(patchRes.settings.voice?.ptt_formatted || formatted);
+        }
+        const micNote = cfg.voice.enabled ? '' : ' (ative o microfone para usar)';
+        setPttMsg({ ok: true, text: `Atalho gravado e aplicado: ${formatted}${micNote}` });
+      } else {
+        setPttMsg({
+          ok: false,
+          text: 'Nenhum botão detectado em 10s — clique em Gravar, aperte e solte o botão do volante ou tecla (ESC cancela).',
+        });
       }
+    } catch {
+      setPttMsg({ ok: false, text: 'Erro ao gravar atalho Push-to-Talk.' });
     } finally {
       setCapturingPtt(false);
     }
@@ -876,20 +910,47 @@ export const SettingsView: React.FC<{
                 {capturingPtt ? 'Segure e solte...' : 'Gravar'}
               </button>
               <button
-                onClick={() => {
+                onClick={async () => {
                   updateSection('voice', { ptt_binding: null });
                   setPttFormatted('');
+                  setPttMsg({ ok: true, text: 'Atalho Push-to-Talk removido.' });
+                  const patchRes = await onPatchSettings({
+                    voice: { ptt_binding: null },
+                    _silent: true,
+                  });
+                  if (patchRes?.settings) {
+                    setCfg(patchRes.settings);
+                  }
                 }}
                 className="h-9 px-2.5 rounded-lg action-tile text-[11px] shrink-0"
               >
                 Limpar
               </button>
             </div>
-            <span className="text-[10.5px] text-app-muted truncate">
-              {controllers.length > 0
-                ? `Controles detectados (${controllers.length}): ${controllers.map((c) => `${c.name} [${c.backend}]`).join(', ')}`
-                : 'Nenhum volante detectado agora — conecte o volante (XInput, DirectInput ou HID) para gravar botões.'}
-            </span>
+            {pttMsg && (
+              <span
+                className="text-[10.5px] font-medium"
+                style={{ color: pttMsg.ok ? 'var(--accent-good)' : 'var(--accent-warn)' }}
+              >
+                {pttMsg.text}
+              </span>
+            )}
+            <div className="flex items-center gap-2 text-[10.5px] text-app-muted min-w-0">
+              <span className="truncate flex-1">
+                {controllers.length > 0
+                  ? `Controles detectados (${controllers.length}): ${controllers.map((c) => `${c.name} [${c.backend}]`).join(', ')}`
+                  : 'Nenhum volante detectado agora — conecte o volante (XInput, DirectInput ou HID) para gravar botões.'}
+              </span>
+              <button
+                type="button"
+                onClick={refreshControllers}
+                disabled={refreshingCtrls}
+                className="px-2 py-0.5 rounded-md chip-btn text-[10px] font-semibold shrink-0 flex items-center gap-1 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-2.5 h-2.5 ${refreshingCtrls ? 'animate-spin' : ''}`} />
+                Atualizar
+              </button>
+            </div>
           </div>
         </div>
       </section>

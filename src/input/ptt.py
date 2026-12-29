@@ -60,8 +60,10 @@ _RIDEV_INPUTSINK = 0x00000100
 _HIDP_INPUT = 0
 _HID_PAGE_GENERIC_DESKTOP = 0x01
 _HID_PAGE_BUTTON = 0x09
+_HID_USAGE_HATSWITCH = 0x39
 _HID_GAME_USAGES = (0x04, 0x05, 0x08)  # Joystick, Gamepad, Multi-axis / Wheel
 _HWND_MESSAGE = wintypes.HWND(-3)
+_GENERIC_INVALID_HANDLE = wintypes.HANDLE(-1).value
 
 _KNOWN_VENDORS: dict[str, str] = {
     "046d": "Logitech",
@@ -97,6 +99,7 @@ class _JOYINFOEX(ctypes.Structure):
 
 
 class _JOYCAPSW(ctypes.Structure):
+    _pack_ = 1
     _fields_ = [
         ("wMid", wintypes.WORD),
         ("wPid", wintypes.WORD),
@@ -148,6 +151,26 @@ class _RAWINPUTDEVICELIST(ctypes.Structure):
     _fields_ = [("hDevice", wintypes.HANDLE), ("dwType", wintypes.DWORD)]
 
 
+class _RID_DEVICE_INFO_MOUSE(ctypes.Structure):
+    _fields_ = [
+        ("dwId", wintypes.DWORD),
+        ("dwNumberOfButtons", wintypes.DWORD),
+        ("dwSampleRate", wintypes.DWORD),
+        ("fHasHorizontalWheel", wintypes.BOOL),
+    ]
+
+
+class _RID_DEVICE_INFO_KEYBOARD(ctypes.Structure):
+    _fields_ = [
+        ("dwType", wintypes.DWORD),
+        ("dwSubType", wintypes.DWORD),
+        ("dwKeyboardMode", wintypes.DWORD),
+        ("dwNumberOfFunctionKeys", wintypes.DWORD),
+        ("dwNumberOfIndicators", wintypes.DWORD),
+        ("dwNumberOfKeysTotal", wintypes.DWORD),
+    ]
+
+
 class _RID_DEVICE_INFO_HID(ctypes.Structure):
     _fields_ = [
         ("dwVendorId", wintypes.DWORD),
@@ -159,7 +182,52 @@ class _RID_DEVICE_INFO_HID(ctypes.Structure):
 
 
 class _RID_DEVICE_INFO_UNION(ctypes.Union):
-    _fields_ = [("hid", _RID_DEVICE_INFO_HID), ("pad", ctypes.c_byte * 64)]
+    _fields_ = [
+        ("mouse", _RID_DEVICE_INFO_MOUSE),
+        ("keyboard", _RID_DEVICE_INFO_KEYBOARD),
+        ("hid", _RID_DEVICE_INFO_HID),
+    ]
+
+
+class _HIDP_RANGE(ctypes.Structure):
+    _fields_ = [
+        ("UsageMin", wintypes.USHORT),
+        ("UsageMax", wintypes.USHORT),
+        ("StringMin", wintypes.USHORT),
+        ("StringMax", wintypes.USHORT),
+        ("DesignatorMin", wintypes.USHORT),
+        ("DesignatorMax", wintypes.USHORT),
+        ("DataIndexMin", wintypes.USHORT),
+        ("DataIndexMax", wintypes.USHORT),
+    ]
+
+
+class _HIDP_VALUE_CAPS(ctypes.Structure):
+    _fields_ = [
+        ("UsagePage", wintypes.USHORT),
+        ("ReportID", ctypes.c_ubyte),
+        ("IsAlias", ctypes.c_ubyte),
+        ("BitField", wintypes.USHORT),
+        ("LinkCollection", wintypes.USHORT),
+        ("LinkUsage", wintypes.USHORT),
+        ("LinkUsagePage", wintypes.USHORT),
+        ("IsRange", ctypes.c_ubyte),
+        ("IsStringRange", ctypes.c_ubyte),
+        ("IsDesignatorRange", ctypes.c_ubyte),
+        ("IsAbsolute", ctypes.c_ubyte),
+        ("HasNull", ctypes.c_ubyte),
+        ("Reserved", ctypes.c_ubyte),
+        ("BitSize", wintypes.USHORT),
+        ("ReportCount", wintypes.USHORT),
+        ("Reserved2", wintypes.USHORT * 5),
+        ("UnitsExp", wintypes.ULONG),
+        ("Units", wintypes.ULONG),
+        ("LogicalMin", ctypes.c_long),
+        ("LogicalMax", ctypes.c_long),
+        ("PhysicalMin", ctypes.c_long),
+        ("PhysicalMax", ctypes.c_long),
+        ("Range", _HIDP_RANGE),
+    ]
 
 
 class _RID_DEVICE_INFO(ctypes.Structure):
@@ -199,7 +267,7 @@ class _RAWHID_HEADER(ctypes.Structure):
 class PttInput:
     """Um botao ou tecla individual dentro de um atalho/combo Push-to-Talk."""
 
-    kind: str  # 'joy_btn' | 'joy_pov' | 'xinput_btn' | 'hid_btn' | 'key'
+    kind: str  # 'joy_btn' | 'joy_pov' | 'xinput_btn' | 'hid_btn' | 'hid_pov' | 'key'
     device_id: int | str  # joy_id (0..15), xinput slot (0..3), 'vid:pid' para HID, 0 para teclado
     code: int | str  # btn 1..128, direcao pov, nome xinput ou nome da tecla
 
@@ -212,6 +280,8 @@ class PttInput:
             return f"xinput:{self.device_id}:btn:{self.code}"
         if self.kind == "hid_btn":
             return f"hid:{self.device_id}:btn:{self.code}"
+        if self.kind == "hid_pov":
+            return f"hid:{self.device_id}:pov:{self.code}"
         return f"key:{self.code}"
 
 
@@ -283,22 +353,40 @@ def _read_joy_state(winmm, joy_id: int) -> tuple[int, str | None] | None:
     return None
 
 
+def _decode_hid_hat_direction(val: int, log_min: int, log_max: int) -> str | None:
+    if val < log_min or val > log_max:
+        return None
+    span = log_max - log_min + 1
+    pos = val - log_min
+    if span == 8:
+        return {0: "up", 2: "right", 4: "down", 6: "left"}.get(pos)
+    if span == 4:
+        return {0: "up", 1: "right", 2: "down", 3: "left"}.get(pos)
+    return None
+
+
 def _format_hid_vendor(dev_key: str) -> str:
     vid = dev_key.split(":", 1)[0].lower()
     return _KNOWN_VENDORS.get(vid, "HID")
 
 
 class _RawHidReader:
-    """Escuta botoes de qualquer volante/button-box HID via Windows Raw Input (mesmo em segundo plano)."""
+    """Escuta botoes e D-Pad (Hat Switch) de qualquer volante/button-box HID via Windows Raw Input."""
 
-    def __init__(self, on_change: Callable[[str, frozenset[int]], None] | None = None) -> None:
+    def __init__(
+        self,
+        on_change: Callable[[str, frozenset[int]], None] | None = None,
+        on_pov_change: Callable[[str, str | None], None] | None = None,
+    ) -> None:
         self._on_change = on_change
+        self._on_pov_change = on_pov_change
         self._stop_event = threading.Event()
         self._ready = threading.Event()
         self._thread: threading.Thread | None = None
         self._hwnd: int | None = None
         self._lock = threading.Lock()
         self._pressed: dict[str, frozenset[int]] = {}
+        self._povs: dict[str, str | None] = {}
         self._available = False
 
     @property
@@ -312,6 +400,10 @@ class _RawHidReader:
     def get_all_pressed(self) -> dict[str, frozenset[int]]:
         with self._lock:
             return dict(self._pressed)
+
+    def get_all_povs(self) -> dict[str, str | None]:
+        with self._lock:
+            return dict(self._povs)
 
     def start(self) -> bool:
         if sys.platform != "win32":
@@ -417,15 +509,38 @@ class _RawHidReader:
             wintypes.ULONG,
         ]
         hid.HidP_GetUsages.restype = ctypes.c_long
+        hid.HidP_GetSpecificValueCaps.argtypes = [
+            ctypes.c_int,
+            wintypes.USHORT,
+            wintypes.USHORT,
+            wintypes.USHORT,
+            ctypes.POINTER(_HIDP_VALUE_CAPS),
+            ctypes.POINTER(wintypes.USHORT),
+            ctypes.c_void_p,
+        ]
+        hid.HidP_GetSpecificValueCaps.restype = ctypes.c_long
+        hid.HidP_GetUsageValue.argtypes = [
+            ctypes.c_int,
+            wintypes.USHORT,
+            wintypes.USHORT,
+            wintypes.USHORT,
+            ctypes.POINTER(wintypes.ULONG),
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            wintypes.ULONG,
+        ]
+        hid.HidP_GetUsageValue.restype = ctypes.c_long
 
         kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
         kernel32.GetModuleHandleW.restype = wintypes.HMODULE
         hinstance = kernel32.GetModuleHandleW(None)
         class_name = f"ApexRawHidPtt_{id(self)}_{threading.get_ident()}"
 
-        dev_cache: dict[int, tuple[str, ctypes.Array[ctypes.c_char] | None]] = {}
+        dev_cache: dict[int, tuple[str, ctypes.Array[ctypes.c_char] | None, tuple[int, int] | None]] = {}
 
-        def _get_device_meta(hdev: int) -> tuple[str, ctypes.Array[ctypes.c_char] | None] | None:
+        def _get_device_meta(
+            hdev: int,
+        ) -> tuple[str, ctypes.Array[ctypes.c_char] | None, tuple[int, int] | None] | None:
             if hdev in dev_cache:
                 return dev_cache[hdev]
             info = _RID_DEVICE_INFO()
@@ -441,12 +556,26 @@ class _RawHidReader:
             psz = wintypes.UINT(0)
             user32.GetRawInputDeviceInfoW(wintypes.HANDLE(hdev), _RIDI_PREPARSEDDATA, None, ctypes.byref(psz))
             preparsed = None
+            hat_range: tuple[int, int] | None = None
             if psz.value > 0:
                 buf = ctypes.create_string_buffer(psz.value)
                 rc2 = user32.GetRawInputDeviceInfoW(wintypes.HANDLE(hdev), _RIDI_PREPARSEDDATA, buf, ctypes.byref(psz))
                 if rc2 != 0xFFFFFFFF:
                     preparsed = buf
-            meta = (dev_key, preparsed)
+                    vc_len = wintypes.USHORT(4)
+                    vcs = (_HIDP_VALUE_CAPS * 4)()
+                    vc_st = hid.HidP_GetSpecificValueCaps(
+                        _HIDP_INPUT,
+                        _HID_PAGE_GENERIC_DESKTOP,
+                        0,
+                        _HID_USAGE_HATSWITCH,
+                        vcs,
+                        ctypes.byref(vc_len),
+                        preparsed,
+                    )
+                    if (vc_st & 0xFFFFFFFF) == 0x00110000 and vc_len.value > 0:
+                        hat_range = (int(vcs[0].LogicalMin), int(vcs[0].LogicalMax))
+            meta = (dev_key, preparsed, hat_range)
             dev_cache[hdev] = meta
             return meta
 
@@ -466,7 +595,7 @@ class _RawHidReader:
             meta = _get_device_meta(int(hdr.hDevice))
             if meta is None or meta[1] is None:
                 return
-            dev_key, preparsed = meta
+            dev_key, preparsed, hat_range = meta
             raw_hid_off = hdr_size
             if raw_hid_off + ctypes.sizeof(_RAWHID_HEADER) > got:
                 return
@@ -479,6 +608,8 @@ class _RawHidReader:
                 return
 
             active_btns: set[int] = set()
+            pov_dir: str | None = None
+            has_pov_sample = False
             usages = (wintypes.USHORT * 128)()
             base_addr = ctypes.addressof(raw_buf)
             for idx in range(min(int(rh.dwCount), 4)):
@@ -494,21 +625,45 @@ class _RawHidReader:
                     rep_ptr,
                     int(rh.dwSizeHid),
                 )
-                if status == 0x00110000:  # HIDP_STATUS_SUCCESS
+                if (status & 0xFFFFFFFF) == 0x00110000:  # HIDP_STATUS_SUCCESS
                     for u_i in range(int(usage_len.value)):
                         btn_num = int(usages[u_i])
                         if 1 <= btn_num <= 128:
                             active_btns.add(btn_num)
+                if hat_range is not None:
+                    hat_val = wintypes.ULONG(0)
+                    hat_st = hid.HidP_GetUsageValue(
+                        _HIDP_INPUT,
+                        _HID_PAGE_GENERIC_DESKTOP,
+                        0,
+                        _HID_USAGE_HATSWITCH,
+                        ctypes.byref(hat_val),
+                        preparsed,
+                        rep_ptr,
+                        int(rh.dwSizeHid),
+                    )
+                    if (hat_st & 0xFFFFFFFF) == 0x00110000:
+                        has_pov_sample = True
+                        pov_dir = _decode_hid_hat_direction(int(hat_val.value), hat_range[0], hat_range[1])
 
             frozen = frozenset(active_btns)
             changed = False
+            pov_changed = False
             with self._lock:
                 if self._pressed.get(dev_key) != frozen:
                     self._pressed[dev_key] = frozen
                     changed = True
+                if has_pov_sample and self._povs.get(dev_key) != pov_dir:
+                    self._povs[dev_key] = pov_dir
+                    pov_changed = True
             if changed and self._on_change is not None:
                 try:
                     self._on_change(dev_key, frozen)
+                except Exception:
+                    pass
+            if pov_changed and self._on_pov_change is not None:
+                try:
+                    self._on_pov_change(dev_key, pov_dir)
                 except Exception:
                     pass
 
@@ -629,6 +784,33 @@ def list_ptt_controllers() -> list[dict[str, Any]]:
 
     try:
         user32 = ctypes.windll.user32
+        hid = ctypes.windll.hid
+        kernel32 = ctypes.windll.kernel32
+        user32.GetRawInputDeviceList.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.UINT), wintypes.UINT]
+        user32.GetRawInputDeviceList.restype = wintypes.UINT
+        user32.GetRawInputDeviceInfoW.argtypes = [
+            wintypes.HANDLE,
+            wintypes.UINT,
+            ctypes.c_void_p,
+            ctypes.POINTER(wintypes.UINT),
+        ]
+        user32.GetRawInputDeviceInfoW.restype = wintypes.UINT
+        hid.HidD_GetProductString.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.ULONG]
+        hid.HidD_GetProductString.restype = wintypes.BOOLEAN
+        hid.HidP_MaxUsageListLength.argtypes = [ctypes.c_int, wintypes.USHORT, ctypes.c_void_p]
+        hid.HidP_MaxUsageListLength.restype = wintypes.ULONG
+        kernel32.CreateFileW.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        ]
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
         n = wintypes.UINT(0)
         user32.GetRawInputDeviceList(None, ctypes.byref(n), ctypes.sizeof(_RAWINPUTDEVICELIST))
         if n.value > 0:
@@ -651,13 +833,39 @@ def list_ptt_controllers() -> list[dict[str, Any]]:
                 if key in seen_keys:
                     continue
                 seen_keys.add(key)
+
                 vendor = _KNOWN_VENDORS.get(f"{vid:04x}", "Dispositivo HID")
+                disp_name = f"{vendor} ({vid:04X}:{pid:04X})"
+                nsz = wintypes.UINT(0)
+                user32.GetRawInputDeviceInfoW(d.hDevice, _RIDI_DEVICENAME, None, ctypes.byref(nsz))
+                if nsz.value > 0:
+                    nbuf = ctypes.create_unicode_buffer(nsz.value + 1)
+                    if user32.GetRawInputDeviceInfoW(d.hDevice, _RIDI_DEVICENAME, nbuf, ctypes.byref(nsz)) != 0xFFFFFFFF:
+                        fh = kernel32.CreateFileW(nbuf.value, 0, 3, None, 3, 0, None)
+                        if fh and fh != _GENERIC_INVALID_HANDLE and fh != -1:
+                            try:
+                                pbuf = ctypes.create_unicode_buffer(128)
+                                if hid.HidD_GetProductString(fh, pbuf, ctypes.sizeof(pbuf)):
+                                    prod = pbuf.value.strip()
+                                    if prod:
+                                        disp_name = prod
+                            finally:
+                                kernel32.CloseHandle(fh)
+
+                btn_count = 0
+                psz = wintypes.UINT(0)
+                user32.GetRawInputDeviceInfoW(d.hDevice, _RIDI_PREPARSEDDATA, None, ctypes.byref(psz))
+                if psz.value > 0:
+                    pp = ctypes.create_string_buffer(psz.value)
+                    if user32.GetRawInputDeviceInfoW(d.hDevice, _RIDI_PREPARSEDDATA, pp, ctypes.byref(psz)) != 0xFFFFFFFF:
+                        btn_count = int(hid.HidP_MaxUsageListLength(_HIDP_INPUT, _HID_PAGE_BUTTON, pp))
+
                 found.append(
                     {
                         "id": key,
                         "backend": "HID",
-                        "name": f"{vendor} ({vid:04X}:{pid:04X})",
-                        "buttons": 0,
+                        "name": disp_name,
+                        "buttons": btn_count,
                     }
                 )
     except Exception:
@@ -738,6 +946,10 @@ def _parse_single_token(token: str) -> PttInput | None:
                         return PttInput("hid_btn", f"{vid}:{pid}", btn)
                 except ValueError:
                     return None
+        if len(parts) == 5 and parts[3] == "pov":
+            vid, pid, direction = parts[1], parts[2], parts[4]
+            if _is_hex4(vid) and _is_hex4(pid) and direction in _POV_LABELS:
+                return PttInput("hid_pov", f"{vid}:{pid}", direction)
         return None
     if raw.startswith("key:"):
         kname = raw[4:].strip()
@@ -796,6 +1008,12 @@ def _format_part_short(item: PttInput, include_device: bool) -> str:
         if include_device:
             return f"Volante {vendor} B{item.code}"
         return f"Botão {item.code}"
+    if item.kind == "hid_pov":
+        vendor = _format_hid_vendor(str(item.device_id))
+        label = _POV_LABELS.get(str(item.code), str(item.code).upper())
+        if include_device:
+            return f"Volante {vendor} {label}"
+        return label
     pretty = str(item.code).replace("_", " ").upper()
     return f"Tecla {pretty}" if include_device else pretty
 
@@ -818,6 +1036,10 @@ def format_ptt_binding(binding: str | None) -> str:
             vendor = _format_hid_vendor(str(item.device_id))
             prefix = f"Volante {vendor}" if vendor != "HID" else "Volante HID"
             return f"{prefix} · Botão {item.code}"
+        if item.kind == "hid_pov":
+            vendor = _format_hid_vendor(str(item.device_id))
+            prefix = f"Volante {vendor}" if vendor != "HID" else "Volante HID"
+            return f"{prefix} · {_POV_LABELS[str(item.code)]}"
         return f"Tecla {str(item.code).replace('_', ' ').upper()}"
 
     if all(item.kind in ("joy_btn", "joy_pov") for item in combo):
@@ -834,7 +1056,7 @@ def format_ptt_binding(binding: str | None) -> str:
             parts = " + ".join(_format_part_short(item, include_device=False) for item in combo)
             return f"Volante Xbox #{dev_id + 1} · {parts}"
 
-    if all(item.kind == "hid_btn" for item in combo):
+    if all(item.kind in ("hid_btn", "hid_pov") for item in combo):
         devices = {item.device_id for item in combo}
         if len(devices) == 1:
             dev_key = str(next(iter(devices)))
@@ -854,12 +1076,16 @@ def _select_deduped_capture(captured: list[PttInput]) -> list[PttInput]:
     """Evita duplicar um mesmo aperto fisico entre XInput, WinMM e Raw Input HID."""
     has_xinput = any(i.kind == "xinput_btn" for i in captured)
     has_joy = any(i.kind in ("joy_btn", "joy_pov") for i in captured)
+    has_joy_pov = any(i.kind == "joy_pov" for i in captured)
     result: list[PttInput] = []
     for item in captured:
         if item.kind == "hid_btn":
             if has_xinput:
                 continue
             if has_joy and int(item.code) <= 32:
+                continue
+        elif item.kind == "hid_pov":
+            if has_xinput or has_joy_pov:
                 continue
         elif item.kind in ("joy_btn", "joy_pov") and has_xinput:
             continue
@@ -943,6 +1169,9 @@ def capture_next_ptt_binding(
     hid_reader = _RawHidReader()
     hid_started = hid_reader.start()
     hid_baseline: dict[str, frozenset[int]] = hid_reader.get_all_pressed() if hid_started else {}
+    hid_pov_baseline: dict[str, str | None] = (
+        hid_reader.get_all_povs() if (hid_started and hasattr(hid_reader, "get_all_povs")) else {}
+    )
 
     def _poll_device_discovery() -> None:
         if winmm is not None:
@@ -1011,11 +1240,18 @@ def capture_next_ptt_binding(
                                 _register_input(PttInput("xinput_btn", slot, bname))
 
             hid_now = hid_reader.get_all_pressed() if hid_started else {}
+            hid_pov_now = (
+                hid_reader.get_all_povs() if (hid_started and hasattr(hid_reader, "get_all_povs")) else {}
+            )
             if hid_started:
                 for dev_key, cur_btns in hid_now.items():
                     base_btns = hid_baseline.get(dev_key, frozenset())
                     for btn_num in sorted(cur_btns - base_btns):
                         _register_input(PttInput("hid_btn", dev_key, btn_num))
+                for dev_key, cur_pov in hid_pov_now.items():
+                    base_pov = hid_pov_baseline.get(dev_key)
+                    if cur_pov is not None and cur_pov != base_pov:
+                        _register_input(PttInput("hid_pov", dev_key, cur_pov))
 
             with lock:
                 if cancelled:
@@ -1041,6 +1277,9 @@ def capture_next_ptt_binding(
                                 still_down += 1
                         elif item.kind == "hid_btn":
                             if int(item.code) in hid_now.get(str(item.device_id), frozenset()):
+                                still_down += 1
+                        elif item.kind == "hid_pov":
+                            if hid_pov_now.get(str(item.device_id)) == item.code:
                                 still_down += 1
 
                     if still_down == 0:
@@ -1133,7 +1372,7 @@ class PushToTalkMonitor:
 
         joy_items = tuple(item for item in combo if item.kind in ("joy_btn", "joy_pov"))
         xi_items = tuple(item for item in combo if item.kind == "xinput_btn")
-        hid_items = tuple(item for item in combo if item.kind == "hid_btn")
+        hid_items = tuple(item for item in combo if item.kind in ("hid_btn", "hid_pov"))
         key_items = {str(item.code): item for item in combo if item.kind == "key"}
 
         started_any = False
@@ -1168,18 +1407,33 @@ class PushToTalkMonitor:
             started_any = True
 
         if hid_items:
-            hid_by_dev: dict[str, list[PttInput]] = {}
+            hid_btn_by_dev: dict[str, list[PttInput]] = {}
+            hid_pov_by_dev: dict[str, list[PttInput]] = {}
             for item in hid_items:
-                hid_by_dev.setdefault(str(item.device_id), []).append(item)
+                if item.kind == "hid_btn":
+                    hid_btn_by_dev.setdefault(str(item.device_id), []).append(item)
+                else:
+                    hid_pov_by_dev.setdefault(str(item.device_id), []).append(item)
 
             def _on_hid_change(dev_key: str, btns: frozenset[int]) -> None:
-                targets = hid_by_dev.get(dev_key)
+                targets = hid_btn_by_dev.get(dev_key)
                 if not targets:
                     return
                 updates = [(it, int(it.code) in btns) for it in targets]
                 self._apply_batch_states(updates)
 
-            reader = _RawHidReader(on_change=_on_hid_change)
+            def _on_hid_pov_change(dev_key: str, pov_dir: str | None) -> None:
+                targets = hid_pov_by_dev.get(dev_key)
+                if not targets:
+                    return
+                updates = [(it, pov_dir == it.code) for it in targets]
+                self._apply_batch_states(updates)
+
+            reader = (
+                _RawHidReader(on_change=_on_hid_change, on_pov_change=_on_hid_pov_change)
+                if hid_pov_by_dev
+                else _RawHidReader(on_change=_on_hid_change)
+            )
             if not reader.start():
                 logger.warning("Push-to-Talk via Raw Input HID indisponivel neste sistema.")
                 self.stop()

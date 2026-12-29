@@ -272,3 +272,110 @@ def test_ptt_monitor_xinput_and_hid_combos() -> None:
 def test_list_ptt_controllers_safe() -> None:
     ctrls = list_ptt_controllers()
     assert isinstance(ctrls, list)
+
+
+def test_windows_struct_sizes_and_hid_hat_switch() -> None:
+    import ctypes
+    from src.input.ptt import _JOYCAPSW, _RID_DEVICE_INFO, _decode_hid_hat_direction
+
+    assert ctypes.sizeof(_RID_DEVICE_INFO) == 32
+    assert ctypes.sizeof(_JOYCAPSW) == 728
+
+    # 8-way hat (0..7, null=8)
+    assert _decode_hid_hat_direction(0, 0, 7) == "up"
+    assert _decode_hid_hat_direction(2, 0, 7) == "right"
+    assert _decode_hid_hat_direction(4, 0, 7) == "down"
+    assert _decode_hid_hat_direction(6, 0, 7) == "left"
+    assert _decode_hid_hat_direction(1, 0, 7) is None
+    assert _decode_hid_hat_direction(8, 0, 7) is None
+    # 4-way hat (0..3)
+    assert _decode_hid_hat_direction(0, 0, 3) == "up"
+    assert _decode_hid_hat_direction(1, 0, 3) == "right"
+    assert _decode_hid_hat_direction(2, 0, 3) == "down"
+    assert _decode_hid_hat_direction(3, 0, 3) == "left"
+    assert _decode_hid_hat_direction(4, 0, 3) is None
+
+    # Parse, format & capture hid_pov + hid_btn combo
+    assert parse_ptt_combo("hid:046d:c262:pov:up") == (PttInput("hid_pov", "046d:c262", "up"),)
+    assert format_ptt_binding("hid:046d:c262:pov:up") == "Volante Logitech · D-Pad ↑"
+    assert (
+        format_ptt_binding("hid:046d:c262:btn:1+hid:046d:c262:pov:up")
+        == "Volante Logitech · Botão 1 + D-Pad ↑"
+    )
+
+    class _FakeHidPov:
+        def __init__(self, on_change=None, on_pov_change=None) -> None:
+            self._idx = 0
+            self._btn_seq = [
+                {},
+                {"046d:c262": frozenset({1})},
+                {"046d:c262": frozenset({1})},
+                {"046d:c262": frozenset()},
+            ]
+            self._pov_seq = [
+                {},
+                {},
+                {"046d:c262": "up"},
+                {"046d:c262": None},
+            ]
+
+        def start(self) -> bool:
+            return True
+
+        def stop(self) -> None:
+            return None
+
+        def get_all_pressed(self):
+            val = self._btn_seq[min(self._idx, len(self._btn_seq) - 1)]
+            return val
+
+        def get_all_povs(self):
+            val = self._pov_seq[min(self._idx, len(self._pov_seq) - 1)]
+            self._idx += 1
+            return val
+
+    with (
+        patch("src.input.ptt._get_winmm", return_value=None),
+        patch("src.input.ptt._get_xinput", return_value=None),
+        patch("src.input.ptt._RawHidReader", _FakeHidPov),
+        patch("src.input.ptt.pynput_kb", None),
+    ):
+        captured = capture_next_ptt_binding(timeout_sec=3.0)
+
+    assert captured == "hid:046d:c262:btn:1+hid:046d:c262:pov:up"
+
+    # PushToTalkMonitor with hid_btn + hid_pov combo
+    events: list[str] = []
+    holder: dict[str, object] = {}
+
+    class _MockHidPovReader:
+        def __init__(self, on_change=None, on_pov_change=None) -> None:
+            holder["btn_cb"] = on_change
+            holder["pov_cb"] = on_pov_change
+            self._alive = False
+
+        @property
+        def is_running(self) -> bool:
+            return self._alive
+
+        def start(self) -> bool:
+            self._alive = True
+            return True
+
+        def stop(self) -> None:
+            self._alive = False
+
+    mon = PushToTalkMonitor(
+        binding="hid:046d:c262:btn:1+hid:046d:c262:pov:up",
+        on_press=lambda: events.append("down"),
+        on_release=lambda: events.append("up"),
+    )
+    with patch("src.input.ptt._RawHidReader", _MockHidPovReader):
+        assert mon.start() is True
+        holder["btn_cb"]("046d:c262", frozenset({1}))  # type: ignore[misc]
+        assert events == []
+        holder["pov_cb"]("046d:c262", "up")  # type: ignore[misc]
+        assert events == ["down"]
+        holder["pov_cb"]("046d:c262", None)  # type: ignore[misc]
+        assert events == ["down", "up"]
+        mon.stop()

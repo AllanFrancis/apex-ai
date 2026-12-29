@@ -868,7 +868,14 @@ class WebUIBridge:
 
     async def _handle_ptt_capture(self, _request: web.Request) -> web.Response:
         loop = asyncio.get_running_loop()
-        captured = await loop.run_in_executor(None, lambda: capture_next_ptt_binding(timeout_sec=10.0))
+        was_running = self.app.ptt.is_running
+        if was_running:
+            await loop.run_in_executor(None, self.app.ptt.stop)
+        try:
+            captured = await loop.run_in_executor(None, lambda: capture_next_ptt_binding(timeout_sec=10.0))
+        finally:
+            if was_running and not self.app.ptt.is_running and self.app.ptt.binding:
+                await loop.run_in_executor(None, self.app.ptt.start)
         controllers = await loop.run_in_executor(None, list_ptt_controllers)
         return web.json_response(
             {

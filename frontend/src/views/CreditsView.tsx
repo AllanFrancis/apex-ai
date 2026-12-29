@@ -123,6 +123,24 @@ const CONTRIBUTORS: Contributor[] = [
     ],
   },
   {
+    id: 'thiago-trindade',
+    initials: 'TT',
+    name: 'Thiago Trindade',
+    origin: 'Inscrito · YouTube (@thiago.trindade) & Discord',
+    accent: 'sky',
+    contributions: [
+      {
+        id: 'tt-kaspersky-inno',
+        category: 'bug',
+        status: 'implemented',
+        title: 'Falso positivo no Kaspersky e migração para Inno Setup 6',
+        description:
+          'Reportou o bloqueio heurístico (HEUR:Trojan.Win32.Generic) no Kaspersky Plus e validou a nova build nativa em Inno Setup 6 (0/60 no VirusTotal) com metadados PE oficiais e pacote portátil.',
+        versionTag: 'v2.0.1',
+      },
+    ],
+  },
+  {
     id: 'paddock-47',
     initials: 'P47',
     name: 'Comunidade Paddock 47 & Pilotos Beta',

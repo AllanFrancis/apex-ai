@@ -605,6 +605,7 @@ def test_credits_tab_voice_nav_and_attributions() -> None:
     credits_tsx = Path("frontend/src/views/CreditsView.tsx").read_text(encoding="utf-8")
     assert "Fernando Neto" in credits_tsx
     assert "@derikdasb" in credits_tsx
+    assert "Thiago Trindade" in credits_tsx
     assert "All-in-One" in credits_tsx
     assert "solicitar a remoção" in credits_tsx
     assert "comprovação" in credits_tsx
@@ -620,3 +621,4 @@ def test_credits_tab_voice_nav_and_attributions() -> None:
     readme = Path("README.md").read_text(encoding="utf-8")
     assert "Fernando Neto" in readme
     assert "All-in-One" in readme
+    assert "Thiago Trindade" in readme

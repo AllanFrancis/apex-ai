@@ -214,11 +214,19 @@ def download_and_verify_update(
 
 
 def launch_verified_installer(installer_path: Path) -> None:
-    """Executa o instalador ja verificado em modo silencioso para atualizar e reabrir o Apex AI."""
+    """Executa o instalador Inno Setup ja verificado em modo silencioso para atualizar e reabrir o Apex AI."""
     if not installer_path.is_file():
         raise FileNotFoundError(f"Instalador não encontrado: {installer_path}")
     subprocess.Popen(
-        [str(installer_path), "--silent", "--relaunch"],
+        [
+            str(installer_path),
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+            "/CLOSEAPPLICATIONS",
+            "/SP-",
+            "/RELAUNCH",
+        ],
         cwd=str(installer_path.parent),
         creationflags=getattr(subprocess, "DETACHED_PROCESS", 0)
         | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),

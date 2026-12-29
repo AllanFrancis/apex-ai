@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import zipfile
+
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -27,12 +31,107 @@ def _run(cmd: list[str], cwd: Path = ROOT) -> None:
     subprocess.run(cmd, cwd=str(cwd), check=True)
 
 
-def _zip_directory(src_dir: Path, zip_path: Path) -> None:
+def _zip_directory(src_dir: Path, zip_path: Path, *, root_folder: str | None = None) -> None:
     zip_path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for file_path in sorted(src_dir.rglob("*")):
             if file_path.is_file():
-                zf.write(file_path, file_path.relative_to(src_dir))
+                rel = file_path.relative_to(src_dir)
+                arcname = Path(root_folder) / rel if root_folder else rel
+                zf.write(file_path, arcname)
+
+
+def _find_inno_setup_compiler() -> Path:
+    in_path = shutil.which("ISCC") or shutil.which("ISCC.exe")
+    if in_path:
+        return Path(in_path)
+    local_app = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+    candidates = [
+        local_app / "Programs" / "Inno Setup 6" / "ISCC.exe",
+        Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"),
+        Path(r"C:\Program Files\Inno Setup 6\ISCC.exe"),
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    raise FileNotFoundError(
+        "Inno Setup 6 (ISCC.exe) nao encontrado. Instale com: winget install JRSoftware.InnoSetup"
+    )
+
+
+def _parse_version_tuple(version: str) -> tuple[int, int, int, int]:
+    parts = [int(p) for p in version.split(".") if p.isdigit()]
+    while len(parts) < 4:
+        parts.append(0)
+    return (parts[0], parts[1], parts[2], parts[3])
+
+
+def _write_pyinstaller_version_file(dest: Path, version: str) -> Path:
+    """Gera metadados PE oficiais (VS_VERSION_INFO) embutidos no ApexAI.exe."""
+    v = _parse_version_tuple(version)
+    v_str = f"{v[0]}.{v[1]}.{v[2]}.{v[3]}"
+    content = f"""# UTF-8
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers={v},
+    prodvers={v},
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo(
+      [
+        StringTable(
+          '040904B0',
+          [
+            StringStruct('CompanyName', 'Paddock 47 / Apex AI'),
+            StringStruct('FileDescription', 'Apex AI — Engenheiro de Corrida para iRacing'),
+            StringStruct('FileVersion', '{v_str}'),
+            StringStruct('InternalName', 'ApexAI'),
+            StringStruct('LegalCopyright', 'Copyright (C) 2026 Paddock 47 / Apex AI (MIT)'),
+            StringStruct('OriginalFilename', 'ApexAI.exe'),
+            StringStruct('ProductName', 'Apex AI'),
+            StringStruct('ProductVersion', '{version}'),
+          ]
+        )
+      ]
+    ),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])
+  ]
+)
+"""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(content, encoding="utf-8")
+    return dest
+
+
+def _generate_wizard_bmps(logo_path: Path, work_dir: Path) -> tuple[Path, Path]:
+    """Gera bitmaps modernos escuros do assistente Inno Setup a partir da logo oficial."""
+    bg = (9, 12, 16)
+    with Image.open(logo_path) as raw:
+        logo = raw.convert("RGBA")
+
+        large_w, large_h = 164, 314
+        large = Image.new("RGB", (large_w, large_h), bg)
+        l_copy = logo.copy()
+        l_copy.thumbnail((128, 128), Image.Resampling.LANCZOS)
+        large.paste(l_copy, ((large_w - l_copy.width) // 2, (large_h - l_copy.height) // 2 - 20), l_copy)
+        large_path = work_dir / "wizard_large.bmp"
+        large.save(large_path, format="BMP")
+
+        small_w, small_h = 55, 58
+        small = Image.new("RGB", (small_w, small_h), bg)
+        s_copy = logo.copy()
+        s_copy.thumbnail((48, 48), Image.Resampling.LANCZOS)
+        small.paste(s_copy, ((small_w - s_copy.width) // 2, (small_h - s_copy.height) // 2), s_copy)
+        small_path = work_dir / "wizard_small.bmp"
+        small.save(small_path, format="BMP")
+
+    return large_path, small_path
 
 
 def _stage_default_models(models_dir: Path, staged_dir: Path) -> Path:
@@ -108,9 +207,15 @@ def build_release() -> Path:
         )
 
     ico_path = ROOT / "assets" / "branding" / "apex_ai.ico"
+    logo_path = ROOT / "assets" / "branding" / "apex_ai_logo.png"
     banner_path = ROOT / "assets" / "branding" / "apex_ai_banner.png"
-    if not ico_path.is_file() or not banner_path.is_file():
-        raise FileNotFoundError("Logo (.ico) ou banner (.png) nao encontrados em assets/branding/.")
+    if not ico_path.is_file() or not banner_path.is_file() or not logo_path.is_file():
+        raise FileNotFoundError("Logo (.ico/.png) ou banner (.png) nao encontrados em assets/branding/.")
+
+    iscc_exe = _find_inno_setup_compiler()
+    iss_script = ROOT / "scripts" / "apex_ai_installer.iss"
+    if not iss_script.is_file():
+        raise FileNotFoundError(f"Script Inno Setup ausente em {iss_script}")
 
     out_dir = ROOT / "builds" / f"v{version}"
     work_dir = ROOT / "build" / f"release_v{version}"
@@ -156,6 +261,7 @@ def build_release() -> Path:
     # 1) Empacota o aplicativo principal standalone (ApexAI.exe + _internal com Python + libs + modelos offline + UI v2)
     app_dist = work_dir / "app_dist"
     app_build = work_dir / "app_build"
+    version_file = _write_pyinstaller_version_file(work_dir / "apex_ai_version_info.txt", version)
     _run(
         [
             py,
@@ -169,6 +275,8 @@ def build_release() -> Path:
             "ApexAI",
             "--icon",
             str(ico_path),
+            "--version-file",
+            str(version_file),
             "--distpath",
             str(app_dist),
             "--workpath",
@@ -290,44 +398,27 @@ def build_release() -> Path:
         encoding="utf-8",
     )
 
-    # 3) Compacta o aplicativo assinado em apex_ai_payload.zip
-    payload_zip = work_dir / "apex_ai_payload.zip"
-    print(f"\n>>> Compactando {apex_dir} -> {payload_zip}...", flush=True)
-    _zip_directory(apex_dir, payload_zip)
-    ver_txt = work_dir / "payload_version.txt"
-    ver_txt.write_text(version, encoding="utf-8")
+    # 3) Gera pacote portatil oficial (ApexAI-Portable-<version>.zip) como alternativa sem instalador .exe
+    portable_zip = out_dir / f"ApexAI-Portable-{version}.zip"
+    print(f"\n>>> Gerando pacote portatil {apex_dir} -> {portable_zip}...", flush=True)
+    _zip_directory(apex_dir, portable_zip, root_folder="ApexAI")
 
-    # 4) Empacota o Instalador grafico standalone (ApexAI-Setup-<version>.exe)
+    # 4) Compila instalador nativo profissional com Inno Setup 6 (zero PyInstaller --onefile / zero PowerShell)
     setup_name = f"ApexAI-Setup-{version}"
-    setup_build = work_dir / "setup_build"
+    icon_hash = hashlib.sha256(ico_path.read_bytes()).hexdigest()[:8]
+    wizard_large, wizard_small = _generate_wizard_bmps(logo_path, work_dir)
     _run(
         [
-            py,
-            "-m",
-            "PyInstaller",
-            "--noconfirm",
-            "--clean",
-            "--onefile",
-            "--windowed",
-            "--name",
-            setup_name,
-            "--icon",
-            str(ico_path),
-            "--distpath",
-            str(out_dir),
-            "--workpath",
-            str(setup_build),
-            "--specpath",
-            str(work_dir),
-            "--add-data",
-            f"{payload_zip};.",
-            "--add-data",
-            f"{ver_txt};.",
-            "--add-data",
-            f"{ico_path};.",
-            "--add-data",
-            f"{banner_path};.",
-            str(ROOT / "scripts" / "installer_gui.py"),
+            str(iscc_exe),
+            f"/DAppVersion={version}",
+            f"/DSourceDir={apex_dir}",
+            f"/DOutputDir={out_dir}",
+            f"/DOutputBaseFilename={setup_name}",
+            f"/DIconFile={ico_path}",
+            f"/DIconHash={icon_hash}",
+            f"/DWizardImageFile={wizard_large}",
+            f"/DWizardSmallImageFile={wizard_small}",
+            str(iss_script),
         ]
     )
 
@@ -337,6 +428,7 @@ def build_release() -> Path:
 
     # 5) Gera release_manifest.json assinado com Ed25519 + SHA256SUMS.txt
     installer_sha256 = sha256_file(installer_exe)
+    portable_sha256 = sha256_file(portable_zip)
     release_manifest = sign_manifest(
         {
             "app": "Apex AI",
@@ -344,6 +436,9 @@ def build_release() -> Path:
             "installer_filename": installer_exe.name,
             "installer_size_bytes": installer_exe.stat().st_size,
             "installer_sha256": installer_sha256,
+            "portable_filename": portable_zip.name,
+            "portable_size_bytes": portable_zip.stat().st_size,
+            "portable_sha256": portable_sha256,
             "exe_sha256": exe_sha256,
             "built_at": built_at,
         },
@@ -358,6 +453,7 @@ def build_release() -> Path:
     sums_path = out_dir / "SHA256SUMS.txt"
     sums_path.write_text(
         f"{installer_sha256}  {installer_exe.name}\n"
+        f"{portable_sha256}  {portable_zip.name}\n"
         f"{exe_sha256}  ApexAI.exe\n",
         encoding="utf-8",
     )
@@ -366,13 +462,16 @@ def build_release() -> Path:
     sig_ok, sig_msg = verify_manifest_signature(release_manifest, OFFICIAL_PUBLIC_KEY_B64)
     assert sig_ok, f"Falha na verificacao da assinatura: {sig_msg}"
     assert verify_file_integrity(installer_exe, installer_sha256), "Falha no SHA-256 do instalador!"
+    assert verify_file_integrity(portable_zip, portable_sha256), "Falha no SHA-256 do pacote portatil!"
     assert verify_file_integrity(apex_exe, exe_sha256), "Falha no SHA-256 do ApexAI.exe!"
 
     size_mb = installer_exe.stat().st_size / (1024 * 1024)
+    port_mb = portable_zip.stat().st_size / (1024 * 1024)
     print("\n============================================================")
     print(f"  BUILD OFICIAL CONCLUIDA E ASSINADA (v{version})")
     print("============================================================")
     print(f"  Instalador : {installer_exe} ({size_mb:.1f} MB)")
+    print(f"  Portatil   : {portable_zip} ({port_mb:.1f} MB)")
     print(f"  Manifesto  : {manifest_path}")
     print(f"  Checksums  : {sums_path}")
     print(f"  Assinatura : {sig_msg}")

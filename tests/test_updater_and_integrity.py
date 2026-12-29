@@ -352,3 +352,41 @@ def test_perform_install_versions_icon_and_updates_shortcuts_on_icon_change(tmp_
     assert (user_data / ".env").read_text(encoding="utf-8") == "GEMINI_API_KEY=keep_me\n"
     assert len(notified) == 3 and notified[-1] == []
 
+
+def test_inno_setup_installer_flags_version_metadata_and_no_powershell(tmp_path: Path, monkeypatch) -> None:
+    import scripts.build_release as br
+    from src.updater.updater import launch_verified_installer
+
+    captured: list[list[str]] = []
+    monkeypatch.setattr(
+        "src.updater.updater.subprocess.Popen",
+        lambda cmd, **kwargs: captured.append(list(cmd)),
+    )
+    fake_setup = tmp_path / "ApexAI-Setup-2.0.1.exe"
+    fake_setup.write_bytes(b"MZ")
+    launch_verified_installer(fake_setup)
+    assert len(captured) == 1
+    cmd = captured[0]
+    assert "/VERYSILENT" in cmd
+    assert "/CLOSEAPPLICATIONS" in cmd
+    assert "/RELAUNCH" in cmd
+    assert "--silent" not in cmd
+
+    repo_root = Path(__file__).resolve().parents[1]
+    iss_text = (repo_root / "scripts" / "apex_ai_installer.iss").read_text(encoding="utf-8")
+    assert "VersionInfoCompany=Paddock 47 / Apex AI" in iss_text
+    assert "BrazilianPortuguese.isl" in iss_text
+    assert "HasCmdArg('--silent')" in iss_text
+    assert "/VERYSILENT" in iss_text
+    assert "user_data" not in iss_text.split("[InstallDelete]")[1].split("[Files]")[0]
+    assert "ExecutionPolicy" not in iss_text
+    assert "WScript.Shell" not in iss_text
+    assert "taskkill" not in iss_text.lower()
+
+    ver_file = br._write_pyinstaller_version_file(tmp_path / "ver.txt", "2.0.1")
+    ver_text = ver_file.read_text(encoding="utf-8")
+    assert "Paddock 47 / Apex AI" in ver_text
+    assert "ApexAI.exe" in ver_text
+    assert "2.0.1.0" in ver_text
+
+

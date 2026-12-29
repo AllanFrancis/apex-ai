@@ -26,12 +26,12 @@ def _has_package(name: str) -> bool:
 logger = logging.getLogger(__name__)
 
 RACING_STT_PROMPT = (
-    "Apex, engenheiro, box, pit, combustível, litros, pneus, composto seco, chuva, "
-    "SOF, iRating, overlay, grid, relative, radar, delta, mapa da pista, mapa no programa, "
-    "fast repair, para-brisa, undercut, stint, incidente, volume, aumentar, abaixar, mutar, "
-    "chat, boa noite, boa corrida, sorry, thanks, desculpa, obrigado, passa esquerda, passa direita, "
-    "telemetria, discord, configurações, entrar no box, "
-    "apenas abastecer, trocar pneus."
+    "iRacing, Apex, engenheiro, box, pit, combustível, litros, pneus, desgaste, composto seco, chuva, "
+    "SOF, iRating, Safety Rating, gap, carro da frente, carro de trás, overlay, grid, relative, radar, "
+    "delta, mapa da pista, reparo rápido, fast repair, para-brisa, undercut, stint, incidente, "
+    "volume, aumentar, abaixar, silenciar, reverter, desfazer, Faber, Cadu, Jeff, Edresson, Antônio, Francisca, "
+    "chat, boa corrida, sorry, thanks, desculpa, obrigado, telemetria, discord, configurações, "
+    "entrar no box, apenas abastecer, trocar pneus."
 )
 
 # Alucinacoes classicas do Whisper quando recebe silencio / ruido baixo

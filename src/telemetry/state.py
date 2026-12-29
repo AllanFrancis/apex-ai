@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import IntEnum
+import math
+import statistics
 from typing import Any
 
 
@@ -232,6 +234,11 @@ class RaceState:
     total_cars: int = 0
     session_time_remain_sec: float | None = None
     session_laps_remain: int | None = None
+    session_state: int = 4  # irsdk_SessionState (4=Racing, 5=Checkered, 6=CoolDown)
+    race_finished: bool = False
+    leader_est_lap_time_sec: float | None = None
+    leader_lap_dist_pct: float | None = None
+    car_est_lap_time_sec: float | None = None
     session_flags: int = 0
     active_flags: list[str] = field(default_factory=list)
     speed_kph: float = 0.0
@@ -380,6 +387,7 @@ class RaceState:
                 "laps_remaining": round(self.fuel.laps_remaining, 2)
                 if self.fuel.laps_remaining is not None
                 else None,
+                **compute_fuel_strategy(self),
             },
             "timing": {
                 "lap": self.timing.current_lap,
@@ -548,6 +556,77 @@ def decode_session_flags(raw_flags: int) -> list[str]:
         if raw_flags & bit:
             flags.append(name)
     return flags
+
+
+def compute_fuel_strategy(state: RaceState, extra_laps_margin: float = 0.8) -> dict[str, Any]:
+    """Calcula voltas restantes, combustivel necessario e autonomia ate o fim seguindo regras do iRacing."""
+    avg = state.fuel.avg_per_lap_l
+    best = state.timing.best_lap_time_sec
+    recent = [t for t in state.timing.recent_lap_times_sec if t and t > 10.0]
+    if best and best > 10.0:
+        clean_recent = [t for t in recent if best * 0.98 <= t <= best * 1.08]
+    else:
+        clean_recent = recent
+
+    ref_lap: float | None = None
+    if state.leader_est_lap_time_sec is not None and state.leader_est_lap_time_sec > 10.0:
+        ref_lap = float(state.leader_est_lap_time_sec)
+    elif clean_recent:
+        ref_lap = float(statistics.median(clean_recent))
+    elif best is not None and best > 10.0:
+        ref_lap = float(best)
+    elif state.timing.last_lap_time_sec is not None and state.timing.last_lap_time_sec > 10.0:
+        ref_lap = float(state.timing.last_lap_time_sec)
+    elif state.car_est_lap_time_sec is not None and state.car_est_lap_time_sec > 10.0:
+        ref_lap = float(state.car_est_lap_time_sec)
+
+    race_laps_rem: float | None = None
+    if state.race_finished or state.session_state == 6:
+        race_laps_rem = 0.0
+    elif state.session_laps_remain is not None and 0 <= state.session_laps_remain < 32767:
+        if state.session_laps_remain == 0:
+            race_laps_rem = 0.0
+        elif state.is_on_track and state.timing.current_lap >= 1:
+            player_dist = max(0.0, min(0.999, float(state.timing.lap_dist_pct or 0.0)))
+            race_laps_rem = max(0.0, float(state.session_laps_remain) - player_dist)
+        else:
+            race_laps_rem = float(state.session_laps_remain)
+    elif state.session_time_remain_sec is not None and ref_lap is not None and ref_lap > 10.0:
+        player_dist = max(0.0, min(0.999, float(state.timing.lap_dist_pct or 0.0)))
+        player_rem_lap = max(0.0, 1.0 - player_dist)
+        if state.leader_lap_dist_pct is not None and 0.0 <= state.leader_lap_dist_pct < 1.0:
+            leader_dist = float(state.leader_lap_dist_pct)
+        else:
+            leader_dist = player_dist
+        leader_time_to_sf = max(0.0, 1.0 - leader_dist) * ref_lap
+        time_after_sf = max(0.0, float(state.session_time_remain_sec) - leader_time_to_sf)
+        full_laps_after = math.ceil(time_after_sf / ref_lap) if time_after_sf > 0.05 else 0
+        race_laps_rem = player_rem_lap + full_laps_after
+
+    if avg is None or avg <= 0.0 or race_laps_rem is None:
+        return {
+            "race_laps_remaining_est": round(race_laps_rem, 2) if race_laps_rem is not None else None,
+            "fuel_needed_total_l": None,
+            "fuel_to_add_l": None,
+            "fuel_margin_laps": None,
+            "can_finish_without_pit": None,
+        }
+
+    total_needed_with_margin = (race_laps_rem + max(0.0, float(extra_laps_margin))) * avg
+    to_add = max(0.0, total_needed_with_margin - state.fuel.level_l)
+    if state.fuel.max_capacity_l is not None:
+        max_addable = max(0.0, state.fuel.max_capacity_l - state.fuel.level_l)
+        to_add = min(to_add, max_addable)
+    laps_in_tank = state.fuel.level_l / avg
+    margin_laps = laps_in_tank - race_laps_rem
+    can_finish = (race_laps_rem <= 0.0) or (laps_in_tank >= (race_laps_rem + 0.15))
+    return {
+        "race_laps_remaining_est": round(race_laps_rem, 2),
+        "fuel_needed_total_l": round(total_needed_with_margin, 2),
+        "fuel_to_add_l": round(to_add, 2),
+        "fuel_margin_laps": round(margin_laps, 2),
+        "can_finish_without_pit": bool(can_finish),
+    }
 
 
 def format_lap_time(seconds: float | None) -> str:

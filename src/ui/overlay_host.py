@@ -4,13 +4,13 @@ import asyncio
 import ctypes
 import logging
 import os
-from pathlib import Path
 import threading
 import time
 from typing import Any
 
 import aiohttp
 
+from src.diagnostics.gc_guard import QtMainThreadGCGuard
 from src.telemetry.state import RaceState, RivalInfo, TrackWetness
 
 logger = logging.getLogger(__name__)
@@ -32,7 +32,7 @@ def _parse_ir_k(raw: Any) -> int | None:
 
 def _deserialize_rival(d: dict[str, Any]) -> RivalInfo:
     logo = str(d.get("logo") or "").strip()
-    car_screen = Path(logo).stem if logo else str(d.get("class_name") or "")
+    car_screen = os.path.splitext(os.path.basename(logo.replace("\\", "/")))[0] if logo else str(d.get("class_name") or "")
     pos = int(d.get("pos") or 0)
     num = str(d.get("num") or "")
     try:
@@ -266,7 +266,11 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
     qt_app.setQuitOnLastWindowClosed(False)
     load_app_fonts()
 
-    state_lock = threading.Lock()
+    gc_guard = QtMainThreadGCGuard(interval_ms=2500)
+    gc_guard.install(qt_app)
+
+    inbox_lock = threading.Lock()
+    pending_inbox: dict[str, dict[str, Any] | None] = {"state": None, "fast": None}
     shared_state = RaceState()
     apex_live: dict[str, Any] = {
         "voice_enabled": False,
@@ -289,16 +293,13 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
     patch_loop_ref: dict[str, asyncio.AbstractEventLoop | None] = {"loop": None}
 
     def _get_state() -> RaceState:
-        with state_lock:
-            return shared_state
+        return shared_state
 
     def _get_apex_live() -> dict[str, Any]:
-        with state_lock:
-            return dict(apex_live)
+        return dict(apex_live)
 
     def _get_track_points(track_name: str) -> list[tuple[float, float]] | None:
-        with state_lock:
-            return track_points_cache.get(track_name)
+        return track_points_cache.get(track_name)
 
     def _schedule_patch(payload: dict[str, Any]) -> None:
         loop = patch_loop_ref["loop"]
@@ -343,9 +344,76 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
     sigs.reset_requested.connect(_do_reset)
     sigs.quit_requested.connect(qt_app.quit)
 
-    def _ws_thread() -> None:
-        import json
+    def _apply_inbox_msg(msg: dict[str, Any]) -> None:
+        apply_bridge_messages_to_state(shared_state, msg)
+        mtype = msg.get("type")
+        if mtype == "fast":
+            apex_live["voice_rms"] = float(msg.get("voice_rms") or 0.0)
+            apex_live["output_rms"] = float(msg.get("output_rms") or 0.0)
+            speaking_now = bool(msg.get("is_speaking", False))
+            apex_live["is_speaking"] = speaking_now
+            v_st = (
+                str(msg.get("voice_status") or "disabled")
+                if msg.get("voice_status") is not None
+                else str(apex_live.get("voice_status") or "disabled")
+            )
+            apex_live["voice_status"] = v_st
+            if speaking_now or v_st in ("ptt_recording", "thinking", "processing", "transcribing"):
+                apex_live["last_activity_ts"] = time.time()
+            return
+        if mtype != "state":
+            return
+        pts = msg.get("track_map_points")
+        tname = shared_state.track_name
+        if isinstance(pts, list) and tname and tname != "Unknown":
+            track_points_cache[tname] = [(float(p[0]), float(p[1])) for p in pts if len(p) >= 2]
+        voice_msg = msg.get("voice")
+        if isinstance(voice_msg, dict):
+            apex_live["voice_enabled"] = bool(voice_msg.get("enabled", False))
+            apex_live["voice_status"] = str(voice_msg.get("status") or "disabled")
+            apex_live["is_speaking"] = bool(voice_msg.get("is_speaking", False))
+        feed_msg = msg.get("feed")
+        if isinstance(feed_msg, list):
+            sig_parts = []
+            for kind_key, target_key in (("pilot", "last_pilot"), ("radio", "last_reply"), ("pit", "last_action")):
+                found = next(
+                    (it for it in reversed(feed_msg) if isinstance(it, dict) and it.get("kind") == kind_key),
+                    None,
+                )
+                apex_live[target_key] = dict(found) if found is not None else None
+                sig_parts.append(f"{found.get('time', '')}|{found.get('text', '')}" if isinstance(found, dict) else "")
+            cur_sig = "||".join(sig_parts)
+            if cur_sig != last_feed_sig["value"]:
+                if last_feed_sig["value"] or any(sig_parts):
+                    apex_live["last_activity_ts"] = time.time()
+                last_feed_sig["value"] = cur_sig
+        ov_msg = msg.get("overlays")
+        if isinstance(ov_msg, dict) and isinstance(ov_msg.get("apex_ai"), dict):
+            apex_live["show_context_cards"] = bool(ov_msg["apex_ai"].get("show_context_cards", False))
+        if isinstance(ov_msg, dict):
+            serialized = json.dumps(ov_msg, sort_keys=True)
+            if serialized != last_cfg_json["value"]:
+                last_cfg_json["value"] = serialized
+                manager.apply_config(ov_msg)
+        reset_seq = int(msg.get("overlays_reset_seq") or 0)
+        if reset_seq > last_reset_seq["value"]:
+            last_reset_seq["value"] = reset_seq
+            _do_reset()
 
+    import json
+
+    def _pump_inbox() -> None:
+        with inbox_lock:
+            st_msg = pending_inbox["state"]
+            fast_msg = pending_inbox["fast"]
+            pending_inbox["state"] = None
+            pending_inbox["fast"] = None
+        if st_msg is not None:
+            _apply_inbox_msg(st_msg)
+        if fast_msg is not None:
+            _apply_inbox_msg(fast_msg)
+
+    def _ws_thread() -> None:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         patch_loop_ref["loop"] = loop
@@ -367,57 +435,10 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
                                     msg = json.loads(raw.data)
                                 except ValueError:
                                     continue
-                                with state_lock:
-                                    apply_bridge_messages_to_state(shared_state, msg)
-                                    mtype = msg.get("type")
-                                    if mtype == "fast":
-                                        apex_live["voice_rms"] = float(msg.get("voice_rms") or 0.0)
-                                        apex_live["output_rms"] = float(msg.get("output_rms") or 0.0)
-                                        speaking_now = bool(msg.get("is_speaking", False))
-                                        apex_live["is_speaking"] = speaking_now
-                                        v_st = str(msg.get("voice_status") or "disabled") if msg.get("voice_status") is not None else str(apex_live.get("voice_status") or "disabled")
-                                        apex_live["voice_status"] = v_st
-                                        if speaking_now or v_st in ("ptt_recording", "thinking", "processing", "transcribing"):
-                                            apex_live["last_activity_ts"] = time.time()
-                                    elif mtype == "state":
-                                        pts = msg.get("track_map_points")
-                                        tname = shared_state.track_name
-                                        if isinstance(pts, list) and tname and tname != "Unknown":
-                                            track_points_cache[tname] = [(float(p[0]), float(p[1])) for p in pts if len(p) >= 2]
-                                        voice_msg = msg.get("voice")
-                                        if isinstance(voice_msg, dict):
-                                            apex_live["voice_enabled"] = bool(voice_msg.get("enabled", False))
-                                            apex_live["voice_status"] = str(voice_msg.get("status") or "disabled")
-                                            apex_live["is_speaking"] = bool(voice_msg.get("is_speaking", False))
-                                        feed_msg = msg.get("feed")
-                                        if isinstance(feed_msg, list):
-                                            sig_parts = []
-                                            for kind_key, target_key in (("pilot", "last_pilot"), ("radio", "last_reply"), ("pit", "last_action")):
-                                                found = next(
-                                                    (it for it in reversed(feed_msg) if isinstance(it, dict) and it.get("kind") == kind_key),
-                                                    None,
-                                                )
-                                                apex_live[target_key] = dict(found) if found is not None else None
-                                                sig_parts.append(f"{found.get('time', '')}|{found.get('text', '')}" if isinstance(found, dict) else "")
-                                            cur_sig = "||".join(sig_parts)
-                                            if cur_sig != last_feed_sig["value"]:
-                                                if last_feed_sig["value"] or any(sig_parts):
-                                                    apex_live["last_activity_ts"] = time.time()
-                                                last_feed_sig["value"] = cur_sig
-                                        ov_msg = msg.get("overlays")
-                                        if isinstance(ov_msg, dict) and isinstance(ov_msg.get("apex_ai"), dict):
-                                            apex_live["show_context_cards"] = bool(ov_msg["apex_ai"].get("show_context_cards", False))
-                                if msg.get("type") == "state":
-                                    ov_cfg = msg.get("overlays")
-                                    if isinstance(ov_cfg, dict):
-                                        serialized = json.dumps(ov_cfg, sort_keys=True)
-                                        if serialized != last_cfg_json["value"]:
-                                            last_cfg_json["value"] = serialized
-                                            sigs.config_changed.emit(ov_cfg)
-                                    reset_seq = int(msg.get("overlays_reset_seq") or 0)
-                                    if reset_seq > last_reset_seq["value"]:
-                                        last_reset_seq["value"] = reset_seq
-                                        sigs.reset_requested.emit()
+                                mtype = msg.get("type")
+                                if mtype in ("state", "fast"):
+                                    with inbox_lock:
+                                        pending_inbox[mtype] = msg
                 except Exception:
                     await asyncio.sleep(0.4)
 
@@ -429,6 +450,10 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
 
     worker = threading.Thread(target=_ws_thread, name="ApexOverlayHostWS", daemon=True)
     worker.start()
+
+    pump_timer = QTimer()
+    pump_timer.timeout.connect(_pump_inbox)
+    pump_timer.start(33)
 
     watchdog = QTimer()
 
@@ -452,6 +477,8 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
         qt_app.exec()
     finally:
         stop_event.set()
+        pump_timer.stop()
         watchdog.stop()
         manager.close_all()
         worker.join(timeout=1.5)
+        gc_guard.uninstall()

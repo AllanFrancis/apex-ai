@@ -7,7 +7,7 @@ from typing import Any
 import unicodedata
 
 from src.actions.pit_controller import PitController
-from src.telemetry.state import RaceState, decode_pit_service_plan
+from src.telemetry.state import RaceState, compute_fuel_strategy, decode_pit_service_plan
 
 
 VALID_OVERLAY_IDS = (
@@ -113,6 +113,11 @@ def _normalize(text: str) -> str:
     return re.sub(r"\s+", " ", clean).strip()
 
 
+def _strip_inner_punct(norm: str) -> str:
+    cleaned = re.sub(r"(?<!\d)[,.;:!?]+|[,.;:!?]+(?!\d)", " ", norm)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
 def _fix_stt_typos(norm: str) -> str:
     """Corrige erros foneticos inequivocos do STT pt-BR sem alterar o sentido."""
     fixed = re.sub(r"\b(?:xat|chete)\b", "chat", norm)
@@ -120,6 +125,19 @@ def _fix_stt_typos(norm: str) -> str:
     fixed = re.sub(r"\b(?:abastesse|abastese|ababstec\w*)\b", "abastecer", fixed)
     fixed = re.sub(r"\b(?:pitwall|pit uol)\b", "pit wall", fixed)
     fixed = re.sub(r"\b(?:discorde|discor)\b", "discord", fixed)
+    fixed = re.sub(r"\b(?:gris|griche|gride)\b", "grid", fixed)
+    fixed = re.sub(r"\bcom\s+mutar\b", "como ta", fixed)
+    fixed = re.sub(r"\bfabir\b", "faber", fixed)
+    fixed = re.sub(r"\bcadupe?\b", "cadu", fixed)
+    fixed = re.sub(r"\bprocar\b", "trocar", fixed)
+    fixed = re.sub(r"\bpaul\s+gap\b", "qual o gap", fixed)
+    fixed = re.sub(r"\b(?:caudando|call\s+dano|qual\s+dando)\b", "qual dano", fixed)
+    fixed = re.sub(r"\b(?:espineo|espineus|os\s+pineo|pinio)\b", "os pneus", fixed)
+    fixed = re.sub(r"\b(?:nao|no)\s+e\s+racing\b", "no iracing", fixed)
+    fixed = re.sub(r"\b(?:overlilicoes|overleis|overlei)\b", "overlays", fixed)
+    fixed = re.sub(r"\bpetiva\b", "ativa", fixed)
+    fixed = re.sub(r"\binisativa\b", "desativa", fixed)
+    fixed = re.sub(r"\breparar\s+o\s+rapida\b", "reparo rapido", fixed)
     fixed = re.sub(r"\bboz\b", "box", fixed)
     fixed = re.sub(r"\b(?:voleide|volei|vole)\s+(?:(?:de|do|da)\s+)?", "overlay de ", fixed)
     fixed = re.sub(r"\b(?:optemos|pouco temos)\s+no\s+(?:box|pit)\b", "o que temos no box", fixed)
@@ -413,6 +431,15 @@ class CommandRouter:
         return False
 
     @staticmethod
+    def _is_aborted_speech(norm: str) -> bool:
+        return bool(
+            re.search(
+                r"\b(?:esquece|esqueca|deixa\s+pra\s+la|deixa\s+quieto|nada\s+nao|cancela\s+a\s+fala|ignora\s+isso|nao\s+era\s+nada)\b",
+                norm,
+            )
+        )
+
+    @staticmethod
     def _parse_revert_action(norm: str) -> list[CommandAction]:
         if re.match(r"^(?:como|o\s+que|pra\s+que|para\s+que|qual)\b", norm):
             return []
@@ -536,7 +563,7 @@ class CommandRouter:
             return []
         has_switch_verb = bool(
             re.search(
-                r"\b(troca|trocar|muda|mudar|altera|alterar|coloca|colocar|bota|botar|usa|usar|ativa|ativar|volta|voltar|escolhe|escolher|poe|por)\b",
+                r"\b(troca|trocar|muda|mudar|altera|alterar|coloca|colocar|bota|botar|usa|usar|ativa|ativar|volta|voltar|escolhe|escolher|poe|por|quero|queria)\b",
                 norm,
             )
         )
@@ -681,7 +708,9 @@ class CommandRouter:
         """Extrai acoes oficiais de pit/chat/tela/volume de uma frase em portugues sem usar IA."""
         if CommandRouter.is_corrupted_or_noise(text):
             return []
-        norm = _fix_stt_typos(_normalize(_strip_wake_prefix(text)))
+        norm = _strip_inner_punct(_fix_stt_typos(_normalize(_strip_wake_prefix(text))))
+        if CommandRouter._is_aborted_speech(norm):
+            return []
         actions: list[CommandAction] = []
 
         if any(
@@ -700,6 +729,9 @@ class CommandRouter:
                 "o que vou fazer no box",
                 "qual o plano de box",
                 "plano de box",
+                "qual a configuracao do box",
+                "configuracao do box",
+                "configuracao do pit",
             )
         ):
             return []
@@ -708,7 +740,17 @@ class CommandRouter:
         if revert_acts:
             return revert_acts
 
-        if "overlay" not in norm and any(
+        has_followup_service = bool(
+            re.search(
+                r"\b(?:apenas|somente|so|deixa|mantem|manter)\b",
+                norm,
+            )
+            and re.search(
+                r"\b(?:reparo\s+rapido|fast\s+repair|para-?brisa|parabrisa|vidro|pneus?|litros?|combustivel|gasolina|abastec\w*)\b",
+                norm,
+            )
+        )
+        if "overlay" not in norm and not has_followup_service and any(
             p in norm
             for p in (
                 "limpa tudo",
@@ -752,7 +794,13 @@ class CommandRouter:
             )
         )
 
-        if any(p in norm for p in ("sem combustivel", "nao abastece", "nao abastecer", "limpa combustivel", "limpar combustivel", "tira combustivel")):
+        if any(
+            p in norm
+            for p in ("sem combustivel", "nao abastece", "nao abastecer", "limpa combustivel", "limpar combustivel", "tira combustivel")
+        ) or re.search(
+            r"\b(?:desativa|desativar|desmarca|desmarcar|tira|tirar|limpa|limpar|cancela|cancelar|nao)\s+(?:o\s+)?(?:abastecimento|reabastecimento|combustivel|gasolina|fuel)\b",
+            norm,
+        ):
             actions.append(CommandAction("clear_fuel"))
         elif any(
             p in norm
@@ -898,10 +946,11 @@ class CommandRouter:
         actions.extend(voice_actions)
 
         # Navegacao de telas no programa Apex AI vs controle de overlays no Monitor 1
+        has_overlay_word = bool(re.search(r"\b(overlay|overlays|overland|overlands|uber|ubers)\b", norm))
         nav_actions = CommandRouter._parse_ui_navigation_actions(norm)
         if nav_actions:
             actions.extend(nav_actions)
-        elif not voice_actions:
+        elif not voice_actions and (not has_pit_service_action or has_overlay_word):
             overlay_actions = CommandRouter._parse_overlay_actions(norm)
             actions.extend(overlay_actions)
 
@@ -1391,6 +1440,13 @@ class CommandRouter:
                 reply="Não entendi o comando pelo rádio. Pode repetir?",
                 executed_descriptions=[],
             )
+        clean_norm = _strip_inner_punct(_fix_stt_typos(_normalize(_strip_wake_prefix(text))))
+        if self._is_aborted_speech(clean_norm):
+            return RoutedExecution(
+                handled=True,
+                reply="Beleza, ignorado.",
+                executed_descriptions=[],
+            )
         actions = self.parse_local_actions(text)
         if not actions:
             norm_box = _fix_stt_typos(_normalize(_strip_wake_prefix(text)))
@@ -1519,6 +1575,9 @@ class CommandRouter:
                 "o que vou fazer no box",
                 "qual o plano de box",
                 "plano de box",
+                "qual a configuracao do box",
+                "configuracao do box",
+                "configuracao do pit",
             )
         ):
             domains += 1
@@ -1528,12 +1587,16 @@ class CommandRouter:
             p in norm
             for p in (
                 "quantas pessoas tem na corrida",
+                "quantas pessoas estao na corrida",
+                "quantas pessoas estao na sala",
                 "quantas pessoas estao correndo",
                 "quantas pessoas na corrida",
                 "quantas pessoas na sala",
                 "quantos carros tem",
                 "quantos carros na sala",
                 "quantos carros na pista",
+                "quantos carros no grid",
+                "estamos esperando quantos carros",
                 "quantos pilotos",
             )
         ):
@@ -1627,13 +1690,16 @@ class CommandRouter:
                 "tenho dano",
                 "tem dano",
                 "algum dano",
+                "qual dano no carro",
+                "qual o dano no carro",
+                "tem dano no carro",
                 "tenho fast repair",
                 "quantos fast repair",
                 "tenho reparo rapido",
             )
         ):
             domains += 1
-        if any(p in norm for p in ("pressao dos pneus", "pressao fria", "qual composto", "qual pneu estou", "que pneu estou", "balanco de freio", "brake bias", "qual meu brake bias", "qual o balanco")):
+        if any(p in norm for p in ("pressao dos pneus", "pressao fria", "qual composto", "qual pneu estou", "que pneu estou", "desgaste dos pneus", "como ta os pneus", "como estao os pneus", "condicao dos pneus", "balanco de freio", "brake bias", "qual meu brake bias", "qual o balanco")):
             domains += 1
         if any(p in norm for p in ("quais vozes", "que vozes", "outras vozes", "quantas vozes", "lista de vozes", "trocar a voz", "trocar de voz", "mudar a voz")):
             domains += 1
@@ -1646,7 +1712,7 @@ class CommandRouter:
         Retorna handled=False para qualquer pergunta estrategica, aberta, composta,
         de curva, historico ou opiniao — garantindo que essas continuem indo ao Gemini.
         """
-        norm = _fix_stt_typos(_normalize(_strip_wake_prefix(text)))
+        norm = _strip_inner_punct(_fix_stt_typos(_normalize(_strip_wake_prefix(text))))
         if not norm:
             return RoutedExecution(handled=False, reply="")
 
@@ -1687,6 +1753,9 @@ class CommandRouter:
                 "o que vou fazer no box",
                 "qual o plano de box",
                 "plano de box",
+                "qual a configuracao do box",
+                "configuracao do box",
+                "configuracao do pit",
             )
         ):
             plan = decode_pit_service_plan(
@@ -1750,12 +1819,16 @@ class CommandRouter:
             p in norm
             for p in (
                 "quantas pessoas tem na corrida",
+                "quantas pessoas estao na corrida",
+                "quantas pessoas estao na sala",
                 "quantas pessoas estao correndo",
                 "quantas pessoas na corrida",
                 "quantas pessoas na sala",
                 "quantos carros tem",
                 "quantos carros na sala",
                 "quantos carros na pista",
+                "quantos carros no grid",
+                "estamos esperando quantos carros",
                 "quantos pilotos",
             )
         ):
@@ -1829,6 +1902,40 @@ class CommandRouter:
                 return RoutedExecution(handled=True, reply=". ".join(parts) + ".")
             return RoutedExecution(handled=True, reply="Dados de iRating ainda não disponíveis nesta sessão.")
 
+        if any(
+            p in norm
+            for p in (
+                "o combustivel da ate o fim",
+                "combustivel da ate o fim",
+                "combustivel vai dar",
+                "vai dar combustivel",
+                "da pra terminar sem abastecer",
+                "da para terminar sem abastecer",
+                "preciso abastecer",
+                "tenho combustivel pra terminar",
+                "tenho combustivel para terminar",
+                "combustivel suficiente",
+            )
+        ):
+            strat_f = compute_fuel_strategy(state)
+            can_fin = strat_f["can_finish_without_pit"]
+            margin = strat_f["fuel_margin_laps"]
+            to_add = strat_f["fuel_to_add_l"]
+            if can_fin is True and margin is not None:
+                return RoutedExecution(
+                    handled=True,
+                    reply=f"Sim, dá até o fim sem precisar abastecer — sobram cerca de {max(0.0, margin):.1f} voltas de margem.",
+                )
+            if can_fin is False and to_add is not None:
+                return RoutedExecution(
+                    handled=True,
+                    reply=f"Não dá até o fim sem parar. Você precisa abastecer cerca de {to_add:.0f} litros com margem de segurança.",
+                )
+            return RoutedExecution(
+                handled=True,
+                reply=f"Você tem {state.fuel.level_l:.1f} litros no tanque. Ainda coletando dados suficientes para confirmar até o fim.",
+            )
+
         if (
             any(
                 p in norm
@@ -1870,6 +1977,10 @@ class CommandRouter:
                 "em que posicao eu to",
                 "que posicao eu to",
                 "quantas voltas faltam",
+                "quantas voltas restam",
+                "quantas voltas restam de corrida",
+                "quantas voltas faltam de corrida",
+                "quantas voltas faltam na corrida",
                 "quanto tempo falta",
                 "em que volta estamos",
                 "qual volta estamos",
@@ -1891,6 +2002,13 @@ class CommandRouter:
                     bits.append(f"restam {mins} minutos e {secs} segundos")
                 else:
                     bits.append(f"restam {secs} segundos")
+            elif (
+                state.session_time_remain_sec is not None
+                and state.session_time_remain_sec <= 0
+                and state.is_on_track
+                and "race" in (state.session_type or "").lower()
+            ):
+                bits.append("o tempo acabou, estamos na volta final")
             if bits:
                 return RoutedExecution(handled=True, reply=", ".join(bits) + ".")
             return RoutedExecution(handled=True, reply="Dados de posição e tempo de sessão ainda não disponíveis.")
@@ -1900,6 +2018,10 @@ class CommandRouter:
             for p in (
                 "qual o gap",
                 "qual gap",
+                "gap do carro da frente",
+                "gap do carro de tras",
+                "qual o gap do carro da frente",
+                "qual o gap do carro de tras",
                 "distancia pro carro da frente",
                 "distancia para o carro da frente",
                 "distancia pro carro de tras",
@@ -1963,6 +2085,9 @@ class CommandRouter:
                 "tenho dano",
                 "tem dano",
                 "algum dano",
+                "qual dano no carro",
+                "qual o dano no carro",
+                "tem dano no carro",
                 "tenho fast repair",
                 "quantos fast repair",
                 "tenho reparo rapido",
@@ -1984,6 +2109,31 @@ class CommandRouter:
             return RoutedExecution(
                 handled=True,
                 reply=f"Você está com {state.incidents.my_incident_count} incidentes{lim}.{rep_txt} {fr_txt}",
+            )
+
+        if any(
+            p in norm
+            for p in (
+                "como esta o desgaste dos pneus",
+                "como ta o desgaste dos pneus",
+                "desgaste dos pneus",
+                "como ta os pneus",
+                "como estao os pneus",
+                "como ta a condicao dos pneus",
+                "condicao dos pneus",
+            )
+        ):
+            from src.rules.engine import RulesEngine
+
+            stint = RulesEngine.estimate_stint_status(state)
+            drop_txt = (
+                f", queda de ritmo estimada de {stint.pace_drop_sec:.1f} segundos"
+                if stint.pace_drop_sec is not None and stint.pace_drop_sec > 0.1
+                else ""
+            )
+            return RoutedExecution(
+                handled=True,
+                reply=f"Desgaste estimado {stint.wear_level}, com {stint.stint_laps} voltas neste stint{drop_txt}.",
             )
 
         if any(p in norm for p in ("pressao dos pneus", "pressao fria", "qual composto", "qual pneu estou", "que pneu estou")):

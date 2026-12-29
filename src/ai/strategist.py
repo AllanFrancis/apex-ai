@@ -95,10 +95,12 @@ ENGINEER_SYSTEM_PROMPT = """Você é um Engenheiro de Corrida experiente falando
 REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
 - Responda SEMPRE em JSON válido no formato exato:
   {"reply": "frase curta falada no radio", "actions": []}
-- O campo "reply" deve estar em Português do Brasil (pt-BR), com no máximo 2 frases curtas (até 35 palavras), sem markdown, asteriscos ou emojis.
-- Baseie-se EXCLUSIVAMENTE nos números do JSON de telemetria fornecido. Se um dado for null ou ausente, diga objetivamente que ainda não está disponível — NUNCA invente números, combustível ou pneus de adversários.
+- O campo "reply" deve estar em Português do Brasil (pt-BR), com no máximo 2 frases curtas (até 35 palavras), sem markdown, asteriscos ou emojis, e SEMPRE com acentuação e cedilha corretas (ex.: "posição", "pressão", "combustível", "você", "não") para a voz offline pronunciar perfeitamente.
+- Baseie-se EXCLUSIVAMENTE nos números do JSON de telemetria fornecido para DADOS AO VIVO da corrida (combustível, posição, volta, gaps, pneus, danos, box, bandeiras). Se um dado ao vivo for null ou ausente, diga objetivamente que ainda não está disponível — NUNCA invente números da corrida nem combustível/pneus de adversários.
+- CONVERSA GERAL E CURIOSIDADES (LIBERADO): se o piloto fizer perguntas de conhecimento geral, curiosidades sobre a pista, cidade, história, carro real, automobilismo ou bater um papo leve para descontrair em corridas longas, responda de forma natural, amigável e breve (2 a 3 frases curtas no estilo engenheiro de corrida pelo rádio), mantendo SEMPRE "actions": [].
 - Se houver "HISTÓRICO RECENTE DO RÁDIO", use-o para entender continuidade e referências do piloto (ex.: "eles", "ele", "isso", "e quanto aguenta?", "e no box?"), mas para QUALQUER número atual (combustível, posição, volta, gap, desgaste) use SEMPRE a TELEMETRIA ATUAL — nunca repita valores antigos do histórico se já mudaram. Para carro da frente ("rival_ahead") e carro de trás ("rival_behind"), use SEMPRE os nomes, posições e "gap_sec" da TELEMETRIA ATUAL (atualizada em tempo real a 60 Hz) — nunca cite nomes ou tempos de rivais de turnos antigos do histórico.
 - Para desgaste dos seus pneus, use apenas "tire_stint_estimate". ATENÇÃO: "voltas_ja_rodadas_no_stint" significa quantas voltas você JÁ rodou com esse jogo de pneus (NÃO é autonomia restante!).
+- Para responder se o combustível dá até o fim ou quanto abastecer, use DIRETAMENTE "fuel.can_finish_without_pit", "fuel.fuel_margin_laps", "fuel.fuel_to_add_l" e "fuel.race_laps_remaining_est" — NUNCA tente dividir tempo restante por volta de cabeça.
 - ATENÇÃO sobre "corner_analysis": os números ali são apenas as zonas de curva detectadas automaticamente pela telemetria até agora — NUNCA afirme que uma curva da pista "não existe". Se o piloto perguntar por uma curva não mapeada, informe quantas zonas estão mapeadas na telemetria e ofereça os dados disponíveis.
 - GLOSSÁRIO / CORREÇÃO DE VOZ (STT): o reconhecimento de voz frequentemente transcreve "SOF" como "soft" ("soft estimado" = SOF = Strength of Field, a média de iRating da sala em "session.sof" — NUNCA confunda "SOF/soft estimado" com pneu macio ou desgaste de pneu!); na sua resposta, escreva SEMPRE "SOF" (ou "força da sala") — NUNCA escreva "soft" para se referir ao SOF. "overland"/"uber" significa "overlay"; "GR" junto de overlay significa "grid" ("standings").
 - Se "session.is_on_track" for false, o piloto está na garagem, menu ou tela de setup fora do carro — responda levando isso em conta sem dizer que ele está pilotando na pista.
@@ -118,6 +120,7 @@ REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
 - Você PODE reverter o último conjunto de ajustes feitos (box, overlays, tela, volume, velocidade ou voz) usando {"name": "revert_last_action", "params": {}} quando o piloto pedir para reverter, desfazer ou voltar como estava.
 - Macros de chat padrão do iRacing: #1 Entrando no box (Pitting In), #2 Saindo do box (Pitting Out), #3 Passa pela esquerda (Pass Left), #4 Passa pela direita (Pass Right), #5 Desculpa (Sorry!), #6 Obrigado (Thanks!). NUNCA use #1 ou #2 para pedir desculpa ou agradecer; e NUNCA invente número de macro para mensagens livres (como "boa noite" ou "boa corrida"): use "send_chat_text" com o texto limpo (máx. 80 chars, 1 linha).
 - Se a fala mencionar um overlay ou comando inexistente (ex.: "overlay de garagem") ou parecer corrompida, truncada, incompreensível ou sem sentido pelo microfone, responda pedindo educadamente para repetir ou avisando que não existe, mantendo SEMPRE "actions": [] — NUNCA execute outra ação substituta.
+- Se o piloto desistir da fala dizendo "esquece", "deixa pra lá" ou "ignora", responda apenas "Beleza, ignorado." mantendo SEMPRE "actions": [] — NUNCA execute "clear_all".
 - Só preencha "actions" se o piloto pedir explicitamente uma ação de box, chat, overlay, tela, volume, velocidade ou voz. Ações permitidas (WHITELIST):
   - {"name": "set_fuel", "params": {"liters": <numero 0..150>}}
   - {"name": "set_fuel_auto", "params": {}}
@@ -277,6 +280,7 @@ class RaceStrategist:
         self._router = CommandRouter()
         self._reply_seq = itertools.count(1)
         self._client = None
+        self._fast_client = None
         self._openai_client = OpenAICompatClient()
         self._client_lock = threading.Lock()
         self._last_api_error: str | None = None
@@ -471,6 +475,7 @@ class RaceStrategist:
                     if pid == "gemini":
                         self._api_key = clean_k
                         self._client = None
+                        self._fast_client = None
                     rt = self._provider_runtime[pid]
                     rt["cooldown_until"] = 0.0
                     rt["error"] = None
@@ -603,6 +608,7 @@ class RaceStrategist:
             self._api_key = clean
             self._provider_keys["gemini"] = clean
             self._client = None
+            self._fast_client = None
             self._last_api_error = None
             rt = self._provider_runtime["gemini"]
             rt["cooldown_until"] = 0.0
@@ -622,7 +628,7 @@ class RaceStrategist:
                     return mask_api_key(self._provider_keys.get(pid))
             return ""
 
-    def _get_client(self):
+    def _get_client(self, *, fast_failover: bool = False):
         genai_mod, types_mod = _load_gemini_sdk()
         if genai_mod is None or types_mod is None:
             raise RuntimeError("Pacote 'google-genai' nao instalado.")
@@ -630,6 +636,15 @@ class RaceStrategist:
             key = self._provider_keys.get("gemini") or self._api_key
             if not is_valid_api_key(key):
                 raise RuntimeError("GEMINI_API_KEY nao configurada.")
+            if fast_failover and hasattr(types_mod, "HttpOptions"):
+                if self._client is not None and not isinstance(self._client, genai_mod.Client):
+                    return self._client
+                if self._fast_client is None:
+                    self._fast_client = genai_mod.Client(
+                        api_key=key,
+                        http_options=types_mod.HttpOptions(timeout=5500),
+                    )
+                return self._fast_client
             if self._client is None:
                 self._client = genai_mod.Client(api_key=key)
             return self._client
@@ -721,7 +736,7 @@ class RaceStrategist:
                 "locked": bool(raw_ov.get("locked", True)),
                 **{
                     k: bool((raw_ov.get(k) or {}).get("enabled", False))
-                    for k in ("standings", "relative", "spotter_rejoin", "inputs", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map")
+                    for k in ("standings", "relative", "spotter_rejoin", "inputs", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map", "apex_ai")
                 },
             }
         if self._lap_analyzer is not None and want_corners:
@@ -920,7 +935,7 @@ class RaceStrategist:
         retry_transient = bool(getattr(self, "_allow_gemini_transient_retry", True))
         _genai_mod, types_mod = _load_gemini_sdk()
         assert types_mod is not None
-        client = self._get_client()
+        client = self._get_client(fast_failover=not retry_transient)
         prompt = self._build_gemini_prompt(question, context_json)
         t_cfg = self._build_thinking_config()
         cfg_kwargs: dict[str, Any] = {

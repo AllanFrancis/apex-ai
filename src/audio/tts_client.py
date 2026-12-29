@@ -491,6 +491,70 @@ class GeminiTTSClient(BaseTTSClient):
             raise RuntimeError("Stream Gemini TTS encerrou sem retornar audio.")
 
 
+_PTBR_ACCENT_FIXES: dict[str, str] = {
+    "posicao": "posição",
+    "posicoes": "posições",
+    "pressao": "pressão",
+    "pressoes": "pressões",
+    "classificacao": "classificação",
+    "condicao": "condição",
+    "condicoes": "condições",
+    "atencao": "atenção",
+    "sessao": "sessão",
+    "direcao": "direção",
+    "configuracao": "configuração",
+    "projecao": "projeção",
+    "alteracao": "alteração",
+    "reversao": "reversão",
+    "voce": "você",
+    "nao": "não",
+    "combustivel": "combustível",
+    "rapido": "rápido",
+    "agua": "água",
+    "oleo": "óleo",
+    "distancia": "distância",
+    "media": "média",
+    "ultima": "última",
+    "minimo": "mínimo",
+    "maximo": "máximo",
+    "saido": "saído",
+    "saida": "saída",
+}
+
+_PTBR_ACCENT_RE = re.compile(
+    r"\b(" + "|".join(re.escape(k) for k in _PTBR_ACCENT_FIXES) + r")\b",
+    re.IGNORECASE,
+)
+
+_PTBR_PHONETIC_TERMS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bi-?rating\b", re.IGNORECASE), "ai rêiting"),
+    (re.compile(r"\boff-?tracks?\b", re.IGNORECASE), "óf tréqui"),
+    (re.compile(r"\bundercut\b", re.IGNORECASE), "ândercât"),
+    (re.compile(r"\bovercut\b", re.IGNORECASE), "ôvercât"),
+    (re.compile(r"\bpit\s*lane\b", re.IGNORECASE), "píti leine"),
+)
+
+
+def normalize_ptbr_for_tts(text: str) -> str:
+    """Corrige decimais, acentuacao e termos em ingles para pronuncia natural no espeak-ng/Piper pt-BR."""
+    # No pt-BR, o espeak-ng interpreta ponto entre digitos (ex: 22.5) como separador de milhar (225)
+    out = re.sub(r"(?<=\d)\.(?=\d)", ",", text or "")
+
+    def _replace_accent(m: re.Match[str]) -> str:
+        word = m.group(1)
+        fixed = _PTBR_ACCENT_FIXES[word.lower()]
+        if word.isupper():
+            return fixed.upper()
+        if word[0].isupper():
+            return fixed[0].upper() + fixed[1:]
+        return fixed
+
+    out = _PTBR_ACCENT_RE.sub(_replace_accent, out)
+    for pat, repl in _PTBR_PHONETIC_TERMS:
+        out = pat.sub(repl, out)
+    return out
+
+
 class PiperTTSClient(BaseTTSClient):
     """Cliente de voz neural 100% local offline (Piper ONNX) com cache LRU e streaming por frase."""
 
@@ -601,8 +665,7 @@ class PiperTTSClient(BaseTTSClient):
     def _synthesize_uncached(self, text: str) -> bytes:
         voice = self._ensure_voice()
         _piper_voice_cls, syn_cfg_cls, _piper_cfg_cls = _import_piper()
-        # No pt-BR, o espeak-ng interpreta ponto entre digitos (ex: 22.5) como separador de milhar (225)
-        spoken_text = re.sub(r"(?<=\d)\.(?=\d)", ",", text)
+        spoken_text = normalize_ptbr_for_tts(text)
         syn_cfg = None
         if syn_cfg_cls is not None:
             syn_cfg = syn_cfg_cls(

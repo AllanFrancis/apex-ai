@@ -329,7 +329,7 @@ class WakeWordVoiceListener:
                     ptt_now = self._ptt_active
                     if ptt_now:
                         if not self._ptt_chunks and pre_buffer:
-                            self._ptt_chunks.extend(list(pre_buffer)[-2:])
+                            self._ptt_chunks.extend(list(pre_buffer)[-4:])
                         if len(self._ptt_chunks) < max_ptt_blocks:
                             self._ptt_chunks.append(raw)
 

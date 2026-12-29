@@ -192,6 +192,9 @@ Projeto mantido pela comunidade brasileira de simulação e corridas **Paddock 4
 
 ## Créditos e Licenças
 
+* **Créditos da Comunidade:**
+  * **Fernando Neto** — feedback de corrida na versão estável que originou a correção do cálculo oficial de combustível (corridas por voltas e por tempo com regra do líder), silêncio na volta de resfriamento, normalização fonética pt-BR no TTS e conversa livre/curiosidades.
+  * **@derikdasb** — sugestão do overlay de direção e força do vento.
 * **Car Logos:** inspirados e obtidos da coleção open-source [bo2-official-overlays](https://github.com/fixfactory/bo2-official-overlays) (`benofficial2`).
 * **Tipografia:** [Google Sans](https://fonts.google.com/specimen/Google+Sans) sob licença SIL Open Font License (OFL).
 * **Código do projeto:** licença [MIT](LICENSE).

@@ -12,7 +12,7 @@ from typing import Any
 from src.audio.player import AudioPlayer
 from src.telemetry.base import TelemetryClient
 from src.telemetry.iracing_client import IRacingClient
-from src.telemetry.state import RaceState
+from src.telemetry.state import RaceState, compute_fuel_strategy
 
 try:
     import irsdk  # type: ignore[import-untyped]
@@ -207,27 +207,7 @@ class PitController:
         extra_laps_margin: float = 0.8,
     ) -> float | None:
         """Calcula litros necessarios para terminar a corrida com margem de seguranca."""
-        avg = state.fuel.avg_per_lap_l
-        if avg is None or avg <= 0:
-            return None
-
-        laps_to_go: float | None = None
-        if state.session_laps_remain is not None and state.session_laps_remain > 0:
-            laps_to_go = float(state.session_laps_remain)
-        elif state.session_time_remain_sec is not None and state.session_time_remain_sec > 0:
-            ref_lap = state.timing.last_lap_time_sec or state.timing.best_lap_time_sec
-            if ref_lap and ref_lap > 10.0:
-                laps_to_go = math.ceil(state.session_time_remain_sec / ref_lap)
-
-        if laps_to_go is None:
-            return None
-
-        total_needed = (laps_to_go + extra_laps_margin) * avg
-        to_add = max(0.0, total_needed - state.fuel.level_l)
-        if state.fuel.max_capacity_l is not None:
-            max_addable = max(0.0, state.fuel.max_capacity_l - state.fuel.level_l)
-            to_add = min(to_add, max_addable)
-        return round(to_add, 2)
+        return compute_fuel_strategy(state, extra_laps_margin=extra_laps_margin)["fuel_to_add_l"]
 
     def set_fuel_to_finish(self, state: RaceState, extra_laps_margin: float = 0.8) -> float | None:
         """Calcula e envia automaticamente o abastecimento necessario ate o fim da corrida."""

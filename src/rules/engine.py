@@ -152,6 +152,14 @@ class RulesEngine:
             self._last_flags = set(state.active_flags)
             return events
 
+        cur_flags = set(state.active_flags)
+        if state.race_finished or state.session_state == 6 or "checkered" in cur_flags:
+            self._last_flags = cur_flags
+            self._last_incidents = state.incidents.my_incident_count
+            self._rejoin_active_since = None
+            self._last_rejoin_status = "inactive"
+            return []
+
         on_track = state.is_on_track and state.incidents.track_surface == TrackSurface.ON_TRACK and not state.pit.on_pit_road
         is_driving = state.is_on_track and not state.pit.on_pit_road and state.speed_kph >= 25.0
         is_race_session = state.session_type.strip().lower() == "race"
@@ -239,7 +247,6 @@ class RulesEngine:
         self._last_rival_behind_in_pit = behind_in_pit
         self._cars_in_pit = cur_cars_in_pit
 
-        cur_flags = set(state.active_flags)
         new_flags = cur_flags - self._last_flags
         blue_gate_open = not is_race_session or state.timing.laps_completed >= 1
         if is_driving:
@@ -330,9 +337,11 @@ class RulesEngine:
         pace_drop: float | None = None
         best = state.timing.best_lap_time_sec
         recent = state.timing.recent_lap_times_sec
-        if best and len(recent) >= 3:
-            avg_recent = sum(recent[-3:]) / 3.0
-            pace_drop = round(avg_recent - best, 3)
+        if best and best > 0 and recent:
+            clean_recent = [t for t in recent if best * 0.98 <= t <= best * 1.07]
+            if len(clean_recent) >= 2:
+                tail = clean_recent[-3:]
+                pace_drop = round(max(0.0, (sum(tail) / len(tail)) - best), 3)
 
         stint_laps = state.pit.stint_laps
         temp = state.weather.track_temp_c

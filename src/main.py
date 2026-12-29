@@ -556,6 +556,8 @@ class RaceEngineerApp:
             return None
 
         voice = self.voice
+        apex_ov = self._get_overlays_snapshot().get("apex_ai")
+        show_cards = bool(apex_ov.get("show_context_cards", False)) if isinstance(apex_ov, dict) else False
         return {
             "voice_enabled": bool(voice and voice.is_running),
             "voice_status": str(voice.status if voice is not None else "disabled"),
@@ -567,6 +569,7 @@ class RaceEngineerApp:
             "last_action": _pick("pit"),
             "last_activity_ts": last_ts,
             "feed_count": len(items),
+            "show_context_cards": show_cards,
         }
 
     def add_race_control_event(self, text: str) -> None:

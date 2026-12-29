@@ -1147,6 +1147,34 @@ def _html_apex_ai(api_base: str = "", asset_base: str = "/assets") -> str:
   padding: 2px 8px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }}
+.ctx-card {{
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(11, 15, 22, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  display: none;
+  flex-direction: column;
+  gap: 5px;
+}}
+.ctx-card.show {{ display: flex; }}
+.ctx-head {{
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 9.5px; font-weight: 800; letter-spacing: 0.06em; color: #38bdf8;
+}}
+.ctx-grid-row {{
+  display: grid; grid-template-columns: 28px 34px 1fr 48px; gap: 4px;
+  padding: 2px 6px; border-radius: 5px; font-size: 10.5px; color: #e2e8f0;
+  background: rgba(30, 41, 59, 0.48);
+}}
+.ctx-grid-row.me {{ background: rgba(56, 189, 248, 0.2); color: #f8fafc; font-weight: 700; }}
+.ctx-kpis {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }}
+.ctx-kpi {{
+  padding: 5px 6px; border-radius: 6px; background: rgba(22, 30, 44, 0.72);
+  border: 1px solid rgba(71, 85, 105, 0.35); text-align: center;
+}}
+.ctx-kpi small {{ display: block; font-size: 8.5px; color: #94a3b8; font-weight: 700; }}
+.ctx-kpi strong {{ font-size: 13px; color: #f8fafc; }}
 </style></head><body>
 <div id="root" class="wrap hidden">
   <div class="orb-box"><canvas id="orb" width="184" height="184"></canvas></div>
@@ -1163,6 +1191,10 @@ def _html_apex_ai(api_base: str = "", asset_base: str = "/assets") -> str:
       <div id="reply" class="reply"></div>
     </div>
     <div id="action" class="action-chip" style="display:none"></div>
+    <div id="ctxCard" class="ctx-card">
+      <div class="ctx-head"><span id="ctxTitle"></span><span id="ctxSub" style="color:#94a3b8"></span></div>
+      <div id="ctxBody"></div>
+    </div>
   </div>
 </div>
 <script>
@@ -1173,9 +1205,76 @@ const statusEl = document.getElementById('status');
 const pilotEl = document.getElementById('pilot');
 const replyEl = document.getElementById('reply');
 const actionEl = document.getElementById('action');
+const ctxCardEl = document.getElementById('ctxCard');
+const ctxTitleEl = document.getElementById('ctxTitle');
+const ctxSubEl = document.getElementById('ctxSub');
+const ctxBodyEl = document.getElementById('ctxBody');
 const eqBars = Array.from(document.querySelectorAll('#eq i'));
 const cv = document.getElementById('orb');
 const ctx = cv.getContext('2d');
+const qsCards = new URLSearchParams(window.location.search).get('cards');
+
+function detectCtxCard(text) {{
+  const s = String(text || '').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '');
+  if (/\\b(grid|posicao|posicoes|classificacao|lider|rival|rivais|frente|atras|tras|gap|diferenca|sof|irating|standings|relative)\\b/.test(s)) return 'grid';
+  if (/(combust|tanque|litro|autonomia|fuel|abastec|reserva)/.test(s)) return 'fuel';
+  if (/(pneu|desgaste|pressao|stint|composto|borracha)/.test(s)) return 'tires';
+  if (/(chuva|clima|vento|molhad|temperatura|nuvem)/.test(s)) return 'weather';
+  if (/(box|pit|parada|reparo|fast repair|para-brisa|parabrisa|limpar)/.test(s)) return 'pit';
+  return null;
+}}
+
+function renderCtxCard(st, kind) {{
+  if (!kind) {{
+    ctxCardEl.className = 'ctx-card';
+    return;
+  }}
+  ctxCardEl.className = 'ctx-card show';
+  if (kind === 'grid') {{
+    ctxTitleEl.textContent = 'GRID / RELATIVE';
+    ctxSubEl.textContent = `SOF ${{st.sof_k || '-.-k'}} · ${{st.total_cars || 0}} carros`;
+    const list = (st.relative && st.relative.length ? st.relative : st.standings) || [];
+    const pIdx = Math.max(0, list.findIndex((r) => r.is_player));
+    const start = Math.max(0, Math.min(Math.max(0, list.length - 5), pIdx - 2));
+    const slice = list.slice(start, start + 5);
+    ctxBodyEl.innerHTML = slice.map((r) => {{
+      const g = r.is_player ? 'VOCÊ' : (r.gap_player != null ? `${{r.gap_player >= 0 ? '+' : ''}}${{Number(r.gap_player).toFixed(1)}}s` : '--');
+      return `<div class="ctx-grid-row ${{r.is_player ? 'me' : ''}}"><span>P${{r.pos}}</span><span>#${{r.num}}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${{escText(r.name)}}</span><span style="text-align:right">${{g}}</span></div>`;
+    }}).join('') || '<div style="font-size:10px;color:#94a3b8">Sem dados de grid.</div>';
+    return;
+  }}
+  if (kind === 'fuel') {{
+    ctxTitleEl.textContent = 'COMBUSTÍVEL';
+    ctxSubEl.textContent = st.fuel_avg_l != null ? `${{Number(st.fuel_avg_l).toFixed(2)}} L/v` : '-- L/v';
+    const margin = (st.fuel_laps_rem != null && st.laps_remain != null && st.laps_remain < 500)
+      ? (st.fuel_laps_rem - st.laps_remain) : null;
+    ctxBodyEl.innerHTML = `<div class="ctx-kpis">
+      <div class="ctx-kpi"><small>TANQUE</small><strong>${{Number(st.fuel_level_l || 0).toFixed(1)}} L</strong></div>
+      <div class="ctx-kpi"><small>AUTONOMIA</small><strong style="color:#38bdf8">${{st.fuel_laps_rem != null ? Number(st.fuel_laps_rem).toFixed(1) + 'v' : '--'}}</strong></div>
+      <div class="ctx-kpi"><small>MARGEM</small><strong style="color:${{margin != null && margin < 0 ? '#f87171' : '#4ade80'}}">${{margin != null ? (margin >= 0 ? '+' : '') + margin.toFixed(1) + 'v' : '--'}}</strong></div>
+    </div>`;
+    return;
+  }}
+  if (kind === 'weather') {{
+    ctxTitleEl.textContent = 'CLIMA';
+    ctxSubEl.textContent = `${{st.track_temp_c ?? '--'}}°C pista`;
+    ctxBodyEl.innerHTML = `<div class="ctx-kpis">
+      <div class="ctx-kpi"><small>PISTA</small><strong>${{st.track_temp_c ?? '--'}}°C</strong></div>
+      <div class="ctx-kpi"><small>CHUVA</small><strong style="color:#38bdf8">${{st.precipitation_pct ?? 0}}%</strong></div>
+      <div class="ctx-kpi"><small>VOLTA</small><strong>V${{st.lap ?? 0}}</strong></div>
+    </div>`;
+    return;
+  }}
+  ctxTitleEl.textContent = kind === 'tires' ? 'PNEUS' : 'PLANO DE BOX';
+  ctxSubEl.textContent = st.on_pit_road ? 'NO PIT' : 'EM PISTA';
+  const fuelBox = Number(st.pit_sv_fuel_l || 0) > 0 ? `+${{Number(st.pit_sv_fuel_l).toFixed(0)}} L` : 'OFF';
+  const rep = Number(st.pit_repair_left_sec || 0) > 0 ? `${{Number(st.pit_repair_left_sec).toFixed(0)}}s` : 'OK';
+  ctxBodyEl.innerHTML = `<div class="ctx-kpis">
+    <div class="ctx-kpi"><small>FUEL BOX</small><strong>${{fuelBox}}</strong></div>
+    <div class="ctx-kpi"><small>LIMITE PIT</small><strong>${{st.pit_speed_limit_kph ? Number(st.pit_speed_limit_kph).toFixed(0) : '--'}}</strong></div>
+    <div class="ctx-kpi"><small>REPARO</small><strong>${{rep}}</strong></div>
+  </div>`;
+}}
 
 const PALETTES = {{
   speaking: [56, 189, 248, '#38bdf8', '#7dd3fc', 'FALANDO'],
@@ -1268,6 +1367,14 @@ function renderState(st) {{
   const idleMs = now - live.lastChangeAt;
   const shouldCompact = !isPrev && !speaking && mode === 'standby' && (idleMs > 14000 && actAgeSec > 14);
   root.className = shouldCompact ? 'wrap visible compact' : 'wrap visible';
+
+  const cardsAllowed = qsCards === '1' ? true : (qsCards === '0' ? false : Boolean(ax.show_context_cards));
+  if (cardsAllowed && !shouldCompact) {{
+    const cardKind = detectCtxCard(`${{pText}} ${{rText}} ${{aText}}`) || (isPrev ? 'grid' : null);
+    renderCtxCard(st, cardKind);
+  }} else {{
+    renderCtxCard(st, null);
+  }}
 }}
 
 function drawOrb() {{
@@ -1317,14 +1424,26 @@ function drawOrb() {{
     ctx.stroke();
   }}
 
-  const coreR = 16 + lvl * 4.2;
-  const core = ctx.createRadialGradient(cx - 5, cy - 5, 2, cx, cy, coreR);
+  const coreBase = 16 + lvl * 4.2 + Math.sin(live.phase * 0.85) * 0.8;
+  const coreAmp = 0.55 + lvl * 2.5;
+  ctx.beginPath();
+  const cPts = 48;
+  for (let i = 0; i <= cPts; i++) {{
+    const ang = (i / cPts) * Math.PI * 2;
+    const wave =
+      Math.sin(ang * 3 + live.phase * 1.9) * coreAmp +
+      Math.cos(ang * 5 - live.phase * 1.3) * (coreAmp * 0.45);
+    const rr = coreBase + wave;
+    const x = cx + Math.cos(ang) * rr;
+    const y = cy + Math.sin(ang) * rr;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }}
+  ctx.closePath();
+  const core = ctx.createRadialGradient(cx - 5, cy - 5, 2, cx, cy, coreBase + 3);
   core.addColorStop(0, 'rgba(255,255,255,0.92)');
-  core.addColorStop(0.35, `rgba(${{rgb}}, 0.96)`);
+  core.addColorStop(0.42, `rgba(${{rgb}}, 0.96)`);
   core.addColorStop(1, `rgba(${{rgb}}, 0.35)`);
   ctx.fillStyle = core;
-  ctx.beginPath();
-  ctx.arc(cx, cy, coreR, 0, Math.PI * 2);
   ctx.fill();
 
   const barActive = live.mode === 'speaking' || live.mode === 'listening' || live.mode === 'thinking';

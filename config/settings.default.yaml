@@ -129,6 +129,7 @@ overlays:
     h: 98
   apex_ai:
     enabled: false
+    show_context_cards: false
     x: null
     y: null
     w: 420

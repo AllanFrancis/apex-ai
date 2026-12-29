@@ -39,7 +39,7 @@ DEFAULT_OVERLAY_CONFIG: dict[str, Any] = {
     "delta_bar": {"enabled": False, "x": None, "y": None, "w": 360, "h": 74},
     "mini_fuel": {"enabled": False, "x": None, "y": None, "w": 300, "h": 84},
     "track_map": {"enabled": False, "x": None, "y": None, "w": 320, "h": 260},
-    "apex_ai": {"enabled": False, "x": None, "y": None, "w": 420, "h": 116},
+    "apex_ai": {"enabled": False, "show_context_cards": False, "x": None, "y": None, "w": 420, "h": 116},
 }
 
 _META_KEYS = frozenset({"locked", "scale", "opacity", "standings_rows", "relative_each_side"})
@@ -297,6 +297,12 @@ class OverlayManager:
         elif oid == "relative":
             side = int(self._config.get("relative_each_side", 4))
             base_h = 54 + (side * 2 + 1) * 26
+        elif oid == "apex_ai":
+            base_h = (
+                self.apex_ai_widget.desired_base_height()
+                if bool(ocfg.get("show_context_cards", False))
+                else self.apex_ai_widget.BASE_HEIGHT_COMPACT
+            )
         else:
             base_h = int(ocfg.get("h") or DEFAULT_OVERLAY_CONFIG[oid]["h"])
         return max(120, int(round(base_w * scale))), max(48, int(round(base_h * scale)))
@@ -308,6 +314,7 @@ class OverlayManager:
         opacity = float(self._config["opacity"])
         self.standings_widget.set_max_rows(int(self._config["standings_rows"]))
         self.relative_widget.set_cars_each_side(int(self._config["relative_each_side"]))
+        self.apex_ai_widget.set_show_context_cards(bool(self._config["apex_ai"].get("show_context_cards", False)))
 
         state = self._get_state()
         for oid, win in self.windows.items():
@@ -409,7 +416,19 @@ class OverlayManager:
             self.delta_widget.set_state(state)
         if self._enabled.get("apex_ai") and self.windows["apex_ai"].isVisible():
             live = self._get_apex_live() if self._get_apex_live is not None else None
-            self.apex_ai_widget.set_live_data(state, live)
+            pts = (
+                self._get_track_points(state.track_name)
+                if (self._get_track_points is not None and self.apex_ai_widget.needs_track_points())
+                else None
+            )
+            self.apex_ai_widget.set_live_data(state, live, track_points=pts)
+            win = self.windows["apex_ai"]
+            if win._drag_offset is None:
+                scale = float(self._config.get("scale", 1.0))
+                target_w, target_h = self._compute_target_size("apex_ai", self._config["apex_ai"], scale)
+                if abs(win.height() - target_h) >= 4:
+                    win.content.setMinimumSize(0, 0)
+                    win.resize(target_w, target_h)
 
     def _tick_slow(self) -> None:
         state = self._get_state()

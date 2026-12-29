@@ -11,7 +11,7 @@ from typing import Any
 
 import aiohttp
 
-from src.telemetry.state import RaceState, RivalInfo
+from src.telemetry.state import RaceState, RivalInfo, TrackWetness
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +129,36 @@ def apply_bridge_messages_to_state(state: RaceState, msg: dict[str, Any]) -> Non
         state.weather.air_temp_c = float(weather["air_temp_c"])
     if weather.get("precipitation_pct") is not None:
         state.weather.precipitation_pct = float(weather["precipitation_pct"])
+    if weather.get("wind_vel_kph") is not None:
+        state.weather.wind_vel_kph = float(weather["wind_vel_kph"])
+    if weather.get("wind_dir_deg") is not None:
+        state.weather.wind_dir_deg = float(weather["wind_dir_deg"])
+    wet_label = str(weather.get("wetness") or "").strip().lower()
+    if wet_label:
+        for member in TrackWetness:
+            if member.label_pt.lower() == wet_label:
+                state.weather.track_wetness = member
+                break
+
+    tires = msg.get("tires") or {}
+    if isinstance(tires, dict):
+        if tires.get("compound"):
+            state.tires.compound_label = str(tires["compound"])
+        if tires.get("stint_laps") is not None:
+            state.pit.stint_laps = int(tires["stint_laps"] or 0)
+        for corner_name in ("fl", "fr", "rl", "rr"):
+            raw_c = tires.get(corner_name)
+            if isinstance(raw_c, dict):
+                target_c = getattr(state.tires, corner_name)
+                target_c.cold_pressure_bar = (
+                    float(raw_c["cold_pressure_bar"]) if raw_c.get("cold_pressure_bar") is not None else None
+                )
+                target_c.last_pit_temp_c = (
+                    float(raw_c["last_pit_temp_c"]) if raw_c.get("last_pit_temp_c") is not None else None
+                )
+                target_c.last_pit_wear_pct = (
+                    float(raw_c["last_pit_wear_pct"]) if raw_c.get("last_pit_wear_pct") is not None else None
+                )
 
     diag = msg.get("diagnostics") or {}
     state.diagnostics.pit_repair_left_sec = float(diag.get("pit_repair_left_sec") or 0.0)
@@ -160,12 +190,38 @@ def apply_bridge_messages_to_state(state: RaceState, msg: dict[str, Any]) -> Non
     state.pit.fast_repairs_remaining = int(pit.get("fast_repairs_remaining") or 0)
     pit_fuel = float(fuel.get("pit_sv_fuel_l") or 0.0)
     sched = pit.get("scheduled") or {}
-    if pit_fuel > 0 or sched.get("fuel_enabled"):
-        state.pit.pit_sv_flags = 0x10
-        state.pit.pit_sv_fuel_l = pit_fuel or float(sched.get("fuel_liters") or 0.0)
-    else:
-        state.pit.pit_sv_flags = 0
-        state.pit.pit_sv_fuel_l = 0.0
+    flags = 0
+    if isinstance(sched, dict):
+        tire_list = {str(t).strip().upper() for t in (sched.get("tires") or [])}
+        if "LF" in tire_list:
+            flags |= 0x01
+        if "RF" in tire_list:
+            flags |= 0x02
+        if "LR" in tire_list:
+            flags |= 0x04
+        if "RR" in tire_list:
+            flags |= 0x08
+        if pit_fuel > 0 or sched.get("fuel_enabled"):
+            flags |= 0x10
+        if sched.get("windshield_tearoff"):
+            flags |= 0x20
+        if sched.get("fast_repair"):
+            flags |= 0x40
+        comp_val = sched.get("tire_compound")
+        if comp_val is not None:
+            comp_str = str(comp_val).strip().lower()
+            if comp_str in ("wet", "chuva", "1"):
+                state.pit.pit_sv_tire_compound = 1
+            elif comp_str in ("dry", "seco", "0"):
+                state.pit.pit_sv_tire_compound = 0
+            else:
+                state.pit.pit_sv_tire_compound = None
+        else:
+            state.pit.pit_sv_tire_compound = None
+    elif pit_fuel > 0:
+        flags |= 0x10
+    state.pit.pit_sv_flags = flags
+    state.pit.pit_sv_fuel_l = (pit_fuel or float(sched.get("fuel_liters") or 0.0)) if (flags & 0x10) else 0.0
     state.pit_exit_projection = pit.get("exit_projection")
 
     state.standings = [_deserialize_rival(r) for r in (msg.get("standings") or []) if isinstance(r, dict)]
@@ -221,7 +277,10 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
         "last_pilot": None,
         "last_reply": None,
         "last_action": None,
+        "last_activity_ts": 0.0,
+        "show_context_cards": False,
     }
+    last_feed_sig = {"value": ""}
     track_points_cache: dict[str, list[tuple[float, float]]] = {}
     stop_event = threading.Event()
     last_reset_seq = {"value": 0}
@@ -314,9 +373,12 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
                                     if mtype == "fast":
                                         apex_live["voice_rms"] = float(msg.get("voice_rms") or 0.0)
                                         apex_live["output_rms"] = float(msg.get("output_rms") or 0.0)
-                                        apex_live["is_speaking"] = bool(msg.get("is_speaking", False))
-                                        if msg.get("voice_status") is not None:
-                                            apex_live["voice_status"] = str(msg.get("voice_status") or "disabled")
+                                        speaking_now = bool(msg.get("is_speaking", False))
+                                        apex_live["is_speaking"] = speaking_now
+                                        v_st = str(msg.get("voice_status") or "disabled") if msg.get("voice_status") is not None else str(apex_live.get("voice_status") or "disabled")
+                                        apex_live["voice_status"] = v_st
+                                        if speaking_now or v_st in ("ptt_recording", "thinking", "processing", "transcribing"):
+                                            apex_live["last_activity_ts"] = time.time()
                                     elif mtype == "state":
                                         pts = msg.get("track_map_points")
                                         tname = shared_state.track_name
@@ -329,12 +391,22 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
                                             apex_live["is_speaking"] = bool(voice_msg.get("is_speaking", False))
                                         feed_msg = msg.get("feed")
                                         if isinstance(feed_msg, list):
+                                            sig_parts = []
                                             for kind_key, target_key in (("pilot", "last_pilot"), ("radio", "last_reply"), ("pit", "last_action")):
                                                 found = next(
                                                     (it for it in reversed(feed_msg) if isinstance(it, dict) and it.get("kind") == kind_key),
                                                     None,
                                                 )
                                                 apex_live[target_key] = dict(found) if found is not None else None
+                                                sig_parts.append(f"{found.get('time', '')}|{found.get('text', '')}" if isinstance(found, dict) else "")
+                                            cur_sig = "||".join(sig_parts)
+                                            if cur_sig != last_feed_sig["value"]:
+                                                if last_feed_sig["value"] or any(sig_parts):
+                                                    apex_live["last_activity_ts"] = time.time()
+                                                last_feed_sig["value"] = cur_sig
+                                        ov_msg = msg.get("overlays")
+                                        if isinstance(ov_msg, dict) and isinstance(ov_msg.get("apex_ai"), dict):
+                                            apex_live["show_context_cards"] = bool(ov_msg["apex_ai"].get("show_context_cards", False))
                                 if msg.get("type") == "state":
                                     ov_cfg = msg.get("overlays")
                                     if isinstance(ov_cfg, dict):

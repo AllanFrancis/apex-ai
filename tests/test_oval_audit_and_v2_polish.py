@@ -217,3 +217,134 @@ def test_oval_log_fixes_and_conversational_history_for_nao_entendi() -> None:
     strat.record_radio_callout(state, "coach_c5_1", "Ótima passagem na curva cinco!")
     assert "Ótima passagem na curva cinco!" in strat._format_history_block()
     assert "Ótima passagem na curva cinco!" in strat._local_fallback_with_history("pode repetir?", state)
+
+
+def test_apex_ai_fluid_orb_and_optional_context_cards() -> None:
+    from src.telemetry.state import RivalInfo, TrackWetness
+    from src.telemetry.track_map import build_interlagos_preset
+    from src.ui.desktop.extra_overlays import detect_apex_context_card
+    from src.ui.overlay_host import apply_bridge_messages_to_state
+
+    _ = QApplication.instance() or QApplication([])
+
+    assert detect_apex_context_card("como está o grid?") == "grid"
+    assert detect_apex_context_card("qual o gap pro líder?") == "grid"
+    assert detect_apex_context_card("quanto de combustível tenho?") == "fuel"
+    assert detect_apex_context_card("como estão os pneus?") == "tires"
+    assert detect_apex_context_card("mostra o mapa da pista") == "map"
+    assert detect_apex_context_card("vai ter chuva ou vento?") == "weather"
+    assert detect_apex_context_card("o que tá marcado no box?") == "pit"
+    assert detect_apex_context_card("boa noite") is None
+
+    state = _make_state(connected=True, is_on_track=True)
+    state.session_laps_remain = 15
+    state.weather.track_temp_c = 34.0
+    state.weather.air_temp_c = 25.0
+    state.weather.precipitation_pct = 15.0
+    state.weather.wind_vel_kph = 12.5
+    state.weather.wind_dir_deg = 90.0
+    state.weather.track_wetness = TrackWetness.DRY
+    state.tires.fl.cold_pressure_bar = 1.52
+    state.tires.fl.last_pit_temp_c = 89.0
+    state.tires.fl.last_pit_wear_pct = 78.0
+    state.pit.pit_sv_flags = 0x10 | 0x0F | 0x20 | 0x40
+    state.pit.pit_sv_fuel_l = 35.0
+    state.relative = [
+        RivalInfo(car_idx=1, driver_name="P3 Rival", car_number="7", position=3, lap_dist_pct=0.5, on_pit_road=False, gap_to_player_sec=-0.6),
+        RivalInfo(car_idx=2, driver_name="Você", car_number="44", position=4, lap_dist_pct=0.49, on_pit_road=False, gap_to_player_sec=0.0, is_player=True),
+        RivalInfo(car_idx=3, driver_name="P5 Rival", car_number="12", position=5, lap_dist_pct=0.47, on_pit_road=False, gap_to_player_sec=0.9),
+    ]
+    pts = build_interlagos_preset()
+
+    widget = ApexAIOverlayWidget()
+    widget.set_show_context_cards(False)
+    widget.set_live_data(
+        state,
+        {"voice_enabled": True, "voice_status": "listening", "last_pilot": {"text": "como está o grid?"}},
+    )
+    assert widget.desired_base_height() == widget.BASE_HEIGHT_COMPACT
+
+    widget.set_show_context_cards(True)
+    img_exp = QImage(420, widget.BASE_HEIGHT_EXPANDED, QImage.Format.Format_ARGB32_Premultiplied)
+    prompts = (
+        ("como está o grid?", "grid", "listening"),
+        ("quanto de combustível?", "fuel", "speaking"),
+        ("desgaste dos pneus?", "tires", "thinking"),
+        ("mostra o mapa da pista", "map", "ptt_recording"),
+        ("como está a chuva e vento?", "weather", "listening"),
+        ("o que tem no box?", "pit", "speaking"),
+    )
+    for text, expected_card, v_status in prompts:
+        widget.set_live_data(
+            state,
+            {
+                "voice_enabled": True,
+                "voice_status": v_status,
+                "is_speaking": v_status == "speaking",
+                "output_rms": 0.45 if v_status == "speaking" else 0.0,
+                "voice_rms": 0.25 if v_status == "ptt_recording" else 0.02,
+                "last_pilot": {"text": text},
+                "last_reply": {"text": f"Resposta sobre {expected_card}."},
+            },
+            track_points=pts if expected_card == "map" else None,
+        )
+        assert widget._active_card == expected_card
+        assert widget.desired_base_height() == widget.BASE_HEIGHT_EXPANDED
+        widget.resize(420, widget.BASE_HEIGHT_EXPANDED)
+        img_exp.fill(0)
+        widget.render(img_exp)
+
+    # OverlayManager expande/recolhe conforme show_context_cards
+    live_payload = {
+        "voice_enabled": True,
+        "voice_status": "listening",
+        "last_pilot": {"text": "como está o grid?"},
+    }
+    mgr = OverlayManager(
+        get_state=lambda: state,
+        initial_config={"locked": True, "apex_ai": {"enabled": True, "show_context_cards": False}},
+        get_apex_live=lambda: live_payload,
+    )
+    try:
+        mgr._tick_fast()
+        assert mgr.windows["apex_ai"].height() == ApexAIOverlayWidget.BASE_HEIGHT_COMPACT
+        mgr.apply_config({"locked": True, "apex_ai": {"enabled": True, "show_context_cards": True}})
+        mgr._tick_fast()
+        assert mgr.windows["apex_ai"].height() == ApexAIOverlayWidget.BASE_HEIGHT_EXPANDED
+    finally:
+        mgr.close_all()
+
+    # apply_bridge_messages_to_state desserializa pneus, vento e pit.scheduled completo
+    st_bridge = RaceState()
+    apply_bridge_messages_to_state(
+        st_bridge,
+        {
+            "type": "state",
+            "session": {"connected": True, "is_on_track": True},
+            "weather": {"track_temp_c": 30, "air_temp_c": 22, "precipitation_pct": 10, "wind_vel_kph": 14.5, "wind_dir_deg": 45, "wetness": "Umidade leve"},
+            "tires": {
+                "compound": "W",
+                "stint_laps": 7,
+                "fl": {"cold_pressure_bar": 1.61, "last_pit_temp_c": 81, "last_pit_wear_pct": 88},
+            },
+            "fuel": {"level_l": 20, "pit_sv_fuel_l": 30},
+            "pit": {
+                "scheduled": {
+                    "fuel_enabled": True,
+                    "fuel_liters": 30,
+                    "tires": ["LF", "RF", "LR", "RR"],
+                    "windshield_tearoff": True,
+                    "fast_repair": True,
+                    "tire_compound": "wet",
+                }
+            },
+        },
+    )
+    assert st_bridge.weather.wind_vel_kph == 14.5
+    assert st_bridge.weather.wind_dir_deg == 45.0
+    assert st_bridge.weather.track_wetness == TrackWetness.VERY_LIGHTLY_WET
+    assert st_bridge.tires.compound_label == "W"
+    assert st_bridge.pit.stint_laps == 7
+    assert st_bridge.tires.fl.cold_pressure_bar == 1.61
+    assert st_bridge.pit.pit_sv_flags == (0x01 | 0x02 | 0x04 | 0x08 | 0x10 | 0x20 | 0x40)
+    assert st_bridge.pit.pit_sv_tire_compound == 1

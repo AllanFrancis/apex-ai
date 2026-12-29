@@ -246,6 +246,36 @@ export const OverlaysObsView: React.FC<{
         })}
       </section>
 
+      <section className="panel-card p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-[13px] font-semibold text-app-primary">
+            Cards dinâmicos no Overlay Apex AI (Grid, Combustível, Pneus, Mapa, Clima, Box)
+          </div>
+          <div className="text-[11px] text-app-muted mt-0.5 leading-snug">
+            Opcional · Mostra um card visual compacto (como no Modo Foco IA) quando você perguntar sobre grid,
+            combustível, pneus, mapa, clima ou box, e recolhe sozinho após 14s.
+          </div>
+        </div>
+        <button
+          onClick={() =>
+            onPatchSettings({
+              overlays: {
+                apex_ai: { show_context_cards: !Boolean(ov.apex_ai?.show_context_cards) },
+              },
+              _silent: true,
+            })
+          }
+          aria-pressed={Boolean(ov.apex_ai?.show_context_cards)}
+          className="w-10 h-5 rounded-full p-0.5 transition-colors shrink-0 flex items-center"
+          style={{
+            background: Boolean(ov.apex_ai?.show_context_cards) ? '#0ea5e9' : 'var(--border-strong)',
+            justifyContent: Boolean(ov.apex_ai?.show_context_cards) ? 'flex-end' : 'flex-start',
+          }}
+        >
+          <span className="w-4 h-4 rounded-full bg-white shadow" />
+        </button>
+      </section>
+
       <section className="panel-card p-4 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>

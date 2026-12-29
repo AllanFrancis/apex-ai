@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
+from collections.abc import Callable
 from datetime import datetime
 import faulthandler
+import gc
 import json
 import os
 from pathlib import Path
+import re
+import secrets
 import sys
 import threading
 import time
@@ -16,23 +20,33 @@ from dotenv import load_dotenv
 import yaml
 
 from src.actions.auto_fuel import AutoFuelConfig, AutoFuelController
+from src.actions.command_router import CommandAction, REVERSIBLE_ACTION_DOMAINS, UI_TAB_LABELS
 from src.actions.pit_controller import PitController
-from src.ai.env_config import save_gemini_api_key
+from src.ai.env_config import save_env_api_key, save_gemini_api_key
+from src.ai.providers import PROVIDER_MAP, normalize_provider_priority, validate_ollama_base_url
 from src.ai.strategist import RaceStrategist
 from src.audio.alerts import AlertPriority
 from src.audio.model_paths import (
     DEFAULT_PIPER_VOICE,
     DEFAULT_WHISPER_MODEL,
+    download_piper_voice,
     is_piper_model_available,
     is_whisper_model_available,
 )
 from src.audio.player import AudioPlayer
-from src.audio.tts_client import EdgeTTSClient, PiperTTSClient, create_tts_client
+from src.audio.tts_client import (
+    EdgeTTSClient,
+    PiperTTSClient,
+    VOICE_CATALOG,
+    _is_edge_runtime_available,
+    create_tts_client,
+    list_voice_catalog,
+)
 from src.audio.voice_listener import WakeWordVoiceListener
 from src.diagnostics.crash_reporter import GlobalCrashManager
 from src.diagnostics.single_instance import SingleInstanceGuard
 from src.input.hotkeys import HotkeyManager
-from src.input.ptt import PushToTalkMonitor
+from src.input.ptt import PushToTalkMonitor, format_ptt_binding
 from src.obs.overlay_server import OBSOverlayServer
 from src.rules.engine import DEFAULT_ENABLED_RULES, RulesConfig, RulesEngine
 from src.telemetry.base import TelemetryClient
@@ -46,6 +60,91 @@ from src.version import get_resource_path, get_user_data_dir, is_frozen
 
 SETTINGS_SCHEMA_VERSION = 2
 
+_AIO_PRESETS: tuple[str, ...] = (
+    "oled_hc",
+    "f1_telemetry",
+    "gt3_amber",
+    "night_red",
+    "paddock_green",
+    "daylight_hc",
+    "custom",
+)
+_AIO_COLOR_KEYS: tuple[str, ...] = (
+    "bg",
+    "surface",
+    "surface_alt",
+    "border",
+    "text",
+    "muted",
+    "accent",
+    "good",
+    "warn",
+    "bad",
+    "purple",
+    "player_bg",
+)
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def _sanitize_all_in_one_ui(raw: Any) -> dict[str, Any]:
+    src = raw if isinstance(raw, dict) else {}
+    preset = str(src.get("preset") or "oled_hc").strip().lower()
+    if preset not in _AIO_PRESETS:
+        preset = "oled_hc"
+    try:
+        font_scale = max(85, min(135, int(round(float(src.get("font_scale", 100))))))
+    except (TypeError, ValueError):
+        font_scale = 100
+    density = str(src.get("density") or "normal").strip().lower()
+    if density not in ("normal", "compact"):
+        density = "normal"
+    raw_colors = src.get("colors")
+    colors: dict[str, str] = {}
+    if isinstance(raw_colors, dict):
+        for key in _AIO_COLOR_KEYS:
+            val = raw_colors.get(key)
+            if isinstance(val, str):
+                clean = val.strip()
+                if _HEX_COLOR_RE.match(clean):
+                    colors[key] = clean.lower()
+    return {
+        "preset": preset,
+        "font_scale": font_scale,
+        "density": density,
+        "colors": colors,
+    }
+
+_ALL_OVERLAY_IDS: tuple[str, ...] = (
+    "standings",
+    "relative",
+    "spotter_rejoin",
+    "inputs",
+    "radar",
+    "pit_lane",
+    "delta_bar",
+    "mini_fuel",
+    "track_map",
+    "apex_ai",
+)
+
+
+def _trim_process_working_set() -> None:
+    """Forca coleta de lixo e pede ao Windows para devolver paginas ociosas de RAM."""
+    gc.collect()
+    if os.name == "nt":
+        try:
+            import ctypes
+            import ctypes.wintypes as wt
+
+            k32 = ctypes.windll.kernel32
+            psapi = ctypes.windll.psapi
+            k32.GetCurrentProcess.restype = wt.HANDLE
+            psapi.EmptyWorkingSet.argtypes = [wt.HANDLE]
+            psapi.EmptyWorkingSet.restype = wt.BOOL
+            psapi.EmptyWorkingSet(k32.GetCurrentProcess())
+        except Exception:
+            pass
+
 
 def migrate_settings_for_offline_voice(settings: dict[str, Any]) -> bool:
     """Migra configs antigas (v1.1.x) para voz 100% local quando os modelos estao presentes."""
@@ -57,12 +156,8 @@ def migrate_settings_for_offline_voice(settings: dict[str, Any]) -> bool:
     voice_cfg = settings.setdefault("voice", {})
 
     piper_voice = str(audio_cfg.get("piper_voice") or DEFAULT_PIPER_VOICE)
-    if is_piper_model_available(piper_voice):
-        cur_tts = str(audio_cfg.get("tts_provider") or "").strip().lower()
-        if not cur_tts or cur_tts == "edge":
-            audio_cfg["tts_provider"] = "piper"
-        audio_cfg.setdefault("piper_voice", piper_voice)
-        audio_cfg.setdefault("piper_speed", 1.18)
+    audio_cfg.setdefault("piper_voice", piper_voice)
+    audio_cfg.setdefault("piper_speed", 1.18)
 
     whisper_model = str(voice_cfg.get("whisper_model") or DEFAULT_WHISPER_MODEL)
     if is_whisper_model_available(whisper_model):
@@ -110,6 +205,7 @@ class RaceEngineerApp:
         self._feed_lock = threading.Lock()
         self._radio_file_lock = threading.Lock()
         self._feed: deque[dict[str, str]] = deque(maxlen=60)
+        self._last_feed_ts: float = 0.0
         self._rc_log: deque[dict[str, str]] = deque(maxlen=30)
         self.session_store = SessionStore(
             base_dir=data_root / "data" / "sessions",
@@ -134,6 +230,7 @@ class RaceEngineerApp:
             radio_filter=bool(audio_cfg.get("radio_filter", False)),
             dry_run=dry_run_audio,
             on_play_callback=self._on_radio_play,
+            volume=float(audio_cfg.get("volume", 100)) / 100.0,
         )
 
         merged_rules = dict(DEFAULT_ENABLED_RULES)
@@ -180,6 +277,14 @@ class RaceEngineerApp:
         self.track_map = TrackMapBuilder(cache_dir=data_root / "cache" / "track_maps")
 
         self._settings_lock = threading.RLock()
+        self._voice_download_lock = threading.Lock()
+        self._voice_download_id: str | None = None
+        self._ui_nav_lock = threading.Lock()
+        self._ui_nav_seq: int = 0
+        self._ui_nav_tab: str = "pitwall"
+        self._ui_nav_sub_view: str | None = None
+        self._undo_lock = threading.Lock()
+        self._undo_stack: deque[dict[str, Any]] = deque(maxlen=10)
         self.strategist = RaceStrategist(
             model=str(ai_cfg.get("text_model", "gemini-3.5-flash-lite")),
             audio_player=self.audio,
@@ -188,7 +293,16 @@ class RaceEngineerApp:
             session_store=self.session_store,
             overlay_handler=self._apply_overlay_action,
             overlay_state_getter=self._get_overlays_snapshot,
+            ui_nav_handler=self.request_ui_navigation,
+            volume_handler=self._apply_volume_action,
+            speech_speed_handler=self._apply_speech_speed_action,
+            voice_switch_handler=self._apply_voice_switch_action,
+            revert_handler=self._apply_revert_last_action,
+            action_batch_recorder=self._begin_reversible_action_batch,
             max_history_turns=int(ai_cfg.get("history_turns", 6)),
+            provider_priority=ai_cfg.get("provider_priority"),
+            providers_config=ai_cfg.get("providers"),
+            env_path=self.env_path,
         )
 
         self._state_lock = threading.Lock()
@@ -219,8 +333,11 @@ class RaceEngineerApp:
             mode=voice_mode,
             stt_provider=stt_provider,
             whisper_model=whisper_model,
+            silence_timeout_sec=float(voice_cfg.get("silence_timeout_sec", 0.90)),
             should_listen=lambda: self.latest_state.connected,
             should_pause_wake=lambda: self.audio.is_speaking,
+            on_barge_in=self._on_voice_barge_in,
+            get_spoken_text=lambda: self.audio.current_text,
         )
         self.ptt = PushToTalkMonitor(
             binding=str(ptt_binding) if ptt_binding else None,
@@ -230,12 +347,28 @@ class RaceEngineerApp:
         self._voice_autostart = bool(voice_enabled)
 
         obs_cfg = settings.get("obs") if isinstance(settings.get("obs"), dict) else {}
-        self._obs_enabled = bool(obs_cfg.get("enabled", True))
+        self._obs_enabled = bool(obs_cfg.get("enabled", False))
         self.obs_server = OBSOverlayServer(
             get_state=lambda: self.latest_state,
             port=int(obs_cfg.get("port", 4747)),
             get_track_points=self.get_track_map_points,
+            get_apex_live=self.get_apex_live_snapshot,
         )
+        perf_cfg = settings.get("performance") if isinstance(settings.get("performance"), dict) else {}
+        self._economy_mode = bool(perf_cfg.get("economy_mode", False))
+        try:
+            self._standby_unload_sec = max(5.0, float(perf_cfg.get("auto_unload_standby_sec", 45.0)))
+        except (TypeError, ValueError):
+            self._standby_unload_sec = 45.0
+        self._cache_trim_callbacks: list[Any] = []
+        self._companion_callback: Any = None
+        self._overlays_reset_seq: int = 0
+        comp_cfg = settings.setdefault("companion", {})
+        if isinstance(comp_cfg, dict):
+            comp_cfg.setdefault("enabled", False)
+            comp_cfg.setdefault("port", 4780)
+            comp_cfg.setdefault("allow_controls", False)
+            comp_cfg.setdefault("pin", "")
 
     def get_track_map_points(self, track_name: str) -> list[tuple[float, float]] | None:
         m = self.track_map.get_map(track_name)
@@ -258,6 +391,195 @@ class RaceEngineerApp:
     def _apply_overlay_action(self, ov_patch: dict[str, Any]) -> None:
         self.apply_settings_update({"overlays": ov_patch, "_silent": True})
 
+    @property
+    def overlays_reset_seq(self) -> int:
+        with self._settings_lock:
+            return self._overlays_reset_seq
+
+    def reset_overlay_positions(self) -> dict[str, Any]:
+        """Limpa as coordenadas salvas de todos os overlays e incrementa o sinal de reset."""
+        ov_patch: dict[str, Any] = {"scale": 1.0, "opacity": 0.95}
+        for oid in _ALL_OVERLAY_IDS:
+            ov_patch[oid] = {"x": None, "y": None}
+        with self._settings_lock:
+            self._overlays_reset_seq += 1
+        self.apply_settings_update({"overlays": ov_patch, "_silent": True})
+        return self._get_overlays_snapshot()
+
+    @property
+    def downloading_voice_id(self) -> str | None:
+        with self._voice_download_lock:
+            return self._voice_download_id
+
+    def request_ui_navigation(self, tab: str, sub_view: str | None = None) -> None:
+        valid_tabs = ("pitwall", "grid", "telemetry", "overlays", "discord", "help", "settings", "credits", "allinone")
+        clean_tab = str(tab or "").strip().lower()
+        if clean_tab not in valid_tabs:
+            return
+        clean_sub = str(sub_view).strip().lower() if sub_view else None
+        if clean_sub not in ("standings", "relative", "map"):
+            clean_sub = None
+        with self._ui_nav_lock:
+            self._ui_nav_seq += 1
+            self._ui_nav_tab = clean_tab
+            self._ui_nav_sub_view = clean_sub
+
+    def get_ui_navigation_state(self) -> dict[str, Any]:
+        with self._ui_nav_lock:
+            return {
+                "seq": self._ui_nav_seq,
+                "tab": self._ui_nav_tab,
+                "sub_view": self._ui_nav_sub_view,
+            }
+
+    def _apply_volume_action(self, mode: str, value: int) -> int:
+        if mode == "set":
+            if value < 0:
+                if self.audio.volume_pct == 0:
+                    new_pct = self.audio.toggle_mute()
+                else:
+                    new_pct = self.audio.volume_pct
+            else:
+                new_pct = self.audio.set_volume_pct(value)
+        elif mode == "adjust":
+            new_pct = self.audio.set_volume_pct(self.audio.volume_pct + value)
+        else:
+            new_pct = self.audio.volume_pct
+        self.apply_settings_update({"audio": {"volume": new_pct}, "_silent": True})
+        return new_pct
+
+    def _apply_speech_speed_action(self, mode: str, value: float) -> str:
+        if isinstance(self.tts, PiperTTSClient):
+            base_spd = float(self.tts.speed)
+            raw_new = value if mode == "set" else (base_spd + value)
+            new_spd = round(max(0.75, min(1.65, raw_new)), 2)
+            self.apply_settings_update({"audio": {"piper_speed": new_spd}, "_silent": True})
+            return f"velocidade de fala ajustada para {new_spd:.2f}x"
+        if isinstance(self.tts, EdgeTTSClient):
+            cur_raw = str(self.tts.rate or "+40%").strip().replace("%", "")
+            try:
+                cur_pct = int(cur_raw)
+            except ValueError:
+                cur_pct = 40
+            if mode == "set":
+                new_pct = int(round((value - 1.0) * 100))
+            else:
+                new_pct = cur_pct + int(round(value * 100))
+            new_pct = max(-25, min(65, new_pct))
+            rate_str = f"{new_pct:+d}%"
+            self.apply_settings_update({"audio": {"edge_rate": rate_str}, "_silent": True})
+            return f"velocidade de fala ajustada para {rate_str}"
+        raw_cur = float((self.settings.get("audio") or {}).get("piper_speed", 1.18))
+        new_spd = round(max(0.75, min(1.65, value if mode == "set" else (raw_cur + value))), 2)
+        self.apply_settings_update({"audio": {"piper_speed": new_spd}, "_silent": True})
+        return f"velocidade de fala ajustada para {new_spd:.2f}x"
+
+    def _apply_voice_switch_action(self, requested: str) -> tuple[bool, str]:
+        import unicodedata
+
+        def _norm(txt: str) -> str:
+            nfkd = unicodedata.normalize("NFKD", (txt or "").lower())
+            return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).strip()
+
+        def _short(entry: dict[str, Any]) -> str:
+            return str(entry.get("label") or entry.get("voice") or "").split("(")[0].strip()
+
+        req = _norm(requested)
+        catalog = list_voice_catalog()
+        available = [e for e in catalog if e.get("installed")]
+        avail_names = [_short(e) for e in available]
+        avail_str = ", ".join(avail_names) if avail_names else "nenhuma instalada"
+
+        target: dict[str, Any] | None = None
+        if req in ("feminina", "mulher", "voz feminina", "voz de mulher"):
+            fem_avail = [e for e in available if e.get("gender") == "F"]
+            if fem_avail:
+                target = next((e for e in fem_avail if "francisca" in _norm(_short(e))), fem_avail[0])
+            else:
+                target = next((e for e in catalog if e.get("gender") == "F"), None)
+        elif req in ("masculina", "homem", "voz masculina", "voz de homem"):
+            masc_avail = [e for e in available if e.get("gender") == "M"]
+            if masc_avail:
+                target = next((e for e in masc_avail if "faber" in _norm(_short(e))), masc_avail[0])
+            else:
+                target = next((e for e in catalog if e.get("gender") == "M"), None)
+        else:
+            for e in catalog:
+                short_n = _norm(_short(e))
+                if req and (
+                    req == _norm(str(e.get("id") or ""))
+                    or req == _norm(str(e.get("voice") or ""))
+                    or req == short_n
+                    or req in short_n
+                    or short_n in req
+                ):
+                    target = e
+                    break
+
+        if target is None:
+            return False, f"Não encontrei essa voz. As disponíveis agora são: {avail_str}."
+
+        short_target = _short(target)
+        if not target.get("installed"):
+            if target.get("provider") == "piper":
+                return (
+                    False,
+                    f"A voz {short_target} ainda não está baixada e não vou fazer download durante a corrida. "
+                    f"Disponíveis agora: {avail_str}. Você pode baixar nas Configurações quando sair da pista.",
+                )
+            return False, f"A voz {short_target} não está disponível agora. Disponíveis: {avail_str}."
+
+        self.select_voice(str(target["id"]), download_if_missing=False, speak_sample=False)
+        return True, f"voz alterada para {short_target}"
+
+    def select_voice(
+        self,
+        voice_id: str,
+        download_if_missing: bool = True,
+        speak_sample: bool = False,
+    ) -> dict[str, Any]:
+        """Seleciona voz do catalogo (Piper offline ou Edge online) baixando modelo se preciso."""
+        entry = next((v for v in VOICE_CATALOG if v["id"] == voice_id), None)
+        if entry is None:
+            raise ValueError(f"Voz desconhecida: {voice_id}")
+        prov = str(entry["provider"])
+        v_name = str(entry["voice"])
+
+        if prov == "piper" and not is_piper_model_available(v_name):
+            if not download_if_missing:
+                raise RuntimeError(f"Modelo Piper '{v_name}' não instalado.")
+            with self._voice_download_lock:
+                if self._voice_download_id is not None:
+                    raise RuntimeError("Já existe um download de voz em andamento.")
+                self._voice_download_id = voice_id
+            try:
+                download_piper_voice(v_name)
+            finally:
+                with self._voice_download_lock:
+                    self._voice_download_id = None
+
+        audio_patch: dict[str, Any] = {"tts_provider": prov}
+        if prov == "piper":
+            audio_patch["piper_voice"] = v_name
+        elif prov == "edge":
+            audio_patch["edge_voice"] = v_name
+
+        updated = self.apply_settings_update({"audio": audio_patch, "_silent": True})
+        if speak_sample and self.audio._worker is not None and self.audio._worker.is_alive():
+            self.audio.enqueue_tts(
+                f"Voz alterada para {str(entry['label']).split('(')[0].strip()}.",
+                key=f"voice_sample_{v_name}",
+                priority=AlertPriority.HIGH,
+                cooldown_sec=0.0,
+                category="ai",
+            )
+        return {
+            "ok": True,
+            "voice_id": voice_id,
+            "settings": updated,
+            "voices": list_voice_catalog(),
+        }
+
     def _append_radio_audit(self, record: dict[str, Any]) -> None:
         try:
             with self._radio_file_lock:
@@ -277,7 +599,41 @@ class RaceEngineerApp:
         }
         with self._feed_lock:
             self._feed.append(entry)
+            self._last_feed_ts = time.time()
         self._append_radio_audit({"kind": kind, "tag": tag, "text": text})
+
+    def get_apex_live_snapshot(self) -> dict[str, Any]:
+        """Retorna snapshot ao vivo da voz, transcricao e ultima acao para o overlay OBS do Apex AI."""
+        with self._feed_lock:
+            items = list(self._feed)
+            last_ts = self._last_feed_ts
+
+        def _pick(kind: str) -> dict[str, str] | None:
+            for item in reversed(items):
+                if item.get("kind") == kind:
+                    return {
+                        "tag": str(item.get("tag") or ""),
+                        "text": str(item.get("text") or ""),
+                        "time": str(item.get("time") or ""),
+                    }
+            return None
+
+        voice = self.voice
+        apex_ov = self._get_overlays_snapshot().get("apex_ai")
+        show_cards = bool(apex_ov.get("show_context_cards", False)) if isinstance(apex_ov, dict) else False
+        return {
+            "voice_enabled": bool(voice and voice.is_running),
+            "voice_status": str(voice.status if voice is not None else "disabled"),
+            "voice_rms": round(float(voice.last_rms), 4) if voice is not None else 0.0,
+            "output_rms": round(float(self.audio.output_rms), 4),
+            "is_speaking": bool(self.audio.is_speaking),
+            "last_pilot": _pick("pilot"),
+            "last_reply": _pick("radio"),
+            "last_action": _pick("pit"),
+            "last_activity_ts": last_ts,
+            "feed_count": len(items),
+            "show_context_cards": show_cards,
+        }
 
     def add_race_control_event(self, text: str) -> None:
         entry = {
@@ -298,6 +654,146 @@ class RaceEngineerApp:
     def _on_radio_play(self, key: str, text: str) -> None:
         print(f"\n[RADIO] ({key}) {text}", flush=True)
         self._add_feed("radio", f"RÁDIO · {key}", text)
+        if key and not key.startswith("ai_reply_") and not key.startswith("voice_sample_"):
+            self.strategist.record_radio_callout(self.latest_state, key, text)
+
+    def _on_voice_barge_in(self) -> None:
+        interrupted = self.audio.interrupt_speech(clear_pending=True)
+        if interrupted:
+            print("\n[RADIO] Fala interrompida pelo piloto (barge-in).", flush=True)
+
+    def _clear_undo_stack(self) -> None:
+        with self._undo_lock:
+            self._undo_stack.clear()
+
+    def _begin_reversible_action_batch(
+        self,
+        actions: list[CommandAction],
+        state: RaceState,
+    ) -> Callable[[list[str]], None] | None:
+        domains = {REVERSIBLE_ACTION_DOMAINS[a.name] for a in actions if a.name in REVERSIBLE_ACTION_DOMAINS}
+        if not domains:
+            return None
+        captured: dict[str, Any] = {}
+        if "pit" in domains:
+            captured["pit"] = {
+                "flags": int(state.pit.pit_sv_flags),
+                "fuel_l": float(state.pit.pit_sv_fuel_l),
+                "tire_compound": state.pit.pit_sv_tire_compound,
+            }
+        if "overlays" in domains:
+            ov = self._get_overlays_snapshot()
+            captured["overlays"] = {
+                "locked": bool(ov.get("locked", True)),
+                "enabled": {
+                    oid: bool((ov.get(oid) or {}).get("enabled", False))
+                    for oid in _ALL_OVERLAY_IDS
+                },
+            }
+        if "ui_nav" in domains:
+            nav = self.get_ui_navigation_state()
+            captured["ui_nav"] = {
+                "tab": str(nav.get("tab") or "pitwall"),
+                "sub_view": nav.get("sub_view"),
+            }
+        if "volume" in domains:
+            captured["volume"] = int(self.audio.volume_pct)
+        if "speech_speed" in domains:
+            with self._settings_lock:
+                audio_cfg = dict(self.settings.get("audio") or {})
+            piper_spd = (
+                float(self.tts.speed)
+                if isinstance(self.tts, PiperTTSClient)
+                else float(audio_cfg.get("piper_speed", 1.18))
+            )
+            edge_rate = (
+                str(self.tts.rate or "+40%")
+                if isinstance(self.tts, EdgeTTSClient)
+                else str(audio_cfg.get("edge_rate") or "+40%")
+            )
+            captured["speech_speed"] = {"piper_speed": piper_spd, "edge_rate": edge_rate}
+        if "voice" in domains:
+            captured["voice"] = str(self.get_public_settings()["audio"]["active_voice_id"])
+
+        def _commit(executed_descs: list[str]) -> None:
+            if not executed_descs:
+                return
+            with self._undo_lock:
+                self._undo_stack.append(
+                    {
+                        "domains": captured,
+                        "actions_summary": list(executed_descs),
+                    }
+                )
+
+        return _commit
+
+    def _apply_revert_last_action(self) -> tuple[bool, str]:
+        with self._undo_lock:
+            if not self._undo_stack:
+                return False, "Não há ajustes recentes para reverter."
+            entry = self._undo_stack.pop()
+
+        domains: dict[str, Any] = entry.get("domains") or {}
+        restored_parts: list[str] = []
+
+        if "pit" in domains:
+            p = domains["pit"]
+            self.pit.restore_service_plan(
+                int(p["flags"]),
+                float(p["fuel_l"]),
+                p.get("tire_compound"),
+                announce=False,
+            )
+            restored_parts.append("plano de box restaurado")
+
+        if "overlays" in domains:
+            ov_prev = domains["overlays"]
+            restore_patch: dict[str, Any] = {"locked": bool(ov_prev.get("locked", True))}
+            for oid, en in (ov_prev.get("enabled") or {}).items():
+                if oid in _ALL_OVERLAY_IDS:
+                    restore_patch[oid] = {"enabled": bool(en)}
+            self.apply_settings_update({"overlays": restore_patch, "_silent": True})
+            restored_parts.append("overlays restaurados")
+
+        if "ui_nav" in domains:
+            nav = domains["ui_nav"]
+            tab = str(nav.get("tab") or "pitwall")
+            sub = nav.get("sub_view")
+            self.request_ui_navigation(tab, str(sub) if sub else None)
+            lbl = UI_TAB_LABELS.get(tab, tab)
+            restored_parts.append(f"tela {lbl} restaurada")
+
+        if "volume" in domains:
+            prev_vol = int(domains["volume"])
+            new_vol = self._apply_volume_action("set", prev_vol)
+            restored_parts.append(f"volume restaurado para {new_vol}%")
+
+        if "speech_speed" in domains:
+            spd = domains["speech_speed"]
+            self.apply_settings_update(
+                {
+                    "audio": {
+                        "piper_speed": float(spd.get("piper_speed", 1.18)),
+                        "edge_rate": str(spd.get("edge_rate") or "+40%"),
+                    },
+                    "_silent": True,
+                }
+            )
+            restored_parts.append("velocidade de fala restaurada")
+
+        if "voice" in domains:
+            prev_voice_id = str(domains["voice"] or "")
+            if prev_voice_id:
+                try:
+                    self.select_voice(prev_voice_id, download_if_missing=False, speak_sample=False)
+                    restored_parts.append("voz anterior restaurada")
+                except Exception:
+                    restored_parts.append("voz anterior indisponível para restaurar")
+
+        if not restored_parts:
+            return False, "Não há ajustes recentes para reverter."
+        return True, f"Revertido: {', '.join(restored_parts)}."
 
     def _on_voice_command(self, command: str) -> None:
         if not self.latest_state.connected:
@@ -331,12 +827,94 @@ class RaceEngineerApp:
         except ValueError:
             pass
 
+    def set_companion_callback(self, cb: Any) -> None:
+        self._companion_callback = cb
+
+    @property
+    def economy_mode(self) -> bool:
+        return self._economy_mode
+
+    def register_cache_trim_callback(self, cb: Any) -> None:
+        self._cache_trim_callbacks.append(cb)
+
+    def _run_cache_trim_callbacks(self) -> None:
+        for cb in list(self._cache_trim_callbacks):
+            try:
+                cb()
+            except Exception:
+                pass
+
+    def _warmup_local_voice_async(self) -> None:
+        tts = self.tts
+        if isinstance(tts, PiperTTSClient) and tts.is_configured and not getattr(tts, "_warmed_up", False):
+            threading.Thread(
+                target=tts.warmup,
+                name="PiperWarmup",
+                daemon=True,
+            ).start()
+        voice = self.voice
+        if voice is not None and voice.is_running and voice.stt_provider == "whisper":
+            threading.Thread(
+                target=voice.warmup_local_models,
+                name="WhisperWarmup",
+                daemon=True,
+            ).start()
+
+    def _unload_idle_voice_models(self) -> bool:
+        freed = False
+        tts = self.tts
+        if hasattr(tts, "unload") and not self.audio.is_speaking:
+            try:
+                freed = bool(tts.unload()) or freed
+            except Exception:
+                pass
+        voice = self.voice
+        if voice is not None and hasattr(voice, "unload_local_models"):
+            try:
+                freed = bool(voice.unload_local_models()) or freed
+            except Exception:
+                pass
+        self._run_cache_trim_callbacks()
+        if freed:
+            _trim_process_working_set()
+        return freed
+
+    def get_companion_settings(self) -> dict[str, Any]:
+        with self._settings_lock:
+            raw = self.settings.get("companion")
+            comp = dict(raw) if isinstance(raw, dict) else {}
+        try:
+            port = max(1024, min(65535, int(comp.get("port", 4780))))
+        except (TypeError, ValueError):
+            port = 4780
+        raw_pin = str(comp.get("pin") or "").strip()
+        pin = raw_pin if len(raw_pin) == 4 and raw_pin.isdigit() else ""
+        return {
+            "enabled": bool(comp.get("enabled", False)),
+            "port": port,
+            "allow_controls": bool(comp.get("allow_controls", False)),
+            "pin": pin,
+        }
+
+    def regenerate_companion_pin(self) -> str:
+        new_pin = f"{secrets.randbelow(10000):04d}"
+        self.apply_settings_update({"companion": {"pin": new_pin}, "_silent": True})
+        return new_pin
+
     def get_public_settings(self) -> dict[str, Any]:
         with self._settings_lock:
             ui_raw = dict(self.settings.get("ui") or {})
             audio_raw = dict(self.settings.get("audio") or {})
             ov_snap = self._get_overlays_snapshot()
+        comp_snap = self.get_companion_settings()
+        try:
+            font_scale = max(85, min(135, int(round(float(ui_raw.get("font_scale", 100))))))
+        except (TypeError, ValueError):
+            font_scale = 100
         cur_tts_provider = "piper" if isinstance(self.tts, PiperTTSClient) else ("edge" if isinstance(self.tts, EdgeTTSClient) else str(audio_raw.get("tts_provider") or "piper"))
+        cur_piper_voice = self.tts.voice_name if isinstance(self.tts, PiperTTSClient) else str(audio_raw.get("piper_voice") or DEFAULT_PIPER_VOICE)
+        cur_edge_voice = self.tts.voice_name if isinstance(self.tts, EdgeTTSClient) else str(audio_raw.get("edge_voice") or "pt-BR-AntonioNeural")
+        active_voice_id = f"{cur_tts_provider}:{cur_piper_voice if cur_tts_provider == 'piper' else cur_edge_voice}"
         return {
             "voice": {
                 "enabled": bool(self.voice and self.voice.is_running),
@@ -344,14 +922,19 @@ class RaceEngineerApp:
                 "stt_provider": self.voice.stt_provider if self.voice else "whisper",
                 "whisper_model": self.voice.whisper_model if self.voice else DEFAULT_WHISPER_MODEL,
                 "ptt_binding": self.ptt.binding,
+                "ptt_formatted": format_ptt_binding(self.ptt.binding) if self.ptt.binding else "",
                 "wake_words": list(self.voice.wake_words) if self.voice else [],
                 "mic_device": self.voice.mic_device if self.voice else None,
                 "energy_threshold": self.voice.energy_threshold if self.voice else 0.015,
+                "silence_timeout_sec": self.voice.silence_timeout_sec if self.voice else 0.90,
             },
             "audio": {
                 "radio_filter": self.audio.radio_filter,
+                "volume": self.audio.volume_pct,
                 "tts_provider": cur_tts_provider,
-                "piper_voice": self.tts.voice_name if isinstance(self.tts, PiperTTSClient) else str(audio_raw.get("piper_voice") or DEFAULT_PIPER_VOICE),
+                "piper_voice": cur_piper_voice,
+                "edge_voice": cur_edge_voice,
+                "active_voice_id": active_voice_id,
                 "piper_speed": self.tts.speed if isinstance(self.tts, PiperTTSClient) else float(audio_raw.get("piper_speed", 1.18)),
                 "edge_rate": self.tts.rate if isinstance(self.tts, EdgeTTSClient) else str(audio_raw.get("edge_rate") or "+40%"),
                 "output_device": self.audio.output_device,
@@ -365,10 +948,20 @@ class RaceEngineerApp:
                 "running": self.obs_server.is_running,
                 "port": self.obs_server.port,
             },
+            "companion": comp_snap,
+            "performance": {
+                "economy_mode": self._economy_mode,
+                "auto_unload_standby_sec": int(round(self._standby_unload_sec)),
+            },
             "ui": {
+                "theme": str(ui_raw.get("theme") or "dark") if str(ui_raw.get("theme") or "dark") in ("dark", "light") else "dark",
+                "font_scale": font_scale,
+                "v2_video_watched": bool(ui_raw.get("v2_video_watched", False)),
+                "v2_tour_completed": bool(ui_raw.get("v2_tour_completed", False)),
                 "show_discord_card": bool(ui_raw.get("show_discord_card", True)),
                 "minimize_to_tray": bool(ui_raw.get("minimize_to_tray", False)),
                 "start_minimized_to_tray": bool(ui_raw.get("start_minimized_to_tray", False)),
+                "all_in_one": _sanitize_all_in_one_ui(ui_raw.get("all_in_one")),
             },
             "auto_fuel": {
                 "enabled": self.auto_fuel.config.enabled,
@@ -376,18 +969,16 @@ class RaceEngineerApp:
                 "trigger_mode": self.auto_fuel.config.trigger_mode,
                 "manual_override": self.auto_fuel.manual_override_active,
             },
-            "ai": {
-                "configured": self.strategist.is_configured,
-                "model": self.strategist.model,
-                "api_key_masked": self.strategist.get_api_key_masked(),
-            },
+            "ai": self.strategist.get_providers_public_state(),
         }
 
     def apply_settings_update(self, patch: dict[str, Any]) -> dict[str, Any]:
         """Aplica alteracoes vindas das Configuracoes ao vivo e salva em config/settings.yaml."""
         ov_snapshot: dict[str, Any] | None = None
+        companion_changed = False
+        should_trim_memory = False
         yaml_text: str | None = None
-        ai_feed_msg: tuple[str, str] | None = None
+        ai_feed_msg: tuple[str, str, str] | None = None
 
         with self._settings_lock:
             rules_patch = patch.get("alerts", {}).get("rules")
@@ -398,6 +989,12 @@ class RaceEngineerApp:
                 self.settings.setdefault("alerts", {})["rules"] = dict(self.rules.config.enabled_rules)
 
             audio_patch = patch.get("audio", {})
+            if "volume" in audio_patch:
+                try:
+                    vol_pct = self.audio.set_volume_pct(int(round(float(audio_patch["volume"]))))
+                    self.settings.setdefault("audio", {})["volume"] = vol_pct
+                except (TypeError, ValueError):
+                    pass
             if "radio_filter" in audio_patch:
                 self.audio.radio_filter = bool(audio_patch["radio_filter"])
                 self.settings.setdefault("audio", {})["radio_filter"] = self.audio.radio_filter
@@ -418,19 +1015,43 @@ class RaceEngineerApp:
                 self.settings.setdefault("audio", {})["piper_speed"] = spd
                 if isinstance(self.tts, PiperTTSClient):
                     self.tts.speed = spd
+            recreate_tts = False
+            if "piper_voice" in audio_patch:
+                pv = str(audio_patch["piper_voice"] or "").strip()
+                if pv:
+                    old_pv = str(self.settings.get("audio", {}).get("piper_voice") or "")
+                    self.settings.setdefault("audio", {})["piper_voice"] = pv
+                    if pv != old_pv or (isinstance(self.tts, PiperTTSClient) and self.tts.voice_name != pv):
+                        recreate_tts = True
+            if "edge_voice" in audio_patch:
+                ev = str(audio_patch["edge_voice"] or "").strip()
+                if ev:
+                    old_ev = str(self.settings.get("audio", {}).get("edge_voice") or "")
+                    self.settings.setdefault("audio", {})["edge_voice"] = ev
+                    if ev != old_ev or (isinstance(self.tts, EdgeTTSClient) and self.tts.voice_name != ev):
+                        recreate_tts = True
             if "tts_provider" in audio_patch:
                 prov = str(audio_patch["tts_provider"]).strip().lower()
                 if prov in ("piper", "edge", "gemini", "auto"):
                     self.settings.setdefault("audio", {})["tts_provider"] = prov
-                    new_tts = create_tts_client(self.settings, provider=prov)
-                    self.tts = new_tts
-                    self.audio.tts_client = new_tts
-                    if isinstance(new_tts, PiperTTSClient) and new_tts.is_configured:
-                        threading.Thread(
-                            target=new_tts.warmup,
-                            name="PiperWarmup",
-                            daemon=True,
-                        ).start()
+                    recreate_tts = True
+            if recreate_tts:
+                old_tts = self.tts
+                eff_prov = str(self.settings.get("audio", {}).get("tts_provider") or "piper").strip().lower()
+                new_tts = create_tts_client(self.settings, provider=eff_prov)
+                if old_tts is not new_tts and hasattr(old_tts, "unload"):
+                    try:
+                        old_tts.unload()
+                    except Exception:
+                        pass
+                self.tts = new_tts
+                self.audio.tts_client = new_tts
+                if isinstance(new_tts, PiperTTSClient) and new_tts.is_configured and self.latest_state.connected:
+                    threading.Thread(
+                        target=new_tts.warmup,
+                        name="PiperWarmup",
+                        daemon=True,
+                    ).start()
 
             voice_patch = patch.get("voice", {})
             if self.voice is not None and voice_patch:
@@ -441,6 +1062,7 @@ class RaceEngineerApp:
                     mode=voice_patch.get("mode"),
                     stt_provider=voice_patch.get("stt_provider"),
                     whisper_model=voice_patch.get("whisper_model"),
+                    silence_timeout_sec=voice_patch.get("silence_timeout_sec"),
                 )
                 if "ptt_binding" in voice_patch:
                     self.ptt.set_binding(voice_patch.get("ptt_binding"))
@@ -460,6 +1082,7 @@ class RaceEngineerApp:
                 v_cfg["wake_words"] = list(self.voice.wake_words)
                 v_cfg["mic_device"] = self.voice.mic_device
                 v_cfg["energy_threshold"] = self.voice.energy_threshold
+                v_cfg["silence_timeout_sec"] = self.voice.silence_timeout_sec
 
             overlays_patch = patch.get("overlays")
             if isinstance(overlays_patch, dict):
@@ -491,12 +1114,68 @@ class RaceEngineerApp:
             ui_patch = patch.get("ui")
             if isinstance(ui_patch, dict):
                 ui_cfg = self.settings.setdefault("ui", {})
+                if "theme" in ui_patch:
+                    t_val = str(ui_patch["theme"] or "dark").strip().lower()
+                    if t_val in ("dark", "light"):
+                        ui_cfg["theme"] = t_val
+                if "font_scale" in ui_patch:
+                    try:
+                        ui_cfg["font_scale"] = max(85, min(135, int(round(float(ui_patch["font_scale"])))))
+                    except (TypeError, ValueError):
+                        pass
+                if "v2_video_watched" in ui_patch:
+                    ui_cfg["v2_video_watched"] = bool(ui_patch["v2_video_watched"])
+                if "v2_tour_completed" in ui_patch:
+                    ui_cfg["v2_tour_completed"] = bool(ui_patch["v2_tour_completed"])
                 if "show_discord_card" in ui_patch:
                     ui_cfg["show_discord_card"] = bool(ui_patch["show_discord_card"])
                 if "minimize_to_tray" in ui_patch:
                     ui_cfg["minimize_to_tray"] = bool(ui_patch["minimize_to_tray"])
                 if "start_minimized_to_tray" in ui_patch:
                     ui_cfg["start_minimized_to_tray"] = bool(ui_patch["start_minimized_to_tray"])
+                if "all_in_one" in ui_patch and isinstance(ui_patch["all_in_one"], dict):
+                    aio_patch = ui_patch["all_in_one"]
+                    cur_aio = _sanitize_all_in_one_ui(ui_cfg.get("all_in_one"))
+                    merged_colors = dict(cur_aio["colors"])
+                    if "colors" in aio_patch and isinstance(aio_patch["colors"], dict):
+                        if len(aio_patch["colors"]) == 0:
+                            merged_colors = {}
+                        else:
+                            for k, v in aio_patch["colors"].items():
+                                if k in _AIO_COLOR_KEYS and isinstance(v, str) and _HEX_COLOR_RE.match(v.strip()):
+                                    merged_colors[k] = v.strip().lower()
+                    merged_aio = {
+                        "preset": aio_patch.get("preset", cur_aio["preset"]),
+                        "font_scale": aio_patch.get("font_scale", cur_aio["font_scale"]),
+                        "density": aio_patch.get("density", cur_aio["density"]),
+                        "colors": merged_colors,
+                    }
+                    ui_cfg["all_in_one"] = _sanitize_all_in_one_ui(merged_aio)
+
+            comp_patch = patch.get("companion")
+            if isinstance(comp_patch, dict):
+                comp_cfg = self.settings.setdefault("companion", {})
+                if "enabled" in comp_patch:
+                    comp_cfg["enabled"] = bool(comp_patch["enabled"])
+                    companion_changed = True
+                if "port" in comp_patch:
+                    try:
+                        comp_cfg["port"] = max(1024, min(65535, int(comp_patch["port"])))
+                        companion_changed = True
+                    except (TypeError, ValueError):
+                        pass
+                if "allow_controls" in comp_patch:
+                    comp_cfg["allow_controls"] = bool(comp_patch["allow_controls"])
+                if "pin" in comp_patch:
+                    raw_pin = str(comp_patch["pin"] or "").strip()
+                    if len(raw_pin) == 4 and raw_pin.isdigit():
+                        comp_cfg["pin"] = raw_pin
+                    elif raw_pin == "":
+                        comp_cfg["pin"] = ""
+                if bool(comp_cfg.get("allow_controls", False)):
+                    cur_pin = str(comp_cfg.get("pin") or "").strip()
+                    if not (len(cur_pin) == 4 and cur_pin.isdigit()):
+                        comp_cfg["pin"] = f"{secrets.randbelow(10000):04d}"
 
             af_patch = patch.get("auto_fuel")
             if isinstance(af_patch, dict):
@@ -510,19 +1189,219 @@ class RaceEngineerApp:
                 af_cfg["safety_margin_laps"] = updated_af.safety_margin_laps
                 af_cfg["trigger_mode"] = updated_af.trigger_mode
 
+            perf_patch = patch.get("performance")
+            if isinstance(perf_patch, dict):
+                perf_cfg = self.settings.setdefault("performance", {})
+                if "auto_unload_standby_sec" in perf_patch:
+                    try:
+                        self._standby_unload_sec = max(5.0, float(perf_patch["auto_unload_standby_sec"]))
+                        perf_cfg["auto_unload_standby_sec"] = int(round(self._standby_unload_sec))
+                    except (TypeError, ValueError):
+                        pass
+                if "economy_mode" in perf_patch:
+                    want_eco = bool(perf_patch["economy_mode"])
+                    if want_eco != self._economy_mode:
+                        if want_eco:
+                            cur_ov_cfg = self.settings.setdefault("overlays", {})
+                            saved_overlays = [
+                                oid
+                                for oid in _ALL_OVERLAY_IDS
+                                if isinstance(cur_ov_cfg.get(oid), dict) and bool(cur_ov_cfg[oid].get("enabled", False))
+                            ]
+                            cur_tts_prov = (
+                                "piper"
+                                if isinstance(self.tts, PiperTTSClient)
+                                else ("edge" if isinstance(self.tts, EdgeTTSClient) else str(self.settings.get("audio", {}).get("tts_provider") or "piper"))
+                            )
+                            cur_stt_prov = self.voice.stt_provider if self.voice is not None else str(self.settings.get("voice", {}).get("stt_provider") or "whisper")
+                            perf_cfg["saved_before_economy"] = {
+                                "stt_provider": cur_stt_prov,
+                                "tts_provider": cur_tts_prov,
+                                "obs_enabled": self._obs_enabled,
+                                "companion_enabled": bool(self.settings.get("companion", {}).get("enabled", False)),
+                                "corner_coaching": self.rules.is_rule_enabled("corner_coaching"),
+                                "enabled_overlays": saved_overlays,
+                            }
+                            if self.voice is not None:
+                                self.voice.update_config(stt_provider="google")
+                                self.voice.unload_local_models()
+                                self.settings.setdefault("voice", {})["stt_provider"] = self.voice.stt_provider
+                            if _is_edge_runtime_available():
+                                old_tts = self.tts
+                                self.settings.setdefault("audio", {})["tts_provider"] = "edge"
+                                new_tts = create_tts_client(self.settings, provider="edge")
+                                if old_tts is not new_tts and hasattr(old_tts, "unload"):
+                                    try:
+                                        old_tts.unload()
+                                    except Exception:
+                                        pass
+                                self.tts = new_tts
+                                self.audio.tts_client = new_tts
+                            self._obs_enabled = False
+                            if self.obs_server.is_running:
+                                self.obs_server.stop()
+                            self.settings.setdefault("obs", {})["enabled"] = False
+                            comp_cfg = self.settings.setdefault("companion", {})
+                            if comp_cfg.get("enabled", False):
+                                comp_cfg["enabled"] = False
+                                companion_changed = True
+                            self.rules.set_rule_enabled("corner_coaching", False)
+                            self.lap_analyzer.enabled = False
+                            self.settings.setdefault("alerts", {})["rules"] = dict(self.rules.config.enabled_rules)
+                            for oid in _ALL_OVERLAY_IDS:
+                                entry = cur_ov_cfg.setdefault(oid, {})
+                                if isinstance(entry, dict):
+                                    entry["enabled"] = False
+                            ov_snapshot = {k: (dict(v) if isinstance(v, dict) else v) for k, v in cur_ov_cfg.items()}
+                            self._economy_mode = True
+                            perf_cfg["economy_mode"] = True
+                            should_trim_memory = True
+                            if not patch.get("_silent"):
+                                ai_feed_msg = (
+                                    "MODO ECONOMIA",
+                                    "Modo Economia (PC Fraco) ativado: RAM reduzida, voz em nuvem leve e overlays/OBS/LAN desligados.",
+                                    "MODO ECONOMIA ATIVADO",
+                                )
+                        else:
+                            saved = perf_cfg.get("saved_before_economy") if isinstance(perf_cfg.get("saved_before_economy"), dict) else {}
+                            restore_stt = str(saved.get("stt_provider") or "whisper").strip().lower()
+                            restore_tts = str(saved.get("tts_provider") or "piper").strip().lower()
+                            restore_obs = bool(saved.get("obs_enabled", False))
+                            restore_comp = bool(saved.get("companion_enabled", False))
+                            restore_coach = bool(saved.get("corner_coaching", True))
+                            restore_ovs = [str(o) for o in (saved.get("enabled_overlays") or []) if str(o) in _ALL_OVERLAY_IDS]
+
+                            if self.voice is not None:
+                                self.voice.update_config(stt_provider=restore_stt)
+                                self.settings.setdefault("voice", {})["stt_provider"] = self.voice.stt_provider
+                            old_tts = self.tts
+                            if restore_tts not in ("piper", "edge", "gemini", "auto"):
+                                restore_tts = "piper"
+                            self.settings.setdefault("audio", {})["tts_provider"] = restore_tts
+                            new_tts = create_tts_client(self.settings, provider=restore_tts)
+                            if old_tts is not new_tts and hasattr(old_tts, "unload"):
+                                try:
+                                    old_tts.unload()
+                                except Exception:
+                                    pass
+                            self.tts = new_tts
+                            self.audio.tts_client = new_tts
+                            self._obs_enabled = restore_obs
+                            if restore_obs and not self.obs_server.is_running:
+                                self.obs_server.start()
+                            elif not restore_obs and self.obs_server.is_running:
+                                self.obs_server.stop()
+                            self.settings.setdefault("obs", {})["enabled"] = restore_obs
+                            comp_cfg = self.settings.setdefault("companion", {})
+                            if bool(comp_cfg.get("enabled", False)) != restore_comp:
+                                comp_cfg["enabled"] = restore_comp
+                                companion_changed = True
+                            self.rules.set_rule_enabled("corner_coaching", restore_coach)
+                            self.lap_analyzer.enabled = restore_coach
+                            self.settings.setdefault("alerts", {})["rules"] = dict(self.rules.config.enabled_rules)
+                            cur_ov_cfg = self.settings.setdefault("overlays", {})
+                            for oid in restore_ovs:
+                                entry = cur_ov_cfg.setdefault(oid, {})
+                                if isinstance(entry, dict):
+                                    entry["enabled"] = True
+                            ov_snapshot = {k: (dict(v) if isinstance(v, dict) else v) for k, v in cur_ov_cfg.items()}
+                            self._economy_mode = False
+                            perf_cfg["economy_mode"] = False
+                            perf_cfg["saved_before_economy"] = {}
+                            if self.latest_state.connected:
+                                self._warmup_local_voice_async()
+                            if not patch.get("_silent"):
+                                ai_feed_msg = (
+                                    "MODO PADRÃO",
+                                    "Modo Economia desativado: preferências anteriores restauradas.",
+                                    "MODO PADRÃO RESTAURADO",
+                                )
+
             ai_patch = patch.get("ai")
-            if isinstance(ai_patch, dict) and "api_key" in ai_patch:
-                clean_key = save_gemini_api_key(str(ai_patch.get("api_key") or ""), self.env_path)
-                ai_active = self.strategist.set_api_key(clean_key)
-                if not patch.get("_silent"):
-                    if ai_active:
+            if isinstance(ai_patch, dict):
+                ai_cfg = self.settings.setdefault("ai", {})
+                keys_changed = False
+                keys_saved = 0
+                keys_removed = 0
+                new_priority: list[str] | None = None
+                if "provider_priority" in ai_patch and isinstance(ai_patch.get("provider_priority"), list):
+                    new_priority = normalize_provider_priority(ai_patch.get("provider_priority"))
+                    ai_cfg["provider_priority"] = list(new_priority)
+
+                new_prov_cfgs: dict[str, dict[str, Any]] = {}
+                new_prov_keys: dict[str, str] = {}
+
+                if "api_key" in ai_patch:
+                    clean_key = save_gemini_api_key(str(ai_patch.get("api_key") or ""), self.env_path)
+                    new_prov_keys["gemini"] = clean_key
+                    keys_changed = True
+                    if clean_key:
+                        keys_saved += 1
+                    else:
+                        keys_removed += 1
+
+                raw_provs = ai_patch.get("providers")
+                if isinstance(raw_provs, dict):
+                    saved_provs = ai_cfg.setdefault("providers", {})
+                    if not isinstance(saved_provs, dict):
+                        saved_provs = {}
+                        ai_cfg["providers"] = saved_provs
+                    for pid, p_patch in raw_provs.items():
+                        pid_clean = str(pid or "").strip().lower()
+                        spec = PROVIDER_MAP.get(pid_clean)
+                        if spec is None or not isinstance(p_patch, dict):
+                            continue
+                        cur_entry = saved_provs.get(pid_clean)
+                        if not isinstance(cur_entry, dict):
+                            cur_entry = {}
+                            saved_provs[pid_clean] = cur_entry
+                        cfg_update: dict[str, Any] = {}
+                        if "enabled" in p_patch:
+                            enabled_val = bool(p_patch["enabled"])
+                            cur_entry["enabled"] = enabled_val
+                            cfg_update["enabled"] = enabled_val
+                        if "model" in p_patch and str(p_patch.get("model") or "").strip():
+                            model_val = str(p_patch["model"]).strip()
+                            cur_entry["model"] = model_val
+                            cfg_update["model"] = model_val
+                            if pid_clean == "gemini":
+                                ai_cfg["text_model"] = model_val
+                        if pid_clean == "ollama" and "base_url" in p_patch:
+                            url_val = validate_ollama_base_url(p_patch.get("base_url"))
+                            cur_entry["base_url"] = url_val
+                            cfg_update["base_url"] = url_val
+                        if cfg_update:
+                            new_prov_cfgs[pid_clean] = cfg_update
+                        # SEGURANCA: chaves NUNCA entram em settings.yaml; apenas .env
+                        if "api_key" in p_patch and spec.env_var:
+                            clean_k = save_env_api_key(spec.env_var, str(p_patch.get("api_key") or ""), self.env_path)
+                            new_prov_keys[pid_clean] = clean_k
+                            keys_changed = True
+                            if clean_k:
+                                keys_saved += 1
+                            else:
+                                keys_removed += 1
+
+                if new_priority is not None or new_prov_cfgs or new_prov_keys:
+                    self.strategist.configure_providers(
+                        provider_priority=new_priority,
+                        providers_config=new_prov_cfgs or None,
+                        provider_keys=new_prov_keys or None,
+                    )
+                if keys_changed and not patch.get("_silent"):
+                    ai_state = self.strategist.get_providers_public_state()
+                    if ai_state["configured"]:
+                        active_lbl = ai_state.get("active_provider_label") or "IA"
+                        cnt = int(ai_state.get("configured_count") or 1)
                         ai_feed_msg = (
-                            "Chave API Gemini salva no .env — engenheiro IA ativado!",
-                            "IA GEMINI ATIVADA",
+                            f"IA · {active_lbl.upper()}",
+                            f"Chave(s) salva(s) no .env — {cnt} provedor(es) ativo(s), prioridade #1: {active_lbl}.",
+                            f"IA ATIVA · {active_lbl.upper()}",
                         )
                     else:
                         ai_feed_msg = (
-                            "Chave API removida — operando em modo offline (comandos locais ativos).",
+                            "IA OFFLINE",
+                            "Chave(s) de IA removida(s) — operando em modo offline (comandos locais ativos).",
                             "IA EM MODO OFFLINE",
                         )
 
@@ -538,9 +1417,19 @@ class RaceEngineerApp:
                 except Exception:
                     pass
 
+        if companion_changed and self._companion_callback is not None:
+            try:
+                self._companion_callback()
+            except Exception:
+                pass
+
+        if should_trim_memory:
+            self._run_cache_trim_callbacks()
+            _trim_process_working_set()
+
         if ai_feed_msg is not None:
-            self._add_feed("pit", "IA GEMINI", ai_feed_msg[0])
-            self.add_race_control_event(ai_feed_msg[1])
+            self._add_feed("pit", ai_feed_msg[0], ai_feed_msg[1])
+            self.add_race_control_event(ai_feed_msg[2])
 
         if yaml_text is not None:
             try:
@@ -569,12 +1458,6 @@ class RaceEngineerApp:
 
     def start(self, enable_hotkeys: bool = True) -> None:
         self.audio.start()
-        if isinstance(self.tts, PiperTTSClient) and self.tts.is_configured:
-            threading.Thread(
-                target=self.tts.warmup,
-                name="PiperWarmup",
-                daemon=True,
-            ).start()
         self._stop_event.clear()
         self._loop_thread = threading.Thread(target=self._telemetry_loop, name="TelemetryLoop", daemon=True)
         self._loop_thread.start()
@@ -605,6 +1488,8 @@ class RaceEngineerApp:
         rules_interval = 1.0 / max(0.5, self.rules_hz)
         last_rules_eval = 0.0
         was_connected = False
+        disconnected_since: float | None = None
+        standby_unloaded = False
         last_session_key: tuple[str, str, str, int] | None = None
 
         while not self._stop_event.is_set():
@@ -619,19 +1504,26 @@ class RaceEngineerApp:
 
             if state.connected and not was_connected:
                 was_connected = True
+                disconnected_since = None
+                standby_unloaded = False
                 self.rules.reset()
                 self.auto_fuel.reset()
                 self.track_map.reset()
                 self.strategist.clear_history()
+                self._clear_undo_stack()
+                self._warmup_local_voice_async()
                 self.add_race_control_event(f"SIMULADOR CONECTADO · {state.track_name.upper()}")
             elif not state.connected and was_connected:
                 was_connected = False
+                disconnected_since = tick_start
+                standby_unloaded = False
                 last_session_key = None
                 self.rules.reset()
                 self.auto_fuel.reset()
                 self.track_map.reset()
                 self.lap_analyzer.reset()
                 self.strategist.clear_history()
+                self._clear_undo_stack()
                 self.add_race_control_event("SIMULADOR ENCERRADO · AGUARDANDO PRÓXIMA SESSÃO")
 
             if state.connected:
@@ -641,6 +1533,7 @@ class RaceEngineerApp:
                     self.auto_fuel.reset()
                     self.track_map.reset()
                     self.strategist.clear_history()
+                    self._clear_undo_stack()
                 last_session_key = cur_key
 
                 af_liters = self.auto_fuel.evaluate(state)
@@ -648,17 +1541,18 @@ class RaceEngineerApp:
                     self._add_feed("pit", "AUTO-FUEL", f"Combustível automático enviado ao box: {af_liters:.0f} L.")
                     self.add_race_control_event(f"AUTO-FUEL · {af_liters:.0f} L")
 
-                callout = self.lap_analyzer.record_frame(state, suppress_callout=self.audio.is_speaking)
-                if callout is not None and self.rules.is_rule_enabled("corner_coaching"):
-                    self.audio.enqueue_tts(
-                        text=callout.message,
-                        key=f"coach_c{callout.corner_id}_{int(callout.timestamp_sec)}",
-                        priority=AlertPriority.LOW,
-                        cooldown_sec=30.0,
-                        category="coach",
-                        max_age_sec=2.5,
-                    )
-                    self.add_race_control_event(f"COACH C{callout.corner_id} ({callout.delta_sec:+.1f}s)")
+                if not self._economy_mode:
+                    callout = self.lap_analyzer.record_frame(state, suppress_callout=self.audio.is_speaking)
+                    if callout is not None and self.rules.is_rule_enabled("corner_coaching"):
+                        self.audio.enqueue_tts(
+                            text=callout.message,
+                            key=f"coach_c{callout.corner_id}_{int(callout.timestamp_sec)}",
+                            priority=AlertPriority.LOW,
+                            cooldown_sec=30.0,
+                            category="coach",
+                            max_age_sec=2.5,
+                        )
+                        self.add_race_control_event(f"COACH C{callout.corner_id} ({callout.delta_sec:+.1f}s)")
 
                 if (tick_start - last_rules_eval) >= rules_interval:
                     last_rules_eval = tick_start
@@ -666,8 +1560,25 @@ class RaceEngineerApp:
                     for ev in events:
                         self.add_race_control_event(ev.reason)
 
+                eff_interval = (
+                    (1.0 / min(30.0, max(1.0, self.capture_hz)))
+                    if self._economy_mode
+                    else capture_interval
+                )
+            else:
+                if disconnected_since is None:
+                    disconnected_since = tick_start
+                if (
+                    not standby_unloaded
+                    and (tick_start - disconnected_since) >= self._standby_unload_sec
+                    and not self.audio.is_speaking
+                ):
+                    self._unload_idle_voice_models()
+                    standby_unloaded = True
+                eff_interval = 0.5
+
             elapsed = time.monotonic() - tick_start
-            sleep_for = capture_interval - elapsed
+            sleep_for = eff_interval - elapsed
             if sleep_for > 0:
                 time.sleep(sleep_for)
 
@@ -705,6 +1616,9 @@ class RaceEngineerApp:
             print(f"[STANDBY] {msg}")
             self._add_feed("pit", "STANDBY", msg)
             return True
+
+        if self.audio.is_speaking:
+            self.audio.interrupt_speech(clear_pending=True)
 
         if low.startswith("/pit"):
             self._handle_pit_command(cmd, state)
@@ -819,9 +1733,13 @@ class RaceEngineerApp:
                 if liters is not None:
                     self.auto_fuel.notify_manual_override()
                 msg = (
-                    f"Combustível ajustado automaticamente para {liters:.1f} L."
-                    if liters is not None
-                    else "Ainda sem média por volta para cálculo automático."
+                    "Tanque já suficiente até o fim — abastecimento desmarcado."
+                    if (liters is not None and liters <= 0.0)
+                    else (
+                        f"Combustível ajustado automaticamente para {liters:.1f} L."
+                        if liters is not None
+                        else "Ainda sem média por volta para cálculo automático."
+                    )
                 )
             else:
                 try:
@@ -941,9 +1859,19 @@ def main() -> None:
     parser.add_argument("--config", type=Path, default=None, help="Arquivo settings.yaml")
     parser.add_argument("--dry-run-audio", action="store_true", help="Executa sem reproduzir audio no dispositivo")
     parser.add_argument("--no-ui", action="store_true", help="Executa apenas no terminal (sem janela desktop)")
+    parser.add_argument("--ui", choices=("auto", "v2", "legacy"), default="auto", help="Motor de interface (v2=React/WebView2, legacy=PySide6)")
+    parser.add_argument("--ui-dev", type=str, default=None, help="URL do Vite dev server para desenvolvimento da UI v2")
     parser.add_argument("--no-voice", action="store_true", help="Nao inicia a escuta continua do microfone")
     parser.add_argument("--ask", type=str, default=None, help="Executa uma pergunta/comando unico e encerra")
+    parser.add_argument("--overlay-host", type=str, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--parent-pid", type=int, default=None, help=argparse.SUPPRESS)
     args = parser.parse_args()
+
+    if args.overlay_host:
+        from src.ui.overlay_host import run_overlay_host
+
+        run_overlay_host(args.overlay_host, parent_pid=args.parent_pid)
+        return
 
     cfg_path, env_path = _resolve_runtime_paths(args.config)
     load_dotenv(env_path)
@@ -988,6 +1916,31 @@ def main() -> None:
         )
 
         if not one_shot and not args.no_ui:
+            use_v2 = False
+            if args.ui == "v2":
+                use_v2 = True
+            elif args.ui == "auto":
+                has_dist = get_resource_path("frontend", "dist", "index.html").is_file()
+                if has_dist or args.ui_dev:
+                    try:
+                        import webview  # noqa: F401
+                        use_v2 = True
+                    except ImportError:
+                        use_v2 = False
+
+            if use_v2:
+                from src.ui.desktop_v2 import run_desktop_v2_app
+
+                print("Abrindo Apex AI v2 (React + Edge WebView2)...", flush=True)
+                run_desktop_v2_app(
+                    app,
+                    on_ready=lambda: app.start(enable_hotkeys=True),
+                    dev_url=args.ui_dev,
+                    crash_manager=crash_manager,
+                    single_instance=single_instance,
+                )
+                return
+
             try:
                 from src.ui.desktop.window import run_desktop_app
             except ModuleNotFoundError as exc:

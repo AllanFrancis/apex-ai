@@ -44,6 +44,7 @@ coaching:
 audio:
   output_device: null
   sample_rate: 24000
+  volume: 100
   radio_filter: true
   cache_dir: cache/audio
   tts_provider: piper
@@ -56,6 +57,7 @@ voice:
   mode: wake_word
   stt_provider: whisper
   whisper_model: base
+  silence_timeout_sec: 0.90
   ptt_binding: null
   wake_words:
   - apex
@@ -72,6 +74,33 @@ ai:
   tts_voice: Orus
   language: pt-BR
   history_turns: 6
+  provider_priority:
+  - groq
+  - gemini
+  - openrouter
+  - xai
+  - openai
+  - ollama
+  providers:
+    gemini:
+      enabled: true
+      model: gemini-3.5-flash-lite
+    groq:
+      enabled: true
+      model: qwen/qwen3.8-27b
+    openrouter:
+      enabled: true
+      model: openrouter/free
+    xai:
+      enabled: true
+      model: grok-3-mini-fast
+    openai:
+      enabled: true
+      model: gpt-4o-mini
+    ollama:
+      enabled: false
+      model: llama3.2:3b
+      base_url: http://127.0.0.1:11434/v1
 overlays:
   locked: true
   standings:
@@ -98,6 +127,30 @@ overlays:
     y: 1268
     w: 470
     h: 98
+  apex_ai:
+    enabled: false
+    show_context_cards: false
+    x: null
+    y: null
+    w: 420
+    h: 116
 obs:
-  enabled: true
+  enabled: false
   port: 4747
+companion:
+  enabled: false
+  port: 4780
+  allow_controls: false
+  pin: ''
+performance:
+  economy_mode: false
+  auto_unload_standby_sec: 45
+  saved_before_economy: {}
+ui:
+  theme: dark
+  font_scale: 100
+  v2_video_watched: false
+  v2_tour_completed: false
+  show_discord_card: true
+  minimize_to_tray: false
+  start_minimized_to_tray: false

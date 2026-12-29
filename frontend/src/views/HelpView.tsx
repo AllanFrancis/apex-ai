@@ -1,0 +1,475 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  Cpu,
+  ExternalLink,
+  Headphones,
+  KeyRound,
+  Mic,
+  Play,
+  RefreshCw,
+  ShieldCheck,
+  Square,
+  Volume2,
+  WifiOff,
+} from 'lucide-react';
+import type { ApexState, HelpDemo } from '../types/telemetry';
+
+type HelpSection = 'overview' | 'offline' | 'ai' | 'voice_obs' | 'quickstart';
+
+const SECTIONS: Array<{ id: HelpSection; label: string; sub: string }> = [
+  { id: 'overview', label: '1. Visão Geral', sub: 'Como funciona e som' },
+  { id: 'offline', label: '2. Sem IA (Offline)', sub: 'Grátis · 0 tokens' },
+  { id: 'ai', label: '3. Com IA (Multi-Provedor)', sub: 'Estratégia & memória' },
+  { id: 'voice_obs', label: '4. Voz, Volante & OBS', sub: 'PTT, Whisper e live' },
+  { id: 'quickstart', label: '5. Guia Rápido', sub: 'Checklist & Paddock 47' },
+];
+
+const DEMO_DETAILS: Record<string, { engineer: string; effect: string }> = {
+  intro: {
+    engineer: 'Olá piloto, eu sou o Apex AI, seu engenheiro de corrida offline e com IA estratégica.',
+    effect: 'Apresentação curta com o filtro de rádio de equipe ativado.',
+  },
+  offline_fuel_low: {
+    engineer: 'Atenção, combustível baixo. Três voltas restantes.',
+    effect: 'Dispara automaticamente quando a autonomia atinge o limite configurado.',
+  },
+  offline_rejoin_hold: {
+    engineer: 'Segure! Tráfego se aproximando na pista.',
+    effect: 'Evita acidentes ao voltar de um off-track ou rodada.',
+  },
+  offline_fuel_tires: {
+    engineer: 'Confirmado: 40 litros de combustível, troca dos quatro pneus.',
+    effect: 'Executa os comandos oficiais via iRacing SDK em menos de 2 ms.',
+  },
+  offline_box_exclusive: {
+    engineer: 'Confirmado: demais serviços desmarcados, apenas 50 litros de combustível.',
+    effect: 'Limpa pneus, vidro e reparo antes de marcar somente o abastecimento.',
+  },
+  offline_wet_repair: {
+    engineer: 'Confirmado: composto chuva, quatro pneus e reparo rápido ativado.',
+    effect: 'Troca o composto e seleciona todos os pneus + Fast Repair em uma frase.',
+  },
+  offline_overlay_hide: {
+    engineer: 'Confirmado: overlay de grid ocultado.',
+    effect: 'Liga, oculta, trava ou destrava qualquer um dos 9 overlays por voz.',
+  },
+  ai_undercut: {
+    engineer: 'P3 está dois décimos mais lento. Parar agora abre uma janela limpa de undercut.',
+    effect: 'Analisa telemetria real de ritmo, combustível e gaps com o provedor de IA ativo.',
+  },
+  ai_corners: {
+    engineer: 'Maior perda na curva 3 por frear cedo demais. Ganho estimado de 0,35 s.',
+    effect: 'Consulta o mapeamento automático de apex e saída do LapCornerAnalyzer.',
+  },
+  ai_memory_tires: {
+    engineer: 'Você já rodou 12 voltas neste jogo. Ainda mantém ritmo estável até o box.',
+    effect: 'Usa o histórico recente do rádio para responder perguntas de continuação.',
+  },
+  ai_sof_box: {
+    engineer: 'SOF em 2.200. No box estão marcados 45 litros sem troca de pneus.',
+    effect: 'Lê exatamente o que está programado na SDK sem alucinar.',
+  },
+};
+
+export const HelpView: React.FC<{
+  state: ApexState | null;
+  onOpenSettings: () => void;
+  onCheckUpdates: () => void;
+  onOpenUrl: (url: string) => void;
+  onOpenVideo: () => void;
+  onOpenTour: () => void;
+}> = ({ state, onOpenSettings, onCheckUpdates, onOpenUrl, onOpenVideo, onOpenTour }) => {
+  const [section, setSection] = useState<HelpSection>('overview');
+  const [demos, setDemos] = useState<HelpDemo[]>([]);
+  const [playingId, setPlayingId] = useState<string | null>(null);
+  const [loadingId, setLoadingId] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    fetch('/api/help/demos')
+      .then((r) => r.json())
+      .then((d) => setDemos(d.demos ?? []))
+      .catch(() => setDemos([]));
+    return () => {
+      audioRef.current?.pause();
+    };
+  }, []);
+
+  const togglePlay = (id: string) => {
+    const demo = demos.find((d) => d.id === id);
+    if (!demo || !demo.available) return;
+    if (playingId === id || loadingId === id) {
+      audioRef.current?.pause();
+      setPlayingId(null);
+      setLoadingId(null);
+      return;
+    }
+    audioRef.current?.pause();
+    const activeVoiceId = state?.voice.active_voice_id || 'piper:pt_BR-faber-medium';
+    const audioUrl = `/api/help/demos/${encodeURIComponent(id)}/audio?v=${encodeURIComponent(activeVoiceId)}`;
+    const audio = new Audio(audioUrl);
+    audio.volume = Math.max(0, Math.min(1, (state?.voice.volume ?? 100) / 100));
+    audioRef.current = audio;
+    audio.onplaying = () => {
+      setLoadingId(null);
+      setPlayingId(id);
+    };
+    audio.onended = () => {
+      setLoadingId(null);
+      setPlayingId(null);
+    };
+    audio.onerror = () => {
+      setLoadingId(null);
+      setPlayingId(null);
+    };
+    setLoadingId(id);
+    setPlayingId(null);
+    audio.play().catch(() => {
+      setLoadingId(null);
+      setPlayingId(null);
+    });
+  };
+
+  const renderDemoCards = (category: 'offline' | 'ai') => {
+    const list = demos.filter((d) => d.category === category);
+    return (
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        {list.map((d) => {
+          const active = playingId === d.id;
+          const meta = DEMO_DETAILS[d.id];
+          return (
+            <div key={d.id} className="panel-card p-4 flex flex-col gap-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[13px] font-semibold text-app-primary">{d.title}</div>
+                  <div className="text-[11px] text-app-muted mt-0.5">{d.prompt}</div>
+                </div>
+                <button
+                  onClick={() => togglePlay(d.id)}
+                  disabled={!d.available}
+                  className="h-8 px-3 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 shrink-0 transition"
+                  style={
+                    active
+                      ? { background: '#0ea5e9', color: '#fff' }
+                      : {
+                          background: 'var(--accent-sky-soft)',
+                          color: 'var(--accent-sky)',
+                          border: '1px solid var(--accent-sky-border)',
+                        }
+                  }
+                >
+                  {active || loadingId === d.id ? <Square className="w-3 h-3 fill-current" /> : <Play className="w-3 h-3 fill-current" />}
+                  {active ? 'Parar' : loadingId === d.id ? 'Gerando...' : 'Ouvir'}
+                </button>
+              </div>
+              {meta && (
+                <div className="panel-inset p-2.5 text-[11.5px] space-y-1">
+                  <div className="font-medium text-app-primary">“{meta.engineer}”</div>
+                  <div className="text-app-muted text-[11px]">→ {meta.effect}</div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  return (
+    <div className="min-h-full lg:h-full grid grid-cols-1 lg:grid-cols-12 gap-3.5 min-w-0">
+      <aside className="lg:col-span-3 panel-card p-3.5 flex flex-col gap-2 shrink-0">
+        <div className="px-1 pb-1">
+          <div className="panel-label">Manual Interativo</div>
+          <div className="text-[15px] font-semibold text-app-primary mt-0.5">
+            Apex AI v{state?.version ?? '2.0.0'}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          {SECTIONS.map((s) => {
+            const active = section === s.id;
+            return (
+              <button
+                key={s.id}
+                onClick={() => setSection(s.id)}
+                className="text-left px-3 py-2.5 rounded-xl border transition-all duration-150"
+                style={
+                  active
+                    ? {
+                        background: 'var(--accent-sky-soft)',
+                        borderColor: 'var(--accent-sky-border)',
+                        color: 'var(--accent-sky)',
+                      }
+                    : {
+                        background: 'var(--bg-tile)',
+                        borderColor: 'var(--border-app)',
+                        color: 'var(--text-secondary)',
+                      }
+                }
+              >
+                <div className="text-[12px] font-semibold">{s.label}</div>
+                <div className="text-[10.5px] text-app-muted mt-0.5">{s.sub}</div>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-auto pt-3 space-y-2 border-t border-app">
+          <button
+            onClick={onOpenVideo}
+            className="w-full h-9 rounded-xl action-tile text-[11.5px] font-semibold flex items-center justify-center gap-1.5"
+          >
+            Assistir vídeo de novidades (v2)
+          </button>
+          <button
+            onClick={onOpenTour}
+            className="w-full h-9 rounded-xl action-tile text-[11.5px] font-semibold flex items-center justify-center gap-1.5"
+          >
+            Rever guia das novidades (v2)
+          </button>
+          <button
+            onClick={onCheckUpdates}
+            className="w-full h-9 rounded-xl action-tile text-[11.5px] font-semibold flex items-center justify-center gap-1.5"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> Verificar Atualizações
+          </button>
+
+          <div
+            className="rounded-xl border p-2.5 text-[10.5px] space-y-0.5"
+            style={
+              state?.integrity.verified !== false
+                ? {
+                    background: 'var(--accent-good-soft)',
+                    borderColor: 'var(--accent-good-border)',
+                    color: 'var(--accent-good)',
+                  }
+                : {
+                    background: 'var(--accent-bad-soft)',
+                    borderColor: 'var(--accent-bad-border)',
+                    color: 'var(--accent-bad)',
+                  }
+            }
+          >
+            <div className="font-semibold flex items-center gap-1">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              {state?.integrity.verified !== false ? 'Integridade verificada' : 'Alerta de integridade'}
+            </div>
+            <div className="opacity-85">Atalho global: F1 abre a Ajuda.</div>
+          </div>
+        </div>
+      </aside>
+
+      <section className="lg:col-span-9 overflow-auto pr-1 space-y-3.5 pb-4">
+        <div key={section} className="space-y-3.5 animate-view-enter">
+          {section === 'overview' && (
+            <>
+              <div className="panel-card overflow-hidden relative">
+                <img
+                  src="/assets/branding/apex_ai_banner.png"
+                  alt="Apex AI"
+                  className="w-full h-40 object-cover"
+                />
+                <div className="absolute inset-0 bg-gradient-to-r from-[#090C10]/95 via-[#090C10]/88 to-[#090C10]/55 flex items-center px-6">
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-sky-300 mb-1">
+                      <Volume2 className="w-3.5 h-3.5" /> Documentação Interativa
+                    </div>
+                    <h2 className="text-[21px] font-bold text-white">
+                      Seu engenheiro de corrida nativo para iRacing
+                    </h2>
+                    <p className="text-[12px] text-slate-200 mt-1 max-w-xl">
+                      Voz offline (Piper + Whisper), overlays transparentes, comandos de box e
+                      estratégia avançada com IA multi-provedor — tudo em um único app desktop.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="panel-card p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <span
+                    className="w-10 h-10 rounded-xl border flex items-center justify-center"
+                    style={{
+                      background: 'var(--accent-sky-soft)',
+                      borderColor: 'var(--accent-sky-border)',
+                      color: 'var(--accent-sky)',
+                    }}
+                  >
+                    <Headphones className="w-5 h-5" />
+                  </span>
+                  <div>
+                    <div className="text-[13px] font-semibold text-app-primary">Teste o som do rádio agora</div>
+                    <div className="text-[11.5px] text-app-muted">
+                      Reproduz o exemplo ao vivo usando a voz ativa do engenheiro.
+                    </div>
+                  </div>
+                </div>
+                <button
+                  onClick={() => togglePlay('intro')}
+                  className="h-9 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-semibold text-[12px] flex items-center gap-1.5 transition"
+                >
+                  {playingId === 'intro' || loadingId === 'intro' ? (
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                  )}
+                  {playingId === 'intro' ? 'Parar' : loadingId === 'intro' ? 'Gerando...' : 'Ouvir apresentação'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="panel-card p-4 space-y-1.5">
+                  <div className="flex items-center gap-2 text-[13px] font-semibold" style={{ color: 'var(--accent-good)' }}>
+                    <WifiOff className="w-4 h-4" /> Funciona 100% Offline (0 tokens)
+                  </div>
+                  <p className="text-[12px] text-app-secondary leading-relaxed">
+                    Piper TTS, Whisper STT, Silero VAD, 9 overlays, Auto-Fuel, alertas de bandeira,
+                    comandos de box/chat e consultas factuais diretas não usam internet.
+                  </p>
+                </div>
+                <div className="panel-card p-4 space-y-1.5">
+                  <div className="flex items-center gap-2 text-[13px] font-semibold" style={{ color: 'var(--accent-warn)' }}>
+                    <Cpu className="w-4 h-4" /> Com IA Multi-Provedor (Opcional)
+                  </div>
+                  <p className="text-[12px] text-app-secondary leading-relaxed">
+                    Cadastre uma ou mais chaves (Gemini, Groq, OpenRouter, xAI Grok, OpenAI ou Ollama local) com failover automático em Configurações para liberar perguntas abertas de estratégia, undercut, leitura de curvas e memória de conversa.
+                  </p>
+                </div>
+              </div>
+            </>
+          )}
+
+          {section === 'offline' && (
+            <>
+              <div className="panel-card p-4">
+                <div className="panel-label" style={{ color: 'var(--accent-good)' }}>Sem IA · 100% Local</div>
+                <h2 className="text-[18px] font-semibold text-app-primary mt-0.5">
+                  Exemplos que funcionam grátis e em milissegundos
+                </h2>
+                <p className="text-[12px] text-app-muted mt-0.5">
+                  Clique em “Ouvir” em qualquer card para escutar a resposta exata do engenheiro.
+                </p>
+              </div>
+              {renderDemoCards('offline')}
+            </>
+          )}
+
+          {section === 'ai' && (
+            <>
+              <div className="panel-card p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="panel-label" style={{ color: 'var(--accent-warn)' }}>Com IA (Multi-Provedor)</div>
+                  <h2 className="text-[18px] font-semibold text-app-primary mt-0.5">
+                    Estratégia aberta, curvas e memória de rádio
+                  </h2>
+                  <p className="text-[12px] text-app-muted mt-0.5">
+                    {state?.ai.configured
+                      ? `IA ativa · 1º ${state.ai.active_provider_label || state.ai.api_key_masked}${
+                          (state.ai.configured_count ?? 1) > 1
+                            ? ` (${state.ai.configured_count} provedores com failover)`
+                            : ''
+                        }`
+                      : 'Modo offline ativo — configure ao menos uma chave gratuita (Gemini, Groq ou OpenRouter) nas Configurações.'}
+                  </p>
+                </div>
+                <button
+                  onClick={onOpenSettings}
+                  className="h-9 px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-[12px] flex items-center gap-1.5 transition"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  {state?.ai.configured ? 'Gerenciar Provedores' : 'Configurar IA'}
+                </button>
+              </div>
+              {renderDemoCards('ai')}
+            </>
+          )}
+
+          {section === 'voice_obs' && (
+            <div className="space-y-3">
+              <div className="panel-card p-4 space-y-2">
+                <div className="flex items-center gap-2 text-[14px] font-semibold text-app-primary">
+                  <Mic className="w-4 h-4" style={{ color: 'var(--accent-sky)' }} />
+                  Wake Word vs Push-to-Talk (Volante)
+                </div>
+                <p className="text-[12px] text-app-secondary leading-relaxed">
+                  Você pode falar dizendo <strong>“Apex”</strong> ou <strong>“Engenheiro”</strong>, ou gravar
+                  qualquer botão/combinação do volante (como <strong>RSB + A</strong>) em <em>Configurações → Gravar</em>.
+                  No modo PTT o engenheiro não precisa de palavra de ativação e responde ainda mais rápido.
+                </p>
+              </div>
+              <div className="panel-card p-4 space-y-2">
+                <div className="text-[14px] font-semibold text-app-primary">
+                  Motor de voz 100% offline (Piper + Whisper)
+                </div>
+                <p className="text-[12px] text-app-secondary leading-relaxed">
+                  O reconhecimento usa <strong>Whisper base INT8</strong> com <strong>Silero VAD v6</strong> e a fala
+                  usa <strong>Piper Neural pt-BR</strong> com todos os modelos já embutidos no instalador.
+                </p>
+              </div>
+              <div className="panel-card p-4 space-y-2">
+                <div className="text-[14px] font-semibold text-app-primary">
+                  OBS Studio (Overlays transparentes na live)
+                </div>
+                <p className="text-[12px] text-app-secondary leading-relaxed">
+                  Na aba <strong>Overlays & OBS</strong>, copie o caminho de <em>Arquivo HTML Local</em> e adicione no OBS
+                  como <strong>Fonte → Navegador → Arquivo local</strong> usando a largura e altura indicadas.
+                  Ative o <em>Modo Preview</em> para posicionar com o iRacing fechado.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {section === 'quickstart' && (
+            <div className="space-y-3">
+              <div className="panel-card p-4 space-y-2.5">
+                <h2 className="text-[16px] font-semibold text-app-primary">Checklist de Primeiro Uso</h2>
+                {[
+                  'Abra Configurações e escolha seu microfone e saída de áudio.',
+                  'Opcional: grave um botão/combo Push-to-Talk no volante.',
+                  'Opcional: cadastre uma ou mais chaves de IA (Gemini, Groq, OpenRouter, xAI, OpenAI ou Ollama local) em Configurações.',
+                  'Deixe o iRacing em Borderless Windowed para usar os overlays transparentes.',
+                  'Entre numa sessão (ou teste no modo Mock) e chame “Apex, quanto combustível?”',
+                ].map((step, i) => (
+                  <div key={i} className="flex items-start gap-2.5 text-[12px] text-app-secondary">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--accent-good)' }} />
+                    <span>{step}</span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="panel-card overflow-hidden grid grid-cols-1 md:grid-cols-12">
+                <div className="md:col-span-5 h-48 md:h-auto">
+                  <img
+                    src="/assets/branding/banner_paddock47.jpg"
+                    alt="Paddock 47"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="md:col-span-7 p-5 flex flex-col justify-center gap-3">
+                  <div className="panel-label" style={{ color: 'var(--accent-good)' }}>
+                    Comunidade Oficial · Paddock 47
+                  </div>
+                  <h3 className="text-[18px] font-bold text-app-primary">
+                    Suporte, setups, clips e lobbies com a galera
+                  </h3>
+                  <p className="text-[12px] text-app-secondary leading-relaxed">
+                    Encontrou algum bug ou quer sugerir ideias para o Apex AI? Cole no nosso Discord brasileiro
+                    de simulação!
+                  </p>
+                  <button
+                    onClick={() => onOpenUrl('https://discord.gg/dFawEuKMbr')}
+                    className="self-start h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[12px] flex items-center gap-2 transition"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Entrar no Discord Paddock 47
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+};

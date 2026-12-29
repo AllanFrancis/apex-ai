@@ -1,0 +1,418 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { DiscordWelcomeModal } from './components/DiscordWelcomeModal';
+import { ReleaseVideoModal } from './components/ReleaseVideoModal';
+import { Sidebar } from './components/Sidebar';
+import { TopBar } from './components/TopBar';
+import { UpdateModal } from './components/UpdateModal';
+import { VoiceOrbDock } from './components/VoiceOrbDock';
+import { WhatsNewTourModal } from './components/WhatsNewTourModal';
+import { useApexBridge } from './hooks/useApexBridge';
+import type { TabId, ThemeMode, VoiceOption } from './types/telemetry';
+import { AllInOneDashboardView } from './views/AllInOneDashboardView';
+import { CompanionDashView } from './views/CompanionDashView';
+import { CreditsView } from './views/CreditsView';
+import { DiscordView } from './views/DiscordView';
+import { FocusModeView } from './views/FocusModeView';
+import { GridMapView } from './views/GridMapView';
+import { HelpView } from './views/HelpView';
+import { OverlaysObsView } from './views/OverlaysObsView';
+import { PitWallView } from './views/PitWallView';
+import { SettingsView } from './views/SettingsView';
+import { TelemetryView } from './views/TelemetryView';
+
+function detectStandaloneRoute(): 'app' | 'dash' | 'focus' | 'allinone' {
+  const path = (window.location.pathname || '/').toLowerCase();
+  if (path.startsWith('/dash')) return 'dash';
+  if (path.startsWith('/focus')) return 'focus';
+  if (path.startsWith('/allinone')) return 'allinone';
+  return 'app';
+}
+
+export function App() {
+  const [route, setRoute] = useState<'app' | 'dash' | 'focus' | 'allinone'>(detectStandaloneRoute);
+  const [focusModeDesktop, setFocusModeDesktop] = useState(false);
+  const [allInOneDesktop, setAllInOneDesktop] = useState(false);
+  const [activeTab, setActiveTab] = useState<TabId>('pitwall');
+  const [navSubView, setNavSubView] = useState<string | null>(null);
+  const [navSeq, setNavSeq] = useState(0);
+  const lastUiNavSeqRef = useRef<number>(0);
+
+  const [theme, setTheme] = useState<ThemeMode>('dark');
+  const [fontScale, setFontScale] = useState<number>(100);
+  const [themeSynced, setThemeSynced] = useState(false);
+  const [updateOpen, setUpdateOpen] = useState(false);
+  const [videoOpen, setVideoOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [discordOpen, setDiscordOpen] = useState(false);
+  const welcomeCheckedRef = useRef(false);
+
+  const [voices, setVoices] = useState<VoiceOption[]>([]);
+  const [selectingVoiceId, setSelectingVoiceId] = useState<string | null>(null);
+  const [voiceError, setVoiceError] = useState('');
+  const volTimerRef = useRef<number | null>(null);
+
+  const { state, wsConnected, subscribeFast, sendCommand, sendPitAction, toggleMic, patchSettings } =
+    useApexBridge();
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.dataset.mobileRoute = route === 'app' ? '0' : '1';
+  }, [route]);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty('--font-scale', String(fontScale / 100));
+  }, [fontScale]);
+
+  useEffect(() => {
+    const onPop = () => setRoute(detectStandaloneRoute());
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const navigateStandalone = useCallback((next: 'dash' | 'focus') => {
+    const targetPath = next === 'dash' ? '/dash' : '/focus';
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+    setRoute(next);
+  }, []);
+
+  useEffect(() => {
+    if (route !== 'app') return;
+    fetch('/api/voices')
+      .then((r) => r.json())
+      .then((d) => setVoices(d.voices ?? []))
+      .catch(() => {});
+  }, [route]);
+
+  useEffect(() => {
+    if (!state || themeSynced) return;
+    const saved = state.ui?.theme;
+    if (saved === 'light' || saved === 'dark') {
+      setTheme(saved);
+    }
+    const savedScale = Number(state.ui?.font_scale);
+    if (Number.isFinite(savedScale) && savedScale >= 85 && savedScale <= 135) {
+      setFontScale(Math.round(savedScale));
+    }
+    setThemeSynced(true);
+  }, [state, themeSynced]);
+
+  useEffect(() => {
+    const nav = state?.ui_nav;
+    if (!nav || !nav.seq || nav.seq === lastUiNavSeqRef.current) return;
+    lastUiNavSeqRef.current = nav.seq;
+    if (nav.tab === 'allinone') {
+      setFocusModeDesktop(false);
+      setAllInOneDesktop(true);
+      setNavSeq(nav.seq);
+      return;
+    }
+    setAllInOneDesktop(false);
+    setActiveTab(nav.tab);
+    setNavSubView(nav.sub_view ?? null);
+    setNavSeq(nav.seq);
+  }, [state?.ui_nav]);
+
+  useEffect(() => {
+    if (!state || welcomeCheckedRef.current || route !== 'app') return;
+    welcomeCheckedRef.current = true;
+    if (state.ui?.v2_video_watched === false) {
+      window.setTimeout(() => setVideoOpen(true), 320);
+    } else if (state.ui?.v2_tour_completed === false) {
+      window.setTimeout(() => setTourOpen(true), 350);
+    } else if (state.ui?.show_discord_card) {
+      window.setTimeout(() => setDiscordOpen(true), 450);
+    }
+  }, [state, route]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'F1') {
+        e.preventDefault();
+        setFocusModeDesktop(false);
+        setActiveTab('help');
+      } else if (e.key === 'Escape') {
+        setUpdateOpen(false);
+        setVideoOpen(false);
+        setTourOpen(false);
+        setDiscordOpen(false);
+        setFocusModeDesktop(false);
+        setAllInOneDesktop(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const handleSetTheme = useCallback(
+    (next: ThemeMode) => {
+      setTheme(next);
+      patchSettings({ ui: { theme: next }, _silent: true });
+    },
+    [patchSettings]
+  );
+
+  const handleChangeFontScale = useCallback(
+    (next: number) => {
+      const clamped = Math.max(85, Math.min(135, Math.round(next)));
+      setFontScale(clamped);
+      patchSettings({ ui: { font_scale: clamped }, _silent: true });
+    },
+    [patchSettings]
+  );
+
+  const handleToggleTheme = useCallback(() => {
+    handleSetTheme(theme === 'dark' ? 'light' : 'dark');
+  }, [theme, handleSetTheme]);
+
+  const handleOpenUrl = useCallback(async (url: string) => {
+    await fetch('/api/open-url', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url }),
+    }).catch(() => {});
+  }, []);
+
+  const handleVideoWatched = useCallback(() => {
+    setVideoOpen(false);
+    patchSettings({ ui: { v2_video_watched: true }, _silent: true });
+    if (state?.ui?.v2_tour_completed === false) {
+      window.setTimeout(() => setTourOpen(true), 220);
+    } else if (state?.ui?.show_discord_card) {
+      window.setTimeout(() => setDiscordOpen(true), 250);
+    }
+  }, [patchSettings, state?.ui?.v2_tour_completed, state?.ui?.show_discord_card]);
+
+  const handleFinishTour = useCallback(() => {
+    setTourOpen(false);
+    patchSettings({ ui: { v2_tour_completed: true }, _silent: true });
+    if (state?.ui?.show_discord_card) {
+      window.setTimeout(() => setDiscordOpen(true), 250);
+    }
+  }, [patchSettings, state?.ui?.show_discord_card]);
+
+  const handleCloseDiscord = useCallback(
+    (dontShowAgain: boolean) => {
+      setDiscordOpen(false);
+      if (dontShowAgain) {
+        patchSettings({ ui: { show_discord_card: false }, _silent: true });
+      }
+    },
+    [patchSettings]
+  );
+
+  const handleVolumeChange = useCallback(
+    (pct: number) => {
+      if (volTimerRef.current !== null) {
+        window.clearTimeout(volTimerRef.current);
+      }
+      volTimerRef.current = window.setTimeout(() => {
+        patchSettings({ audio: { volume: pct }, _silent: true });
+      }, 120);
+    },
+    [patchSettings]
+  );
+
+  const handleSelectVoice = useCallback(async (voiceId: string) => {
+    setVoiceError('');
+    setSelectingVoiceId(voiceId);
+    try {
+      const res = await fetch('/api/voices/select', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ voice_id: voiceId, preview: true }),
+      });
+      const data = await res.json();
+      if (!res.ok || data?.ok === false) {
+        setVoiceError(data?.error || 'Falha ao trocar voz.');
+        window.setTimeout(() => setVoiceError(''), 4000);
+        return;
+      }
+      if (Array.isArray(data.voices)) {
+        setVoices(data.voices);
+      }
+    } catch {
+      setVoiceError('Falha ao baixar/selecionar voz.');
+      window.setTimeout(() => setVoiceError(''), 4000);
+    } finally {
+      setSelectingVoiceId(null);
+    }
+  }, []);
+
+  if (route === 'dash') {
+    return (
+      <CompanionDashView
+        state={state}
+        wsConnected={wsConnected}
+        subscribeFast={subscribeFast}
+        onPitAction={sendPitAction}
+        onSwitchToFocus={() => navigateStandalone('focus')}
+      />
+    );
+  }
+
+  if (route === 'focus') {
+    return (
+      <FocusModeView
+        state={state}
+        theme={theme}
+        isStandalone
+        subscribeFast={subscribeFast}
+        onSendCommand={sendCommand}
+        onToggleMic={toggleMic}
+        onExit={() => navigateStandalone('dash')}
+        onSwitchToDash={() => navigateStandalone('dash')}
+      />
+    );
+  }
+
+  if (route === 'allinone') {
+    return (
+      <AllInOneDashboardView
+        state={state}
+        isStandalone
+        subscribeFast={subscribeFast}
+        onPatchSettings={patchSettings}
+      />
+    );
+  }
+
+  if (allInOneDesktop) {
+    return (
+      <AllInOneDashboardView
+        state={state}
+        subscribeFast={subscribeFast}
+        onPatchSettings={patchSettings}
+        onExit={() => setAllInOneDesktop(false)}
+      />
+    );
+  }
+
+  if (focusModeDesktop) {
+    return (
+      <FocusModeView
+        state={state}
+        theme={theme}
+        subscribeFast={subscribeFast}
+        onSendCommand={sendCommand}
+        onToggleMic={toggleMic}
+        onExit={() => setFocusModeDesktop(false)}
+      />
+    );
+  }
+
+  return (
+    <div className="h-screen w-screen overflow-hidden flex bg-app-canvas text-app-primary">
+      <Sidebar
+        activeTab={activeTab}
+        onSelect={setActiveTab}
+        aiConfigured={Boolean(state?.ai.configured)}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+      />
+
+      <div className="flex-1 flex flex-col min-w-0 min-h-0">
+        <TopBar
+          state={state}
+          wsConnected={wsConnected}
+          fontScale={fontScale}
+          onChangeFontScale={handleChangeFontScale}
+          onOpenFocusMode={() => setFocusModeDesktop(true)}
+          onOpenAllInOne={() => setAllInOneDesktop(true)}
+          onToggleMic={() => toggleMic()}
+          onOpenSettings={() => setActiveTab('settings')}
+          onCheckUpdates={() => setUpdateOpen(true)}
+        />
+
+        <main className="flex-1 p-2.5 md:p-3 xl:p-3.5 min-h-0 overflow-y-auto overflow-x-hidden">
+          <div key={activeTab} className="h-full min-h-0 animate-view-enter">
+            {activeTab === 'pitwall' && (
+              <PitWallView
+                state={state}
+                theme={theme}
+                subscribeFast={subscribeFast}
+                onSendCommand={sendCommand}
+                onPitAction={sendPitAction}
+                requestedSubView={navSubView}
+                navSeq={navSeq}
+              />
+            )}
+            {activeTab === 'grid' && (
+              <GridMapView
+                state={state}
+                theme={theme}
+                requestedSubView={navSubView}
+                navSeq={navSeq}
+              />
+            )}
+            {activeTab === 'telemetry' && <TelemetryView theme={theme} />}
+            {activeTab === 'overlays' && (
+              <OverlaysObsView state={state} onPatchSettings={patchSettings} />
+            )}
+            {activeTab === 'discord' && <DiscordView onOpenUrl={handleOpenUrl} />}
+            {activeTab === 'help' && (
+              <HelpView
+                state={state}
+                onOpenSettings={() => setActiveTab('settings')}
+                onCheckUpdates={() => setUpdateOpen(true)}
+                onOpenUrl={handleOpenUrl}
+                onOpenVideo={() => setVideoOpen(true)}
+                onOpenTour={() => setTourOpen(true)}
+              />
+            )}
+            {activeTab === 'settings' && (
+              <SettingsView
+                theme={theme}
+                onSetTheme={handleSetTheme}
+                fontScale={fontScale}
+                onChangeFontScale={handleChangeFontScale}
+                onPatchSettings={patchSettings}
+                onOpenUrl={handleOpenUrl}
+                voices={voices}
+                onSelectVoice={handleSelectVoice}
+                selectingVoiceId={selectingVoiceId}
+              />
+            )}
+            {activeTab === 'credits' && <CreditsView onOpenUrl={handleOpenUrl} />}
+          </div>
+        </main>
+
+        <VoiceOrbDock
+          state={state}
+          theme={theme}
+          subscribeFast={subscribeFast}
+          onToggleMic={toggleMic}
+          onSelectVoice={handleSelectVoice}
+          onVolumeChange={handleVolumeChange}
+          onOpenPitWall={() => setActiveTab('pitwall')}
+          voices={voices}
+          selectingVoiceId={selectingVoiceId}
+          voiceError={voiceError}
+        />
+      </div>
+
+      <ReleaseVideoModal
+        open={videoOpen}
+        onWatched={handleVideoWatched}
+        onOpenUrl={handleOpenUrl}
+      />
+      <WhatsNewTourModal open={tourOpen} onFinish={handleFinishTour} />
+      <UpdateModal
+        open={updateOpen}
+        onClose={() => setUpdateOpen(false)}
+        onOpenUrl={handleOpenUrl}
+      />
+      <DiscordWelcomeModal
+        open={discordOpen}
+        onClose={handleCloseDiscord}
+        onOpenUrl={handleOpenUrl}
+      />
+    </div>
+  );
+}
+
+export default App;

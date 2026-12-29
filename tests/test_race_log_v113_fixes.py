@@ -125,6 +125,7 @@ def test_strategist_classifies_401_402_403_and_ui_banner_alerts_and_clears(tmp_p
     strat.ask("status?", state, speak=False)
     assert strat.last_api_error is not None and "402" in strat.last_api_error
 
+    strat.set_api_key("AIzaTestKey403_1234567890123456")
     monkeypatch.setattr(strat, "_call_gemini_structured", lambda _q, _c: (_ for _ in ()).throw(RuntimeError("403 PERMISSION_DENIED")))
     strat.ask("status?", state, speak=False)
     assert strat.last_api_error is not None and "403" in strat.last_api_error
@@ -262,7 +263,7 @@ def test_command_router_fuel_only_without_liters_and_nao_trocar_os_pneus() -> No
     actions1 = [(h.action, h.value) for h in pit_prac.history]
     assert actions1[0] == ("clear", 0)
     assert ("fuel", 45) in actions1
-    assert ("chat_macro", 1) in [((h.command_type, h.value)) for h in pit_prac.history]
+    assert not any(h.command_type == "chat_macro" for h in pit_prac.history)
     assert "45 litros mantidos" in res1.reply
 
     # 2) Race with laps_remain + avg -> clear_all + auto fuel + chat macro 1
@@ -287,7 +288,7 @@ def test_command_router_fuel_only_without_liters_and_nao_trocar_os_pneus() -> No
     assert names3[0] == "clear_all"
     assert "clear_tires" not in names3
     assert "set_fuel_only" in names3
-    assert "send_chat_macro" in names3
+    assert "send_chat_macro" not in names3
 
     # 4) Standalone "nao quero trocar os pneus" resolves locally to clear_tires
     mock_t = MockTelemetryClient()

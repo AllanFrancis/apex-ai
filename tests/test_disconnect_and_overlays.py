@@ -91,6 +91,7 @@ def test_overlays_auto_hide_when_disconnected_or_in_garage() -> None:
             "delta_bar": {"enabled": True},
             "mini_fuel": {"enabled": True},
             "track_map": {"enabled": True},
+            "apex_ai": {"enabled": True},
         },
     )
     qapp.processEvents()
@@ -115,6 +116,7 @@ def test_overlays_auto_hide_when_disconnected_or_in_garage() -> None:
     qapp.processEvents()
     assert mgr.windows["standings"].isVisible()
     assert mgr.windows["relative"].isVisible()
+    assert mgr.windows["apex_ai"].isVisible()
     assert not mgr.windows["inputs"].isVisible()
     assert not mgr.windows["spotter_rejoin"].isVisible()
     assert not mgr.windows["radar"].isVisible()

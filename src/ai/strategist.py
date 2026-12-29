@@ -3,10 +3,12 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+import importlib.util
 import itertools
 import json
 import logging
 import os
+from pathlib import Path
 import re
 import threading
 import time
@@ -15,9 +17,18 @@ import unicodedata
 
 from dotenv import load_dotenv
 
-from src.actions.command_router import CommandRouter
+from src.actions.command_router import CommandAction, CommandRouter
 from src.actions.pit_controller import PitController
-from src.ai.env_config import is_valid_api_key, mask_api_key, normalize_api_key
+from src.ai.env_config import get_env_api_key, is_valid_api_key, mask_api_key, normalize_api_key
+from src.ai.providers import (
+    OpenAICompatClient,
+    PROVIDER_MAP,
+    classify_provider_error,
+    normalize_provider_model,
+    normalize_provider_priority,
+    parse_structured_engineer_response,
+    validate_ollama_base_url,
+)
 from src.audio.alerts import AlertPriority
 from src.audio.player import AudioPlayer
 from src.audio.tts_client import PiperTTSClient
@@ -26,12 +37,31 @@ from src.telemetry.lap_analyzer import LapCornerAnalyzer
 from src.telemetry.session_store import SessionStore
 from src.telemetry.state import RaceState, decode_pit_service_plan, format_lap_time
 
-try:
-    from google import genai
-    from google.genai import types
-except ImportError:  # pragma: no cover
-    genai = None
-    types = None
+genai: Any = None
+types: Any = None
+
+
+def _has_gemini_sdk() -> bool:
+    if genai is not None and types is not None:
+        return True
+    try:
+        return importlib.util.find_spec("google.genai") is not None
+    except (ImportError, ValueError, AttributeError):
+        return False
+
+
+def _load_gemini_sdk() -> tuple[Any, Any]:
+    global genai, types
+    if genai is not None and types is not None:
+        return genai, types
+    try:
+        from google import genai as _genai
+        from google.genai import types as _types
+    except ImportError:  # pragma: no cover
+        return None, None
+    genai = _genai
+    types = _types
+    return genai, types
 
 logger = logging.getLogger(__name__)
 
@@ -65,20 +95,33 @@ ENGINEER_SYSTEM_PROMPT = """Você é um Engenheiro de Corrida experiente falando
 REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
 - Responda SEMPRE em JSON válido no formato exato:
   {"reply": "frase curta falada no radio", "actions": []}
-- O campo "reply" deve estar em Português do Brasil (pt-BR), com no máximo 2 frases curtas (até 35 palavras), sem markdown, asteriscos ou emojis.
-- Baseie-se EXCLUSIVAMENTE nos números do JSON de telemetria fornecido. Se um dado for null ou ausente, diga objetivamente que ainda não está disponível — NUNCA invente números, combustível ou pneus de adversários.
-- Se houver "HISTÓRICO RECENTE DO RÁDIO", use-o para entender continuidade e referências do piloto (ex.: "eles", "ele", "isso", "e quanto aguenta?", "e no box?"), mas para QUALQUER número atual (combustível, posição, volta, gap, desgaste) use SEMPRE a TELEMETRIA ATUAL — nunca repita valores antigos do histórico se já mudaram.
+- O campo "reply" deve estar em Português do Brasil (pt-BR), com no máximo 2 frases curtas (até 35 palavras), sem markdown, asteriscos ou emojis, e SEMPRE com acentuação e cedilha corretas (ex.: "posição", "pressão", "combustível", "você", "não") para a voz offline pronunciar perfeitamente.
+- Baseie-se EXCLUSIVAMENTE nos números do JSON de telemetria fornecido para DADOS AO VIVO da corrida (combustível, posição, volta, gaps, pneus, danos, box, bandeiras). Se um dado ao vivo for null ou ausente, diga objetivamente que ainda não está disponível — NUNCA invente números da corrida nem combustível/pneus de adversários.
+- CONVERSA GERAL E CURIOSIDADES (LIBERADO): se o piloto fizer perguntas de conhecimento geral, curiosidades sobre a pista, cidade, história, carro real, automobilismo ou bater um papo leve para descontrair em corridas longas, responda de forma natural, amigável e breve (2 a 3 frases curtas no estilo engenheiro de corrida pelo rádio), mantendo SEMPRE "actions": [].
+- Se houver "HISTÓRICO RECENTE DO RÁDIO", use-o para entender continuidade e referências do piloto (ex.: "eles", "ele", "isso", "e quanto aguenta?", "e no box?"), mas para QUALQUER número atual (combustível, posição, volta, gap, desgaste) use SEMPRE a TELEMETRIA ATUAL — nunca repita valores antigos do histórico se já mudaram. Para carro da frente ("rival_ahead") e carro de trás ("rival_behind"), use SEMPRE os nomes, posições e "gap_sec" da TELEMETRIA ATUAL (atualizada em tempo real a 60 Hz) — nunca cite nomes ou tempos de rivais de turnos antigos do histórico.
 - Para desgaste dos seus pneus, use apenas "tire_stint_estimate". ATENÇÃO: "voltas_ja_rodadas_no_stint" significa quantas voltas você JÁ rodou com esse jogo de pneus (NÃO é autonomia restante!).
+- Para responder se o combustível dá até o fim ou quanto abastecer, use DIRETAMENTE "fuel.can_finish_without_pit", "fuel.fuel_margin_laps", "fuel.fuel_to_add_l" e "fuel.race_laps_remaining_est" — NUNCA tente dividir tempo restante por volta de cabeça.
 - ATENÇÃO sobre "corner_analysis": os números ali são apenas as zonas de curva detectadas automaticamente pela telemetria até agora — NUNCA afirme que uma curva da pista "não existe". Se o piloto perguntar por uma curva não mapeada, informe quantas zonas estão mapeadas na telemetria e ofereça os dados disponíveis.
-- GLOSSÁRIO / CORREÇÃO DE VOZ (STT): o reconhecimento de voz frequentemente transcreve "SOF" como "soft" ("soft estimado" = SOF = Strength of Field, a média de iRating da sala em "session.sof" — NUNCA confunda "SOF/soft estimado" com pneu macio ou desgaste de pneu!); "overland"/"uber" significa "overlay"; "GR" junto de overlay significa "grid" ("standings").
+- GLOSSÁRIO / CORREÇÃO DE VOZ (STT): o reconhecimento de voz frequentemente transcreve "SOF" como "soft" ("soft estimado" = SOF = Strength of Field, a média de iRating da sala em "session.sof" — NUNCA confunda "SOF/soft estimado" com pneu macio ou desgaste de pneu!); na sua resposta, escreva SEMPRE "SOF" (ou "força da sala") — NUNCA escreva "soft" para se referir ao SOF. "overland"/"uber" significa "overlay"; "GR" junto de overlay significa "grid" ("standings").
 - Se "session.is_on_track" for false, o piloto está na garagem, menu ou tela de setup fora do carro — responda levando isso em conta sem dizer que ele está pilotando na pista.
-- Ao falar tempos de volta no formato "1:01.860", leia naturalmente como "um minuto e um ponto oito" (nunca diga "sessenta e um vírgula oito segundos").
-- Se o piloto perguntar "o que vamos fazer no box", "o que está programado/marcado no box/pit", responda EXCLUSIVAMENTE com base em "pit_and_stint.scheduled_pit_service" (litros marcados, pneus selecionados, composto, para-brisa, reparo rápido; se tudo falso, diga que não há nada programado no box).
-- Se o piloto disser "box nessa volta" / "entrando no box", inclua {"name": "send_chat_macro", "params": {"macro_index": 1}} em "actions" e resuma brevemente o que está em "scheduled_pit_service".
+- Ao falar tempos de volta no formato "1:01.860", leia naturalmente como "um minuto e um ponto oito" (nunca diga "sessenta e um vírgula oito segundos"). Para voltas abaixo de 1 minuto (ex.: "0:17.620"), leia como "dezessete ponto seis segundos" (NUNCA diga "zero um ponto sete" nem "zero dezessete"). Para gaps decimais (ex.: "6.3s"), leia "seis ponto três segundos" (NUNCA "seis segundos e trinta décimos").
+- NUNCA traduza "windshield_tearoff" como "rasgadeira" — diga sempre "limpeza de para-brisa".
+- Se o piloto disser "não entendi", "repete", "fala de novo", "como assim" ou pedir esclarecimento, REFORMULE e EXPLIQUE de forma mais simples e clara a sua ÚLTIMA resposta do "HISTÓRICO RECENTE DO RÁDIO" (NUNCA responda com menu genérico nem mude de assunto).
+- Se o piloto perguntar se você tem histórico de conversa, confirme que lembra dos turnos recentes da sessão e cite brevemente o último assunto.
+- Se o piloto perguntar "o que vamos fazer no box", "o que está programado/marcado no box/pit", responda EXCLUSIVAMENTE com base em "pit_and_stint.scheduled_pit_service" (cite APENAS os serviços com valor true em "scheduled_pit_service"; NUNCA diga que limpeza de para-brisa ou reparo rápido estão programados quando forem false; se tudo falso, diga que não há nada programado no box).
+- Se o piloto perguntar a condição ou estado do carro, informe SEMPRE se há danos/reparos ("repair_mandatory_sec", "repair_optional_sec", "warnings"), além de temperaturas disponíveis, incidentes e combustível.
+- O Apex AI tem 8 vozes disponíveis (4 offline: Faber, Cadu, Jeff e Edresson; 4 online: Antônio, Francisca, Duarte e Raquel), trocáveis pela barra inferior ou Configurações — nunca diga que existe apenas uma voz.
+- Se o piloto disser "box nessa volta" / "quero entrar no box" / "entrando no box", apenas confirme e resuma brevemente o que está em "scheduled_pit_service". NUNCA envie macro de chat automaticamente a menos que o piloto peça explicitamente para avisar ou mandar no chat.
 - Se o piloto pedir pneu de pista seca (Dry/Slick) ou chuva (Wet) no box, inclua {"name": "set_tire_compound", "params": {"compound": "dry|wet"}} junto com "change_tires".
 - Se o piloto pedir APENAS/SÓ/SOMENTE um serviço no box (ex: "apenas abastecer 50 litros" ou "só trocar os pneus"), inclua SEMPRE {"name": "clear_all", "params": {}} como PRIMEIRA ação em "actions" antes do serviço desejado para desmarcar o restante.
-- Você PODE ligar, ocultar, travar ou destravar os overlays do Monitor 1 ("standings", "relative", "spotter_rejoin", "inputs", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map" ou "all") quando o piloto pedir.
-- Só preencha "actions" se o piloto pedir explicitamente uma ação de box, chat ou overlay. Ações permitidas (WHITELIST):
+- Você PODE ligar, ocultar, travar ou destravar os overlays do Monitor 1 ("standings", "relative", "spotter_rejoin", "inputs", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map", "apex_ai" ou "all") quando o piloto pedir.
+- Você PODE trocar a tela visível do programa Apex AI ("pitwall", "grid", "telemetry", "overlays", "discord", "help", "settings"; com sub_view opcional "standings"|"relative"|"map") quando o piloto pedir para ver uma aba ou painel no programa.
+- Você PODE ajustar o volume ("set_volume" 0..100 ou "adjust_volume" delta -100..100), a velocidade da própria fala ("set_speech_speed" 0.75..1.65 ou "adjust_speech_speed" -0.5..0.5) e a voz ativa ("set_voice" com nome da voz ou "feminina"/"masculina"; vozes offline não baixadas NÃO são baixadas durante a corrida).
+- Você PODE reverter o último conjunto de ajustes feitos (box, overlays, tela, volume, velocidade ou voz) usando {"name": "revert_last_action", "params": {}} quando o piloto pedir para reverter, desfazer ou voltar como estava.
+- Macros de chat padrão do iRacing: #1 Entrando no box (Pitting In), #2 Saindo do box (Pitting Out), #3 Passa pela esquerda (Pass Left), #4 Passa pela direita (Pass Right), #5 Desculpa (Sorry!), #6 Obrigado (Thanks!). NUNCA use #1 ou #2 para pedir desculpa ou agradecer; e NUNCA invente número de macro para mensagens livres (como "boa noite" ou "boa corrida"): use "send_chat_text" com o texto limpo (máx. 80 chars, 1 linha).
+- Se a fala mencionar um overlay ou comando inexistente (ex.: "overlay de garagem") ou parecer corrompida, truncada, incompreensível ou sem sentido pelo microfone, responda pedindo educadamente para repetir ou avisando que não existe, mantendo SEMPRE "actions": [] — NUNCA execute outra ação substituta.
+- Se o piloto desistir da fala dizendo "esquece", "deixa pra lá" ou "ignora", responda apenas "Beleza, ignorado." mantendo SEMPRE "actions": [] — NUNCA execute "clear_all".
+- Só preencha "actions" se o piloto pedir explicitamente uma ação de box, chat, overlay, tela, volume, velocidade ou voz. Ações permitidas (WHITELIST):
   - {"name": "set_fuel", "params": {"liters": <numero 0..150>}}
   - {"name": "set_fuel_auto", "params": {}}
   - {"name": "clear_fuel", "params": {}}
@@ -89,8 +132,16 @@ REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
   - {"name": "fast_repair", "params": {}}
   - {"name": "clear_all", "params": {}}
   - {"name": "send_chat_macro", "params": {"macro_index": <1..15>}}
-  - {"name": "set_overlay", "params": {"target": "standings|relative|spotter_rejoin|inputs|radar|pit_lane|delta_bar|mini_fuel|track_map|all", "enabled": true/false}}
+  - {"name": "send_chat_text", "params": {"text": "<mensagem curta sem quebras de linha, max 80 chars>"}}
+  - {"name": "navigate_ui", "params": {"tab": "pitwall|grid|telemetry|overlays|discord|help|settings|credits|allinone", "sub_view": "standings|relative|map"}}
+  - {"name": "set_volume", "params": {"percent": <0..100>}}
+  - {"name": "adjust_volume", "params": {"delta": <-100..100>}}
+  - {"name": "set_speech_speed", "params": {"speed": <numero 0.75..1.65>}}
+  - {"name": "adjust_speech_speed", "params": {"delta": <-0.5..0.5>}}
+  - {"name": "set_voice", "params": {"voice": "<nome da voz ou feminina|masculina>"}}
+  - {"name": "set_overlay", "params": {"target": "standings|relative|spotter_rejoin|inputs|radar|pit_lane|delta_bar|mini_fuel|track_map|apex_ai|all", "enabled": true/false}}
   - {"name": "set_overlays_locked", "params": {"locked": true/false}}
+  - {"name": "revert_last_action", "params": {}}
 - Para perguntas puramente informativas ou estratégicas, mantenha "actions": [].
 """
 
@@ -168,14 +219,14 @@ def _extract_first_reply_sentence(partial_json: str) -> str | None:
 @dataclass(frozen=True, slots=True)
 class StrategyResponse:
     text: str
-    source: str  # "local_command" | "local_factual" | "gemini" | "local_fallback"
+    source: str  # "local_command" | "local_factual" | "gemini" | "groq" | "openrouter" | "xai" | "openai" | "ollama" | "local_fallback"
     latency_ms: int
     context_bytes: int
     executed_actions: list[str] = field(default_factory=list)
 
 
 class RaceStrategist:
-    """Estrategista sob demanda: comandos locais instantaneos + Gemini Flash anti-alucinacao."""
+    """Estrategista sob demanda: comandos locais instantaneos + gateway multi-provedor de IA com failover."""
 
     def __init__(
         self,
@@ -187,13 +238,26 @@ class RaceStrategist:
         session_store: SessionStore | None = None,
         overlay_handler: Callable[[dict[str, Any]], None] | None = None,
         overlay_state_getter: Callable[[], dict[str, Any]] | None = None,
+        ui_nav_handler: Callable[[str, str | None], None] | None = None,
+        volume_handler: Callable[[str, int], int] | None = None,
+        speech_speed_handler: Callable[[str, float], str] | None = None,
+        voice_switch_handler: Callable[[str], tuple[bool, str]] | None = None,
+        revert_handler: Callable[[], tuple[bool, str]] | None = None,
+        action_batch_recorder: Callable[[list[CommandAction], RaceState], Callable[[list[str]], None] | None] | None = None,
         temperature: float = 0.1,
         max_history_turns: int = 6,
         history_ttl_sec: float = 300.0,
+        provider_priority: list[str] | tuple[str, ...] | None = None,
+        providers_config: dict[str, dict[str, Any]] | None = None,
+        provider_keys: dict[str, str] | None = None,
+        env_path: Path | None = None,
     ) -> None:
-        load_dotenv()
-        raw_key = api_key if api_key is not None else os.getenv("GEMINI_API_KEY")
-        self._api_key = normalize_api_key(raw_key)
+        if env_path is not None:
+            ep = Path(env_path)
+            if ep.exists():
+                load_dotenv(dotenv_path=ep, override=False)
+        else:
+            load_dotenv()
         self.model = model
         self._audio = audio_player
         self._pit = pit_controller
@@ -201,16 +265,68 @@ class RaceStrategist:
         self._session_store = session_store
         self._overlay_handler = overlay_handler
         self._overlay_state_getter = overlay_state_getter
+        self._ui_nav_handler = ui_nav_handler
+        self._volume_handler = volume_handler
+        self._speech_speed_handler = speech_speed_handler
+        self._voice_switch_handler = voice_switch_handler
+        self._revert_handler = revert_handler
+        self._action_batch_recorder = action_batch_recorder
         self.temperature = temperature
         self.max_history_turns = max(0, int(max_history_turns))
         self.history_ttl_sec = max(10.0, float(history_ttl_sec))
         self._history_lock = threading.Lock()
         self._history: deque[dict[str, Any]] = deque(maxlen=max(1, self.max_history_turns))
+        self._last_radio_callout: dict[str, Any] | None = None
         self._router = CommandRouter()
         self._reply_seq = itertools.count(1)
         self._client = None
+        self._fast_client = None
+        self._openai_client = OpenAICompatClient()
         self._client_lock = threading.Lock()
         self._last_api_error: str | None = None
+        self._last_provider_used: str | None = None
+        self._last_model_used: str | None = None
+        self._allow_gemini_transient_retry: bool = True
+
+        self._provider_priority: list[str] = normalize_provider_priority(provider_priority)
+        self._provider_configs: dict[str, dict[str, Any]] = {}
+        self._provider_keys: dict[str, str] = {}
+        self._provider_runtime: dict[str, dict[str, Any]] = {}
+
+        for pid, spec in PROVIDER_MAP.items():
+            raw_cfg = (providers_config or {}).get(pid) if isinstance(providers_config, dict) else None
+            cfg_dict = raw_cfg if isinstance(raw_cfg, dict) else {}
+            default_m = self.model if pid == "gemini" else spec.default_model
+            chosen_model = normalize_provider_model(pid, str(cfg_dict.get("model") or default_m).strip() or default_m)
+            chosen_enabled = bool(cfg_dict.get("enabled", spec.default_enabled))
+            chosen_base_url = (
+                validate_ollama_base_url(cfg_dict.get("base_url"))
+                if pid == "ollama"
+                else spec.base_url
+            )
+            self._provider_configs[pid] = {
+                "enabled": chosen_enabled,
+                "model": chosen_model,
+                "base_url": chosen_base_url,
+            }
+            if provider_keys is not None:
+                self._provider_keys[pid] = normalize_api_key(provider_keys.get(pid))
+            elif api_key is not None and providers_config is None:
+                self._provider_keys[pid] = normalize_api_key(api_key) if pid == "gemini" else ""
+            else:
+                self._provider_keys[pid] = get_env_api_key(spec.env_var) if spec.env_var else ""
+            self._provider_runtime[pid] = {
+                "status": "ready" if self._is_provider_usable_unlocked(pid) else ("disabled" if not chosen_enabled else "unconfigured"),
+                "error": None,
+                "cooldown_until": 0.0,
+                "last_latency_ms": None,
+            }
+
+        if api_key is not None:
+            self._provider_keys["gemini"] = normalize_api_key(api_key)
+        self._api_key = self._provider_keys.get("gemini", "")
+        self.model = self._provider_configs["gemini"]["model"]
+        self._refresh_provider_status_unlocked("gemini")
 
     @property
     def last_api_error(self) -> str | None:
@@ -220,6 +336,19 @@ class RaceStrategist:
     def clear_history(self) -> None:
         with self._history_lock:
             self._history.clear()
+            self._last_radio_callout = None
+
+    def record_radio_callout(self, state: RaceState, key: str, text: str) -> None:
+        clean = " ".join((text or "").strip().split())[:220]
+        if not clean:
+            return
+        with self._history_lock:
+            self._last_radio_callout = {
+                "ts": time.monotonic(),
+                "lap": state.timing.current_lap,
+                "key": str(key or ""),
+                "text": clean,
+            }
 
     def get_recent_history(self) -> list[dict[str, Any]]:
         if self.max_history_turns <= 0:
@@ -227,6 +356,19 @@ class RaceStrategist:
         cutoff = time.monotonic() - self.history_ttl_sec
         with self._history_lock:
             return [dict(item) for item in self._history if item["ts"] >= cutoff]
+
+    def _get_latest_engineer_text(self) -> str | None:
+        cutoff = time.monotonic() - self.history_ttl_sec
+        with self._history_lock:
+            recent = [item for item in self._history if item["ts"] >= cutoff]
+            callout = self._last_radio_callout if (self._last_radio_callout and self._last_radio_callout["ts"] >= cutoff) else None
+        if recent and callout:
+            return str(callout["text"]) if callout["ts"] > recent[-1]["ts"] else str(recent[-1]["engineer"])
+        if recent:
+            return str(recent[-1]["engineer"])
+        if callout:
+            return str(callout["text"])
+        return None
 
     def _record_turn(self, state: RaceState, question: str, reply: str, actions: list[str]) -> None:
         if self.max_history_turns <= 0:
@@ -243,8 +385,15 @@ class RaceStrategist:
             )
 
     def _format_history_block(self) -> str:
-        recent = self.get_recent_history()
-        if not recent:
+        cutoff = time.monotonic() - self.history_ttl_sec
+        with self._history_lock:
+            recent = [dict(item) for item in self._history if item["ts"] >= cutoff][-4:]
+            callout = (
+                dict(self._last_radio_callout)
+                if (self._last_radio_callout and self._last_radio_callout["ts"] >= cutoff)
+                else None
+            )
+        if not recent and callout is None:
             return ""
         lines = [
             "HISTÓRICO RECENTE DO RÁDIO (apenas contexto da conversa; para números atuais use SEMPRE a TELEMETRIA ATUAL):"
@@ -254,33 +403,250 @@ class RaceStrategist:
             lines.append(
                 f"- [V{turn['lap']}] Piloto: \"{turn['pilot']}\" -> Engenheiro: \"{turn['engineer']}\"{act_txt}"
             )
+        last_eng: str | None = None
+        if callout and (not recent or callout["ts"] > recent[-1]["ts"]):
+            lines.append(f"- [V{callout['lap']}] Aviso automático do Engenheiro: \"{callout['text']}\"")
+            last_eng = str(callout["text"])
+        elif recent:
+            last_eng = str(recent[-1]["engineer"])
+        if last_eng:
+            lines.append(
+                f"ÚLTIMA FALA DO ENGENHEIRO (se o piloto disser 'não entendi', 'repete' ou 'como assim', reformule esta resposta de forma mais simples): \"{last_eng}\""
+            )
         return "\n".join(lines) + "\n\n"
+
+    def _is_provider_usable_unlocked(self, pid: str) -> bool:
+        spec = PROVIDER_MAP.get(pid)
+        cfg = self._provider_configs.get(pid)
+        if spec is None or cfg is None or not cfg.get("enabled", False):
+            return False
+        if spec.protocol == "gemini_sdk":
+            return bool(_has_gemini_sdk() and is_valid_api_key(self._provider_keys.get(pid)))
+        if spec.requires_api_key:
+            return is_valid_api_key(self._provider_keys.get(pid))
+        return True
+
+    def _refresh_provider_status_unlocked(self, pid: str) -> None:
+        rt = self._provider_runtime.get(pid)
+        cfg = self._provider_configs.get(pid)
+        if rt is None or cfg is None:
+            return
+        if not cfg.get("enabled", False):
+            rt["status"] = "disabled"
+        elif not self._is_provider_usable_unlocked(pid):
+            rt["status"] = "unconfigured"
+        elif rt.get("cooldown_until", 0.0) <= time.monotonic() and rt.get("status") in ("disabled", "unconfigured"):
+            rt["status"] = "ready"
+
+    def configure_providers(
+        self,
+        *,
+        provider_priority: list[str] | tuple[str, ...] | None = None,
+        providers_config: dict[str, dict[str, Any]] | None = None,
+        provider_keys: dict[str, str] | None = None,
+    ) -> None:
+        """Atualiza ordem, modelos, flags e chaves de todos os provedores ao vivo."""
+        with self._client_lock:
+            if provider_priority is not None:
+                self._provider_priority = normalize_provider_priority(provider_priority)
+            if isinstance(providers_config, dict):
+                for pid, patch in providers_config.items():
+                    if pid not in PROVIDER_MAP or not isinstance(patch, dict):
+                        continue
+                    cur = self._provider_configs[pid]
+                    spec = PROVIDER_MAP[pid]
+                    if "enabled" in patch:
+                        cur["enabled"] = bool(patch["enabled"])
+                    if "model" in patch and str(patch["model"] or "").strip():
+                        cur["model"] = normalize_provider_model(pid, str(patch["model"]).strip())
+                    if pid == "ollama" and "base_url" in patch:
+                        cur["base_url"] = validate_ollama_base_url(patch.get("base_url"))
+                    else:
+                        cur["base_url"] = spec.base_url
+                    self._provider_runtime[pid]["cooldown_until"] = 0.0
+                    self._provider_runtime[pid]["error"] = None
+                    self._refresh_provider_status_unlocked(pid)
+            if isinstance(provider_keys, dict):
+                for pid, raw_k in provider_keys.items():
+                    if pid not in PROVIDER_MAP:
+                        continue
+                    clean_k = normalize_api_key(raw_k)
+                    self._provider_keys[pid] = clean_k
+                    if pid == "gemini":
+                        self._api_key = clean_k
+                        self._client = None
+                        self._fast_client = None
+                    rt = self._provider_runtime[pid]
+                    rt["cooldown_until"] = 0.0
+                    rt["error"] = None
+                    rt["status"] = "ready" if self._is_provider_usable_unlocked(pid) else (
+                        "disabled" if not self._provider_configs[pid]["enabled"] else "unconfigured"
+                    )
+            self.model = self._provider_configs["gemini"]["model"]
+            self._last_api_error = None
+
+    def _get_ready_candidates(self) -> list[str]:
+        now = time.monotonic()
+        with self._client_lock:
+            ready: list[str] = []
+            cooling_non_fatal: list[tuple[float, str]] = []
+            for pid in self._provider_priority:
+                if not self._is_provider_usable_unlocked(pid):
+                    continue
+                rt = self._provider_runtime[pid]
+                cd_until = float(rt.get("cooldown_until") or 0.0)
+                if cd_until <= now:
+                    ready.append(pid)
+                elif rt.get("status") == "cooldown":
+                    cooling_non_fatal.append((cd_until, pid))
+            if ready:
+                return ready
+            if cooling_non_fatal:
+                cooling_non_fatal.sort(key=lambda pair: pair[0])
+                return [cooling_non_fatal[0][1]]
+            return []
+
+    def _record_provider_success(self, pid: str, model: str, latency_ms: int) -> None:
+        with self._client_lock:
+            rt = self._provider_runtime[pid]
+            rt["status"] = "ok"
+            rt["error"] = None
+            rt["cooldown_until"] = 0.0
+            rt["last_latency_ms"] = int(latency_ms)
+            self._last_provider_used = pid
+            self._last_model_used = model
+            self._last_api_error = None
+
+    def _record_provider_failure(self, pid: str, exc: Exception) -> tuple[str, str]:
+        spec = PROVIDER_MAP[pid]
+        kind, friendly, cooldown_sec = classify_provider_error(spec.name, exc)
+        with self._client_lock:
+            rt = self._provider_runtime[pid]
+            rt["error"] = friendly
+            rt["cooldown_until"] = time.monotonic() + cooldown_sec
+            rt["status"] = "error" if kind == "fatal" else "cooldown"
+        return kind, friendly
+
+    def get_providers_public_state(self) -> dict[str, Any]:
+        now = time.monotonic()
+        with self._client_lock:
+            items: list[dict[str, Any]] = []
+            active_pid: str | None = None
+            active_label = ""
+            configured_count = 0
+            for pid in self._provider_priority:
+                spec = PROVIDER_MAP[pid]
+                cfg = self._provider_configs[pid]
+                rt = self._provider_runtime[pid]
+                usable = self._is_provider_usable_unlocked(pid)
+                has_key = is_valid_api_key(self._provider_keys.get(pid)) if spec.requires_api_key else True
+                if usable:
+                    configured_count += 1
+                    if active_pid is None:
+                        active_pid = pid
+                        active_label = spec.name
+                cd_rem = max(0, int(round(float(rt.get("cooldown_until") or 0.0) - now)))
+                st = str(rt.get("status") or "unconfigured")
+                if not cfg.get("enabled", False):
+                    st = "disabled"
+                elif not usable:
+                    st = "unconfigured"
+                elif st in ("cooldown", "error") and cd_rem == 0 and st == "cooldown":
+                    st = "ready"
+                items.append(
+                    {
+                        "id": pid,
+                        "name": spec.name,
+                        "badge": spec.badge,
+                        "billing_tier": spec.billing_tier,
+                        "billing_note": spec.billing_note,
+                        "env_var": spec.env_var,
+                        "protocol": spec.protocol,
+                        "requires_api_key": spec.requires_api_key,
+                        "enabled": bool(cfg.get("enabled", False)),
+                        "configured": usable,
+                        "has_key": has_key if spec.requires_api_key else False,
+                        "key_masked": mask_api_key(self._provider_keys.get(pid)) if spec.requires_api_key else "",
+                        "model": str(cfg.get("model") or spec.default_model),
+                        "suggested_models": list(spec.suggested_models),
+                        "base_url": str(cfg.get("base_url") or spec.base_url),
+                        "console_url": spec.console_url,
+                        "placeholder": spec.placeholder,
+                        "status": st,
+                        "error": rt.get("error"),
+                        "cooldown_remaining_sec": cd_rem,
+                        "last_latency_ms": rt.get("last_latency_ms"),
+                    }
+                )
+            primary_masked = ""
+            if self._provider_keys.get("gemini"):
+                primary_masked = mask_api_key(self._provider_keys["gemini"])
+            elif active_pid and PROVIDER_MAP[active_pid].requires_api_key:
+                primary_masked = mask_api_key(self._provider_keys.get(active_pid))
+            return {
+                "configured": configured_count > 0,
+                "configured_count": configured_count,
+                "active_provider": active_pid,
+                "active_provider_label": active_label,
+                "last_provider_used": self._last_provider_used,
+                "model": self._provider_configs[active_pid]["model"] if active_pid else self.model,
+                "api_key_masked": primary_masked,
+                "last_api_error": self._last_api_error,
+                "provider_priority": list(self._provider_priority),
+                "providers": items,
+            }
 
     @property
     def is_configured(self) -> bool:
         with self._client_lock:
-            return bool(genai is not None and is_valid_api_key(self._api_key))
+            return any(self._is_provider_usable_unlocked(pid) for pid in self._provider_priority)
 
     def set_api_key(self, api_key: str | None) -> bool:
         """Atualiza a chave Gemini ao vivo sem reiniciar o aplicativo."""
         with self._client_lock:
-            self._api_key = normalize_api_key(api_key)
+            clean = normalize_api_key(api_key)
+            self._api_key = clean
+            self._provider_keys["gemini"] = clean
             self._client = None
+            self._fast_client = None
             self._last_api_error = None
-            return bool(genai is not None and is_valid_api_key(self._api_key))
+            rt = self._provider_runtime["gemini"]
+            rt["cooldown_until"] = 0.0
+            rt["error"] = None
+            rt["status"] = "ready" if self._is_provider_usable_unlocked("gemini") else (
+                "disabled" if not self._provider_configs["gemini"]["enabled"] else "unconfigured"
+            )
+            return any(self._is_provider_usable_unlocked(pid) for pid in self._provider_priority)
 
     def get_api_key_masked(self) -> str:
         with self._client_lock:
-            return mask_api_key(self._api_key)
+            gem = mask_api_key(self._provider_keys.get("gemini"))
+            if gem:
+                return gem
+            for pid in self._provider_priority:
+                if PROVIDER_MAP[pid].requires_api_key and self._is_provider_usable_unlocked(pid):
+                    return mask_api_key(self._provider_keys.get(pid))
+            return ""
 
-    def _get_client(self):
-        if genai is None or types is None:
+    def _get_client(self, *, fast_failover: bool = False):
+        genai_mod, types_mod = _load_gemini_sdk()
+        if genai_mod is None or types_mod is None:
             raise RuntimeError("Pacote 'google-genai' nao instalado.")
         with self._client_lock:
-            if not is_valid_api_key(self._api_key):
+            key = self._provider_keys.get("gemini") or self._api_key
+            if not is_valid_api_key(key):
                 raise RuntimeError("GEMINI_API_KEY nao configurada.")
+            if fast_failover and hasattr(types_mod, "HttpOptions"):
+                if self._client is not None and not isinstance(self._client, genai_mod.Client):
+                    return self._client
+                if self._fast_client is None:
+                    self._fast_client = genai_mod.Client(
+                        api_key=key,
+                        http_options=types_mod.HttpOptions(timeout=5500),
+                    )
+                return self._fast_client
             if self._client is None:
-                self._client = genai.Client(api_key=self._api_key)
+                self._client = genai_mod.Client(api_key=key)
             return self._client
 
     def build_context(self, state: RaceState, question: str = "") -> dict[str, Any]:
@@ -297,7 +663,7 @@ class RaceStrategist:
         if not include_all:
             recent = self.get_recent_history()
             if recent:
-                q_norm = f"{_norm_query(str(recent[-1].get('pilot') or ''))} {q_norm}"
+                q_norm = f"{_norm_query(str(recent[-1].get('pilot') or ''))} {_norm_query(str(recent[-1].get('engineer') or ''))} {q_norm}"
 
         want_overlays = include_all or any(
             w in q_norm
@@ -341,6 +707,11 @@ class RaceStrategist:
                 "ganhar",
                 "melhorar",
                 "errando",
+                "rapido",
+                "lento",
+                "entendi",
+                "repete",
+                "explica",
             )
         )
         want_career = include_all or any(
@@ -365,7 +736,7 @@ class RaceStrategist:
                 "locked": bool(raw_ov.get("locked", True)),
                 **{
                     k: bool((raw_ov.get(k) or {}).get("enabled", False))
-                    for k in ("standings", "relative", "spotter_rejoin", "inputs", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map")
+                    for k in ("standings", "relative", "spotter_rejoin", "inputs", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map", "apex_ai")
                 },
             }
         if self._lap_analyzer is not None and want_corners:
@@ -393,6 +764,12 @@ class RaceStrategist:
             state,
             self._pit,
             overlay_handler=self._overlay_handler,
+            ui_nav_handler=self._ui_nav_handler,
+            volume_handler=self._volume_handler,
+            speech_speed_handler=self._speech_speed_handler,
+            voice_switch_handler=self._voice_switch_handler,
+            revert_handler=self._revert_handler,
+            action_batch_recorder=self._action_batch_recorder,
         )
         if routed.handled:
             latency_ms = int((time.monotonic() - t0) * 1000)
@@ -423,28 +800,74 @@ class RaceStrategist:
         context_json = json.dumps(context, ensure_ascii=False, separators=(",", ":"))
         executed_actions: list[str] = []
 
-        if self.is_configured:
-            try:
-                text, raw_actions = self._call_gemini_structured(question, context_json)
+        candidates = self._get_ready_candidates()
+        if candidates:
+            fatal_errors: list[str] = []
+            non_fatal_seen = False
+            for idx, pid in enumerate(candidates):
+                spec = PROVIDER_MAP[pid]
                 with self._client_lock:
-                    self._last_api_error = None
-                if raw_actions:
-                    valid = self._router.validate_raw_actions(raw_actions)
-                    if valid:
-                        executed_actions = self._router.execute_actions(
-                            valid,
-                            state,
-                            self._pit,
-                            overlay_handler=self._overlay_handler,
+                    cfg = dict(self._provider_configs[pid])
+                    key = self._provider_keys.get(pid, "")
+                t_p0 = time.monotonic()
+                try:
+                    if spec.protocol == "gemini_sdk":
+                        self._allow_gemini_transient_retry = len(candidates) == 1
+                        text, raw_actions = self._call_gemini_structured(question, context_json)
+                    else:
+                        prompt = self._build_gemini_prompt(question, context_json)
+                        raw_text = self._openai_client.chat_completion(
+                            provider_id=pid,
+                            base_url=str(cfg.get("base_url") or spec.base_url),
+                            api_key=key,
+                            model=str(cfg.get("model") or spec.default_model),
+                            system_prompt=ENGINEER_SYSTEM_PROMPT,
+                            user_prompt=prompt,
+                            temperature=self.temperature,
+                            max_tokens=300,
+                            json_mode=True,
                         )
-                source = "gemini"
-            except Exception as exc:
-                fatal_msg = _classify_fatal_api_error(exc)
-                if fatal_msg is not None:
+                        text, raw_actions = parse_structured_engineer_response(raw_text)
+                    p_ms = int((time.monotonic() - t_p0) * 1000)
+                    self._record_provider_success(pid, str(cfg.get("model") or spec.default_model), p_ms)
+                    if raw_actions:
+                        valid = self._router.validate_raw_actions(raw_actions)
+                        if valid:
+                            exec_errors: list[str] = []
+                            executed_actions = self._router.execute_actions(
+                                valid,
+                                state,
+                                self._pit,
+                                overlay_handler=self._overlay_handler,
+                                ui_nav_handler=self._ui_nav_handler,
+                                volume_handler=self._volume_handler,
+                                speech_speed_handler=self._speech_speed_handler,
+                                voice_switch_handler=self._voice_switch_handler,
+                                out_errors=exec_errors,
+                                revert_handler=self._revert_handler,
+                                action_batch_recorder=self._action_batch_recorder,
+                            )
+                            if exec_errors:
+                                text = exec_errors[0]
+                    source = "gemini" if pid == "gemini" else pid
+                    break
+                except Exception as exc:
+                    kind, friendly = self._record_provider_failure(pid, exc)
+                    if kind == "fatal":
+                        fatal_errors.append(friendly)
+                    else:
+                        non_fatal_seen = True
+                    next_pid = candidates[idx + 1] if (idx + 1) < len(candidates) else None
+                    if next_pid is not None:
+                        logger.warning("[FAILOVER IA] %s falhou (%s) — tentando %s.", pid, kind, next_pid)
+                        print(f"[FAILOVER IA] {spec.name} falhou ({kind}) — tentando {PROVIDER_MAP[next_pid].name}...", flush=True)
+                    else:
+                        logger.warning("Falha na API %s (%s). Usando fallback local.", spec.name, exc)
+                        print(f"[AVISO IA] {friendly} Usando resposta local.", flush=True)
+            else:
+                if fatal_errors and not non_fatal_seen:
                     with self._client_lock:
-                        self._last_api_error = fatal_msg
-                logger.warning("Falha na API Gemini (%s). Usando fallback local.", exc)
-                print(f"[AVISO IA] Gemini indisponivel ({exc}). Usando resposta local.", flush=True)
+                        self._last_api_error = fatal_errors[0]
                 text = self._local_fallback_with_history(question, state)
                 source = "local_fallback"
         else:
@@ -480,13 +903,14 @@ class RaceStrategist:
             )
 
     def _build_thinking_config(self) -> Any | None:
-        if types is None or not hasattr(types, "ThinkingConfig"):
+        _genai_mod, types_mod = _load_gemini_sdk()
+        if types_mod is None or not hasattr(types_mod, "ThinkingConfig"):
             return None
         m = self.model.lower()
         if "gemini-3" in m:
-            return types.ThinkingConfig(thinking_level="minimal")
+            return types_mod.ThinkingConfig(thinking_level="minimal")
         if "gemini-2.5" in m:
-            return types.ThinkingConfig(thinking_budget=0)
+            return types_mod.ThinkingConfig(thinking_budget=0)
         return None
 
     def _build_gemini_prompt(self, question: str, context_json: str) -> str:
@@ -508,8 +932,10 @@ class RaceStrategist:
             ).start()
 
     def _call_gemini_structured(self, question: str, context_json: str) -> tuple[str, list[dict[str, Any]]]:
-        assert types is not None
-        client = self._get_client()
+        retry_transient = bool(getattr(self, "_allow_gemini_transient_retry", True))
+        _genai_mod, types_mod = _load_gemini_sdk()
+        assert types_mod is not None
+        client = self._get_client(fast_failover=not retry_transient)
         prompt = self._build_gemini_prompt(question, context_json)
         t_cfg = self._build_thinking_config()
         cfg_kwargs: dict[str, Any] = {
@@ -522,7 +948,7 @@ class RaceStrategist:
             cfg_kwargs["thinking_config"] = t_cfg
 
         def _invoke_stream_or_sync(kwargs: dict[str, Any]) -> str:
-            gen_cfg = types.GenerateContentConfig(**kwargs)
+            gen_cfg = types_mod.GenerateContentConfig(**kwargs)
             stream_fn = getattr(client.models, "generate_content_stream", None)
             if callable(stream_fn):
                 parts: list[str] = []
@@ -551,27 +977,113 @@ class RaceStrategist:
         try:
             raw_text = _invoke_stream_or_sync(cfg_kwargs)
         except Exception as exc:
+            msg_low = str(exc).lower()
             if t_cfg is not None and "INVALID_ARGUMENT" in str(exc):
                 cfg_kwargs.pop("thinking_config", None)
+                raw_text = _invoke_stream_or_sync(cfg_kwargs)
+            elif retry_transient and any(tok in msg_low for tok in ("503", "unavailable", "high demand")):
+                time.sleep(0.35)
                 raw_text = _invoke_stream_or_sync(cfg_kwargs)
             else:
                 raise
         if not raw_text:
             raise RuntimeError("Gemini Flash retornou resposta vazia.")
 
+        return parse_structured_engineer_response(raw_text)
+
+    def test_provider(
+        self,
+        provider_id: str,
+        *,
+        api_key: str | None = None,
+        model: str | None = None,
+        base_url: str | None = None,
+    ) -> dict[str, Any]:
+        """Executa teste rapido de conectividade e validacao JSON para um provedor."""
+        pid = str(provider_id or "").strip().lower()
+        spec = PROVIDER_MAP.get(pid)
+        if spec is None:
+            return {"ok": False, "provider": pid, "error": f"Provedor desconhecido: {pid}"}
+
+        with self._client_lock:
+            cur_cfg = dict(self._provider_configs[pid])
+            stored_key = self._provider_keys.get(pid, "")
+
+        eff_key = normalize_api_key(api_key) if api_key is not None and normalize_api_key(api_key) else stored_key
+        eff_model = normalize_provider_model(pid, str(model or cur_cfg.get("model") or spec.default_model).strip() or spec.default_model)
+        eff_base_url = validate_ollama_base_url(base_url or cur_cfg.get("base_url")) if pid == "ollama" else spec.base_url
+
+        if spec.requires_api_key and not is_valid_api_key(eff_key):
+            return {"ok": False, "provider": pid, "model": eff_model, "latency_ms": 0, "error": "Informe uma chave de API antes de testar."}
+
+        t0 = time.monotonic()
         try:
-            parsed = json.loads(raw_text)
-            reply = str(parsed.get("reply") or "").strip()
-            actions = parsed.get("actions") if isinstance(parsed.get("actions"), list) else []
-            if not reply:
-                reply = "Entendido, piloto."
-            return " ".join(reply.split()), actions
-        except json.JSONDecodeError:
-            # Fallback seguro caso o modelo devolva texto puro: nunca executa acoes nao estruturadas
-            return " ".join(raw_text.split()), []
+            if spec.protocol == "gemini_sdk":
+                genai_mod, types_mod = _load_gemini_sdk()
+                if genai_mod is None or types_mod is None:
+                    raise RuntimeError("Pacote 'google-genai' não instalado.")
+                client = genai_mod.Client(api_key=eff_key)
+                resp = client.models.generate_content(
+                    model=eff_model,
+                    contents="Responda apenas em JSON válido: {\"reply\":\"Rádio checado!\",\"actions\":[]}",
+                    config=types_mod.GenerateContentConfig(
+                        temperature=0.0,
+                        max_output_tokens=96,
+                        response_mime_type="application/json",
+                    ),
+                )
+                raw_text = (getattr(resp, "text", None) or "").strip()
+            else:
+                raw_text = self._openai_client.chat_completion(
+                    provider_id=pid,
+                    base_url=eff_base_url,
+                    api_key=eff_key,
+                    model=eff_model,
+                    system_prompt='Responda apenas em JSON válido: {"reply":"Rádio checado!","actions":[]}',
+                    user_prompt="Teste de rádio",
+                    temperature=0.0,
+                    max_tokens=160,
+                    json_mode=True,
+                    timeout=(3.0, 12.0),
+                )
+            reply, _ = parse_structured_engineer_response(raw_text)
+            dt_ms = int((time.monotonic() - t0) * 1000)
+            return {
+                "ok": True,
+                "provider": pid,
+                "model": eff_model,
+                "latency_ms": dt_ms,
+                "reply_preview": reply[:80],
+            }
+        except Exception as exc:
+            dt_ms = int((time.monotonic() - t0) * 1000)
+            _, friendly, _ = classify_provider_error(spec.name, exc)
+            return {
+                "ok": False,
+                "provider": pid,
+                "model": eff_model,
+                "latency_ms": dt_ms,
+                "error": friendly,
+            }
 
     def _local_fallback_with_history(self, question: str, state: RaceState) -> str:
-        """Usa o historico recente para resolver perguntas curtas de continuacao no fallback offline."""
+        """Usa o historico recente para resolver perguntas curtas de continuacao ou repeticao no fallback offline."""
+        q_norm = _norm_query(question).strip()
+        if any(
+            p in q_norm
+            for p in (
+                "nao entendi",
+                "repete",
+                "pode repetir",
+                "fala de novo",
+                "como assim",
+                "o que voce disse",
+                "nao ouvi",
+            )
+        ):
+            last_eng = self._get_latest_engineer_text()
+            if last_eng:
+                return f"Repetindo: {last_eng}"
         direct = self._local_fallback(question, state)
         q = question.lower().strip()
         is_generic = direct.startswith("Posição P")
@@ -585,7 +1097,7 @@ class RaceStrategist:
 
     @staticmethod
     def _local_fallback(question: str, state: RaceState) -> str:
-        """Classificador local rapido quando GEMINI_API_KEY nao esta configurada."""
+        """Resposta deterministica local quando nenhum provedor de IA esta disponivel."""
         q = question.lower()
         stint = RulesEngine.estimate_stint_status(state)
 
@@ -646,7 +1158,7 @@ class RaceStrategist:
                 )
             return (". ".join(parts) + ".") if parts else "Sem adversários próximos registrados agora."
 
-        if any(w in q for w in ("freio", "abs", "balanco", "balanço")):
+        if any(w in q for w in ("freio", "balanco", "balanço")) or re.search(r"\babs\b", q):
             bias = state.diagnostics.brake_bias_pct
             abs_txt = "ABS atuando nas freadas fortes" if state.incidents.brake_abs_active else "frenagem estável sem excesso de ABS"
             if bias is not None:
@@ -679,7 +1191,7 @@ class RaceStrategist:
                 f"a {state.weather.track_temp_c:.0f} graus e {state.weather.precipitation_pct:.0f} por cento de chuva."
             )
 
-        if any(w in q for w in ("incidente", "offtrack", "off-track", "limite", "penalidade", "dano", "fast repair")):
+        if any(w in q for w in ("incidente", "offtrack", "off-track", "limite", "penalidade", "dano", "fast repair", "condicao do carro", "condição do carro", "estado do carro")):
             lim = f" de {state.incidents.incident_limit}" if state.incidents.incident_limit else ""
             rep_req = state.diagnostics.pit_repair_left_sec
             rep_opt = state.diagnostics.pit_opt_repair_left_sec
@@ -773,63 +1285,88 @@ class RaceStrategist:
             for c in corners[:3]
         ]
 
-        if self.is_configured:
-            try:
-                client = self._get_client()
-                payload = {
-                    "car": session_data.get("car"),
-                    "track": session_data.get("track"),
-                    "session_type": session_data.get("session_type"),
-                    "environment": session_data.get("environment"),
-                    "kpis": kpis,
-                    "top_gain_corners": top_corners,
-                }
-                prompt = (
-                    "Você é um engenheiro de corrida sênior do iRacing fazendo debriefing pós-corrida. "
-                    "Com base APENAS neste JSON, escreva EXATAMENTE 4 bullets curtos e diretos em Português (pt-BR), "
-                    "começando com '• ', sem markdown extra nem emojis:\n"
-                    "1) Ritmo geral e melhor volta\n"
-                    "2) Consistência (desvio padrão σ)\n"
-                    "3) Principais curvas onde ganhar tempo\n"
-                    "4) Gestão de incidentes / pressão online vs offline\n\n"
-                    f"DADOS: {json.dumps(payload, ensure_ascii=False)}"
-                )
-                t_cfg = self._build_thinking_config()
-                cfg_kwargs: dict[str, Any] = {"temperature": 0.25, "max_output_tokens": 260}
-                if t_cfg is not None:
-                    cfg_kwargs["thinking_config"] = t_cfg
-                if types is not None:
-                    try:
-                        resp = client.models.generate_content(
-                            model=self.model,
-                            contents=prompt,
-                            config=types.GenerateContentConfig(**cfg_kwargs),
-                        )
-                    except Exception as inner_exc:
-                        if t_cfg is not None and "INVALID_ARGUMENT" in str(inner_exc):
-                            cfg_kwargs.pop("thinking_config", None)
-                            resp = client.models.generate_content(
-                                model=self.model,
-                                contents=prompt,
-                                config=types.GenerateContentConfig(**cfg_kwargs),
-                            )
-                        else:
-                            raise
-                else:
-                    resp = client.models.generate_content(model=self.model, contents=prompt)
-                txt = (getattr(resp, "text", None) or "").strip()
+        candidates = self._get_ready_candidates()
+        if candidates:
+            payload = {
+                "car": session_data.get("car"),
+                "track": session_data.get("track"),
+                "session_type": session_data.get("session_type"),
+                "environment": session_data.get("environment"),
+                "kpis": kpis,
+                "top_gain_corners": top_corners,
+            }
+            prompt = (
+                "Você é um engenheiro de corrida sênior do iRacing fazendo debriefing pós-corrida. "
+                "Com base APENAS neste JSON, escreva EXATAMENTE 4 bullets curtos e diretos em Português (pt-BR), "
+                "começando com '• ', sem markdown extra nem emojis:\n"
+                "1) Ritmo geral e melhor volta\n"
+                "2) Consistência (desvio padrão σ)\n"
+                "3) Principais curvas onde ganhar tempo\n"
+                "4) Gestão de incidentes / pressão online vs offline\n\n"
+                f"DADOS: {json.dumps(payload, ensure_ascii=False)}"
+            )
+            fatal_errors: list[str] = []
+            non_fatal_seen = False
+            for pid in candidates:
+                spec = PROVIDER_MAP[pid]
                 with self._client_lock:
-                    self._last_api_error = None
-                if txt:
-                    return txt
-            except Exception as exc:
-                fatal_msg = _classify_fatal_api_error(exc)
-                if fatal_msg is not None:
-                    with self._client_lock:
-                        self._last_api_error = fatal_msg
-                logger.warning("Falha ao gerar debriefing Gemini (%s). Usando analise local.", exc)
+                    cfg = dict(self._provider_configs[pid])
+                    key = self._provider_keys.get(pid, "")
+                t0 = time.monotonic()
+                try:
+                    if spec.protocol == "gemini_sdk":
+                        client = self._get_client()
+                        t_cfg = self._build_thinking_config()
+                        cfg_kwargs: dict[str, Any] = {"temperature": 0.25, "max_output_tokens": 260}
+                        if t_cfg is not None:
+                            cfg_kwargs["thinking_config"] = t_cfg
+                        _genai_mod, types_mod = _load_gemini_sdk()
+                        if types_mod is not None:
+                            try:
+                                resp = client.models.generate_content(
+                                    model=self.model,
+                                    contents=prompt,
+                                    config=types_mod.GenerateContentConfig(**cfg_kwargs),
+                                )
+                            except Exception as inner_exc:
+                                if t_cfg is not None and "INVALID_ARGUMENT" in str(inner_exc):
+                                    cfg_kwargs.pop("thinking_config", None)
+                                    resp = client.models.generate_content(
+                                        model=self.model,
+                                        contents=prompt,
+                                        config=types_mod.GenerateContentConfig(**cfg_kwargs),
+                                    )
+                                else:
+                                    raise
+                        else:
+                            resp = client.models.generate_content(model=self.model, contents=prompt)
+                        txt = (getattr(resp, "text", None) or "").strip()
+                    else:
+                        txt = self._openai_client.chat_completion(
+                            provider_id=pid,
+                            base_url=str(cfg.get("base_url") or spec.base_url),
+                            api_key=key,
+                            model=str(cfg.get("model") or spec.default_model),
+                            system_prompt="Você é um engenheiro de corrida sênior do iRacing. Responda exatamente no formato pedido.",
+                            user_prompt=prompt,
+                            temperature=0.25,
+                            max_tokens=260,
+                            json_mode=False,
+                        )
+                    self._record_provider_success(pid, str(cfg.get("model") or spec.default_model), int((time.monotonic() - t0) * 1000))
+                    if txt:
+                        return txt
+                except Exception as exc:
+                    kind, friendly = self._record_provider_failure(pid, exc)
+                    if kind == "fatal":
+                        fatal_errors.append(friendly)
+                    else:
+                        non_fatal_seen = True
+                    logger.warning("Falha ao gerar debriefing %s (%s). Tentando fallback.", spec.name, exc)
+            if fatal_errors and not non_fatal_seen:
+                with self._client_lock:
+                    self._last_api_error = fatal_errors[0]
 
-        # Fallback local deterministico rico e honesto (zero alucinacao, custo zero)
         pb_s = format_lap_time(kpis["best_lap_sec"])
         avg_s = format_lap_time(kpis["avg_clean_lap_sec"])
         bullets: list[str] = []

@@ -1,13 +1,44 @@
 from __future__ import annotations
 
+import math
+import re
 import time
+from typing import Any
+import unicodedata
 
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
-from src.telemetry.state import RaceState
+from src.telemetry.state import RaceState, decode_pit_service_plan
 from src.ui.desktop.assets import make_font
+
+
+_CONTEXT_CARD_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "grid",
+        re.compile(
+            r"\b(grid|posicao|posicoes|classificacao|lider|rival|rivais|frente|atras|tras|gap|diferenca|sof|irating|standings|relative)\b"
+        ),
+    ),
+    ("fuel", re.compile(r"(combust|tanque|litro|autonomia|fuel|abastec|reserva)")),
+    ("tires", re.compile(r"(pneu|desgaste|pressao|stint|composto|borracha)")),
+    ("map", re.compile(r"(mapa|undercut|trafego|onde estou|tracado|pit exit)")),
+    ("weather", re.compile(r"(chuva|clima|vento|molhad|temperatura|nuvem)")),
+    ("pit", re.compile(r"(box|pit|parada|reparo|fast repair|para-brisa|parabrisa|limpar)")),
+)
+
+
+def detect_apex_context_card(text: str) -> str | None:
+    """Detecta qual card dinamico exibir no overlay Apex AI com base na fala/resposta."""
+    raw = (text or "").strip().lower()
+    if not raw:
+        return None
+    norm = "".join(ch for ch in unicodedata.normalize("NFKD", raw) if not unicodedata.combining(ch))
+    for card_id, pattern in _CONTEXT_CARD_RULES:
+        if pattern.search(norm):
+            return card_id
+    return None
 
 
 class PitLaneBarWidget(QWidget):
@@ -408,3 +439,643 @@ class MiniFuelWidget(QWidget):
         p.setFont(make_font(pixel_size=max(8, int(round(9.5 * sc))), weight=QFont.Weight.Medium))
         avg_txt = f"{avg_l:.2f} L/v" if avg_l else "-- L/v"
         p.drawText(QRectF(w * 0.56, h - 23.0 * sc, w * 0.44 - pad_x, 18.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, avg_txt)
+
+
+class ApexAIOverlayWidget(QWidget):
+    """Overlay nativo flutuante da orbe fluida do Apex AI com transcricao e cards dinamicos opcionais."""
+
+    BASE_HEIGHT_COMPACT = 116
+    BASE_HEIGHT_EXPANDED = 258
+    CARD_HOLD_SEC = 14.0
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setMinimumSize(320, 92)
+        self._state: RaceState | None = None
+        self._live: dict[str, Any] = {}
+        self._track_points: list[tuple[float, float]] | None = None
+        self._preview_mode = False
+        self._show_context_cards = False
+        self._phase = 0.0
+        self._smooth_level = 0.0
+        self._cur_rgb: list[float] = [148.0, 163.0, 184.0]
+        self._last_feed_sig = ""
+        self._last_card_ts = 0.0
+        self._active_card: str | None = None
+
+    def set_preview_mode(self, enabled: bool) -> None:
+        if self._preview_mode != bool(enabled):
+            self._preview_mode = bool(enabled)
+            if self._preview_mode and self._show_context_cards and not self._active_card:
+                self._active_card = "grid"
+            self.update()
+
+    def set_show_context_cards(self, enabled: bool) -> None:
+        flag = bool(enabled)
+        if self._show_context_cards != flag:
+            self._show_context_cards = flag
+            if not flag:
+                self._active_card = None
+            elif self._preview_mode and not self._active_card:
+                self._active_card = "grid"
+            self.update()
+
+    def needs_track_points(self) -> bool:
+        return bool(self._show_context_cards and self._active_card == "map")
+
+    def desired_base_height(self) -> int:
+        if self._show_context_cards and self._active_card:
+            return self.BASE_HEIGHT_EXPANDED
+        return self.BASE_HEIGHT_COMPACT
+
+    def set_live_data(
+        self,
+        state: RaceState,
+        live: dict[str, Any] | None = None,
+        track_points: list[tuple[float, float]] | None = None,
+    ) -> None:
+        self._state = state
+        self._live = dict(live) if isinstance(live, dict) else {}
+        if track_points is not None:
+            self._track_points = track_points
+        connected = bool(state.connected)
+        v_enabled = bool(self._live.get("voice_enabled", False))
+        v_status = str(self._live.get("voice_status") or ("listening" if v_enabled else "disabled"))
+        is_speaking = connected and bool(self._live.get("is_speaking", False))
+        is_thinking = connected and v_status in ("thinking", "processing", "transcribing")
+        is_ptt = connected and v_status == "ptt_recording"
+        in_rms = float(self._live.get("voice_rms") or 0.0)
+        out_rms = float(self._live.get("output_rms") or 0.0)
+
+        if not connected:
+            target = 0.06
+            phase_step = 0.035
+            target_rgb = (148.0, 163.0, 184.0)
+        elif is_speaking:
+            target = max(0.20, min(1.0, out_rms * 4.8 + 0.16))
+            phase_step = 0.095
+            target_rgb = (56.0, 189.0, 248.0)
+        elif is_thinking:
+            target = 0.35
+            phase_step = 0.105
+            target_rgb = (245.0, 184.0, 46.0)
+        elif is_ptt:
+            target = max(0.24, min(1.0, in_rms * 6.0))
+            phase_step = 0.075
+            target_rgb = (16.0, 185.0, 129.0)
+        elif v_status != "disabled" and v_enabled:
+            target = min(1.0, in_rms * 5.0)
+            phase_step = 0.055 if target < 0.1 else 0.075
+            target_rgb = (47.0, 214.0, 117.0)
+        else:
+            target = 0.04
+            phase_step = 0.03
+            target_rgb = (148.0, 163.0, 184.0)
+
+        self._phase += phase_step
+        self._smooth_level += (target - self._smooth_level) * 0.22
+        for i in range(3):
+            self._cur_rgb[i] += (target_rgb[i] - self._cur_rgb[i]) * 0.16
+
+        if not self._show_context_cards:
+            self._active_card = None
+        else:
+            last_pilot = self._live.get("last_pilot") if isinstance(self._live.get("last_pilot"), dict) else None
+            last_reply = self._live.get("last_reply") if isinstance(self._live.get("last_reply"), dict) else None
+            last_action = self._live.get("last_action") if isinstance(self._live.get("last_action"), dict) else None
+            pilot_txt = str(last_pilot.get("text") or "").strip() if last_pilot else ""
+            reply_txt = str(last_reply.get("text") or "").strip() if last_reply else ""
+            action_txt = str(last_action.get("text") or "").strip() if last_action else ""
+            feed_sig = f"{pilot_txt}|{reply_txt}|{action_txt}"
+            now = time.monotonic()
+
+            if feed_sig != self._last_feed_sig:
+                self._last_feed_sig = feed_sig
+                detected = detect_apex_context_card(f"{pilot_txt} {reply_txt} {action_txt}")
+                if detected is not None:
+                    self._active_card = detected
+                    self._last_card_ts = now
+            elif is_speaking and self._active_card is not None:
+                self._last_card_ts = now
+
+            if self._preview_mode and not self._active_card:
+                self._active_card = "grid"
+                self._last_card_ts = now
+            elif not self._preview_mode and self._active_card is not None:
+                if not is_speaking and (now - self._last_card_ts) > self.CARD_HOLD_SEC:
+                    self._active_card = None
+
+        self.update()
+
+    def _draw_fluid_orb(
+        self,
+        p: QPainter,
+        cx: float,
+        cy: float,
+        area: float,
+        sc: float,
+        rgb: tuple[int, int, int],
+        connected: bool,
+    ) -> None:
+        r_c, g_c, b_c = rgb
+        lvl = self._smooth_level
+        phase = self._phase
+        unit = max(0.65, area / 76.0)
+
+        # 1. Soft radial halo (3 stops)
+        halo_r = (30.0 + lvl * 10.5) * unit
+        halo = QRadialGradient(cx, cy, halo_r)
+        alpha0 = int(round((72 if not connected else 102) + lvl * 64))
+        alpha1 = int(round((24 if not connected else 34) + lvl * 28))
+        halo.setColorAt(0.0, QColor(r_c, g_c, b_c, min(255, alpha0)))
+        halo.setColorAt(0.55, QColor(r_c, g_c, b_c, min(255, alpha1)))
+        halo.setColorAt(1.0, QColor(r_c, g_c, b_c, 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(halo)
+        p.drawEllipse(QRectF(cx - halo_r, cy - halo_r, halo_r * 2.0, halo_r * 2.0))
+
+        # 2. 3 undulating organic wave rings (matching FocusModeView / VoiceOrbDock)
+        for ring in range(3):
+            base_r = (19.0 + ring * 4.5 + lvl * (3.0 + ring * 1.3)) * unit
+            ring_path = QPainterPath()
+            pts = 56
+            amp = ((0.85 if not connected else 0.95) + lvl * (2.2 + ring * 0.6)) * unit
+            for i in range(pts + 1):
+                ang = (i / pts) * math.pi * 2.0
+                wave = math.sin(ang * (3 + ring) + phase * (1.2 + ring * 0.45)) * amp
+                rr = base_r + wave
+                px = cx + math.cos(ang) * rr
+                py = cy + math.sin(ang) * rr
+                if i == 0:
+                    ring_path.moveTo(QPointF(px, py))
+                else:
+                    ring_path.lineTo(QPointF(px, py))
+            ring_path.closeSubpath()
+            ring_alpha = max(25, int(round((115 if connected else 82) - ring * 28)))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(r_c, g_c, b_c, ring_alpha), (1.7 if ring == 0 else 1.1) * max(0.75, sc * 0.9)))
+            p.drawPath(ring_path)
+
+        # 3. Organic fluid wavy core (matching VoiceOrbDock wavy path + 3-stop gradient)
+        breath = math.sin(phase * (0.65 if not connected else 0.85)) * (1.05 if not connected else 0.8) * unit
+        core_base = (16.0 + lvl * 4.6) * unit + breath * 0.7
+        core_amp = (0.65 if not connected else (0.35 + lvl * 2.6)) * unit
+        core_path = QPainterPath()
+        c_pts = 48
+        for i in range(c_pts + 1):
+            ang = (i / c_pts) * math.pi * 2.0
+            wave = (
+                math.sin(ang * 3.0 + phase * 1.9) * core_amp
+                + math.cos(ang * 5.0 - phase * 1.3) * (core_amp * 0.45)
+            )
+            rr = core_base + wave
+            px = cx + math.cos(ang) * rr
+            py = cy + math.sin(ang) * rr
+            if i == 0:
+                core_path.moveTo(QPointF(px, py))
+            else:
+                core_path.lineTo(QPointF(px, py))
+        core_path.closeSubpath()
+
+        core_grad = QRadialGradient(cx - 4.5 * unit, cy - 4.5 * unit, max(1.0, core_base + 3.0 * unit))
+        hi_col = QColor(
+            min(255, int(r_c + (255 - r_c) * 0.78)),
+            min(255, int(g_c + (255 - g_c) * 0.78)),
+            min(255, int(b_c + (255 - b_c) * 0.78)),
+            245,
+        )
+        mid_col = QColor(r_c, g_c, b_c, 240)
+        lo_col = QColor(max(12, int(r_c * 0.42)), max(18, int(g_c * 0.42)), max(30, int(b_c * 0.56)), 180)
+        core_grad.setColorAt(0.0, hi_col)
+        core_grad.setColorAt(0.45, mid_col)
+        core_grad.setColorAt(1.0, lo_col)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(core_grad)
+        p.drawPath(core_path)
+
+    def _draw_context_card(self, p: QPainter, rect: QRectF, sc: float, accent: QColor) -> None:
+        card_id = self._active_card
+        state = self._state
+        if not card_id or state is None:
+            return
+
+        titles = {
+            "grid": "GRID / RELATIVE",
+            "fuel": "COMBUSTÍVEL",
+            "tires": "PNEUS",
+            "map": "MAPA DA PISTA",
+            "weather": "CLIMA & VENTO",
+            "pit": "PLANO DE BOX",
+        }
+        p.setPen(QPen(QColor(148, 163, 184, 55), 1.0))
+        p.drawLine(QPointF(rect.left(), rect.top()), QPointF(rect.right(), rect.top()))
+
+        body_top = rect.top() + 6.0 * sc
+        p.setFont(make_font(pixel_size=max(7, int(round(8.0 * sc))), weight=QFont.Weight.Bold))
+        p.setPen(accent)
+        p.drawText(QRectF(rect.left(), body_top, rect.width() * 0.6, 14.0 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, titles.get(card_id, card_id.upper()))
+
+        inner = QRectF(rect.left(), body_top + 17.0 * sc, rect.width(), max(30.0, rect.bottom() - body_top - 17.0 * sc))
+
+        if card_id == "grid":
+            sof_txt = f"SOF {state.sof:,}".replace(",", ".") if state.sof > 0 else "SOF --"
+            pos_txt = f"P{state.player_position}/{state.total_cars}" if state.total_cars > 0 else "--"
+            p.setPen(QColor("#94a3b8"))
+            p.drawText(QRectF(rect.left(), body_top, rect.width(), 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{pos_txt} · {sof_txt}")
+
+            rows = list(state.relative) if state.relative else list(state.standings)
+            if rows:
+                p_idx = next((i for i, r in enumerate(rows) if r.is_player), 0)
+                start = max(0, min(len(rows) - 5, p_idx - 2))
+                display = [
+                    (r.position, r.car_number or str(r.car_idx), r.driver_name, r.gap_to_player_sec if r.gap_to_player_sec is not None else r.gap_to_leader_sec, r.is_player)
+                    for r in rows[start : start + 5]
+                ]
+            elif self._preview_mode:
+                display = [
+                    (2, "71", "J. Vallarta", -1.4, False),
+                    (3, "54", "D. Moscato", -0.5, False),
+                    (4, "44", "Você", 0.0, True),
+                    (5, "03", "D. Eisenbach", 0.8, False),
+                    (6, "83", "A. Moreno", 2.1, False),
+                ]
+            else:
+                display = []
+
+            if not display:
+                p.setFont(make_font(pixel_size=max(8, int(round(9.5 * sc))), weight=QFont.Weight.Medium))
+                p.setPen(QColor("#94a3b8"))
+                p.drawText(inner, Qt.AlignmentFlag.AlignCenter, "Sem dados de grid disponíveis.")
+                return
+
+            row_h = inner.height() / max(1, len(display))
+            for idx, (pos, num, name, gap, is_p) in enumerate(display):
+                ry = inner.top() + idx * row_h
+                r_rect = QRectF(inner.left(), ry + 1.0, inner.width(), row_h - 2.0)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(56, 189, 248, 42) if is_p else QColor(30, 41, 59, 95))
+                p.drawRoundedRect(r_rect, 4.0 * sc, 4.0 * sc)
+                p.setFont(make_font(pixel_size=max(8, int(round(9.0 * sc))), weight=QFont.Weight.Bold if is_p else QFont.Weight.Medium))
+                p.setPen(QColor("#7dd3fc") if is_p else QColor("#cbd5e1"))
+                p.drawText(QRectF(r_rect.left() + 6 * sc, r_rect.top(), 30 * sc, r_rect.height()), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, f"P{pos}")
+                p.setPen(QColor("#94a3b8"))
+                p.drawText(QRectF(r_rect.left() + 36 * sc, r_rect.top(), 32 * sc, r_rect.height()), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, f"#{num}")
+                nm_rect = QRectF(r_rect.left() + 70 * sc, r_rect.top(), max(40.0, r_rect.width() - 134 * sc), r_rect.height())
+                elided = p.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, int(nm_rect.width()))
+                p.setPen(QColor("#f8fafc") if is_p else QColor("#e2e8f0"))
+                p.drawText(nm_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, elided)
+                gap_txt = "VOCÊ" if is_p else (f"{gap:+.1f}s" if gap is not None else "--")
+                p.setPen(QColor("#38bdf8") if is_p else (QColor("#86efac") if (gap is not None and gap < 0) else QColor("#fcd34d")))
+                p.drawText(QRectF(r_rect.right() - 62 * sc, r_rect.top(), 56 * sc, r_rect.height()), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, gap_txt)
+            return
+
+        if card_id == "fuel":
+            lvl_l = state.fuel.level_l
+            cap_l = max(1.0, state.fuel.max_capacity_l or 100.0)
+            laps_rem = state.fuel.laps_remaining
+            margin = (laps_rem - state.session_laps_remain) if (laps_rem is not None and state.session_laps_remain is not None and state.session_laps_remain < 500) else None
+            avg_txt = f"{state.fuel.avg_per_lap_l:.2f} L/v" if state.fuel.avg_per_lap_l else "-- L/v"
+            p.setPen(QColor("#94a3b8"))
+            p.drawText(QRectF(rect.left(), body_top, rect.width(), 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"Média: {avg_txt}")
+
+            box_w = (inner.width() - 12.0 * sc) / 3.0
+            box_h = inner.height() - 16.0 * sc
+            kpis = [
+                ("TANQUE", f"{lvl_l:.1f} L", QColor("#f8fafc")),
+                ("AUTONOMIA", f"{laps_rem:.1f} v" if laps_rem is not None else "--", QColor("#38bdf8")),
+                (
+                    "MARGEM",
+                    f"{margin:+.1f} v" if margin is not None else "--",
+                    QColor("#4ade80") if (margin is not None and margin >= 0) else QColor("#f87171"),
+                ),
+            ]
+            for i, (lbl, val, col) in enumerate(kpis):
+                bx = QRectF(inner.left() + i * (box_w + 6.0 * sc), inner.top(), box_w, max(38.0 * sc, box_h))
+                p.setPen(QPen(QColor(71, 85, 105, 120), 1.0))
+                p.setBrush(QColor(22, 30, 44, 175))
+                p.drawRoundedRect(bx, 6.0 * sc, 6.0 * sc)
+                p.setFont(make_font(pixel_size=max(7, int(round(7.6 * sc))), weight=QFont.Weight.Bold))
+                p.setPen(QColor("#94a3b8"))
+                p.drawText(QRectF(bx.left() + 6, bx.top() + 6 * sc, bx.width() - 12, 13 * sc), Qt.AlignmentFlag.AlignCenter, lbl)
+                p.setFont(make_font(pixel_size=max(11, int(round(15.0 * sc))), weight=QFont.Weight.Bold))
+                p.setPen(col)
+                p.drawText(QRectF(bx.left() + 4, bx.top() + 22 * sc, bx.width() - 8, bx.height() - 24 * sc), Qt.AlignmentFlag.AlignCenter, val)
+
+            bar = QRectF(inner.left(), inner.bottom() - 9.0 * sc, inner.width(), 7.0 * sc)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(30, 41, 59, 190))
+            p.drawRoundedRect(bar, 3.5 * sc, 3.5 * sc)
+            pct = max(0.0, min(1.0, lvl_l / cap_l))
+            if pct > 0.01:
+                fill_col = QColor("#f87171") if (laps_rem is not None and laps_rem <= 1.5) else (QColor("#fbbf24") if (laps_rem is not None and laps_rem <= 3.0) else QColor("#38bdf8"))
+                p.setBrush(fill_col)
+                p.drawRoundedRect(QRectF(bar.left(), bar.top(), bar.width() * pct, bar.height()), 3.5 * sc, 3.5 * sc)
+            return
+
+        if card_id == "tires":
+            comp_txt = "CHUVA" if state.tires.compound_label == "W" else "SECO"
+            p.setPen(QColor("#94a3b8"))
+            p.drawText(QRectF(rect.left(), body_top, rect.width(), 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"Stint {state.pit.stint_laps}v · {comp_txt}")
+
+            cell_w = (inner.width() - 6.0 * sc) / 2.0
+            cell_h = (inner.height() - 6.0 * sc) / 2.0
+            corners = (
+                ("FL", state.tires.fl, 0, 0),
+                ("FR", state.tires.fr, 1, 0),
+                ("RL", state.tires.rl, 0, 1),
+                ("RR", state.tires.rr, 1, 1),
+            )
+            for lbl, c, gx, gy in corners:
+                bx = QRectF(inner.left() + gx * (cell_w + 6.0 * sc), inner.top() + gy * (cell_h + 6.0 * sc), cell_w, cell_h)
+                p.setPen(QPen(QColor(71, 85, 105, 120), 1.0))
+                p.setBrush(QColor(22, 30, 44, 175))
+                p.drawRoundedRect(bx, 6.0 * sc, 6.0 * sc)
+                p.setFont(make_font(pixel_size=max(7, int(round(8.2 * sc))), weight=QFont.Weight.Bold))
+                p.setPen(QColor("#94a3b8"))
+                p.drawText(QRectF(bx.left() + 8 * sc, bx.top() + 4 * sc, 28 * sc, 14 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, lbl)
+                wear_txt = f"{c.last_pit_wear_pct:.0f}%" if c.last_pit_wear_pct is not None else "--%"
+                wear_col = QColor("#4ade80") if (c.last_pit_wear_pct is None or c.last_pit_wear_pct >= 65) else (QColor("#fbbf24") if c.last_pit_wear_pct >= 35 else QColor("#f87171"))
+                p.setPen(wear_col)
+                p.drawText(QRectF(bx.left(), bx.top() + 4 * sc, bx.width() - 8 * sc, 14 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, wear_txt)
+                pres_txt = f"{c.cold_pressure_bar:.2f} bar" if c.cold_pressure_bar is not None else "-- bar"
+                temp_txt = f"{c.last_pit_temp_c:.0f}°C" if c.last_pit_temp_c is not None else "--°C"
+                p.setFont(make_font(pixel_size=max(9, int(round(10.5 * sc))), weight=QFont.Weight.Bold))
+                p.setPen(QColor("#f8fafc"))
+                p.drawText(QRectF(bx.left() + 8 * sc, bx.top() + 20 * sc, bx.width() - 16 * sc, bx.height() - 22 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, f"{pres_txt}  ·  {temp_txt}")
+            return
+
+        if card_id == "map":
+            proj = state.pit_exit_projection if isinstance(state.pit_exit_projection, dict) else None
+            if proj and proj.get("projected_position"):
+                p.setPen(QColor("#fbbf24") if proj.get("in_traffic") else QColor("#4ade80"))
+                p.drawText(QRectF(rect.left(), body_top, rect.width(), 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"Pit → P{proj['projected_position']}")
+            p.setPen(QPen(QColor(71, 85, 105, 110), 1.0))
+            p.setBrush(QColor(15, 23, 42, 165))
+            p.drawRoundedRect(inner, 6.0 * sc, 6.0 * sc)
+            pts = list(self._track_points) if self._track_points else []
+            if not pts and self._preview_mode:
+                from src.telemetry.track_map import build_interlagos_preset
+                pts = build_interlagos_preset()
+            if len(pts) < 3:
+                p.setFont(make_font(pixel_size=max(8, int(round(9.5 * sc))), weight=QFont.Weight.Medium))
+                p.setPen(QColor("#94a3b8"))
+                p.drawText(inner, Qt.AlignmentFlag.AlignCenter, "Mapeando traçado da pista...")
+                return
+            xs = [pt[0] for pt in pts]
+            ys = [pt[1] for pt in pts]
+            min_x, max_x = min(xs), max(xs)
+            min_y, max_y = min(ys), max(ys)
+            dx = max(1e-5, max_x - min_x)
+            dy = max(1e-5, max_y - min_y)
+            pad = 12.0 * sc
+            fit = min((inner.width() - pad * 2) / dx, (inner.height() - pad * 2) / dy)
+            off_x = inner.left() + (inner.width() - dx * fit) * 0.5
+            off_y = inner.top() + (inner.height() - dy * fit) * 0.5
+
+            def _map_pt(x: float, y: float) -> QPointF:
+                return QPointF(off_x + (x - min_x) * fit, off_y + (max_y - y) * fit)
+
+            tpath = QPainterPath()
+            for i, (px, py) in enumerate(pts):
+                mp = _map_pt(px, py)
+                if i == 0:
+                    tpath.moveTo(mp)
+                else:
+                    tpath.lineTo(mp)
+            tpath.closeSubpath()
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(148, 163, 184, 175), 3.0 * sc, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            p.drawPath(tpath)
+
+            n_pts = len(pts)
+            for rival in state.standings:
+                idx = int(round((rival.lap_dist_pct % 1.0) * (n_pts - 1)))
+                dot = _map_pt(pts[idx][0], pts[idx][1])
+                p.setPen(Qt.PenStyle.NoPen)
+                if rival.is_player:
+                    p.setBrush(QColor("#38bdf8"))
+                    p.drawEllipse(dot, 5.2 * sc, 5.2 * sc)
+                else:
+                    p.setBrush(QColor("#e2e8f0"))
+                    p.drawEllipse(dot, 2.8 * sc, 2.8 * sc)
+            if not any(r.is_player for r in state.standings):
+                idx = int(round((state.timing.lap_dist_pct % 1.0) * (n_pts - 1)))
+                dot = _map_pt(pts[idx][0], pts[idx][1])
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor("#38bdf8"))
+                p.drawEllipse(dot, 5.2 * sc, 5.2 * sc)
+            return
+
+        if card_id == "weather":
+            p.setPen(QColor("#94a3b8"))
+            p.drawText(QRectF(rect.left(), body_top, rect.width(), 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, state.weather.track_wetness.label_pt)
+            half_w = (inner.width() - 6.0 * sc) / 2.0
+            top_h = (inner.height() - 6.0 * sc) * 0.54
+            bot_h = (inner.height() - 6.0 * sc) - top_h
+            b1 = QRectF(inner.left(), inner.top(), half_w, top_h)
+            b2 = QRectF(inner.left() + half_w + 6.0 * sc, inner.top(), half_w, top_h)
+            b3 = QRectF(inner.left(), inner.top() + top_h + 6.0 * sc, inner.width(), bot_h)
+            for box, lbl, val, col in (
+                (b1, "PISTA / AR", f"{state.weather.track_temp_c:.0f}° / {state.weather.air_temp_c:.0f}°C", QColor("#f8fafc")),
+                (b2, "CHUVA", f"{state.weather.precipitation_pct:.0f}%", QColor("#38bdf8")),
+                (
+                    b3,
+                    "VENTO",
+                    (
+                        f"{state.weather.wind_vel_kph:.1f} km/h"
+                        + (f"  ·  {state.weather.wind_dir_deg:.0f}°" if state.weather.wind_dir_deg is not None else "")
+                    )
+                    if state.weather.wind_vel_kph is not None
+                    else "--",
+                    QColor("#e2e8f0"),
+                ),
+            ):
+                p.setPen(QPen(QColor(71, 85, 105, 120), 1.0))
+                p.setBrush(QColor(22, 30, 44, 175))
+                p.drawRoundedRect(box, 6.0 * sc, 6.0 * sc)
+                p.setFont(make_font(pixel_size=max(7, int(round(7.6 * sc))), weight=QFont.Weight.Bold))
+                p.setPen(QColor("#94a3b8"))
+                p.drawText(QRectF(box.left() + 8 * sc, box.top() + 4 * sc, box.width() - 16 * sc, 13 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, lbl)
+                p.setFont(make_font(pixel_size=max(10, int(round(13.0 * sc))), weight=QFont.Weight.Bold))
+                p.setPen(col)
+                p.drawText(QRectF(box.left() + 8 * sc, box.top() + 18 * sc, box.width() - 16 * sc, box.height() - 20 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, val)
+            return
+
+        if card_id == "pit":
+            plan = decode_pit_service_plan(state.pit.pit_sv_flags, state.pit.pit_sv_fuel_l, state.pit.pit_sv_tire_compound)
+            items = [
+                ("COMBUSTÍVEL", f"+{plan['fuel_liters']:.0f} L" if plan["fuel_enabled"] else "OFF", bool(plan["fuel_enabled"])),
+                ("PNEUS", str(plan["tires_summary"] or "OFF").upper() if plan["tires"] else "OFF", bool(plan["tires"])),
+                ("PARA-BRISA", "LIMPAR" if plan["windshield_tearoff"] else "OFF", bool(plan["windshield_tearoff"])),
+                ("FAST REPAIR", "ATIVO" if plan["fast_repair"] else "OFF", bool(plan["fast_repair"])),
+            ]
+            cw = (inner.width() - 6.0 * sc) / 2.0
+            ch = (inner.height() - 6.0 * sc) / 2.0
+            for idx, (lbl, val, on) in enumerate(items):
+                bx = QRectF(inner.left() + (idx % 2) * (cw + 6.0 * sc), inner.top() + (idx // 2) * (ch + 6.0 * sc), cw, ch)
+                p.setPen(QPen(QColor(56, 189, 248, 150) if on else QColor(71, 85, 105, 110), 1.0))
+                p.setBrush(QColor(14, 116, 144, 52) if on else QColor(22, 30, 44, 165))
+                p.drawRoundedRect(bx, 6.0 * sc, 6.0 * sc)
+                p.setFont(make_font(pixel_size=max(7, int(round(7.6 * sc))), weight=QFont.Weight.Bold))
+                p.setPen(QColor("#94a3b8"))
+                p.drawText(QRectF(bx.left() + 8 * sc, bx.top() + 5 * sc, bx.width() - 16 * sc, 13 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, lbl)
+                p.setFont(make_font(pixel_size=max(9, int(round(11.5 * sc))), weight=QFont.Weight.Bold))
+                p.setPen(QColor("#7dd3fc") if on else QColor("#64748b"))
+                p.drawText(QRectF(bx.left() + 8 * sc, bx.top() + 19 * sc, bx.width() - 16 * sc, bx.height() - 21 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, val)
+            if state.diagnostics.pit_repair_left_sec > 0 or state.diagnostics.pit_opt_repair_left_sec > 0:
+                rep_txt = f"Reparo: {state.diagnostics.pit_repair_left_sec:.0f}s / opc {state.diagnostics.pit_opt_repair_left_sec:.0f}s"
+                p.setFont(make_font(pixel_size=max(7, int(round(8.0 * sc))), weight=QFont.Weight.Bold))
+                p.setPen(QColor("#f87171"))
+                p.drawText(QRectF(rect.left(), body_top, rect.width(), 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, rep_txt)
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+            w, h = float(self.width()), float(self.height())
+            if w < 10 or h < 10:
+                return
+            sc = max(0.75, min(1.45, w / 420.0))
+
+            connected = bool(self._state and self._state.connected)
+            live = self._live
+            v_enabled = bool(live.get("voice_enabled", False))
+            v_status = str(live.get("voice_status") or ("listening" if v_enabled else "disabled"))
+            is_speaking = connected and bool(live.get("is_speaking", False))
+            is_thinking = connected and v_status in ("thinking", "processing", "transcribing")
+            is_ptt = connected and v_status == "ptt_recording"
+
+            if not connected:
+                status_txt, accent = "EM ESPERA", QColor("#94a3b8")
+                brd_col = QColor("#475569")
+            elif is_speaking:
+                status_txt, accent = "FALANDO", QColor("#38bdf8")
+                brd_col = QColor("#38bdf8")
+            elif is_thinking:
+                status_txt, accent = "PENSANDO", QColor("#f5b82e")
+                brd_col = QColor("#f5b82e")
+            elif is_ptt:
+                status_txt, accent = "PTT ATIVO", QColor("#10b981")
+                brd_col = QColor("#10b981")
+            elif v_status != "disabled" and v_enabled:
+                status_txt, accent = "ESCUTANDO", QColor("#2fd675")
+                brd_col = QColor("#10b981")
+            else:
+                status_txt, accent = "PAUSADO", QColor("#94a3b8")
+                brd_col = QColor("#475569")
+
+            last_pilot = live.get("last_pilot") if isinstance(live.get("last_pilot"), dict) else None
+            last_reply = live.get("last_reply") if isinstance(live.get("last_reply"), dict) else None
+            last_action = live.get("last_action") if isinstance(live.get("last_action"), dict) else None
+            pilot_txt = str(last_pilot.get("text") or "").strip() if last_pilot else ""
+            reply_txt = str(last_reply.get("text") or "").strip() if last_reply else ""
+            action_txt = str(last_action.get("text") or "").strip() if last_action else ""
+
+            if self._preview_mode and not reply_txt and not pilot_txt:
+                status_txt, accent = "FALANDO", QColor("#38bdf8")
+                brd_col = QColor("#38bdf8")
+                pilot_txt = "como está o grid?" if self._active_card == "grid" else "como está o combustível?"
+                reply_txt = (
+                    "Você está em P4, 0.5s atrás do P3 e 0.8s à frente do P5."
+                    if self._active_card == "grid"
+                    else "Você tem 22 litros no tanque, autonomia para cerca de 7 voltas."
+                )
+                action_txt = "barra de delta ativado"
+
+            panel = QRectF(2.0, 2.0, w - 4.0, h - 4.0)
+            p.setBrush(QColor(11, 15, 22, 232))
+            p.setPen(QPen(brd_col, 1.5))
+            p.drawRoundedRect(panel, 12.0 * sc, 12.0 * sc)
+
+            has_card = bool(self._show_context_cards and self._active_card and h >= 175.0 * sc)
+            top_h = min(h, 112.0 * sc) if has_card else h
+
+            # Orbe fluida organica a esquerda (identica ao VoiceOrbDock / FocusModeView)
+            orb_area = min(top_h - 14.0 * sc, 82.0 * sc)
+            cx = 10.0 * sc + orb_area * 0.5
+            cy = top_h * 0.5
+            rgb = (
+                int(max(0, min(255, round(self._cur_rgb[0])))),
+                int(max(0, min(255, round(self._cur_rgb[1])))),
+                int(max(0, min(255, round(self._cur_rgb[2])))),
+            )
+            if self._preview_mode and not connected:
+                rgb = (56, 189, 248)
+            self._draw_fluid_orb(p, cx, cy, orb_area, sc, rgb, connected or self._preview_mode)
+
+            # Textos a direita
+            tx = cx + orb_area * 0.5 + 8.0 * sc
+            tw = max(80.0, w - tx - 12.0 * sc)
+            top_y = 10.0 * sc
+
+            p.setFont(make_font(pixel_size=max(8, int(round(9.8 * sc))), weight=QFont.Weight.Bold))
+            p.setPen(QColor("#e2e8f0"))
+            p.drawText(QRectF(tx, top_y, 64.0 * sc, 16.0 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "APEX AI")
+
+            badge_x = tx + 58.0 * sc
+            p.setFont(make_font(pixel_size=max(7, int(round(8.2 * sc))), weight=QFont.Weight.Bold))
+            st_w = min(tw * 0.42, float(p.fontMetrics().horizontalAdvance(status_txt)) + 12.0 * sc)
+            st_rect = QRectF(badge_x, top_y + 1.0 * sc, st_w, 14.0 * sc)
+            st_bg = QColor(accent)
+            st_bg.setAlpha(42)
+            st_brd = QColor(accent)
+            st_brd.setAlpha(140)
+            p.setBrush(st_bg)
+            p.setPen(QPen(st_brd, 1.0))
+            p.drawRoundedRect(st_rect, 4.0 * sc, 4.0 * sc)
+            p.setPen(accent)
+            p.drawText(st_rect, Qt.AlignmentFlag.AlignCenter, status_txt)
+
+            # Compact 5-bar live equalizer on the right of the header
+            eq_w = 24.0 * sc
+            eq_x = tx + tw - eq_w
+            bar_active = is_speaking or is_thinking or is_ptt or (connected and v_enabled and self._smooth_level > 0.08)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(rgb[0], rgb[1], rgb[2], 235 if bar_active else 115))
+            for i in range(5):
+                wobble = abs(math.sin(self._phase * (1.4 + i * 0.37) + i * 0.9))
+                bh = (4.0 + wobble * (9.0 * max(0.35, self._smooth_level))) * sc if bar_active else (3.0 + wobble * 2.0) * sc
+                by = top_y + 8.0 * sc - bh * 0.5
+                p.drawRoundedRect(QRectF(eq_x + i * 4.8 * sc, by, 2.5 * sc, bh), 1.2 * sc, 1.2 * sc)
+
+            if action_txt:
+                act_x = st_rect.right() + 6.0 * sc
+                act_w = max(0.0, eq_x - 6.0 * sc - act_x)
+                if act_w > 46.0 * sc:
+                    p.setFont(make_font(pixel_size=max(7, int(round(7.8 * sc))), weight=QFont.Weight.Bold))
+                    act_elided = p.fontMetrics().elidedText(action_txt.upper(), Qt.TextElideMode.ElideRight, int(act_w - 10.0 * sc))
+                    a_rect = QRectF(act_x, top_y + 1.0 * sc, act_w, 14.0 * sc)
+                    p.setBrush(QColor(245, 158, 11, 36))
+                    p.setPen(QPen(QColor(245, 158, 11, 130), 1.0))
+                    p.drawRoundedRect(a_rect, 4.0 * sc, 4.0 * sc)
+                    p.setPen(QColor("#fbbf24"))
+                    p.drawText(a_rect, Qt.AlignmentFlag.AlignCenter, act_elided)
+
+            cur_y = top_y + 20.0 * sc
+            if pilot_txt:
+                pf = make_font(pixel_size=max(8, int(round(9.5 * sc))), weight=QFont.Weight.Medium)
+                pf.setItalic(True)
+                p.setFont(pf)
+                p.setPen(QColor("#94a3b8"))
+                elided_p = p.fontMetrics().elidedText(f"“{pilot_txt}”", Qt.TextElideMode.ElideRight, int(tw))
+                p.drawText(QRectF(tx, cur_y, tw, 15.0 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, elided_p)
+                cur_y += 16.0 * sc
+
+            if not reply_txt:
+                reply_txt = (
+                    "Pronto no rádio, piloto. Diga “Apex” ou use o PTT."
+                    if connected
+                    else "Aguardando sessão do iRacing (modo espera)."
+                )
+            p.setFont(make_font(pixel_size=max(9, int(round(11.0 * sc))), weight=QFont.Weight.DemiBold))
+            p.setPen(QColor("#f8fafc" if connected or self._preview_mode else "#cbd5e1"))
+            reply_rect = QRectF(tx, cur_y, tw, max(20.0, top_h - cur_y - 8.0 * sc))
+            p.drawText(reply_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, reply_txt)
+
+            if has_card:
+                card_rect = QRectF(12.0 * sc, top_h + 2.0 * sc, w - 24.0 * sc, max(40.0, h - top_h - 10.0 * sc))
+                self._draw_context_card(p, card_rect, sc, accent)
+        finally:
+            p.end()

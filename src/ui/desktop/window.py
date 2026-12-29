@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QPushButton,
-    QSizePolicy,
     QStackedWidget,
     QSystemTrayIcon,
     QVBoxLayout,
@@ -32,7 +31,7 @@ from src.rules.engine import RulesEngine
 from src.telemetry.irating_calc import format_irating_k
 from src.telemetry.state import RaceState, format_lap_time
 from src.ui.desktop.analytics_dialog import PostRaceAnalyticsDialog
-from src.ui.desktop.assets import FONT_FAMILY, load_app_fonts
+from src.ui.desktop.assets import load_app_fonts
 from src.ui.desktop.bo2_widgets import Bo2InputsWidget, Bo2RelativeWidget, Bo2StandingsWidget
 from src.ui.desktop.dialogs import CrashReportDialog, DiscordWelcomeDialog
 from src.ui.desktop.help_dialog import HelpGuideDialog
@@ -184,6 +183,7 @@ class PitWallWindow(QMainWindow):
             initial_config=self.app.get_public_settings().get("overlays"),
             on_position_changed=self._on_overlay_moved,
             get_track_points=self.app.get_track_map_points,
+            get_apex_live=self.app.get_apex_live_snapshot,
         )
         self.app.register_overlay_callback(self._on_overlays_config_updated)
 
@@ -599,10 +599,10 @@ class PitWallWindow(QMainWindow):
         for lbl, cmd in (
             ("Box (#1)", "/chat 1"),
             ("Saindo (#2)", "/chat 2"),
-            ("→ Dir (#3)", "/chat 3"),
-            ("← Esq (#4)", "/chat 4"),
-            ("Obrigado (#5)", "/chat 5"),
-            ("Desculpa (#6)", "/chat 6"),
+            ("← Esq (#3)", "/chat 3"),
+            ("→ Dir (#4)", "/chat 4"),
+            ("Desculpa (#5)", "/chat 5"),
+            ("Obrigado (#6)", "/chat 6"),
         ):
             b = QPushButton(lbl)
             b.setProperty("qkind", "chat")

@@ -262,6 +262,11 @@ class LapCornerAnalyzer:
             self._last_position = state.player_position
             self._last_total_cars = state.total_cars
 
+            if state.race_finished or state.session_state == 6 or "checkered" in state.active_flags:
+                self._last_dist_pct = state.timing.lap_dist_pct
+                self._last_lap_time_sample = state.timing.current_lap_time_sec
+                return None
+
             lap = state.timing.current_lap
             dist = state.timing.lap_dist_pct
             cur_lt = state.timing.current_lap_time_sec

@@ -35,6 +35,70 @@ def _zip_directory(src_dir: Path, zip_path: Path) -> None:
                 zf.write(file_path, file_path.relative_to(src_dir))
 
 
+def _stage_default_models(models_dir: Path, staged_dir: Path) -> Path:
+    """Copia apenas os modelos offline padrao (faber + whisper base), ignorando vozes extras e cache."""
+    piper_dst = staged_dir / "piper"
+    whisper_dst = staged_dir / "whisper" / "base"
+    piper_dst.mkdir(parents=True, exist_ok=True)
+    whisper_dst.mkdir(parents=True, exist_ok=True)
+
+    for name in ("pt_BR-faber-medium.onnx", "pt_BR-faber-medium.onnx.json"):
+        src = models_dir / "piper" / name
+        if not src.is_file():
+            raise FileNotFoundError(f"Modelo Piper padrao ausente: {src}")
+        shutil.copy2(src, piper_dst / name)
+
+    for name in ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt"):
+        src = models_dir / "whisper" / "base" / name
+        if not src.is_file():
+            raise FileNotFoundError(f"Arquivo Whisper base ausente: {src}")
+        shutil.copy2(src, whisper_dst / name)
+
+    return staged_dir
+
+
+def _dir_size(path: Path) -> int:
+    if path.is_file():
+        return path.stat().st_size
+    if path.is_dir():
+        return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
+    return 0
+
+
+def _prune_frozen_app(apex_dir: Path) -> int:
+    """Remove dados/binarios nao utilizados no bundle congelado (Windows pt-BR)."""
+    internal = apex_dir / "_internal"
+    targets: list[Path] = [
+        internal / "speech_recognition" / "pocketsphinx-data",
+        internal / "speech_recognition" / "flac-linux-x86",
+        internal / "speech_recognition" / "flac-linux-x86_64",
+        internal / "speech_recognition" / "flac-mac",
+        internal / "piper_tts" / "hebrew",
+        internal / "piper_tts" / "tashkeel",
+        internal / "piper_tts" / "lithuanian",
+        internal / "piper_tts" / "espeak-ng-data" / "ru_dict",
+        internal / "piper_tts" / "espeak-ng-data" / "cmn_dict",
+        internal / "piper_tts" / "espeak-ng-data" / "yue_dict",
+        internal / "piper_tts" / "espeak-ng-data" / "lb_dict",
+        internal / "PySide6" / "opengl32sw.dll",
+        internal / "hf_xet",
+    ]
+    targets.extend(sorted((internal / "PIL").glob("_avif*.pyd")))
+
+    removed_bytes = 0
+    for target in targets:
+        if not target.exists():
+            continue
+        size = _dir_size(target)
+        if target.is_dir():
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+        removed_bytes += size
+        print(f"  [PRUNE] -{size / (1024 * 1024):5.1f} MB  {target.relative_to(apex_dir)}", flush=True)
+    return removed_bytes
+
+
 def build_release() -> Path:
     version = __version__
     priv_key = ROOT / ".signing_keys" / "apex_ai_release.pem"
@@ -65,6 +129,8 @@ def build_release() -> Path:
         print("\n>>> Baixando modelos offline obrigatorios para embutir no instalador...", flush=True)
         _run([py, str(ROOT / "scripts" / "fetch_models.py")])
 
+    staged_models = _stage_default_models(models_dir, work_dir / "models")
+
     # Usa sempre a configuracao padrao limpa versionada (evita empacotar preferencias pessoais do dev)
     clean_settings = work_dir / "config" / "settings.default.yaml"
     clean_settings.parent.mkdir(parents=True, exist_ok=True)
@@ -81,7 +147,13 @@ def build_release() -> Path:
         except Exception:
             shutil.copy2(ROOT / "config" / "settings.yaml", clean_settings)
 
-    # 1) Empacota o aplicativo principal standalone (ApexAI.exe + _internal com Python + libs + modelos offline)
+    frontend_dist = ROOT / "frontend" / "dist"
+    if not (frontend_dist / "index.html").is_file():
+        raise FileNotFoundError(
+            f"Build do frontend ausente em {frontend_dist}. Execute 'npm run build' em frontend/ antes de gerar a release."
+        )
+
+    # 1) Empacota o aplicativo principal standalone (ApexAI.exe + _internal com Python + libs + modelos offline + UI v2)
     app_dist = work_dir / "app_dist"
     app_build = work_dir / "app_build"
     _run(
@@ -112,7 +184,11 @@ def build_release() -> Path:
             "--add-data",
             f"{ROOT / 'obs'};obs",
             "--add-data",
-            f"{models_dir};models",
+            f"{frontend_dist};frontend/dist",
+            "--add-data",
+            f"{staged_models};models",
+            "--exclude-module",
+            "hf_xet",
             "--hidden-import",
             "pynput.keyboard._win32",
             "--hidden-import",
@@ -137,6 +213,24 @@ def build_release() -> Path:
             "ctranslate2",
             "--hidden-import",
             "tokenizers",
+            "--hidden-import",
+            "webview",
+            "--hidden-import",
+            "webview.platforms.winforms",
+            "--hidden-import",
+            "webview.platforms.edgechromium",
+            "--hidden-import",
+            "clr",
+            "--hidden-import",
+            "proxy_tools",
+            "--hidden-import",
+            "bottle",
+            "--hidden-import",
+            "aiohttp",
+            "--hidden-import",
+            "pydantic",
+            "--hidden-import",
+            "requests",
             "--collect-all",
             "av",
             "--collect-all",
@@ -153,6 +247,18 @@ def build_release() -> Path:
             "ctranslate2",
             "--collect-all",
             "tokenizers",
+            "--collect-all",
+            "webview",
+            "--collect-all",
+            "pythonnet",
+            "--collect-all",
+            "clr_loader",
+            "--collect-all",
+            "pydantic",
+            "--collect-all",
+            "pydantic_core",
+            "--collect-all",
+            "aiohttp",
             str(ROOT / "src" / "main.py"),
         ]
     )
@@ -161,6 +267,10 @@ def build_release() -> Path:
     apex_exe = apex_dir / "ApexAI.exe"
     if not apex_exe.is_file():
         raise RuntimeError(f"ApexAI.exe nao foi gerado em {apex_exe}")
+
+    print("\n>>> Aplicando cortes de tamanho no bundle congelado...", flush=True)
+    pruned_bytes = _prune_frozen_app(apex_dir)
+    print(f">>> Total removido pelo prune: {pruned_bytes / (1024 * 1024):.1f} MB (descomprimido)", flush=True)
 
     # 2) Assina build_integrity.json (verificado pelo proprio ApexAI.exe ao abrir)
     exe_sha256 = sha256_file(apex_exe)

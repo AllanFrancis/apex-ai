@@ -114,6 +114,8 @@ class AutoFuelController:
             return None
         if "race" not in (state.session_type or "").strip().lower():
             return None
+        if state.race_finished or state.session_state in (5, 6) or "checkered" in state.active_flags:
+            return None
 
         now = time.monotonic()
         with self._lock:

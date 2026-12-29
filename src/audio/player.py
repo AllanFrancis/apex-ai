@@ -7,6 +7,7 @@ import itertools
 import logging
 from pathlib import Path
 import queue
+import re
 import threading
 import time
 import wave
@@ -48,6 +49,7 @@ class _QueuedAudio:
     on_audio_ready: Callable[[int], None] | None = field(default=None, compare=False)
     created_at: float = field(default_factory=time.monotonic, compare=False)
     max_age_sec: float | None = field(default=None, compare=False)
+    enqueued_gen: int = field(default=0, compare=False)
 
 
 class AudioPlayer:
@@ -63,6 +65,7 @@ class AudioPlayer:
         radio_filter: bool = False,
         dry_run: bool = False,
         on_play_callback: Callable[[str, str], None] | None = None,
+        volume: float = 1.0,
     ) -> None:
         self.output_device = output_device
         self.sample_rate = sample_rate
@@ -72,6 +75,10 @@ class AudioPlayer:
         self.radio_filter = radio_filter
         self.dry_run = dry_run
         self.on_play_callback = on_play_callback
+        clamped_vol = max(0.0, min(1.0, float(volume)))
+        self._volume: float = clamped_vol
+        self._last_nonzero_volume: float = clamped_vol if clamped_vol > 0.01 else 0.85
+        self._output_rms: float = 0.0
 
         self._queue: queue.PriorityQueue[_QueuedAudio | None] = queue.PriorityQueue()
         self._seq = itertools.count()
@@ -82,6 +89,10 @@ class AudioPlayer:
         self._stop_event = threading.Event()
         self._worker: threading.Thread | None = None
         self._is_speaking = False
+        self._speech_gen: int = 0
+        self._active_cancel_event: threading.Event | None = None
+        self._current_text: str = ""
+        self._directsound_active: bool = False
         self._played_log: list[tuple[float, str, AlertPriority]] = []
 
     @staticmethod
@@ -107,6 +118,41 @@ class AudioPlayer:
         return self._is_speaking
 
     @property
+    def current_text(self) -> str:
+        return self._current_text
+
+    @property
+    def volume(self) -> float:
+        return self._volume
+
+    @property
+    def volume_pct(self) -> int:
+        return int(round(self._volume * 100))
+
+    @property
+    def output_rms(self) -> float:
+        return self._output_rms
+
+    def set_volume_pct(self, pct: int) -> int:
+        clamped = max(0, min(100, int(round(pct))))
+        self._volume = clamped / 100.0
+        if clamped > 0:
+            self._last_nonzero_volume = self._volume
+        else:
+            self._output_rms = 0.0
+        return clamped
+
+    def toggle_mute(self) -> int:
+        if self._volume > 0.001:
+            self._last_nonzero_volume = self._volume
+            self._volume = 0.0
+            self._output_rms = 0.0
+            return 0
+        restored = max(0.1, min(1.0, self._last_nonzero_volume))
+        self._volume = restored
+        return int(round(restored * 100))
+
+    @property
     def played_history(self) -> list[tuple[float, str, AlertPriority]]:
         with self._lock:
             return list(self._played_log)
@@ -118,11 +164,63 @@ class AudioPlayer:
         self._worker = threading.Thread(target=self._run_loop, name="RaceEngineerAudio", daemon=True)
         self._worker.start()
 
-    def stop(self, timeout: float = 5.0) -> None:
-        self._stop_event.set()
+    def _is_aborted(self, cancel_event: threading.Event | None = None) -> bool:
+        return self._stop_event.is_set() or (cancel_event is not None and cancel_event.is_set())
+
+    def interrupt_speech(self, clear_pending: bool = True) -> bool:
+        """Interrompe imediatamente a fala atual e descarta itens pendentes nao criticos."""
+        kept: list[_QueuedAudio | None] = []
+        with self._lock:
+            self._speech_gen += 1
+            was_active = self._is_speaking
+            if self._active_cancel_event is not None:
+                self._active_cancel_event.set()
+            if clear_pending:
+                while True:
+                    try:
+                        q_item = self._queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    if (
+                        q_item is None
+                        or q_item.kind == "stop"
+                        or q_item.priority == int(AlertPriority.CRITICAL)
+                    ):
+                        kept.append(q_item)
+                    else:
+                        self._pending_keys.discard(q_item.key)
+                        was_active = True
+                    self._queue.task_done()
+                for k_item in kept:
+                    self._queue.put(k_item)
+
+        self._output_rms = 0.0
         if winsound is not None and not self.dry_run:
             try:
                 winsound.PlaySound(None, 0)
+            except Exception:
+                pass
+        if sd is not None and not self.dry_run and self._directsound_active:
+            try:
+                sd.stop()
+            except Exception:
+                pass
+        return was_active
+
+    def stop(self, timeout: float = 5.0) -> None:
+        self._stop_event.set()
+        with self._lock:
+            self._speech_gen += 1
+            if self._active_cancel_event is not None:
+                self._active_cancel_event.set()
+        if winsound is not None and not self.dry_run:
+            try:
+                winsound.PlaySound(None, 0)
+            except Exception:
+                pass
+        if sd is not None and not self.dry_run and self._directsound_active:
+            try:
+                sd.stop()
             except Exception:
                 pass
         self._queue.put(
@@ -181,13 +279,28 @@ class AudioPlayer:
             return True
 
     def enqueue_alert(self, alert_id: str, fallback_to_tts: bool = True) -> bool:
-        """Enfileira um alerta fixo do catalogo (toca .wav do cache ou faz fallback para TTS)."""
+        """Enfileira um alerta fixo do catalogo sempre usando a voz ativa do engenheiro."""
         alert = FIXED_ALERTS.get(alert_id)
         if alert is None:
             raise KeyError(f"Alerta desconhecido: {alert_id}")
 
-        wav_path = self.cache_dir / f"{alert.alert_id}.wav"
-        if wav_path.exists():
+        active_voice = str(getattr(self.tts_client, "voice_name", "") or "").strip()
+        wav_path: Path | None = None
+        if active_voice:
+            voice_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", active_voice).strip("_")
+            voice_wav = self.cache_dir / voice_slug / f"{alert.alert_id}.wav"
+            if voice_wav.exists():
+                wav_path = voice_wav
+            elif active_voice == "pt-BR-AntonioNeural":
+                legacy_wav = self.cache_dir / f"{alert.alert_id}.wav"
+                if legacy_wav.exists():
+                    wav_path = legacy_wav
+        else:
+            legacy_wav = self.cache_dir / f"{alert.alert_id}.wav"
+            if legacy_wav.exists():
+                wav_path = legacy_wav
+
+        if wav_path is not None:
             return self.enqueue_wav(
                 wav_path=wav_path,
                 key=alert.alert_id,
@@ -216,7 +329,7 @@ class AudioPlayer:
                 label=alert.text,
             )
 
-        logger.warning("Cache %s ausente e Gemini TTS nao configurado; alerta '%s' ignorado.", wav_path, alert_id)
+        logger.warning("Cache para alerta '%s' (voz=%s) ausente e TTS nao configurado; alerta ignorado.", alert_id, active_voice or "none")
         return False
 
     def enqueue_wav(
@@ -231,18 +344,21 @@ class AudioPlayer:
         item_key = key or wav_path.stem
         if not self._can_enqueue(item_key, priority, cooldown_sec, bypass_global_cooldown=(cooldown_sec <= 0.0)):
             return False
-        self._queue.put(
-            _QueuedAudio(
-                priority=int(priority),
-                seq=next(self._seq),
-                key=item_key,
-                category=category,
-                cooldown_sec=cooldown_sec,
-                kind="wav",
-                wav_path=wav_path,
-                text=label or item_key,
+        with self._lock:
+            gen = self._speech_gen
+            self._queue.put(
+                _QueuedAudio(
+                    priority=int(priority),
+                    seq=next(self._seq),
+                    key=item_key,
+                    category=category,
+                    cooldown_sec=cooldown_sec,
+                    kind="wav",
+                    wav_path=wav_path,
+                    text=label or item_key,
+                    enqueued_gen=gen,
+                )
             )
-        )
         return True
 
     def enqueue_pcm(
@@ -257,19 +373,22 @@ class AudioPlayer:
     ) -> bool:
         if not self._can_enqueue(key, priority, cooldown_sec, bypass_global_cooldown=(cooldown_sec <= 0.0)):
             return False
-        self._queue.put(
-            _QueuedAudio(
-                priority=int(priority),
-                seq=next(self._seq),
-                key=key,
-                category=category,
-                cooldown_sec=cooldown_sec,
-                kind="pcm",
-                pcm_bytes=pcm_bytes,
-                sample_rate=sample_rate or self.sample_rate,
-                text=label or key,
+        with self._lock:
+            gen = self._speech_gen
+            self._queue.put(
+                _QueuedAudio(
+                    priority=int(priority),
+                    seq=next(self._seq),
+                    key=key,
+                    category=category,
+                    cooldown_sec=cooldown_sec,
+                    kind="pcm",
+                    pcm_bytes=pcm_bytes,
+                    sample_rate=sample_rate or self.sample_rate,
+                    text=label or key,
+                    enqueued_gen=gen,
+                )
             )
-        )
         return True
 
     def enqueue_tts(
@@ -286,21 +405,24 @@ class AudioPlayer:
         bypass = category == "ai" or cooldown_sec <= 0.0
         if not self._can_enqueue(item_key, priority, cooldown_sec, bypass_global_cooldown=bypass):
             return False
-        self._queue.put(
-            _QueuedAudio(
-                priority=int(priority),
-                seq=next(self._seq),
-                key=item_key,
-                category=category,
-                cooldown_sec=cooldown_sec,
-                kind="tts_stream",
-                text=text,
-                sample_rate=self.tts_client.sample_rate if self.tts_client else self.sample_rate,
-                on_audio_ready=on_audio_ready,
-                created_at=time.monotonic(),
-                max_age_sec=max_age_sec,
+        with self._lock:
+            gen = self._speech_gen
+            self._queue.put(
+                _QueuedAudio(
+                    priority=int(priority),
+                    seq=next(self._seq),
+                    key=item_key,
+                    category=category,
+                    cooldown_sec=cooldown_sec,
+                    kind="tts_stream",
+                    text=text,
+                    sample_rate=self.tts_client.sample_rate if self.tts_client else self.sample_rate,
+                    on_audio_ready=on_audio_ready,
+                    created_at=time.monotonic(),
+                    max_age_sec=max_age_sec,
+                    enqueued_gen=gen,
+                )
             )
-        )
         return True
 
     def _run_loop(self) -> None:
@@ -316,9 +438,18 @@ class AudioPlayer:
                 self._queue.task_done()
                 continue
 
-            try:
+            with self._lock:
+                if item.priority != int(AlertPriority.CRITICAL) and item.enqueued_gen < self._speech_gen:
+                    self._pending_keys.discard(item.key)
+                    self._queue.task_done()
+                    continue
+                cancel_ev = threading.Event()
+                self._active_cancel_event = cancel_ev
+                self._current_text = item.text or ""
                 self._is_speaking = True
-                self._play_item(item)
+
+            try:
+                self._play_item(item, cancel_ev)
                 now = time.monotonic()
                 with self._lock:
                     self._last_played_by_key[item.key] = now
@@ -327,12 +458,18 @@ class AudioPlayer:
             except Exception as exc:  # pragma: no cover - runtime safety
                 logger.exception("Erro ao reproduzir audio '%s': %s", item.key, exc)
             finally:
-                self._is_speaking = False
                 with self._lock:
+                    if self._active_cancel_event is cancel_ev:
+                        self._active_cancel_event = None
+                    self._current_text = ""
+                    self._is_speaking = False
                     self._pending_keys.discard(item.key)
+                self._output_rms = 0.0
                 self._queue.task_done()
 
-    def _play_item(self, item: _QueuedAudio) -> None:
+    def _play_item(self, item: _QueuedAudio, cancel_ev: threading.Event | None = None) -> None:
+        if self._is_aborted(cancel_ev):
+            return
         if self.on_play_callback is not None:
             self.on_play_callback(item.key, item.text or item.key)
 
@@ -342,7 +479,10 @@ class AudioPlayer:
                     item.on_audio_ready(0)
                 except Exception:
                     pass
-            time.sleep(0.05)
+            if cancel_ev is not None:
+                cancel_ev.wait(0.05)
+            else:
+                time.sleep(0.05)
             return
 
         if sd is None and winsound is None:
@@ -354,14 +494,14 @@ class AudioPlayer:
                     item.on_audio_ready(0)
                 except Exception:
                     pass
-            self._play_wav_file(item.wav_path)
+            self._play_wav_file(item.wav_path, cancel_ev=cancel_ev)
         elif item.kind == "pcm" and item.pcm_bytes is not None:
             if item.on_audio_ready is not None:
                 try:
                     item.on_audio_ready(0)
                 except Exception:
                     pass
-            self._play_pcm_bytes(item.pcm_bytes, item.sample_rate)
+            self._play_pcm_bytes(item.pcm_bytes, item.sample_rate, cancel_ev=cancel_ev)
         elif item.kind == "tts_stream" and item.text is not None:
             if self.tts_client is None or not self.tts_client.is_configured:
                 raise RuntimeError("TTSClient nao configurado.")
@@ -374,11 +514,11 @@ class AudioPlayer:
                     item.on_audio_ready(tts_ms)
                 except Exception:
                     pass
-            if not first_chunk:
+            if not first_chunk or self._is_aborted(cancel_ev):
                 return
             # Le sample_rate APOS o 1o chunk (Piper carrega a taxa real do .onnx.json no primeiro synthesize)
             effective_rate = int(getattr(self.tts_client, "sample_rate", item.sample_rate) or item.sample_rate)
-            self._play_stream_overlapped(first_chunk, chunk_iter, effective_rate)
+            self._play_stream_overlapped(first_chunk, chunk_iter, effective_rate, cancel_ev=cancel_ev)
 
     @staticmethod
     def resolve_default_output_device() -> int | None:
@@ -421,10 +561,33 @@ class AudioPlayer:
                 dev_info = sd.query_devices(device, kind="output")
                 return int(dev_info.get("default_samplerate", 48000))
 
-    def _play_winsound(self, audio: np.ndarray, sample_rate: int, channels: int) -> None:
+    @staticmethod
+    def _calc_rms(chunk: np.ndarray) -> float:
+        if chunk.size == 0:
+            return 0.0
+        vals = chunk.astype(np.float32) / 32768.0
+        rms = float(np.sqrt(np.mean(vals * vals)))
+        return min(1.0, rms * 3.2)
+
+    def _apply_volume(self, audio: np.ndarray) -> np.ndarray:
+        vol = self._volume
+        if vol >= 0.999:
+            return audio
+        if vol <= 0.001:
+            return np.zeros(0, dtype=np.int16)
+        scaled = np.clip(audio.astype(np.float32) * vol, -32768.0, 32767.0)
+        return scaled.astype(np.int16)
+
+    def _play_winsound(
+        self,
+        audio: np.ndarray,
+        sample_rate: int,
+        channels: int,
+        cancel_ev: threading.Event | None = None,
+    ) -> None:
         """Reproduz WAV em memoria via WinMM nativo (segue o dispositivo padrao do Windows sem conflitar com PortAudio)."""
         assert winsound is not None
-        if audio.size == 0 or self._stop_event.is_set():
+        if audio.size == 0 or self._is_aborted(cancel_ev):
             return
         pcm = np.ascontiguousarray(audio, dtype=np.int16)
         buf = io.BytesIO()
@@ -433,7 +596,33 @@ class AudioPlayer:
             wf.setsampwidth(2)
             wf.setframerate(sample_rate)
             wf.writeframes(pcm.tobytes())
-        winsound.PlaySound(buf.getvalue(), winsound.SND_MEMORY)
+
+        done = threading.Event()
+        win_samples = max(1, int(sample_rate * 0.05))
+        flat = pcm[:, 0] if pcm.ndim > 1 else pcm
+
+        def _env_worker() -> None:
+            pos = 0
+            n = len(flat)
+            while not done.is_set() and not self._is_aborted(cancel_ev) and pos < n:
+                end = min(n, pos + win_samples)
+                self._output_rms = self._calc_rms(flat[pos:end])
+                pos = end
+                done.wait(0.05)
+            self._output_rms = 0.0
+
+        if self._is_aborted(cancel_ev):
+            return
+        env_thread = threading.Thread(target=_env_worker, name="WinSoundRMS", daemon=True)
+        env_thread.start()
+        try:
+            if self._is_aborted(cancel_ev):
+                return
+            winsound.PlaySound(buf.getvalue(), winsound.SND_MEMORY)
+        finally:
+            done.set()
+            env_thread.join(timeout=0.3)
+            self._output_rms = 0.0
 
     @staticmethod
     def _is_directsound_device(device: int | str | None) -> bool:
@@ -447,16 +636,31 @@ class AudioPlayer:
         except Exception:
             return False
 
-    def _play_portaudio(self, audio: np.ndarray, sample_rate: int, channels: int, device: int | str | None) -> None:
+    def _play_portaudio(
+        self,
+        audio: np.ndarray,
+        sample_rate: int,
+        channels: int,
+        device: int | str | None,
+        cancel_ev: threading.Event | None = None,
+    ) -> None:
         """Reproduz PCM em dispositivo especifico via PortAudio (MME/WASAPI bloqueante ou DirectSound serializado)."""
         assert sd is not None
-        if audio.size == 0 or self._stop_event.is_set():
+        if audio.size == 0 or self._is_aborted(cancel_ev):
             return
         out_rate = self._resolve_playback_rate(device, sample_rate, channels=channels)
         resampled = self._resample_int16(audio, sample_rate, out_rate)
         if self._is_directsound_device(device):
             # PortAudio DirectSound nao bloqueia corretamente em Pa_WriteStream; usa play() serializado.
-            sd.play(resampled, samplerate=out_rate, device=device, blocking=True)
+            if self._is_aborted(cancel_ev):
+                return
+            self._output_rms = self._calc_rms(resampled)
+            self._directsound_active = True
+            try:
+                sd.play(resampled, samplerate=out_rate, device=device, blocking=True)
+            finally:
+                self._directsound_active = False
+                self._output_rms = 0.0
             return
 
         frames = np.ascontiguousarray(resampled.reshape(-1, channels), dtype=np.int16)
@@ -471,24 +675,40 @@ class AudioPlayer:
             stream.start()
         try:
             for start in range(0, len(frames), 1024):
-                if self._stop_event.is_set():
+                if self._is_aborted(cancel_ev):
                     break
-                stream.write(frames[start : start + 1024])
+                blk = frames[start : start + 1024]
+                self._output_rms = self._calc_rms(blk)
+                stream.write(blk)
         finally:
+            self._output_rms = 0.0
             with PORTAUDIO_LOCK:
                 try:
                     stream.stop()
                 finally:
                     stream.close()
 
-    def _play_audio_array(self, audio: np.ndarray, sample_rate: int, channels: int) -> None:
-        if audio.size == 0 or self._stop_event.is_set():
+    def _play_audio_array(
+        self,
+        audio: np.ndarray,
+        sample_rate: int,
+        channels: int,
+        cancel_ev: threading.Event | None = None,
+    ) -> None:
+        if audio.size == 0 or self._is_aborted(cancel_ev):
+            return
+        if self._volume <= 0.001:
+            self._output_rms = 0.0
+            return
+        scaled = self._apply_volume(audio)
+        if scaled.size == 0:
+            self._output_rms = 0.0
             return
         if self.output_device is None and winsound is not None:
-            self._play_winsound(audio, sample_rate=sample_rate, channels=channels)
+            self._play_winsound(scaled, sample_rate=sample_rate, channels=channels, cancel_ev=cancel_ev)
             return
         device = self._effective_device()
-        self._play_portaudio(audio, sample_rate=sample_rate, channels=channels, device=device)
+        self._play_portaudio(scaled, sample_rate=sample_rate, channels=channels, device=device, cancel_ev=cancel_ev)
 
     @staticmethod
     def _resample_int16(audio: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
@@ -505,7 +725,7 @@ class AudioPlayer:
         cols = [np.interp(x_new, x_old, audio[:, ch].astype(np.float32)) for ch in range(audio.shape[1])]
         return np.column_stack(cols).astype(np.int16)
 
-    def _play_wav_file(self, wav_path: Path) -> None:
+    def _play_wav_file(self, wav_path: Path, cancel_ev: threading.Event | None = None) -> None:
         with wave.open(str(wav_path), "rb") as wf:
             channels = wf.getnchannels()
             sample_rate = wf.getframerate()
@@ -522,24 +742,35 @@ class AudioPlayer:
         if self.radio_filter:
             audio = apply_radio_filter(audio, sample_rate=sample_rate, add_squelch=True)
 
-        self._play_audio_array(audio, sample_rate=sample_rate, channels=channels)
+        self._play_audio_array(audio, sample_rate=sample_rate, channels=channels, cancel_ev=cancel_ev)
 
-    def _play_pcm_bytes(self, pcm_bytes: bytes, sample_rate: int) -> None:
-        if not pcm_bytes:
+    def _play_pcm_bytes(
+        self,
+        pcm_bytes: bytes,
+        sample_rate: int,
+        cancel_ev: threading.Event | None = None,
+    ) -> None:
+        if not pcm_bytes or self._is_aborted(cancel_ev):
             return
         audio = np.frombuffer(pcm_bytes, dtype=np.int16)
         if self.radio_filter:
             audio = apply_radio_filter(audio, sample_rate=sample_rate, add_squelch=True)
-        self._play_audio_array(audio, sample_rate=sample_rate, channels=1)
+        self._play_audio_array(audio, sample_rate=sample_rate, channels=1, cancel_ev=cancel_ev)
 
-    def _play_stream_overlapped(self, first_chunk: bytes, chunk_iter: Iterator[bytes], sample_rate: int) -> None:
+    def _play_stream_overlapped(
+        self,
+        first_chunk: bytes,
+        chunk_iter: Iterator[bytes],
+        sample_rate: int,
+        cancel_ev: threading.Event | None = None,
+    ) -> None:
         """Toca a 1a frase imediatamente enquanto sintetiza as proximas em paralelo (squelch unico)."""
         chunk_q: queue.Queue[bytes | None] = queue.Queue()
 
         def _producer() -> None:
             try:
                 for nxt in chunk_iter:
-                    if self._stop_event.is_set():
+                    if self._is_aborted(cancel_ev):
                         break
                     if nxt:
                         chunk_q.put(nxt)
@@ -560,26 +791,46 @@ class AudioPlayer:
                 np.concatenate([click_in, gap, filtered_first]),
                 sample_rate=sample_rate,
                 channels=1,
+                cancel_ev=cancel_ev,
             )
         else:
-            self._play_audio_array(np.frombuffer(first_chunk, dtype=np.int16), sample_rate=sample_rate, channels=1)
+            self._play_audio_array(
+                np.frombuffer(first_chunk, dtype=np.int16),
+                sample_rate=sample_rate,
+                channels=1,
+                cancel_ev=cancel_ev,
+            )
 
-        while not self._stop_event.is_set():
-            nxt = chunk_q.get()
+        while not self._is_aborted(cancel_ev):
+            try:
+                nxt = chunk_q.get(timeout=0.05)
+            except queue.Empty:
+                continue
             if nxt is None:
                 break
             arr = np.frombuffer(nxt, dtype=np.int16)
             if self.radio_filter:
                 arr = apply_radio_filter(arr, sample_rate=sample_rate, add_squelch=False)
-            self._play_audio_array(arr, sample_rate=sample_rate, channels=1)
+            self._play_audio_array(arr, sample_rate=sample_rate, channels=1, cancel_ev=cancel_ev)
 
-        if self.radio_filter and not self._stop_event.is_set():
+        if self.radio_filter and not self._is_aborted(cancel_ev):
             gap = np.zeros(int(sample_rate * 0.02), dtype=np.int16)
             click_out = make_squelch_click(sample_rate, opening=False)
-            self._play_audio_array(np.concatenate([gap, click_out]), sample_rate=sample_rate, channels=1)
-        producer.join(timeout=2.0)
+            self._play_audio_array(
+                np.concatenate([gap, click_out]),
+                sample_rate=sample_rate,
+                channels=1,
+                cancel_ev=cancel_ev,
+            )
+        if not self._is_aborted(cancel_ev):
+            producer.join(timeout=2.0)
 
-    def _play_pcm_stream(self, chunks: Iterator[bytes], sample_rate: int) -> None:
+    def _play_pcm_stream(
+        self,
+        chunks: Iterator[bytes],
+        sample_rate: int,
+        cancel_ev: threading.Event | None = None,
+    ) -> None:
         assert sd is not None
         device = self._effective_device()
         out_rate = self._resolve_playback_rate(device, sample_rate, channels=1)
@@ -589,13 +840,13 @@ class AudioPlayer:
             dtype="int16",
             device=device,
         ) as stream:
-            if self.radio_filter:
+            if self.radio_filter and not self._is_aborted(cancel_ev):
                 click_in = make_squelch_click(sample_rate, opening=True)
                 stream.write(self._resample_int16(click_in, sample_rate, out_rate).tobytes())
 
             remainder = b""
             for chunk in chunks:
-                if self._stop_event.is_set():
+                if self._is_aborted(cancel_ev):
                     break
                 buf = remainder + chunk
                 even_len = len(buf) - (len(buf) % 2)
@@ -603,11 +854,18 @@ class AudioPlayer:
                     pcm = np.frombuffer(buf[:even_len], dtype=np.int16)
                     if self.radio_filter:
                         pcm = apply_radio_filter(pcm, sample_rate=sample_rate, add_squelch=False)
+                    if self._volume <= 0.001:
+                        self._output_rms = 0.0
+                        remainder = buf[even_len:]
+                        continue
+                    pcm = self._apply_volume(pcm)
                     if out_rate != sample_rate:
                         pcm = self._resample_int16(pcm, sample_rate, out_rate)
+                    self._output_rms = self._calc_rms(pcm)
                     stream.write(pcm.tobytes())
                 remainder = buf[even_len:]
 
-            if self.radio_filter and not self._stop_event.is_set():
-                click_out = make_squelch_click(sample_rate, opening=False)
+            if self.radio_filter and not self._is_aborted(cancel_ev) and self._volume > 0.001:
+                click_out = self._apply_volume(make_squelch_click(sample_rate, opening=False))
                 stream.write(self._resample_int16(click_out, sample_rate, out_rate).tobytes())
+            self._output_rms = 0.0

@@ -14,7 +14,12 @@ from src.ui.desktop.bo2_widgets import (
     Bo2SpotterRejoinWidget,
     Bo2StandingsWidget,
 )
-from src.ui.desktop.extra_overlays import DeltaBarWidget, MiniFuelWidget, PitLaneBarWidget
+from src.ui.desktop.extra_overlays import (
+    ApexAIOverlayWidget,
+    DeltaBarWidget,
+    MiniFuelWidget,
+    PitLaneBarWidget,
+)
 from src.ui.desktop.radar_widget import ForzaRadarWidget
 from src.ui.desktop.track_map_widget import TrackMapWidget
 
@@ -34,6 +39,7 @@ DEFAULT_OVERLAY_CONFIG: dict[str, Any] = {
     "delta_bar": {"enabled": False, "x": None, "y": None, "w": 360, "h": 74},
     "mini_fuel": {"enabled": False, "x": None, "y": None, "w": 300, "h": 84},
     "track_map": {"enabled": False, "x": None, "y": None, "w": 320, "h": 260},
+    "apex_ai": {"enabled": False, "show_context_cards": False, "x": None, "y": None, "w": 420, "h": 116},
 }
 
 _META_KEYS = frozenset({"locked", "scale", "opacity", "standings_rows", "relative_each_side"})
@@ -44,6 +50,7 @@ _PREVIEWABLE_TYPES = (
     DeltaBarWidget,
     MiniFuelWidget,
     TrackMapWidget,
+    ApexAIOverlayWidget,
 )
 
 
@@ -148,10 +155,12 @@ class OverlayManager:
         initial_config: dict[str, Any] | None = None,
         on_position_changed: Callable[[str, int, int], None] | None = None,
         get_track_points: Callable[[str], list[tuple[float, float]] | None] | None = None,
+        get_apex_live: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self._get_state = get_state
         self._on_position_changed = on_position_changed
         self._get_track_points = get_track_points
+        self._get_apex_live = get_apex_live
         self._locked = True
 
         self.standings_widget = Bo2StandingsWidget(compact=False, max_rows=10)
@@ -163,6 +172,7 @@ class OverlayManager:
         self.delta_widget = DeltaBarWidget()
         self.mini_fuel_widget = MiniFuelWidget()
         self.track_map_widget = TrackMapWidget()
+        self.apex_ai_widget = ApexAIOverlayWidget()
 
         self.windows: dict[str, OverlayContainerWindow] = {
             "standings": OverlayContainerWindow("standings", "STANDINGS BO2", self.standings_widget, self._handle_move),
@@ -174,6 +184,7 @@ class OverlayManager:
             "delta_bar": OverlayContainerWindow("delta_bar", "DELTA BAR F1", self.delta_widget, self._handle_move),
             "mini_fuel": OverlayContainerWindow("mini_fuel", "MINI COMBUSTÍVEL", self.mini_fuel_widget, self._handle_move),
             "track_map": OverlayContainerWindow("track_map", "MAPA DA PISTA", self.track_map_widget, self._handle_move),
+            "apex_ai": OverlayContainerWindow("apex_ai", "APEX AI AO VIVO", self.apex_ai_widget, self._handle_move),
         }
 
         self._enabled: dict[str, bool] = {k: False for k in self.windows}
@@ -230,7 +241,23 @@ class OverlayManager:
             return geo.x() + 24, geo.y() + max(20, geo.height() - h - 26)
         if oid == "track_map":
             return geo.x() + 24, geo.y() + max(20, (geo.height() - h) // 2)
+        if oid == "apex_ai":
+            return geo.x() + max(20, geo.width() - w - 24), geo.y() + 24
         return geo.x() + max(20, (geo.width() - w) // 2), geo.y() + max(20, geo.height() - h - 26)
+
+    @staticmethod
+    def _is_rect_visible_on_any_screen(x: int, y: int, w: int, h: int) -> bool:
+        screens = QGuiApplication.screens()
+        if not screens:
+            return True
+        rect = QRectF(float(x), float(y), float(max(1, w)), float(max(1, h))).toRect()
+        min_w = min(40, max(1, w))
+        min_h = min(40, max(1, h))
+        for scr in screens:
+            inter = scr.availableGeometry().intersected(rect)
+            if inter.width() >= min_w and inter.height() >= min_h:
+                return True
+        return False
 
     def _handle_move(self, oid: str, x: int, y: int) -> None:
         if oid in self._config and isinstance(self._config[oid], dict):
@@ -246,6 +273,8 @@ class OverlayManager:
             return True
         if not state.connected:
             return False
+        if oid == "apex_ai":
+            return True
         if oid == "pit_lane":
             return bool(state.pit.on_pit_road or state.pit.in_pit_stall)
         if oid in ("inputs", "spotter_rejoin", "radar", "delta_bar", "mini_fuel", "track_map") and not state.is_on_track:
@@ -268,6 +297,12 @@ class OverlayManager:
         elif oid == "relative":
             side = int(self._config.get("relative_each_side", 4))
             base_h = 54 + (side * 2 + 1) * 26
+        elif oid == "apex_ai":
+            base_h = (
+                self.apex_ai_widget.desired_base_height()
+                if bool(ocfg.get("show_context_cards", False))
+                else self.apex_ai_widget.BASE_HEIGHT_COMPACT
+            )
         else:
             base_h = int(ocfg.get("h") or DEFAULT_OVERLAY_CONFIG[oid]["h"])
         return max(120, int(round(base_w * scale))), max(48, int(round(base_h * scale)))
@@ -279,6 +314,7 @@ class OverlayManager:
         opacity = float(self._config["opacity"])
         self.standings_widget.set_max_rows(int(self._config["standings_rows"]))
         self.relative_widget.set_cars_each_side(int(self._config["relative_each_side"]))
+        self.apex_ai_widget.set_show_context_cards(bool(self._config["apex_ai"].get("show_context_cards", False)))
 
         state = self._get_state()
         for oid, win in self.windows.items():
@@ -287,9 +323,18 @@ class OverlayManager:
             win.content.setMinimumSize(0, 0)
             win.resize(w, h)
             x, y = ocfg.get("x"), ocfg.get("y")
-            if x is None or y is None:
-                x, y = self._default_position(oid, w, h)
-            win.move(int(x), int(y))
+            needs_reset = x is None or y is None
+            if not needs_reset:
+                try:
+                    ix, iy = int(x), int(y)
+                    needs_reset = not self._is_rect_visible_on_any_screen(ix, iy, w, h)
+                except (TypeError, ValueError):
+                    needs_reset = True
+            if needs_reset:
+                ix, iy = self._default_position(oid, w, h)
+                self._config[oid]["x"] = ix
+                self._config[oid]["y"] = iy
+            win.move(int(ix), int(iy))
             win.set_locked(self._locked)
             if oid == "radar":
                 rad_op = float(ocfg.get("opacity", 0.80))
@@ -343,7 +388,7 @@ class OverlayManager:
         return any(self._enabled.values())
 
     def _tick_fast(self) -> None:
-        fast_ids = ("inputs", "spotter_rejoin", "radar", "pit_lane", "delta_bar")
+        fast_ids = ("inputs", "spotter_rejoin", "radar", "pit_lane", "delta_bar", "apex_ai")
         if not any(self._enabled.get(oid) for oid in fast_ids):
             return
         state = self._get_state()
@@ -369,6 +414,21 @@ class OverlayManager:
             self.pit_lane_widget.set_state(state)
         if self._enabled.get("delta_bar") and self.windows["delta_bar"].isVisible():
             self.delta_widget.set_state(state)
+        if self._enabled.get("apex_ai") and self.windows["apex_ai"].isVisible():
+            live = self._get_apex_live() if self._get_apex_live is not None else None
+            pts = (
+                self._get_track_points(state.track_name)
+                if (self._get_track_points is not None and self.apex_ai_widget.needs_track_points())
+                else None
+            )
+            self.apex_ai_widget.set_live_data(state, live, track_points=pts)
+            win = self.windows["apex_ai"]
+            if win._drag_offset is None:
+                scale = float(self._config.get("scale", 1.0))
+                target_w, target_h = self._compute_target_size("apex_ai", self._config["apex_ai"], scale)
+                if abs(win.height() - target_h) >= 4:
+                    win.content.setMinimumSize(0, 0)
+                    win.resize(target_w, target_h)
 
     def _tick_slow(self) -> None:
         state = self._get_state()

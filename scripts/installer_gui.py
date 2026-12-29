@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -172,6 +174,41 @@ def _start_menu_dir() -> Path:
     return appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs" / APP_NAME
 
 
+def _stage_versioned_icon(install_dir: Path, source_ico: Path) -> Path:
+    """Grava apex_ai.ico e apex_ai_<hash8>.ico (novo caminho fura IconCache do Explorer)."""
+    raw = source_ico.read_bytes()
+    digest8 = hashlib.sha256(raw).hexdigest()[:8]
+    stable_ico = install_dir / "apex_ai.ico"
+    versioned_ico = install_dir / f"apex_ai_{digest8}.ico"
+    stable_ico.write_bytes(raw)
+    versioned_ico.write_bytes(raw)
+    for old_ico in install_dir.glob("apex_ai_*.ico"):
+        if old_ico.name != versioned_ico.name:
+            try:
+                old_ico.unlink(missing_ok=True)
+            except OSError:
+                pass
+    return versioned_ico
+
+
+def _notify_shell_icon_change(updated_paths: list[Path] | None = None) -> None:
+    """Notifica o Windows Explorer para atualizar imediatamente os icones de atalhos."""
+    if os.name != "nt":
+        return
+    try:
+        sh_change_notify = ctypes.windll.shell32.SHChangeNotify
+        SHCNE_UPDATEITEM = 0x00002000
+        SHCNE_ASSOCCHANGED = 0x08000000
+        SHCNF_IDLIST = 0x0000
+        SHCNF_PATHW = 0x0005
+        for p in updated_paths or []:
+            if p.exists():
+                sh_change_notify(SHCNE_UPDATEITEM, SHCNF_PATHW, ctypes.c_wchar_p(str(p)), None)
+        sh_change_notify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None)
+    except Exception:
+        pass
+
+
 def perform_install(
     install_dir: Path,
     *,
@@ -266,15 +303,15 @@ def perform_install(
     else:
         staging_dir.rename(app_dir)
 
-    # 4) Icone estavel fora de app/ para nunca quebrar atalhos durante atualizacoes
-    icon_dest = install_dir / "apex_ai.ico"
+    # 4) Icone versionado por hash fora de app/ (fura o IconCache do Windows Explorer ao atualizar)
     bundled_ico = _bundle_root() / "apex_ai.ico"
     app_ico = app_dir / "_internal" / "assets" / "branding" / "apex_ai.ico"
-    if bundled_ico.is_file():
-        shutil.copy2(bundled_ico, icon_dest)
-    elif app_ico.is_file():
-        shutil.copy2(app_ico, icon_dest)
-    elif not icon_dest.is_file():
+    source_ico = bundled_ico if bundled_ico.is_file() else (app_ico if app_ico.is_file() else None)
+    if source_ico is not None:
+        icon_dest = _stage_versioned_icon(install_dir, source_ico)
+    elif (install_dir / "apex_ai.ico").is_file():
+        icon_dest = install_dir / "apex_ai.ico"
+    else:
         icon_dest = exe_path
 
     # Copia o proprio instalador como desinstalador local
@@ -291,45 +328,58 @@ def perform_install(
     if on_progress:
         on_progress(90, "Criando atalhos e ícones no Windows...")
 
+    created_shortcuts: list[Path] = []
     if create_desktop:
         desk = _desktop_dir()
+        desk_main = desk / "Apex AI.lnk"
         _create_windows_shortcut(
-            desk / "Apex AI.lnk",
+            desk_main,
             exe_path,
             icon_path=icon_dest,
             description="Apex AI — Engenheiro de Corrida para iRacing",
         )
+        created_shortcuts.append(desk_main)
         if create_mock_shortcut:
+            desk_mock = desk / "Apex AI (Teste Mock).lnk"
             _create_windows_shortcut(
-                desk / "Apex AI (Teste Mock).lnk",
+                desk_mock,
                 exe_path,
                 arguments="--mode mock",
                 icon_path=icon_dest,
                 description="Apex AI em modo simulado (sem precisar abrir o iRacing)",
             )
+            created_shortcuts.append(desk_mock)
 
     if create_start_menu:
         sm = _start_menu_dir()
-        _create_windows_shortcut(sm / "Apex AI.lnk", exe_path, icon_path=icon_dest)
+        sm_main = sm / "Apex AI.lnk"
+        _create_windows_shortcut(sm_main, exe_path, icon_path=icon_dest)
+        created_shortcuts.append(sm_main)
         if create_mock_shortcut:
+            sm_mock = sm / "Apex AI (Teste Mock).lnk"
             _create_windows_shortcut(
-                sm / "Apex AI (Teste Mock).lnk",
+                sm_mock,
                 exe_path,
                 arguments="--mode mock",
                 icon_path=icon_dest,
             )
+            created_shortcuts.append(sm_mock)
         if uninstaller_exe.is_file():
+            sm_uninst = sm / "Desinstalar Apex AI.lnk"
             _create_windows_shortcut(
-                sm / "Desinstalar Apex AI.lnk",
+                sm_uninst,
                 uninstaller_exe,
                 arguments=f'--uninstall --install-dir "{install_dir}"',
                 icon_path=icon_dest,
                 description="Remover Apex AI do Windows",
             )
+            created_shortcuts.append(sm_uninst)
 
     if on_progress:
         on_progress(96, "Registrando aplicativo no Windows...")
     _register_uninstaller(install_dir, version, icon_dest, uninstall_cmd)
+    if created_shortcuts:
+        _notify_shell_icon_change(created_shortcuts)
 
     if on_progress:
         on_progress(100, f"Apex AI v{version} instalado com sucesso!")
@@ -342,6 +392,12 @@ def perform_uninstall(install_dir: Path) -> None:
     _terminate_running_app(app_dir / "ApexAI.exe", wait_sec=6.0)
     if app_dir.exists():
         shutil.rmtree(app_dir, ignore_errors=True)
+    (install_dir / "apex_ai.ico").unlink(missing_ok=True)
+    for old_ico in install_dir.glob("apex_ai_*.ico"):
+        try:
+            old_ico.unlink(missing_ok=True)
+        except OSError:
+            pass
     desk = _desktop_dir()
     for name in ("Apex AI.lnk", "Apex AI (Teste Mock).lnk"):
         (desk / name).unlink(missing_ok=True)
@@ -349,6 +405,7 @@ def perform_uninstall(install_dir: Path) -> None:
     if sm.exists():
         shutil.rmtree(sm, ignore_errors=True)
     _unregister_uninstaller()
+    _notify_shell_icon_change([])
 
 
 def _launch_app(exe_path: Path) -> None:

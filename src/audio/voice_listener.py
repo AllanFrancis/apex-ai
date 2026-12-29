@@ -210,9 +210,13 @@ class WakeWordVoiceListener:
         if stt_provider is not None:
             prov = stt_provider.strip().lower()
             if prov in VALID_STT_PROVIDERS:
+                prev_prov = self.stt_provider
                 self.stt_provider = prov
+                if prev_prov == "whisper" and prov != "whisper":
+                    self._local_stt.unload()
         if whisper_model is not None and whisper_model.strip() and whisper_model.strip() != self.whisper_model:
             self.whisper_model = whisper_model.strip()
+            self._local_stt.unload()
             self._local_stt = LocalWhisperSTT(model_name=self.whisper_model)
         if mic_device is not ... and mic_device != self.mic_device:
             self.mic_device = mic_device
@@ -409,12 +413,27 @@ class WakeWordVoiceListener:
                 return True, after
         return False, ""
 
+    def warmup_local_models(self) -> None:
+        if (
+            self.is_running
+            and self.stt_provider == "whisper"
+            and self._local_stt.is_configured
+            and not self._local_stt.is_loaded
+        ):
+            self._local_stt.warmup()
+
+    def unload_local_models(self) -> bool:
+        unloaded_stt = self._local_stt.unload()
+        unloaded_vad = self._silero_vad.unload()
+        return bool(unloaded_stt or unloaded_vad)
+
     def _stt_loop(self) -> None:
-        if self.stt_provider == "whisper" and self._local_stt.is_configured:
+        can_listen_now = self.should_listen is None or self.should_listen()
+        if can_listen_now and self.stt_provider == "whisper" and self._local_stt.is_configured:
             self._set_status("loading", "Carregando reconhecimento de voz local...")
             self._local_stt.warmup()
-            if not self._stop_event.is_set():
-                self._restore_idle_status()
+        if not self._stop_event.is_set():
+            self._restore_idle_status()
 
         while not self._stop_event.is_set():
             item = self._audio_queue.get()

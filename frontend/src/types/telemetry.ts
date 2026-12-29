@@ -37,6 +37,7 @@ export interface FastTelemetry {
   output_rms: number;
   voice_status: string;
   is_speaking: boolean;
+  economy_mode?: boolean;
 }
 
 export interface RivalRow {
@@ -280,6 +281,10 @@ export interface ApexState {
     show_discord_card?: boolean;
     minimize_to_tray?: boolean;
     start_minimized_to_tray?: boolean;
+  };
+  performance?: {
+    economy_mode: boolean;
+    auto_unload_standby_sec?: number;
   };
   companion?: {
     enabled: boolean;

@@ -3,6 +3,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Cpu,
   Disc,
   ExternalLink,
   Gauge,
@@ -109,6 +110,30 @@ export const SettingsView: React.FC<{
   const [compInfo, setCompInfo] = useState<CompanionInfo | null>(null);
   const [qrTab, setQrTab] = useState<'dash' | 'focus'>('dash');
   const [copiedUrl, setCopiedUrl] = useState('');
+  const [ecoBusy, setEcoBusy] = useState(false);
+
+  const toggleEconomyMode = async (next: boolean) => {
+    if (ecoBusy) return;
+    setEcoBusy(true);
+    try {
+      const res = await onPatchSettings({ performance: { economy_mode: next } });
+      if (res?.settings) {
+        setCfg(res.settings);
+        hydrateAiDrafts(res.settings.ai);
+        setWakeText((res.settings.voice?.wake_words ?? ['apex', 'engenheiro']).join(', '));
+        setSelectedVoiceId(res.settings.audio?.active_voice_id || 'piper:pt_BR-faber-medium');
+      }
+      refreshCompanionInfo();
+      setSavedMsg(
+        next
+          ? 'Modo Economia ativado — RAM reduzida e voz em nuvem leve.'
+          : 'Modo Economia desativado — preferências anteriores restauradas.'
+      );
+      window.setTimeout(() => setSavedMsg(''), 3200);
+    } finally {
+      setEcoBusy(false);
+    }
+  };
 
   const refreshCompanionInfo = () => {
     fetch('/api/companion/info')
@@ -250,7 +275,7 @@ export const SettingsView: React.FC<{
         allow_controls: Boolean(cfg.companion?.allow_controls ?? false),
       },
       obs: {
-        enabled: Boolean(cfg.obs?.enabled ?? true),
+        enabled: Boolean(cfg.obs?.enabled ?? false),
         port: Number(cfg.obs?.port ?? 4747),
       },
       alerts: {
@@ -392,6 +417,94 @@ export const SettingsView: React.FC<{
               100%
             </button>
           </div>
+        </div>
+      </section>
+
+      <section className="panel-card p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
+              <Cpu className="w-4 h-4" style={{ color: cfg.performance?.economy_mode ? 'var(--accent-good)' : 'var(--accent-sky)' }} />
+              Desempenho & Modo Economia (PC Fraco)
+            </div>
+            <div className="text-[11.5px] text-app-muted">
+              Ideal para notebooks ou PCs com 8 GB de RAM: reduz o uso de memória e CPU durante a corrida.
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span
+              className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold border"
+              style={
+                cfg.performance?.economy_mode
+                  ? {
+                      background: 'var(--accent-good-soft)',
+                      borderColor: 'var(--accent-good-border)',
+                      color: 'var(--accent-good)',
+                    }
+                  : {
+                      background: 'var(--bg-tile)',
+                      borderColor: 'var(--border-app)',
+                      color: 'var(--text-muted)',
+                    }
+              }
+            >
+              {cfg.performance?.economy_mode ? 'ECONOMIA ATIVA · RAM REDUZIDA' : 'MODO PADRÃO · RESPOSTA MÁXIMA'}
+            </span>
+            <button
+              onClick={() => toggleEconomyMode(!Boolean(cfg.performance?.economy_mode))}
+              disabled={ecoBusy}
+              className="h-9 px-3.5 rounded-xl border text-[12px] font-semibold flex items-center gap-2 transition active:scale-95 disabled:opacity-50"
+              style={
+                cfg.performance?.economy_mode
+                  ? {
+                      background: 'var(--accent-good-soft)',
+                      borderColor: 'var(--accent-good-border)',
+                      color: 'var(--accent-good)',
+                    }
+                  : {
+                      background: 'var(--bg-tile)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }
+              }
+            >
+              {cfg.performance?.economy_mode ? 'Desativar Modo Economia' : 'Ativar Modo Economia'}
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[11.5px]">
+          <div className="panel-inset p-3 space-y-1">
+            <div className="font-semibold text-app-primary">O que é ajustado automaticamente</div>
+            <div className="text-app-muted leading-relaxed">
+              Troca Whisper e Piper locais por voz em nuvem leve (Google STT + Edge TTS), desativa overlays nativos,
+              servidor OBS, Companion LAN e análise contínua de curvas 60 Hz, além de reduzir animações e taxa da UI
+              (30 Hz → 10 Hz).
+            </div>
+          </div>
+          <div
+            className="p-3 rounded-xl border space-y-1"
+            style={{
+              background: 'var(--accent-warn-soft)',
+              borderColor: 'var(--accent-warn-border)',
+            }}
+          >
+            <div className="font-semibold" style={{ color: 'var(--accent-warn)' }}>
+              Atenção ao tempo de resposta
+            </div>
+            <div className="text-app-secondary leading-relaxed">
+              Como o reconhecimento e a voz passam a usar serviços online, as respostas do engenheiro podem ficar um
+              pouco mais lentas (+0,8s a +1,5s) e dependem de internet. Ao desativar, suas preferências anteriores são
+              restauradas automaticamente.
+            </div>
+          </div>
+        </div>
+
+        <div className="text-[11px] text-app-muted">
+          Mesmo no modo padrão, o Apex AI já aplica otimizações automáticas: sessão ONNX do Piper enxuta, descarga de
+          modelos após {Number(cfg.performance?.auto_unload_standby_sec ?? 45)}s em espera, imports sob demanda e
+          overlays nativos abertos somente quando ativados.
         </div>
       </section>
 
@@ -931,7 +1044,7 @@ export const SettingsView: React.FC<{
             <label className="inline-flex items-center gap-2 text-app-secondary cursor-pointer">
               <input
                 type="checkbox"
-                checked={Boolean(cfg.obs?.enabled ?? true)}
+                checked={Boolean(cfg.obs?.enabled ?? false)}
                 onChange={(e) => updateSection('obs', { enabled: e.target.checked })}
                 className="accent-sky-500"
               />

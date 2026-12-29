@@ -273,6 +273,12 @@ class WebUIBridge:
 
         if hasattr(self.app, "set_companion_callback"):
             self.app.set_companion_callback(self.sync_companion_site)
+        if hasattr(self.app, "register_cache_trim_callback"):
+            self.app.register_cache_trim_callback(self.clear_help_audio_cache)
+
+    def clear_help_audio_cache(self) -> None:
+        with self._help_audio_lock:
+            self._help_audio_cache.clear()
 
     @property
     def url(self) -> str:
@@ -319,6 +325,7 @@ class WebUIBridge:
             "output_rms": round(float(self.app.audio.output_rms), 4),
             "voice_status": voice.status if voice is not None else "disabled",
             "is_speaking": bool(self.app.audio.is_speaking),
+            "economy_mode": bool(getattr(self.app, "economy_mode", False)),
         }
 
     def build_state_payload(self) -> dict[str, Any]:
@@ -512,6 +519,7 @@ class WebUIBridge:
                 "configured_count": int((pub_cfg.get("ai") or {}).get("configured_count", 0)),
             },
             "ui": pub_cfg.get("ui") or {},
+            "performance": pub_cfg.get("performance") or {"economy_mode": bool(getattr(self.app, "economy_mode", False))},
             "ui_nav": self.app.get_ui_navigation_state(),
             "companion": {
                 "enabled": bool(self._get_companion_cfg().get("enabled", False)),
@@ -989,7 +997,7 @@ class WebUIBridge:
         with self._help_audio_lock:
             self._help_audio_cache[cache_key] = wav_bytes
             self._help_audio_cache.move_to_end(cache_key)
-            while len(self._help_audio_cache) > 32:
+            while len(self._help_audio_cache) > 8:
                 self._help_audio_cache.popitem(last=False)
         return wav_bytes
 
@@ -1160,9 +1168,21 @@ class WebUIBridge:
     async def _broadcast_loop(self) -> None:
         tick = 0
         while not self._stop_event.is_set():
+            connected = bool(self.app.latest_state.connected)
+            eco = bool(getattr(self.app, "economy_mode", False))
+            if not connected:
+                sleep_sec = 0.5
+                send_state = True
+            elif eco:
+                sleep_sec = 0.10
+                send_state = (tick % 5 == 0)
+            else:
+                sleep_sec = 0.033
+                send_state = (tick % 6 == 0)
+
             if self._ws_clients:
                 fast = self.build_fast_payload()
-                state_msg = self.build_state_payload() if (tick % 6 == 0) else None
+                state_msg = self.build_state_payload() if send_state else None
                 dead: list[web.WebSocketResponse] = []
                 for ws in list(self._ws_clients):
                     if ws.closed:
@@ -1177,7 +1197,7 @@ class WebUIBridge:
                 for ws in dead:
                     self._ws_clients.discard(ws)
             tick += 1
-            await asyncio.sleep(0.033)
+            await asyncio.sleep(sleep_sec)
 
     def _run_server(self) -> None:
         loop = asyncio.new_event_loop()

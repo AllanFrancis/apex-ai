@@ -4,6 +4,7 @@ import argparse
 from collections import deque
 from datetime import datetime
 import faulthandler
+import gc
 import json
 import os
 from pathlib import Path
@@ -34,6 +35,7 @@ from src.audio.tts_client import (
     EdgeTTSClient,
     PiperTTSClient,
     VOICE_CATALOG,
+    _is_edge_runtime_available,
     create_tts_client,
     list_voice_catalog,
 )
@@ -54,6 +56,37 @@ from src.version import get_resource_path, get_user_data_dir, is_frozen
 
 
 SETTINGS_SCHEMA_VERSION = 2
+
+_ALL_OVERLAY_IDS: tuple[str, ...] = (
+    "standings",
+    "relative",
+    "spotter_rejoin",
+    "inputs",
+    "radar",
+    "pit_lane",
+    "delta_bar",
+    "mini_fuel",
+    "track_map",
+    "apex_ai",
+)
+
+
+def _trim_process_working_set() -> None:
+    """Forca coleta de lixo e pede ao Windows para devolver paginas ociosas de RAM."""
+    gc.collect()
+    if os.name == "nt":
+        try:
+            import ctypes
+            import ctypes.wintypes as wt
+
+            k32 = ctypes.windll.kernel32
+            psapi = ctypes.windll.psapi
+            k32.GetCurrentProcess.restype = wt.HANDLE
+            psapi.EmptyWorkingSet.argtypes = [wt.HANDLE]
+            psapi.EmptyWorkingSet.restype = wt.BOOL
+            psapi.EmptyWorkingSet(k32.GetCurrentProcess())
+        except Exception:
+            pass
 
 
 def migrate_settings_for_offline_voice(settings: dict[str, Any]) -> bool:
@@ -251,13 +284,20 @@ class RaceEngineerApp:
         self._voice_autostart = bool(voice_enabled)
 
         obs_cfg = settings.get("obs") if isinstance(settings.get("obs"), dict) else {}
-        self._obs_enabled = bool(obs_cfg.get("enabled", True))
+        self._obs_enabled = bool(obs_cfg.get("enabled", False))
         self.obs_server = OBSOverlayServer(
             get_state=lambda: self.latest_state,
             port=int(obs_cfg.get("port", 4747)),
             get_track_points=self.get_track_map_points,
             get_apex_live=self.get_apex_live_snapshot,
         )
+        perf_cfg = settings.get("performance") if isinstance(settings.get("performance"), dict) else {}
+        self._economy_mode = bool(perf_cfg.get("economy_mode", False))
+        try:
+            self._standby_unload_sec = max(5.0, float(perf_cfg.get("auto_unload_standby_sec", 45.0)))
+        except (TypeError, ValueError):
+            self._standby_unload_sec = 45.0
+        self._cache_trim_callbacks: list[Any] = []
         self._companion_callback: Any = None
         self._overlays_reset_seq: int = 0
         comp_cfg = settings.setdefault("companion", {})
@@ -295,20 +335,8 @@ class RaceEngineerApp:
 
     def reset_overlay_positions(self) -> dict[str, Any]:
         """Limpa as coordenadas salvas de todos os overlays e incrementa o sinal de reset."""
-        overlay_ids = (
-            "standings",
-            "relative",
-            "spotter_rejoin",
-            "inputs",
-            "radar",
-            "pit_lane",
-            "delta_bar",
-            "mini_fuel",
-            "track_map",
-            "apex_ai",
-        )
         ov_patch: dict[str, Any] = {"scale": 1.0, "opacity": 0.95}
-        for oid in overlay_ids:
+        for oid in _ALL_OVERLAY_IDS:
             ov_patch[oid] = {"x": None, "y": None}
         with self._settings_lock:
             self._overlays_reset_seq += 1
@@ -598,6 +626,55 @@ class RaceEngineerApp:
     def set_companion_callback(self, cb: Any) -> None:
         self._companion_callback = cb
 
+    @property
+    def economy_mode(self) -> bool:
+        return self._economy_mode
+
+    def register_cache_trim_callback(self, cb: Any) -> None:
+        self._cache_trim_callbacks.append(cb)
+
+    def _run_cache_trim_callbacks(self) -> None:
+        for cb in list(self._cache_trim_callbacks):
+            try:
+                cb()
+            except Exception:
+                pass
+
+    def _warmup_local_voice_async(self) -> None:
+        tts = self.tts
+        if isinstance(tts, PiperTTSClient) and tts.is_configured and not getattr(tts, "_warmed_up", False):
+            threading.Thread(
+                target=tts.warmup,
+                name="PiperWarmup",
+                daemon=True,
+            ).start()
+        voice = self.voice
+        if voice is not None and voice.is_running and voice.stt_provider == "whisper":
+            threading.Thread(
+                target=voice.warmup_local_models,
+                name="WhisperWarmup",
+                daemon=True,
+            ).start()
+
+    def _unload_idle_voice_models(self) -> bool:
+        freed = False
+        tts = self.tts
+        if hasattr(tts, "unload") and not self.audio.is_speaking:
+            try:
+                freed = bool(tts.unload()) or freed
+            except Exception:
+                pass
+        voice = self.voice
+        if voice is not None and hasattr(voice, "unload_local_models"):
+            try:
+                freed = bool(voice.unload_local_models()) or freed
+            except Exception:
+                pass
+        self._run_cache_trim_callbacks()
+        if freed:
+            _trim_process_working_set()
+        return freed
+
     def get_companion_settings(self) -> dict[str, Any]:
         with self._settings_lock:
             raw = self.settings.get("companion")
@@ -668,6 +745,10 @@ class RaceEngineerApp:
                 "port": self.obs_server.port,
             },
             "companion": comp_snap,
+            "performance": {
+                "economy_mode": self._economy_mode,
+                "auto_unload_standby_sec": int(round(self._standby_unload_sec)),
+            },
             "ui": {
                 "theme": str(ui_raw.get("theme") or "dark") if str(ui_raw.get("theme") or "dark") in ("dark", "light") else "dark",
                 "font_scale": font_scale,
@@ -690,6 +771,7 @@ class RaceEngineerApp:
         """Aplica alteracoes vindas das Configuracoes ao vivo e salva em config/settings.yaml."""
         ov_snapshot: dict[str, Any] | None = None
         companion_changed = False
+        should_trim_memory = False
         yaml_text: str | None = None
         ai_feed_msg: tuple[str, str, str] | None = None
 
@@ -749,11 +831,17 @@ class RaceEngineerApp:
                     self.settings.setdefault("audio", {})["tts_provider"] = prov
                     recreate_tts = True
             if recreate_tts:
+                old_tts = self.tts
                 eff_prov = str(self.settings.get("audio", {}).get("tts_provider") or "piper").strip().lower()
                 new_tts = create_tts_client(self.settings, provider=eff_prov)
+                if old_tts is not new_tts and hasattr(old_tts, "unload"):
+                    try:
+                        old_tts.unload()
+                    except Exception:
+                        pass
                 self.tts = new_tts
                 self.audio.tts_client = new_tts
-                if isinstance(new_tts, PiperTTSClient) and new_tts.is_configured:
+                if isinstance(new_tts, PiperTTSClient) and new_tts.is_configured and self.latest_state.connected:
                     threading.Thread(
                         target=new_tts.warmup,
                         name="PiperWarmup",
@@ -878,6 +966,134 @@ class RaceEngineerApp:
                 af_cfg["safety_margin_laps"] = updated_af.safety_margin_laps
                 af_cfg["trigger_mode"] = updated_af.trigger_mode
 
+            perf_patch = patch.get("performance")
+            if isinstance(perf_patch, dict):
+                perf_cfg = self.settings.setdefault("performance", {})
+                if "auto_unload_standby_sec" in perf_patch:
+                    try:
+                        self._standby_unload_sec = max(5.0, float(perf_patch["auto_unload_standby_sec"]))
+                        perf_cfg["auto_unload_standby_sec"] = int(round(self._standby_unload_sec))
+                    except (TypeError, ValueError):
+                        pass
+                if "economy_mode" in perf_patch:
+                    want_eco = bool(perf_patch["economy_mode"])
+                    if want_eco != self._economy_mode:
+                        if want_eco:
+                            cur_ov_cfg = self.settings.setdefault("overlays", {})
+                            saved_overlays = [
+                                oid
+                                for oid in _ALL_OVERLAY_IDS
+                                if isinstance(cur_ov_cfg.get(oid), dict) and bool(cur_ov_cfg[oid].get("enabled", False))
+                            ]
+                            cur_tts_prov = (
+                                "piper"
+                                if isinstance(self.tts, PiperTTSClient)
+                                else ("edge" if isinstance(self.tts, EdgeTTSClient) else str(self.settings.get("audio", {}).get("tts_provider") or "piper"))
+                            )
+                            cur_stt_prov = self.voice.stt_provider if self.voice is not None else str(self.settings.get("voice", {}).get("stt_provider") or "whisper")
+                            perf_cfg["saved_before_economy"] = {
+                                "stt_provider": cur_stt_prov,
+                                "tts_provider": cur_tts_prov,
+                                "obs_enabled": self._obs_enabled,
+                                "companion_enabled": bool(self.settings.get("companion", {}).get("enabled", False)),
+                                "corner_coaching": self.rules.is_rule_enabled("corner_coaching"),
+                                "enabled_overlays": saved_overlays,
+                            }
+                            if self.voice is not None:
+                                self.voice.update_config(stt_provider="google")
+                                self.voice.unload_local_models()
+                                self.settings.setdefault("voice", {})["stt_provider"] = self.voice.stt_provider
+                            if _is_edge_runtime_available():
+                                old_tts = self.tts
+                                self.settings.setdefault("audio", {})["tts_provider"] = "edge"
+                                new_tts = create_tts_client(self.settings, provider="edge")
+                                if old_tts is not new_tts and hasattr(old_tts, "unload"):
+                                    try:
+                                        old_tts.unload()
+                                    except Exception:
+                                        pass
+                                self.tts = new_tts
+                                self.audio.tts_client = new_tts
+                            self._obs_enabled = False
+                            if self.obs_server.is_running:
+                                self.obs_server.stop()
+                            self.settings.setdefault("obs", {})["enabled"] = False
+                            comp_cfg = self.settings.setdefault("companion", {})
+                            if comp_cfg.get("enabled", False):
+                                comp_cfg["enabled"] = False
+                                companion_changed = True
+                            self.rules.set_rule_enabled("corner_coaching", False)
+                            self.lap_analyzer.enabled = False
+                            self.settings.setdefault("alerts", {})["rules"] = dict(self.rules.config.enabled_rules)
+                            for oid in _ALL_OVERLAY_IDS:
+                                entry = cur_ov_cfg.setdefault(oid, {})
+                                if isinstance(entry, dict):
+                                    entry["enabled"] = False
+                            ov_snapshot = {k: (dict(v) if isinstance(v, dict) else v) for k, v in cur_ov_cfg.items()}
+                            self._economy_mode = True
+                            perf_cfg["economy_mode"] = True
+                            should_trim_memory = True
+                            if not patch.get("_silent"):
+                                ai_feed_msg = (
+                                    "MODO ECONOMIA",
+                                    "Modo Economia (PC Fraco) ativado: RAM reduzida, voz em nuvem leve e overlays/OBS/LAN desligados.",
+                                    "MODO ECONOMIA ATIVADO",
+                                )
+                        else:
+                            saved = perf_cfg.get("saved_before_economy") if isinstance(perf_cfg.get("saved_before_economy"), dict) else {}
+                            restore_stt = str(saved.get("stt_provider") or "whisper").strip().lower()
+                            restore_tts = str(saved.get("tts_provider") or "piper").strip().lower()
+                            restore_obs = bool(saved.get("obs_enabled", False))
+                            restore_comp = bool(saved.get("companion_enabled", False))
+                            restore_coach = bool(saved.get("corner_coaching", True))
+                            restore_ovs = [str(o) for o in (saved.get("enabled_overlays") or []) if str(o) in _ALL_OVERLAY_IDS]
+
+                            if self.voice is not None:
+                                self.voice.update_config(stt_provider=restore_stt)
+                                self.settings.setdefault("voice", {})["stt_provider"] = self.voice.stt_provider
+                            old_tts = self.tts
+                            if restore_tts not in ("piper", "edge", "gemini", "auto"):
+                                restore_tts = "piper"
+                            self.settings.setdefault("audio", {})["tts_provider"] = restore_tts
+                            new_tts = create_tts_client(self.settings, provider=restore_tts)
+                            if old_tts is not new_tts and hasattr(old_tts, "unload"):
+                                try:
+                                    old_tts.unload()
+                                except Exception:
+                                    pass
+                            self.tts = new_tts
+                            self.audio.tts_client = new_tts
+                            self._obs_enabled = restore_obs
+                            if restore_obs and not self.obs_server.is_running:
+                                self.obs_server.start()
+                            elif not restore_obs and self.obs_server.is_running:
+                                self.obs_server.stop()
+                            self.settings.setdefault("obs", {})["enabled"] = restore_obs
+                            comp_cfg = self.settings.setdefault("companion", {})
+                            if bool(comp_cfg.get("enabled", False)) != restore_comp:
+                                comp_cfg["enabled"] = restore_comp
+                                companion_changed = True
+                            self.rules.set_rule_enabled("corner_coaching", restore_coach)
+                            self.lap_analyzer.enabled = restore_coach
+                            self.settings.setdefault("alerts", {})["rules"] = dict(self.rules.config.enabled_rules)
+                            cur_ov_cfg = self.settings.setdefault("overlays", {})
+                            for oid in restore_ovs:
+                                entry = cur_ov_cfg.setdefault(oid, {})
+                                if isinstance(entry, dict):
+                                    entry["enabled"] = True
+                            ov_snapshot = {k: (dict(v) if isinstance(v, dict) else v) for k, v in cur_ov_cfg.items()}
+                            self._economy_mode = False
+                            perf_cfg["economy_mode"] = False
+                            perf_cfg["saved_before_economy"] = {}
+                            if self.latest_state.connected:
+                                self._warmup_local_voice_async()
+                            if not patch.get("_silent"):
+                                ai_feed_msg = (
+                                    "MODO PADRÃO",
+                                    "Modo Economia desativado: preferências anteriores restauradas.",
+                                    "MODO PADRÃO RESTAURADO",
+                                )
+
             ai_patch = patch.get("ai")
             if isinstance(ai_patch, dict):
                 ai_cfg = self.settings.setdefault("ai", {})
@@ -984,6 +1200,10 @@ class RaceEngineerApp:
             except Exception:
                 pass
 
+        if should_trim_memory:
+            self._run_cache_trim_callbacks()
+            _trim_process_working_set()
+
         if ai_feed_msg is not None:
             self._add_feed("pit", ai_feed_msg[0], ai_feed_msg[1])
             self.add_race_control_event(ai_feed_msg[2])
@@ -1015,12 +1235,6 @@ class RaceEngineerApp:
 
     def start(self, enable_hotkeys: bool = True) -> None:
         self.audio.start()
-        if isinstance(self.tts, PiperTTSClient) and self.tts.is_configured:
-            threading.Thread(
-                target=self.tts.warmup,
-                name="PiperWarmup",
-                daemon=True,
-            ).start()
         self._stop_event.clear()
         self._loop_thread = threading.Thread(target=self._telemetry_loop, name="TelemetryLoop", daemon=True)
         self._loop_thread.start()
@@ -1051,6 +1265,8 @@ class RaceEngineerApp:
         rules_interval = 1.0 / max(0.5, self.rules_hz)
         last_rules_eval = 0.0
         was_connected = False
+        disconnected_since: float | None = None
+        standby_unloaded = False
         last_session_key: tuple[str, str, str, int] | None = None
 
         while not self._stop_event.is_set():
@@ -1065,13 +1281,18 @@ class RaceEngineerApp:
 
             if state.connected and not was_connected:
                 was_connected = True
+                disconnected_since = None
+                standby_unloaded = False
                 self.rules.reset()
                 self.auto_fuel.reset()
                 self.track_map.reset()
                 self.strategist.clear_history()
+                self._warmup_local_voice_async()
                 self.add_race_control_event(f"SIMULADOR CONECTADO · {state.track_name.upper()}")
             elif not state.connected and was_connected:
                 was_connected = False
+                disconnected_since = tick_start
+                standby_unloaded = False
                 last_session_key = None
                 self.rules.reset()
                 self.auto_fuel.reset()
@@ -1094,17 +1315,18 @@ class RaceEngineerApp:
                     self._add_feed("pit", "AUTO-FUEL", f"Combustível automático enviado ao box: {af_liters:.0f} L.")
                     self.add_race_control_event(f"AUTO-FUEL · {af_liters:.0f} L")
 
-                callout = self.lap_analyzer.record_frame(state, suppress_callout=self.audio.is_speaking)
-                if callout is not None and self.rules.is_rule_enabled("corner_coaching"):
-                    self.audio.enqueue_tts(
-                        text=callout.message,
-                        key=f"coach_c{callout.corner_id}_{int(callout.timestamp_sec)}",
-                        priority=AlertPriority.LOW,
-                        cooldown_sec=30.0,
-                        category="coach",
-                        max_age_sec=2.5,
-                    )
-                    self.add_race_control_event(f"COACH C{callout.corner_id} ({callout.delta_sec:+.1f}s)")
+                if not self._economy_mode:
+                    callout = self.lap_analyzer.record_frame(state, suppress_callout=self.audio.is_speaking)
+                    if callout is not None and self.rules.is_rule_enabled("corner_coaching"):
+                        self.audio.enqueue_tts(
+                            text=callout.message,
+                            key=f"coach_c{callout.corner_id}_{int(callout.timestamp_sec)}",
+                            priority=AlertPriority.LOW,
+                            cooldown_sec=30.0,
+                            category="coach",
+                            max_age_sec=2.5,
+                        )
+                        self.add_race_control_event(f"COACH C{callout.corner_id} ({callout.delta_sec:+.1f}s)")
 
                 if (tick_start - last_rules_eval) >= rules_interval:
                     last_rules_eval = tick_start
@@ -1112,8 +1334,25 @@ class RaceEngineerApp:
                     for ev in events:
                         self.add_race_control_event(ev.reason)
 
+                eff_interval = (
+                    (1.0 / min(30.0, max(1.0, self.capture_hz)))
+                    if self._economy_mode
+                    else capture_interval
+                )
+            else:
+                if disconnected_since is None:
+                    disconnected_since = tick_start
+                if (
+                    not standby_unloaded
+                    and (tick_start - disconnected_since) >= self._standby_unload_sec
+                    and not self.audio.is_speaking
+                ):
+                    self._unload_idle_voice_models()
+                    standby_unloaded = True
+                eff_interval = 0.5
+
             elapsed = time.monotonic() - tick_start
-            sleep_for = capture_interval - elapsed
+            sleep_for = eff_interval - elapsed
             if sleep_for > 0:
                 time.sleep(sleep_for)
 

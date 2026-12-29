@@ -38,6 +38,7 @@ export const VoiceOrbDock: React.FC<{
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fastStateRef = useRef<FastTelemetry | null>(null);
   const themeRef = useRef<ThemeMode>(theme);
+  const ecoRef = useRef<boolean>(Boolean(state?.performance?.economy_mode));
   const [menuOpen, setMenuOpen] = useState(false);
   const [localVol, setLocalVol] = useState<number>(state?.voice.volume ?? 100);
   const lastNonZeroVolRef = useRef<number>(85);
@@ -46,6 +47,10 @@ export const VoiceOrbDock: React.FC<{
   useEffect(() => {
     themeRef.current = theme;
   }, [theme]);
+
+  useEffect(() => {
+    ecoRef.current = Boolean(state?.performance?.economy_mode);
+  }, [state?.performance?.economy_mode]);
 
   useEffect(() => {
     if (typeof state?.voice.volume === 'number') {
@@ -75,9 +80,24 @@ export const VoiceOrbDock: React.FC<{
     let rafId = 0;
     let phase = 0;
     let smoothLevel = 0;
+    let lastDrawMs = 0;
+    let stopped = false;
 
-    const render = () => {
-      phase += 0.055;
+    const render = (now: number) => {
+      if (stopped || document.hidden) {
+        rafId = 0;
+        return;
+      }
+      const fNow = fastStateRef.current;
+      const isConnNow = Boolean(fNow?.connected);
+      const isEcoNow = Boolean(fNow?.economy_mode ?? ecoRef.current);
+      const minIntervalMs = isEcoNow ? 250 : !isConnNow ? 66 : 0;
+      if (minIntervalMs > 0 && lastDrawMs > 0 && now - lastDrawMs < minIntervalMs) {
+        rafId = window.requestAnimationFrame(render);
+        return;
+      }
+      lastDrawMs = now;
+      phase += isEcoNow ? 0.14 : !isConnNow ? 0.08 : 0.055;
       const canvas = canvasRef.current;
       if (canvas) {
         const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -183,12 +203,33 @@ export const VoiceOrbDock: React.FC<{
           ctx.fill();
         }
       }
-      rafId = window.requestAnimationFrame(render);
+      if (!stopped && !document.hidden) {
+        rafId = window.requestAnimationFrame(render);
+      } else {
+        rafId = 0;
+      }
     };
 
-    rafId = window.requestAnimationFrame(render);
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else if (!stopped && !rafId) {
+        lastDrawMs = 0;
+        rafId = window.requestAnimationFrame(render);
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    if (!document.hidden) {
+      rafId = window.requestAnimationFrame(render);
+    }
     return () => {
-      window.cancelAnimationFrame(rafId);
+      stopped = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (rafId) window.cancelAnimationFrame(rafId);
       unsub();
     };
   }, [subscribeFast]);

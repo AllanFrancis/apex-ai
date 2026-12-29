@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+import importlib.util
 import itertools
 import json
 import logging
@@ -36,12 +37,31 @@ from src.telemetry.lap_analyzer import LapCornerAnalyzer
 from src.telemetry.session_store import SessionStore
 from src.telemetry.state import RaceState, decode_pit_service_plan, format_lap_time
 
-try:
-    from google import genai
-    from google.genai import types
-except ImportError:  # pragma: no cover
-    genai = None
-    types = None
+genai: Any = None
+types: Any = None
+
+
+def _has_gemini_sdk() -> bool:
+    if genai is not None and types is not None:
+        return True
+    try:
+        return importlib.util.find_spec("google.genai") is not None
+    except (ImportError, ValueError, AttributeError):
+        return False
+
+
+def _load_gemini_sdk() -> tuple[Any, Any]:
+    global genai, types
+    if genai is not None and types is not None:
+        return genai, types
+    try:
+        from google import genai as _genai
+        from google.genai import types as _types
+    except ImportError:  # pragma: no cover
+        return None, None
+    genai = _genai
+    types = _types
+    return genai, types
 
 logger = logging.getLogger(__name__)
 
@@ -391,7 +411,7 @@ class RaceStrategist:
         if spec is None or cfg is None or not cfg.get("enabled", False):
             return False
         if spec.protocol == "gemini_sdk":
-            return bool(genai is not None and is_valid_api_key(self._provider_keys.get(pid)))
+            return bool(_has_gemini_sdk() and is_valid_api_key(self._provider_keys.get(pid)))
         if spec.requires_api_key:
             return is_valid_api_key(self._provider_keys.get(pid))
         return True
@@ -597,14 +617,15 @@ class RaceStrategist:
             return ""
 
     def _get_client(self):
-        if genai is None or types is None:
+        genai_mod, types_mod = _load_gemini_sdk()
+        if genai_mod is None or types_mod is None:
             raise RuntimeError("Pacote 'google-genai' nao instalado.")
         with self._client_lock:
             key = self._provider_keys.get("gemini") or self._api_key
             if not is_valid_api_key(key):
                 raise RuntimeError("GEMINI_API_KEY nao configurada.")
             if self._client is None:
-                self._client = genai.Client(api_key=key)
+                self._client = genai_mod.Client(api_key=key)
             return self._client
 
     def build_context(self, state: RaceState, question: str = "") -> dict[str, Any]:
@@ -857,13 +878,14 @@ class RaceStrategist:
             )
 
     def _build_thinking_config(self) -> Any | None:
-        if types is None or not hasattr(types, "ThinkingConfig"):
+        _genai_mod, types_mod = _load_gemini_sdk()
+        if types_mod is None or not hasattr(types_mod, "ThinkingConfig"):
             return None
         m = self.model.lower()
         if "gemini-3" in m:
-            return types.ThinkingConfig(thinking_level="minimal")
+            return types_mod.ThinkingConfig(thinking_level="minimal")
         if "gemini-2.5" in m:
-            return types.ThinkingConfig(thinking_budget=0)
+            return types_mod.ThinkingConfig(thinking_budget=0)
         return None
 
     def _build_gemini_prompt(self, question: str, context_json: str) -> str:
@@ -886,7 +908,8 @@ class RaceStrategist:
 
     def _call_gemini_structured(self, question: str, context_json: str) -> tuple[str, list[dict[str, Any]]]:
         retry_transient = bool(getattr(self, "_allow_gemini_transient_retry", True))
-        assert types is not None
+        _genai_mod, types_mod = _load_gemini_sdk()
+        assert types_mod is not None
         client = self._get_client()
         prompt = self._build_gemini_prompt(question, context_json)
         t_cfg = self._build_thinking_config()
@@ -900,7 +923,7 @@ class RaceStrategist:
             cfg_kwargs["thinking_config"] = t_cfg
 
         def _invoke_stream_or_sync(kwargs: dict[str, Any]) -> str:
-            gen_cfg = types.GenerateContentConfig(**kwargs)
+            gen_cfg = types_mod.GenerateContentConfig(**kwargs)
             stream_fn = getattr(client.models, "generate_content_stream", None)
             if callable(stream_fn):
                 parts: list[str] = []
@@ -971,13 +994,14 @@ class RaceStrategist:
         t0 = time.monotonic()
         try:
             if spec.protocol == "gemini_sdk":
-                if genai is None or types is None:
+                genai_mod, types_mod = _load_gemini_sdk()
+                if genai_mod is None or types_mod is None:
                     raise RuntimeError("Pacote 'google-genai' não instalado.")
-                client = genai.Client(api_key=eff_key)
+                client = genai_mod.Client(api_key=eff_key)
                 resp = client.models.generate_content(
                     model=eff_model,
                     contents="Responda apenas em JSON válido: {\"reply\":\"Rádio checado!\",\"actions\":[]}",
-                    config=types.GenerateContentConfig(
+                    config=types_mod.GenerateContentConfig(
                         temperature=0.0,
                         max_output_tokens=96,
                         response_mime_type="application/json",
@@ -1271,12 +1295,13 @@ class RaceStrategist:
                         cfg_kwargs: dict[str, Any] = {"temperature": 0.25, "max_output_tokens": 260}
                         if t_cfg is not None:
                             cfg_kwargs["thinking_config"] = t_cfg
-                        if types is not None:
+                        _genai_mod, types_mod = _load_gemini_sdk()
+                        if types_mod is not None:
                             try:
                                 resp = client.models.generate_content(
                                     model=self.model,
                                     contents=prompt,
-                                    config=types.GenerateContentConfig(**cfg_kwargs),
+                                    config=types_mod.GenerateContentConfig(**cfg_kwargs),
                                 )
                             except Exception as inner_exc:
                                 if t_cfg is not None and "INVALID_ARGUMENT" in str(inner_exc):
@@ -1284,7 +1309,7 @@ class RaceStrategist:
                                     resp = client.models.generate_content(
                                         model=self.model,
                                         contents=prompt,
-                                        config=types.GenerateContentConfig(**cfg_kwargs),
+                                        config=types_mod.GenerateContentConfig(**cfg_kwargs),
                                     )
                                 else:
                                     raise

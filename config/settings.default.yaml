@@ -134,13 +134,17 @@ overlays:
     w: 420
     h: 116
 obs:
-  enabled: true
+  enabled: false
   port: 4747
 companion:
   enabled: false
   port: 4780
   allow_controls: false
   pin: ''
+performance:
+  economy_mode: false
+  auto_unload_standby_sec: 45
+  saved_before_economy: {}
 ui:
   theme: dark
   font_scale: 100

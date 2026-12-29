@@ -62,12 +62,20 @@ export const FocusModeView: React.FC<{
   onSwitchToDash,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const fastRef = useRef<{ connected: boolean; inRms: number; outRms: number; speaking: boolean; status: string }>({
+  const fastRef = useRef<{
+    connected: boolean;
+    inRms: number;
+    outRms: number;
+    speaking: boolean;
+    status: string;
+    economyMode: boolean;
+  }>({
     connected: false,
     inRms: 0,
     outRms: 0,
     speaking: false,
     status: 'paused',
+    economyMode: Boolean(state?.performance?.economy_mode),
   });
 
   const [cmdText, setCmdText] = useState('');
@@ -88,17 +96,35 @@ export const FocusModeView: React.FC<{
         outRms: f.output_rms || 0,
         speaking: Boolean(f.is_speaking),
         status: f.voice_status || 'paused',
+        economyMode: Boolean(f.economy_mode ?? state?.performance?.economy_mode),
       };
     });
     return unsub;
-  }, [subscribeFast]);
+  }, [subscribeFast, state?.performance?.economy_mode]);
+
+  useEffect(() => {
+    fastRef.current.economyMode = Boolean(state?.performance?.economy_mode);
+  }, [state?.performance?.economy_mode]);
 
   useEffect(() => {
     let raf = 0;
     let phase = 0;
     let smoothLevel = 0;
+    let lastDrawMs = 0;
+    let stopped = false;
 
-    const render = () => {
+    const render = (now: number) => {
+      if (stopped || document.hidden) {
+        raf = 0;
+        return;
+      }
+      const fMeta = fastRef.current;
+      const minIntervalMs = fMeta.economyMode ? 250 : !fMeta.connected ? 66 : 0;
+      if (minIntervalMs > 0 && lastDrawMs > 0 && now - lastDrawMs < minIntervalMs) {
+        raf = window.requestAnimationFrame(render);
+        return;
+      }
+      lastDrawMs = now;
       const canvas = canvasRef.current;
       if (canvas) {
         const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -173,11 +199,34 @@ export const FocusModeView: React.FC<{
           ctx.fill();
         }
       }
-      raf = window.requestAnimationFrame(render);
+      if (!stopped && !document.hidden) {
+        raf = window.requestAnimationFrame(render);
+      } else {
+        raf = 0;
+      }
     };
 
-    raf = window.requestAnimationFrame(render);
-    return () => window.cancelAnimationFrame(raf);
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (raf) {
+          window.cancelAnimationFrame(raf);
+          raf = 0;
+        }
+      } else if (!stopped && !raf) {
+        lastDrawMs = 0;
+        raf = window.requestAnimationFrame(render);
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    if (!document.hidden) {
+      raf = window.requestAnimationFrame(render);
+    }
+    return () => {
+      stopped = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (raf) window.cancelAnimationFrame(raf);
+    };
   }, []);
 
   const feed = state?.feed ?? [];

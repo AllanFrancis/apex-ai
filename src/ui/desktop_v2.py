@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from typing import TYPE_CHECKING, Any
 
 from src.diagnostics.crash_reporter import GlobalCrashManager
@@ -51,6 +52,133 @@ def _stop_overlay_host(proc: subprocess.Popen[bytes] | None) -> None:
                 proc.wait(timeout=1.5)
     except Exception:
         pass
+
+
+OVERLAY_IDS: tuple[str, ...] = (
+    "standings",
+    "relative",
+    "spotter_rejoin",
+    "inputs",
+    "radar",
+    "pit_lane",
+    "delta_bar",
+    "mini_fuel",
+    "track_map",
+    "apex_ai",
+)
+
+
+def has_any_enabled_overlay(overlays_cfg: dict[str, Any] | None) -> bool:
+    if not isinstance(overlays_cfg, dict):
+        return False
+    for oid in OVERLAY_IDS:
+        entry = overlays_cfg.get(oid)
+        if isinstance(entry, dict) and bool(entry.get("enabled", False)):
+            return True
+    return False
+
+
+def needs_overlay_host(overlays_cfg: dict[str, Any] | None, connected: bool) -> bool:
+    if not has_any_enabled_overlay(overlays_cfg):
+        return False
+    if not bool((overlays_cfg or {}).get("locked", True)):
+        return True
+    return bool(connected)
+
+
+class _OverlayHostSupervisor:
+    """Inicia e encerra o processo auxiliar Qt (overlay_host) sob demanda para economizar RAM."""
+
+    def __init__(
+        self,
+        app: RaceEngineerApp,
+        bridge_url: str,
+        *,
+        spawn_fn: Callable[[str], Any] = _spawn_overlay_host,
+        stop_fn: Callable[[Any], None] = _stop_overlay_host,
+        idle_stop_sec: float = 15.0,
+        poll_interval_sec: float = 1.0,
+    ) -> None:
+        self.app = app
+        self.bridge_url = bridge_url
+        self._spawn_fn = spawn_fn
+        self._stop_fn = stop_fn
+        self._idle_stop_sec = max(0.0, float(idle_stop_sec))
+        self._poll_interval_sec = max(0.1, float(poll_interval_sec))
+        self._proc: Any = None
+        self._idle_since: float | None = None
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def _notify(self, _ov_snapshot: Any = None) -> None:
+        self._wake.set()
+
+    def _is_proc_alive(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
+
+    def sync_once(self, now: float | None = None) -> None:
+        cur_now = time.monotonic() if now is None else float(now)
+        ov_cfg = self.app.get_public_settings().get("overlays") or {}
+        connected = bool(self.app.latest_state.connected)
+        any_enabled = has_any_enabled_overlay(ov_cfg)
+        need_now = needs_overlay_host(ov_cfg, connected)
+
+        to_stop: Any = None
+        with self._lock:
+            if need_now:
+                self._idle_since = None
+                if not self._is_proc_alive():
+                    self._proc = self._spawn_fn(self.bridge_url)
+            else:
+                if self._proc is not None:
+                    if not any_enabled:
+                        to_stop = self._proc
+                        self._proc = None
+                        self._idle_since = None
+                    else:
+                        if self._idle_since is None:
+                            self._idle_since = cur_now
+                        if (cur_now - self._idle_since) >= self._idle_stop_sec:
+                            to_stop = self._proc
+                            self._proc = None
+                            self._idle_since = None
+        if to_stop is not None:
+            self._stop_fn(to_stop)
+
+    def _loop(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                self.sync_once()
+            except Exception as exc:
+                logger.debug("Erro no supervisor de overlays: %s", exc)
+            self._wake.wait(timeout=self._poll_interval_sec)
+            self._wake.clear()
+
+    def start(self) -> None:
+        self._stop_event.clear()
+        self._wake.clear()
+        if hasattr(self.app, "register_overlay_callback"):
+            self.app.register_overlay_callback(self._notify)
+        self.sync_once()
+        self._thread = threading.Thread(target=self._loop, name="OverlayHostSupervisor", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._wake.set()
+        if hasattr(self.app, "unregister_overlay_callback"):
+            self.app.unregister_overlay_callback(self._notify)
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+            self._thread = None
+        with self._lock:
+            proc = self._proc
+            self._proc = None
+            self._idle_since = None
+        if proc is not None:
+            self._stop_fn(proc)
 
 
 class _DesktopV2TrayController:
@@ -358,7 +486,8 @@ def run_desktop_v2_app(
     if on_ready is not None:
         on_ready()
 
-    overlay_proc = _spawn_overlay_host(bridge.url)
+    overlay_supervisor = _OverlayHostSupervisor(app, bridge.url)
+    overlay_supervisor.start()
 
     start_minimized = bool((app.get_public_settings().get("ui") or {}).get("start_minimized_to_tray", False))
     tray_ctrl = _DesktopV2TrayController(app, start_minimized=start_minimized)
@@ -388,6 +517,6 @@ def run_desktop_v2_app(
         tray_ctrl.dispose()
         if single_instance is not None:
             single_instance.set_quit_callback(None)
-        _stop_overlay_host(overlay_proc)
+        overlay_supervisor.stop()
         bridge.stop()
         app.stop()

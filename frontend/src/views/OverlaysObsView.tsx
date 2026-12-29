@@ -25,7 +25,7 @@ export const OverlaysObsView: React.FC<{
   const opacity = Number(ov.opacity ?? 0.95);
   const standingsRows = Number(ov.standings_rows ?? 10);
   const relativeSide = Number(ov.relative_each_side ?? 4);
-  const obsEnabled = Boolean(state?.obs.enabled ?? true);
+  const obsEnabled = Boolean(state?.obs.enabled ?? false);
   const obsPort = Number(state?.obs.port ?? 4747);
   const obsPreview = Boolean(state?.obs.preview_mode ?? false);
 
@@ -253,8 +253,11 @@ export const OverlaysObsView: React.FC<{
               OBS Studio — Browser Source
             </h3>
             <p className="text-[11px] text-app-muted mt-0.5">
-              Servidor local {state?.obs.running ? `ativo na porta ${obsPort}` : 'desativado'} ·{' '}
-              aparece e some sozinho ao abrir/fechar o Apex AI.
+              {obsEnabled
+                ? state?.obs.running
+                  ? `Servidor local ativo na porta ${obsPort} · aparece e some sozinho ao abrir/fechar o Apex AI.`
+                  : `Servidor local iniciando na porta ${obsPort}...`
+                : 'Servidor local desativado por padrão (economiza recursos) · ative apenas se usar overlays no OBS Studio.'}
             </p>
           </div>
 
@@ -271,8 +274,9 @@ export const OverlaysObsView: React.FC<{
 
             <button
               onClick={togglePreview}
-              disabled={previewBusy}
-              className="h-8 px-3 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 transition"
+              disabled={previewBusy || !obsEnabled}
+              title={obsEnabled ? 'Alternar dados de demonstração no OBS' : 'Ative o Servidor OBS primeiro'}
+              className="h-8 px-3 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 transition disabled:opacity-45 disabled:cursor-not-allowed"
               style={
                 obsPreview
                   ? {

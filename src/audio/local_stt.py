@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import logging
 import os
 from pathlib import Path
@@ -16,15 +17,11 @@ from src.audio.model_paths import (
     get_whisper_model_dir,
 )
 
-try:
-    import onnxruntime as ort
-except ImportError:  # pragma: no cover
-    ort = None
-
-try:
-    from faster_whisper import WhisperModel
-except ImportError:  # pragma: no cover
-    WhisperModel = None
+def _has_package(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError, AttributeError):
+        return False
 
 logger = logging.getLogger(__name__)
 
@@ -75,12 +72,15 @@ class SileroVADDetector:
         self._c = np.zeros((1, 1, 128), dtype=np.float32)
         self._context = np.zeros((self._CONTEXT_SAMPLES,), dtype=np.float32)
         self._lock = threading.Lock()
-        self._load()
 
-    def _load(self) -> None:
-        if ort is None or self.model_path is None or not self.model_path.is_file():
-            return
+    def _ensure_session(self) -> Any:
+        if self._session is not None:
+            return self._session
+        if not _has_package("onnxruntime") or self.model_path is None or not self.model_path.is_file():
+            return None
         try:
+            import onnxruntime as ort
+
             opts = ort.SessionOptions()
             opts.inter_op_num_threads = 1
             opts.intra_op_num_threads = 1
@@ -94,10 +94,23 @@ class SileroVADDetector:
         except Exception as exc:
             logger.warning("Falha ao carregar Silero VAD (%s): %s", self.model_path, exc)
             self._session = None
+        return self._session
 
     @property
     def is_available(self) -> bool:
-        return self._session is not None
+        return bool(
+            self._session is not None
+            or (_has_package("onnxruntime") and self.model_path is not None and self.model_path.is_file())
+        )
+
+    def unload(self) -> bool:
+        with self._lock:
+            had_session = self._session is not None
+            self._session = None
+            self._h.fill(0.0)
+            self._c.fill(0.0)
+            self._context.fill(0.0)
+        return had_session
 
     def reset(self) -> None:
         with self._lock:
@@ -107,27 +120,30 @@ class SileroVADDetector:
 
     def speech_probability(self, pcm_int16: np.ndarray, sample_rate: int = 16000) -> float:
         """Retorna a maior probabilidade de fala (0.0..1.0) no bloco recebido."""
-        if self._session is None or pcm_int16.size == 0:
+        if pcm_int16.size == 0:
             return 0.0
-        audio = pcm_int16.reshape(-1).astype(np.float32) / 32768.0
-        if sample_rate != 16000 and sample_rate > 0:
-            n_out = max(1, int(round(audio.size * 16000 / sample_rate)))
-            x_old = np.linspace(0.0, 1.0, audio.size, endpoint=False)
-            x_new = np.linspace(0.0, 1.0, n_out, endpoint=False)
-            audio = np.interp(x_new, x_old, audio).astype(np.float32)
-
-        n_frames = audio.size // self._FRAME_SAMPLES
-        if n_frames <= 0:
-            return 0.0
-
-        usable = audio[: n_frames * self._FRAME_SAMPLES]
-        max_prob = 0.0
         with self._lock:
+            session = self._ensure_session()
+            if session is None:
+                return 0.0
+            audio = pcm_int16.reshape(-1).astype(np.float32) / 32768.0
+            if sample_rate != 16000 and sample_rate > 0:
+                n_out = max(1, int(round(audio.size * 16000 / sample_rate)))
+                x_old = np.linspace(0.0, 1.0, audio.size, endpoint=False)
+                x_new = np.linspace(0.0, 1.0, n_out, endpoint=False)
+                audio = np.interp(x_new, x_old, audio).astype(np.float32)
+
+            n_frames = audio.size // self._FRAME_SAMPLES
+            if n_frames <= 0:
+                return 0.0
+
+            usable = audio[: n_frames * self._FRAME_SAMPLES]
+            max_prob = 0.0
             for i in range(n_frames):
                 frame = usable[i * self._FRAME_SAMPLES : (i + 1) * self._FRAME_SAMPLES]
                 window = np.concatenate([self._context, frame]).reshape(1, -1)
                 self._context = frame[-self._CONTEXT_SAMPLES :].copy()
-                probs, hn, cn = self._session.run(
+                probs, hn, cn = session.run(
                     None,
                     {"input": window, "h": self._h, "c": self._c},
                 )
@@ -136,7 +152,7 @@ class SileroVADDetector:
                 prob = float(np.max(probs))
                 if prob > max_prob:
                     max_prob = prob
-        return max_prob
+            return max_prob
 
 
 class LocalWhisperSTT:
@@ -157,7 +173,18 @@ class LocalWhisperSTT:
 
     @property
     def is_configured(self) -> bool:
-        return bool(WhisperModel is not None and (self.model_dir / "model.bin").is_file())
+        return bool(_has_package("faster_whisper") and (self.model_dir / "model.bin").is_file())
+
+    @property
+    def is_loaded(self) -> bool:
+        return self._model is not None
+
+    def unload(self) -> bool:
+        with self._load_lock:
+            with self._infer_lock:
+                had_model = self._model is not None
+                self._model = None
+        return had_model
 
     def _ensure_model(self) -> Any:
         if self._model is not None:
@@ -167,7 +194,8 @@ class LocalWhisperSTT:
                 return self._model
             if not self.is_configured:
                 raise RuntimeError(f"Modelo faster-whisper local ausente em: {self.model_dir}")
-            assert WhisperModel is not None
+            from faster_whisper import WhisperModel
+
             threads = max(2, min(8, (os.cpu_count() or 4) // 2))
             self._model = WhisperModel(
                 str(self.model_dir),

@@ -65,6 +65,20 @@ export const TopBar: React.FC<{
                   MOCK
                 </span>
               )}
+              {state?.performance?.economy_mode && (
+                <button
+                  onClick={onOpenSettings}
+                  title="Modo Economia (PC Fraco) ativo — clique para configurar"
+                  className="px-1.5 py-[1px] rounded text-[9px] font-bold tracking-wider shrink-0 border cursor-pointer hover:opacity-85 transition"
+                  style={{
+                    background: 'var(--accent-good-soft)',
+                    borderColor: 'var(--accent-good-border)',
+                    color: 'var(--accent-good)',
+                  }}
+                >
+                  ECO
+                </button>
+              )}
               {!wsConnected && (
                 <span
                   className="px-1.5 py-[1px] rounded text-[9px] font-bold shrink-0"

@@ -93,12 +93,15 @@ export const VoiceOrbDock: React.FC<{
           ctx.clearRect(0, 0, w, h);
 
           const f = fastStateRef.current;
-          const isSpeaking = Boolean(f?.is_speaking);
-          const isPtt = f?.voice_status === 'ptt_recording';
-          const isListening = Boolean(f && f.voice_status !== 'disabled');
+          const isConnected = Boolean(f?.connected);
+          const isSpeaking = isConnected && Boolean(f?.is_speaking);
+          const isPtt = isConnected && f?.voice_status === 'ptt_recording';
+          const isListening = isConnected && Boolean(f && f.voice_status !== 'disabled');
           const isLight = themeRef.current === 'light';
 
-          const targetRms = isSpeaking
+          const targetRms = !isConnected
+            ? 0.04
+            : isSpeaking
             ? Math.max(0.18, f?.output_rms ?? 0.22)
             : isPtt
             ? Math.max(0.24, (f?.voice_rms ?? 0) * 6.0)
@@ -109,11 +112,16 @@ export const VoiceOrbDock: React.FC<{
 
           const cx = w / 2;
           const cy = h / 2;
-          const breath = Math.sin(phase * 0.85) * 0.85;
+          const breath = !isConnected
+            ? Math.sin(phase * 0.65) * 1.1
+            : Math.sin(phase * 0.85) * 0.85;
           const baseR = 16.0 + breath * 0.75 + smoothLevel * 4.8;
 
           const haloGrad = ctx.createRadialGradient(cx, cy, baseR * 0.35, cx, cy, baseR + 9.0);
-          if (isSpeaking) {
+          if (!isConnected) {
+            haloGrad.addColorStop(0, isLight ? 'rgba(100, 116, 139, 0.26)' : 'rgba(148, 163, 184, 0.28)');
+            haloGrad.addColorStop(1, 'rgba(148, 163, 184, 0)');
+          } else if (isSpeaking) {
             haloGrad.addColorStop(0, 'rgba(56, 189, 248, 0.58)');
             haloGrad.addColorStop(0.55, 'rgba(99, 102, 241, 0.28)');
             haloGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
@@ -137,9 +145,11 @@ export const VoiceOrbDock: React.FC<{
           const pts = 40;
           for (let i = 0; i <= pts; i++) {
             const ang = (i / pts) * Math.PI * 2;
-            const wave =
-              Math.sin(ang * 3 + phase * 1.9) * (smoothLevel * 2.8) +
-              Math.cos(ang * 5 - phase * 1.3) * (smoothLevel * 1.2);
+            const amp = !isConnected ? 0.55 : smoothLevel;
+            const wave = !isConnected
+              ? Math.sin(ang * 3 + phase * 1.05) * amp + Math.cos(ang * 4 - phase * 0.7) * (amp * 0.45)
+              : Math.sin(ang * 3 + phase * 1.9) * (smoothLevel * 2.8) +
+                Math.cos(ang * 5 - phase * 1.3) * (smoothLevel * 1.2);
             const r = baseR + wave;
             const x = cx + Math.cos(ang) * r;
             const y = cy + Math.sin(ang) * r;
@@ -149,7 +159,11 @@ export const VoiceOrbDock: React.FC<{
           ctx.closePath();
 
           const orbGrad = ctx.createRadialGradient(cx - 5, cy - 5, 2.5, cx, cy, baseR + 3);
-          if (isSpeaking) {
+          if (!isConnected) {
+            orbGrad.addColorStop(0, isLight ? '#e2e8f0' : '#cbd5e1');
+            orbGrad.addColorStop(0.55, isLight ? '#94a3b8' : '#64748b');
+            orbGrad.addColorStop(1, isLight ? '#475569' : '#334155');
+          } else if (isSpeaking) {
             orbGrad.addColorStop(0, '#e0f2fe');
             orbGrad.addColorStop(0.45, '#38bdf8');
             orbGrad.addColorStop(1, '#4f46e5');
@@ -179,17 +193,22 @@ export const VoiceOrbDock: React.FC<{
     };
   }, [subscribeFast]);
 
+  const isConnected = Boolean(state?.session.connected);
   const micOn = Boolean(state?.voice.enabled);
-  const isSpeaking = Boolean(state?.voice.is_speaking);
-  const isPtt = state?.voice.status === 'ptt_recording';
-  const statusLabel = isSpeaking
+  const isSpeaking = isConnected && Boolean(state?.voice.is_speaking);
+  const isPtt = isConnected && state?.voice.status === 'ptt_recording';
+  const statusLabel = !isConnected
+    ? 'EM ESPERA'
+    : isSpeaking
     ? 'FALANDO'
     : isPtt
     ? 'PTT ATIVO'
     : micOn
     ? 'ESCUTANDO'
     : 'PAUSADO';
-  const statusStyle = isSpeaking
+  const statusStyle = !isConnected
+    ? { color: 'var(--text-muted)' }
+    : isSpeaking
     ? { color: 'var(--accent-sky)' }
     : isPtt || micOn
     ? { color: 'var(--accent-good)' }
@@ -197,13 +216,15 @@ export const VoiceOrbDock: React.FC<{
 
   const activeVoiceId = state?.voice.active_voice_id || 'piper:pt_BR-faber-medium';
   const activeVoice = voices.find((v) => v.id === activeVoiceId);
-  const shortVoiceLabel = activeVoice ? activeVoice.label.split('(')[0].trim() : 'Antônio';
+  const shortVoiceLabel = activeVoice ? activeVoice.label.split('(')[0].trim() : 'Faber';
 
   const lastFeed = state?.feed?.length ? state.feed[state.feed.length - 1] : null;
   const caption = voiceError
     ? voiceError
     : selectingVoiceId
     ? 'Preparando voz selecionada...'
+    : !isConnected
+    ? 'Aguardando sessão do iRacing (chat e voz em standby)'
     : state?.voice.last_heard && isPtt
     ? state.voice.last_heard
     : lastFeed?.text

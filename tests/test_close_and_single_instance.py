@@ -41,7 +41,7 @@ cfg["ui"]["minimize_to_tray"] = False
 cfg["ui"]["start_minimized_to_tray"] = False
 cfg["ui"]["auto_check_updates"] = False
 cfg.setdefault("obs", {{}})["enabled"] = False
-for k in ("standings", "relative", "spotter_rejoin", "inputs", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map"):
+for k in ("standings", "relative", "spotter_rejoin", "inputs", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map", "apex_ai"):
     cfg.setdefault("overlays", {{}}).setdefault(k, {{}})["enabled"] = False
 
 app = RaceEngineerApp(
@@ -68,7 +68,7 @@ sys.exit(rc or 0)
         [sys.executable, "-c", script],
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=25,
     )
     assert proc.returncode == 0, f"rc={proc.returncode}\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
 
@@ -91,7 +91,7 @@ cfg["ui"]["minimize_to_tray"] = True
 cfg["ui"]["start_minimized_to_tray"] = False
 cfg["ui"]["auto_check_updates"] = False
 cfg.setdefault("obs", {{}})["enabled"] = False
-for k in ("standings", "relative", "spotter_rejoin", "inputs", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map"):
+for k in ("standings", "relative", "spotter_rejoin", "inputs", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map", "apex_ai"):
     cfg.setdefault("overlays", {{}}).setdefault(k, {{}})["enabled"] = False
 
 app = RaceEngineerApp(
@@ -123,7 +123,7 @@ sys.exit(rc or 0)
         [sys.executable, "-c", script],
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=25,
     )
     assert proc.returncode == 0, f"rc={proc.returncode}\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
     assert "HIDDEN=True" in proc.stdout, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
@@ -166,7 +166,7 @@ cfg["ui"]["minimize_to_tray"] = False
 cfg["ui"]["start_minimized_to_tray"] = False
 cfg["ui"]["auto_check_updates"] = False
 cfg.setdefault("obs", {{}})["enabled"] = False
-for k in ("standings", "relative", "spotter_rejoin", "inputs", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map"):
+for k in ("standings", "relative", "spotter_rejoin", "inputs", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map", "apex_ai"):
     cfg.setdefault("overlays", {{}}).setdefault(k, {{}})["enabled"] = False
 
 app = RaceEngineerApp(

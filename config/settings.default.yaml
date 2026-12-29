@@ -127,6 +127,12 @@ overlays:
     y: 1268
     w: 470
     h: 98
+  apex_ai:
+    enabled: false
+    x: null
+    y: null
+    w: 420
+    h: 116
 obs:
   enabled: true
   port: 4747

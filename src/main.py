@@ -203,6 +203,8 @@ class RaceEngineerApp:
             overlay_state_getter=self._get_overlays_snapshot,
             ui_nav_handler=self.request_ui_navigation,
             volume_handler=self._apply_volume_action,
+            speech_speed_handler=self._apply_speech_speed_action,
+            voice_switch_handler=self._apply_voice_switch_action,
             max_history_turns=int(ai_cfg.get("history_turns", 6)),
             provider_priority=ai_cfg.get("provider_priority"),
             providers_config=ai_cfg.get("providers"),
@@ -303,6 +305,7 @@ class RaceEngineerApp:
             "delta_bar",
             "mini_fuel",
             "track_map",
+            "apex_ai",
         )
         ov_patch: dict[str, Any] = {"scale": 1.0, "opacity": 0.95}
         for oid in overlay_ids:
@@ -353,6 +356,90 @@ class RaceEngineerApp:
             new_pct = self.audio.volume_pct
         self.apply_settings_update({"audio": {"volume": new_pct}, "_silent": True})
         return new_pct
+
+    def _apply_speech_speed_action(self, mode: str, value: float) -> str:
+        if isinstance(self.tts, PiperTTSClient):
+            base_spd = float(self.tts.speed)
+            raw_new = value if mode == "set" else (base_spd + value)
+            new_spd = round(max(0.75, min(1.65, raw_new)), 2)
+            self.apply_settings_update({"audio": {"piper_speed": new_spd}, "_silent": True})
+            return f"velocidade de fala ajustada para {new_spd:.2f}x"
+        if isinstance(self.tts, EdgeTTSClient):
+            cur_raw = str(self.tts.rate or "+40%").strip().replace("%", "")
+            try:
+                cur_pct = int(cur_raw)
+            except ValueError:
+                cur_pct = 40
+            if mode == "set":
+                new_pct = int(round((value - 1.0) * 100))
+            else:
+                new_pct = cur_pct + int(round(value * 100))
+            new_pct = max(-25, min(65, new_pct))
+            rate_str = f"{new_pct:+d}%"
+            self.apply_settings_update({"audio": {"edge_rate": rate_str}, "_silent": True})
+            return f"velocidade de fala ajustada para {rate_str}"
+        raw_cur = float((self.settings.get("audio") or {}).get("piper_speed", 1.18))
+        new_spd = round(max(0.75, min(1.65, value if mode == "set" else (raw_cur + value))), 2)
+        self.apply_settings_update({"audio": {"piper_speed": new_spd}, "_silent": True})
+        return f"velocidade de fala ajustada para {new_spd:.2f}x"
+
+    def _apply_voice_switch_action(self, requested: str) -> tuple[bool, str]:
+        import unicodedata
+
+        def _norm(txt: str) -> str:
+            nfkd = unicodedata.normalize("NFKD", (txt or "").lower())
+            return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).strip()
+
+        def _short(entry: dict[str, Any]) -> str:
+            return str(entry.get("label") or entry.get("voice") or "").split("(")[0].strip()
+
+        req = _norm(requested)
+        catalog = list_voice_catalog()
+        available = [e for e in catalog if e.get("installed")]
+        avail_names = [_short(e) for e in available]
+        avail_str = ", ".join(avail_names) if avail_names else "nenhuma instalada"
+
+        target: dict[str, Any] | None = None
+        if req in ("feminina", "mulher", "voz feminina", "voz de mulher"):
+            fem_avail = [e for e in available if e.get("gender") == "F"]
+            if fem_avail:
+                target = next((e for e in fem_avail if "francisca" in _norm(_short(e))), fem_avail[0])
+            else:
+                target = next((e for e in catalog if e.get("gender") == "F"), None)
+        elif req in ("masculina", "homem", "voz masculina", "voz de homem"):
+            masc_avail = [e for e in available if e.get("gender") == "M"]
+            if masc_avail:
+                target = next((e for e in masc_avail if "faber" in _norm(_short(e))), masc_avail[0])
+            else:
+                target = next((e for e in catalog if e.get("gender") == "M"), None)
+        else:
+            for e in catalog:
+                short_n = _norm(_short(e))
+                if req and (
+                    req == _norm(str(e.get("id") or ""))
+                    or req == _norm(str(e.get("voice") or ""))
+                    or req == short_n
+                    or req in short_n
+                    or short_n in req
+                ):
+                    target = e
+                    break
+
+        if target is None:
+            return False, f"Não encontrei essa voz. As disponíveis agora são: {avail_str}."
+
+        short_target = _short(target)
+        if not target.get("installed"):
+            if target.get("provider") == "piper":
+                return (
+                    False,
+                    f"A voz {short_target} ainda não está baixada e não vou fazer download durante a corrida. "
+                    f"Disponíveis agora: {avail_str}. Você pode baixar nas Configurações quando sair da pista.",
+                )
+            return False, f"A voz {short_target} não está disponível agora. Disponíveis: {avail_str}."
+
+        self.select_voice(str(target["id"]), download_if_missing=False, speak_sample=False)
+        return True, f"voz alterada para {short_target}"
 
     def select_voice(
         self,
@@ -473,6 +560,8 @@ class RaceEngineerApp:
     def _on_radio_play(self, key: str, text: str) -> None:
         print(f"\n[RADIO] ({key}) {text}", flush=True)
         self._add_feed("radio", f"RÁDIO · {key}", text)
+        if key and not key.startswith("ai_reply_") and not key.startswith("voice_sample_"):
+            self.strategist.record_radio_callout(self.latest_state, key, text)
 
     def _on_voice_command(self, command: str) -> None:
         if not self.latest_state.connected:

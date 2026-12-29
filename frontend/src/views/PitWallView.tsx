@@ -130,7 +130,10 @@ export const PitWallView: React.FC<{
     return () => window.cancelAnimationFrame(raf);
   }, [lastFeedKey]);
 
+  const isConnected = Boolean(state?.session.connected);
+
   const submitCommand = async (raw?: string) => {
+    if (!isConnected) return;
     const txt = (raw ?? cmdText).trim();
     if (!txt || sending) return;
     if (!raw) setCmdText('');
@@ -471,7 +474,13 @@ export const PitWallView: React.FC<{
             <span
               className="px-2 py-0.5 rounded-full text-[0.625rem] font-bold border shrink-0"
               style={
-                state?.voice.is_speaking
+                !isConnected
+                  ? {
+                      background: 'var(--bg-tile)',
+                      borderColor: 'var(--border-app)',
+                      color: 'var(--text-muted)',
+                    }
+                  : state?.voice.is_speaking
                   ? {
                       background: 'var(--accent-sky-soft)',
                       borderColor: 'var(--accent-sky-border)',
@@ -490,7 +499,9 @@ export const PitWallView: React.FC<{
                     }
               }
             >
-              {state?.voice.is_speaking
+              {!isConnected
+                ? 'EM ESPERA'
+                : state?.voice.is_speaking
                 ? 'FALANDO'
                 : state?.voice.status === 'ptt_recording'
                 ? 'PTT ATIVO'
@@ -508,9 +519,13 @@ export const PitWallView: React.FC<{
           >
             {feed.length === 0 ? (
               <div className="my-auto flex flex-col items-center justify-center text-center px-3 py-1">
-                <div className="text-xs 2xl:text-sm font-medium text-app-secondary mb-0.5">Pronto no rádio, piloto.</div>
+                <div className="text-xs 2xl:text-sm font-medium text-app-secondary mb-0.5">
+                  {isConnected ? 'Pronto no rádio, piloto.' : 'Simulador em espera'}
+                </div>
                 <div className="text-[0.68rem] 2xl:text-xs text-app-muted max-w-xs">
-                  Chame “Apex” ou “Engenheiro”, segure seu PTT ou use um atalho abaixo.
+                  {isConnected
+                    ? 'Chame “Apex” ou “Engenheiro”, segure seu PTT ou use um atalho abaixo.'
+                    : 'Entre em uma sessão no iRacing (ou abra no modo Mock) para conversar com o engenheiro.'}
                 </div>
               </div>
             ) : (
@@ -561,8 +576,9 @@ export const PitWallView: React.FC<{
               <button
                 key={q.label}
                 onClick={() => submitCommand(q.prompt)}
-                className="chip-btn px-1.5 py-1 2xl:py-1.5 rounded-lg text-[0.68rem] 2xl:text-xs font-medium whitespace-nowrap"
-                title={q.prompt}
+                disabled={!isConnected || sending}
+                className="chip-btn px-1.5 py-1 2xl:py-1.5 rounded-lg text-[0.68rem] 2xl:text-xs font-medium whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+                title={isConnected ? q.prompt : 'Aguardando sessão do iRacing'}
               >
                 {q.label}
               </button>
@@ -580,12 +596,13 @@ export const PitWallView: React.FC<{
               type="text"
               value={cmdText}
               onChange={(e) => setCmdText(e.target.value)}
-              placeholder="Pergunte ao Apex ou peça box..."
-              className="input-field flex-1 min-w-0 h-8 2xl:h-9 px-2.5 2xl:px-3 rounded-xl text-xs 2xl:text-sm"
+              disabled={!isConnected}
+              placeholder={isConnected ? 'Pergunte ao Apex ou peça box...' : 'Aguardando sessão do iRacing (chat bloqueado)...'}
+              className="input-field flex-1 min-w-0 h-8 2xl:h-9 px-2.5 2xl:px-3 rounded-xl text-xs 2xl:text-sm disabled:opacity-55 disabled:cursor-not-allowed"
             />
             <button
               type="submit"
-              disabled={sending || !cmdText.trim()}
+              disabled={!isConnected || sending || !cmdText.trim()}
               className="h-8 2xl:h-9 px-2.5 2xl:px-3 shrink-0 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-semibold text-xs flex items-center gap-1 transition disabled:bg-[var(--bg-hover)] disabled:text-[var(--text-muted)] disabled:border disabled:border-[var(--border-strong)] disabled:cursor-not-allowed"
             >
               <Send className="w-3.5 h-3.5" />

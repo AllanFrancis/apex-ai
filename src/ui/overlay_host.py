@@ -212,6 +212,16 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
 
     state_lock = threading.Lock()
     shared_state = RaceState()
+    apex_live: dict[str, Any] = {
+        "voice_enabled": False,
+        "voice_status": "disabled",
+        "voice_rms": 0.0,
+        "output_rms": 0.0,
+        "is_speaking": False,
+        "last_pilot": None,
+        "last_reply": None,
+        "last_action": None,
+    }
     track_points_cache: dict[str, list[tuple[float, float]]] = {}
     stop_event = threading.Event()
     last_reset_seq = {"value": 0}
@@ -222,6 +232,10 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
     def _get_state() -> RaceState:
         with state_lock:
             return shared_state
+
+    def _get_apex_live() -> dict[str, Any]:
+        with state_lock:
+            return dict(apex_live)
 
     def _get_track_points(track_name: str) -> list[tuple[float, float]] | None:
         with state_lock:
@@ -256,6 +270,7 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
         initial_config={},
         on_position_changed=_on_overlay_moved,
         get_track_points=_get_track_points,
+        get_apex_live=_get_apex_live,
     )
 
     def _apply_cfg(cfg: dict[str, Any]) -> None:
@@ -295,11 +310,31 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
                                     continue
                                 with state_lock:
                                     apply_bridge_messages_to_state(shared_state, msg)
-                                    if msg.get("type") == "state":
+                                    mtype = msg.get("type")
+                                    if mtype == "fast":
+                                        apex_live["voice_rms"] = float(msg.get("voice_rms") or 0.0)
+                                        apex_live["output_rms"] = float(msg.get("output_rms") or 0.0)
+                                        apex_live["is_speaking"] = bool(msg.get("is_speaking", False))
+                                        if msg.get("voice_status") is not None:
+                                            apex_live["voice_status"] = str(msg.get("voice_status") or "disabled")
+                                    elif mtype == "state":
                                         pts = msg.get("track_map_points")
                                         tname = shared_state.track_name
                                         if isinstance(pts, list) and tname and tname != "Unknown":
                                             track_points_cache[tname] = [(float(p[0]), float(p[1])) for p in pts if len(p) >= 2]
+                                        voice_msg = msg.get("voice")
+                                        if isinstance(voice_msg, dict):
+                                            apex_live["voice_enabled"] = bool(voice_msg.get("enabled", False))
+                                            apex_live["voice_status"] = str(voice_msg.get("status") or "disabled")
+                                            apex_live["is_speaking"] = bool(voice_msg.get("is_speaking", False))
+                                        feed_msg = msg.get("feed")
+                                        if isinstance(feed_msg, list):
+                                            for kind_key, target_key in (("pilot", "last_pilot"), ("radio", "last_reply"), ("pit", "last_action")):
+                                                found = next(
+                                                    (it for it in reversed(feed_msg) if isinstance(it, dict) and it.get("kind") == kind_key),
+                                                    None,
+                                                )
+                                                apex_live[target_key] = dict(found) if found is not None else None
                                 if msg.get("type") == "state":
                                     ov_cfg = msg.get("overlays")
                                     if isinstance(ov_cfg, dict):

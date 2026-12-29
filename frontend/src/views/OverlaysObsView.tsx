@@ -12,6 +12,7 @@ const OVERLAY_LIST: Array<{ id: string; title: string; desc: string }> = [
   { id: 'delta_bar', title: 'Delta Bar F1', desc: 'Delta ao vivo contra melhor e ótima volta' },
   { id: 'mini_fuel', title: 'Mini Combustível', desc: 'Tanque, autonomia, margem e box sugerido' },
   { id: 'track_map', title: 'Mapa da Pista', desc: 'Posição dos carros + Pit Exit Ghost' },
+  { id: 'apex_ai', title: 'Apex AI Ao Vivo', desc: 'Orbe animada da IA, transcrição e ações no Monitor 1' },
 ];
 
 export const OverlaysObsView: React.FC<{
@@ -87,7 +88,7 @@ export const OverlaysObsView: React.FC<{
           <div>
             <h2 className="text-[16px] font-semibold text-app-primary">Overlays Transparentes & OBS</h2>
             <p className="text-[11.5px] text-app-muted mt-0.5">
-              Controle os 9 overlays sobre o iRacing (Borderless) ou adicione no OBS Studio sem atualizar cache.
+              Controle os 10 overlays sobre o iRacing (Borderless) ou adicione no OBS Studio sem atualizar cache.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

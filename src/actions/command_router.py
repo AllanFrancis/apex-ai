@@ -20,6 +20,7 @@ VALID_OVERLAY_IDS = (
     "delta_bar",
     "mini_fuel",
     "track_map",
+    "apex_ai",
 )
 OVERLAY_LABELS = {
     "standings": "overlay de grid",
@@ -31,6 +32,7 @@ OVERLAY_LABELS = {
     "delta_bar": "barra de delta",
     "mini_fuel": "mini overlay de combustível",
     "track_map": "mapa da pista",
+    "apex_ai": "overlay do Apex AI",
     "all": "todos os overlays",
 }
 
@@ -64,6 +66,9 @@ ALLOWED_ACTIONS = {
     "navigate_ui",
     "set_volume",
     "adjust_volume",
+    "set_speech_speed",
+    "adjust_speech_speed",
+    "set_voice",
 }
 
 
@@ -100,6 +105,10 @@ def _fix_stt_typos(norm: str) -> str:
     fixed = re.sub(r"\b(?:4|quatro|cola)\s+condicao\s+do\s+(?:carro|cao)\b", "qual a condicao do carro", fixed)
     fixed = re.sub(r"\bcondicao\s+do\s+cao\b", "condicao do carro", fixed)
     fixed = re.sub(r"\bcontos\s+acidente\s*s?\s*seutive\b", "quantos incidentes eu tive", fixed)
+    fixed = re.sub(r"\brepair\s+o\s+rapido\b", "reparo rapido", fixed)
+    fixed = re.sub(r"\bcall\s+plan\s+de\s+box\b", "qual o plano de box", fixed)
+    fixed = re.sub(r"\bcomo\s+tal\s+desgaste\b", "como ta o desgaste", fixed)
+    fixed = re.sub(r"\bsof(?:icais|\s+cais)\b", "qual o sof", fixed)
     return fixed
 
 
@@ -411,11 +420,68 @@ class CommandRouter:
             if re.search(r"\balto\b", norm):
                 return [CommandAction("set_volume", {"percent": 90})]
 
-        if any(w in norm for w in ("volume", "audio", "voz", "som")):
+        if any(w in norm for w in ("volume", "audio", "voz", "som")) and "velocidade" not in norm:
             if re.search(r"\b(aumenta|aumentar|sobe|subir|mais alto|eleva)\b", norm):
                 return [CommandAction("adjust_volume", {"delta": 15})]
             if re.search(r"\b(abaixa|abaixar|baixa|baixar|diminui|diminuir|reduz|reduzir|mais baixo)\b", norm):
                 return [CommandAction("adjust_volume", {"delta": -15})]
+        return []
+
+    @staticmethod
+    def _parse_speech_speed_actions(norm: str) -> list[CommandAction]:
+        has_voice_ctx = bool(
+            re.search(r"\b(fala|falar|voz|velocidade|engenheiro|apex|audio|ritmo da fala)\b", norm)
+        )
+        m_num = re.search(
+            r"\bvelocidade\s+(?:da\s+(?:fala|voz)|do\s+(?:engenheiro|apex))?\s*(?:para|pra|pro|em|no|a|de)?\s*(\d(?:[.,]\d{1,2})?|\d{2,3}\s*%)\b",
+            norm,
+        )
+        if m_num and has_voice_ctx:
+            raw_val = m_num.group(1).replace(" ", "").replace(",", ".")
+            if raw_val.endswith("%"):
+                spd = max(0.75, min(1.65, float(raw_val[:-1]) / 100.0))
+            else:
+                spd = max(0.75, min(1.65, float(raw_val)))
+            return [CommandAction("set_speech_speed", {"speed": round(spd, 2)})]
+        if has_voice_ctx and re.search(r"\bvelocidade\s+(?:normal|padrao)\b", norm):
+            return [CommandAction("set_speech_speed", {"speed": 1.18})]
+        if re.search(
+            r"\b(?:fala|falar|responde|responder)\s+(?:um\s+pouco\s+|bem\s+)?mais\s+rapido\b"
+            r"|\b(?:aumenta|aumentar|sobe|subir|acelera|acelerar)\s+(?:a\s+)?velocidade\s+(?:da\s+(?:fala|voz)|de\s+fala)\b"
+            r"|\b(?:acelera|acelerar)\s+(?:a\s+)?(?:fala|voz)\b",
+            norm,
+        ):
+            return [CommandAction("adjust_speech_speed", {"delta": 0.15})]
+        if re.search(
+            r"\b(?:fala|falar|responde|responder)\s+(?:um\s+pouco\s+|bem\s+)?mais\s+(?:devagar|lento|lenta|calmo|calma)\b"
+            r"|\b(?:diminui|diminuir|abaixa|abaixar|reduz|reduzir|desacelera|desacelerar)\s+(?:a\s+)?velocidade\s+(?:da\s+(?:fala|voz)|de\s+fala)\b"
+            r"|\b(?:desacelera|desacelerar)\s+(?:a\s+)?(?:fala|voz)\b",
+            norm,
+        ):
+            return [CommandAction("adjust_speech_speed", {"delta": -0.15})]
+        return []
+
+    @staticmethod
+    def _parse_voice_switch_actions(norm: str) -> list[CommandAction]:
+        if any(q in norm for q in ("como trocar", "como mudar", "quais vozes", "que vozes", "quantas vozes", "lista de vozes", "outras vozes")):
+            return []
+        has_switch_verb = bool(
+            re.search(
+                r"\b(troca|trocar|muda|mudar|altera|alterar|coloca|colocar|bota|botar|usa|usar|ativa|ativar|volta|voltar|escolhe|escolher|poe|por)\b",
+                norm,
+            )
+        )
+        if not has_switch_verb:
+            return []
+        voice_names = ("faber", "cadu", "jeff", "edresson", "antonio", "francisca", "duarte", "raquel")
+        has_voice_word = bool(re.search(r"\b(voz|vozes)\b", norm))
+        for vname in voice_names:
+            if re.search(rf"\b{vname}\b", norm) and (has_voice_word or any(p in norm for p in ("para ", "pra ", "pro "))):
+                return [CommandAction("set_voice", {"voice": vname})]
+        if re.search(r"\bvoz\s+(?:feminina|de\s+mulher)\b", norm):
+            return [CommandAction("set_voice", {"voice": "feminina"})]
+        if re.search(r"\bvoz\s+(?:masculina|de\s+homem)\b", norm):
+            return [CommandAction("set_voice", {"voice": "masculina"})]
         return []
 
     @staticmethod
@@ -563,15 +629,21 @@ class CommandRouter:
                 "qual a programacao",
                 "quais servicos",
                 "o que vou fazer no box",
+                "qual o plano de box",
+                "plano de box",
             )
         ):
             return []
 
-        if any(
+        if "overlay" not in norm and any(
             p in norm
             for p in (
                 "limpa tudo",
                 "limpar tudo",
+                "desativa tudo",
+                "desativar tudo",
+                "desmarca tudo",
+                "desmarcar tudo",
                 "limpa o box",
                 "limpar o box",
                 "limpa box",
@@ -725,22 +797,38 @@ class CommandRouter:
             actions.append(chat_act)
 
         has_pit_service_action = any(
-            a.name not in ("send_chat_macro", "send_chat_text", "set_overlay", "set_overlays_locked", "navigate_ui", "set_volume", "adjust_volume")
+            a.name
+            not in (
+                "send_chat_macro",
+                "send_chat_text",
+                "set_overlay",
+                "set_overlays_locked",
+                "navigate_ui",
+                "set_volume",
+                "adjust_volume",
+                "set_speech_speed",
+                "adjust_speech_speed",
+                "set_voice",
+            )
             for a in actions
         )
         if is_exclusive_service and has_pit_service_action and all(a.name != "clear_all" for a in actions):
             actions = [a for a in actions if a.name != "clear_tires"]
             actions.insert(0, CommandAction("clear_all"))
 
-        # Volume da voz da IA (preset / ajuste / mudo)
+        # Volume, velocidade da fala e troca de voz da IA
         vol_actions = CommandRouter._parse_volume_actions(norm)
         actions.extend(vol_actions)
+        speed_actions = CommandRouter._parse_speech_speed_actions(norm)
+        actions.extend(speed_actions)
+        voice_actions = CommandRouter._parse_voice_switch_actions(norm)
+        actions.extend(voice_actions)
 
         # Navegacao de telas no programa Apex AI vs controle de overlays no Monitor 1
         nav_actions = CommandRouter._parse_ui_navigation_actions(norm)
         if nav_actions:
             actions.extend(nav_actions)
-        else:
+        elif not voice_actions:
             overlay_actions = CommandRouter._parse_overlay_actions(norm)
             actions.extend(overlay_actions)
 
@@ -759,13 +847,13 @@ class CommandRouter:
 
         want_hide = bool(
             re.search(
-                r"\b(oculta|ocultar|oculto|ocultou|esconde|esconder|desativa|desativar|desliga|desligar|fecha|fechar|tira|tirar|remove|remover|some|sumir|desabilita|desabilitar)\b",
+                r"\b(oculta|ocultar|oculto|ocultou|ocultaram|esconde|esconder|desativa|desativar|desativou|desativaram|desliga|desligar|fecha|fechar|tira|tirar|remove|remover|some|sumir|desabilita|desabilitar)\b",
                 norm,
             )
         )
         want_show = bool(
             re.search(
-                r"\b(ativa|ativar|liga|ligar|mostra|mostrar|exibe|exibir|abre|abrir|coloca|colocar|habilita|habilitar|volta|voltar)\b",
+                r"\b(ativa|ativar|ativou|ativaram|ativando|liga|ligar|ligou|ligaram|mostra|mostrar|mostrou|mostrando|exibe|exibir|abre|abrir|coloca|colocar|habilita|habilitar|volta|voltar)\b",
                 norm,
             )
         )
@@ -802,6 +890,12 @@ class CommandRouter:
             )
         ):
             targets.append("track_map")
+        if (
+            re.search(r"\b(orbe|bolinha)\s+(?:do|da)\s+(?:apex|ia|engenheiro)\b", norm)
+            or re.search(r"\b(?:overlay|overlays|overland|overlands|uber|ubers)\s+(?:do|da)\s+(?:apex|ia|engenheiro)\b", norm)
+            or bool(re.search(r"\bapex\s+ai\b", norm))
+        ):
+            targets.append("apex_ai")
 
         if targets:
             # Evita falso positivo em perguntas sem mencao de overlay/tela quando fala de "volante" ou similar
@@ -830,6 +924,9 @@ class CommandRouter:
                     "mapa",
                     "track map",
                     "tela",
+                    "orbe",
+                    "bolinha",
+                    "apex ai",
                 )
             ):
                 return [CommandAction("set_overlay", {"target": t, "enabled": enabled}) for t in targets]
@@ -920,6 +1017,24 @@ class CommandRouter:
                 clamped_d = max(-100, min(100, delta))
                 if clamped_d != 0:
                     validated.append(CommandAction("adjust_volume", {"delta": clamped_d}))
+            elif name == "set_speech_speed":
+                try:
+                    spd = float(params.get("speed", 1.18))
+                except (TypeError, ValueError):
+                    continue
+                validated.append(CommandAction("set_speech_speed", {"speed": round(max(0.75, min(1.65, spd)), 2)}))
+            elif name == "adjust_speech_speed":
+                try:
+                    delta = float(params.get("delta", 0.0))
+                except (TypeError, ValueError):
+                    continue
+                clamped_s = round(max(-0.5, min(0.5, delta)), 2)
+                if clamped_s != 0.0:
+                    validated.append(CommandAction("adjust_speech_speed", {"delta": clamped_s}))
+            elif name == "set_voice":
+                v_name = " ".join(str(params.get("voice") or "").split())[:40].strip()
+                if v_name:
+                    validated.append(CommandAction("set_voice", {"voice": v_name}))
             elif name == "set_overlay":
                 target = str(params.get("target") or "").strip().lower()
                 if target in VALID_OVERLAY_IDS or target == "all":
@@ -938,8 +1053,11 @@ class CommandRouter:
         overlay_handler: Callable[[dict[str, Any]], None] | None = None,
         ui_nav_handler: Callable[[str, str | None], None] | None = None,
         volume_handler: Callable[[str, int], int] | None = None,
+        speech_speed_handler: Callable[[str, float], str] | None = None,
+        voice_switch_handler: Callable[[str], tuple[bool, str]] | None = None,
+        out_errors: list[str] | None = None,
     ) -> list[str]:
-        """Executa apenas acoes ja validadas no PitController, OverlayManager, UI ou Volume."""
+        """Executa apenas acoes ja validadas no PitController, OverlayManager, UI ou Audio."""
         executed: list[str] = []
         prev_fuel_l = float(state.pit.pit_sv_fuel_l) if (state.pit.pit_sv_flags & 0x10) else 0.0
         prev_announce = pit._announce_confirmations if pit is not None else False
@@ -970,6 +1088,28 @@ class CommandRouter:
                     delta = int(act.params.get("delta", 0))
                     new_pct = volume_handler("adjust", delta)
                     executed.append("áudio silenciado" if new_pct == 0 else f"volume ajustado para {new_pct}%")
+                    continue
+                if act.name == "set_speech_speed":
+                    if speech_speed_handler is None:
+                        continue
+                    spd = float(act.params.get("speed", 1.18))
+                    executed.append(speech_speed_handler("set", spd))
+                    continue
+                if act.name == "adjust_speech_speed":
+                    if speech_speed_handler is None:
+                        continue
+                    delta = float(act.params.get("delta", 0.0))
+                    executed.append(speech_speed_handler("adjust", delta))
+                    continue
+                if act.name == "set_voice":
+                    if voice_switch_handler is None:
+                        continue
+                    req_voice = str(act.params.get("voice") or "").strip()
+                    if req_voice:
+                        ok, msg = voice_switch_handler(req_voice)
+                        executed.append(msg)
+                        if not ok and out_errors is not None:
+                            out_errors.append(msg)
                     continue
                 if act.name == "set_overlay":
                     if overlay_handler is None:
@@ -1104,8 +1244,10 @@ class CommandRouter:
         overlay_handler: Callable[[dict[str, Any]], None] | None = None,
         ui_nav_handler: Callable[[str, str | None], None] | None = None,
         volume_handler: Callable[[str, int], int] | None = None,
+        speech_speed_handler: Callable[[str, float], str] | None = None,
+        voice_switch_handler: Callable[[str], tuple[bool, str]] | None = None,
     ) -> RoutedExecution:
-        """Tenta resolver comandos diretos de pit/chat/overlays/tela/volume localmente em < 2 ms."""
+        """Tenta resolver comandos diretos de pit/chat/overlays/tela/voz localmente em < 2 ms."""
         if self.is_corrupted_or_noise(text):
             return RoutedExecution(
                 handled=True,
@@ -1160,11 +1302,12 @@ class CommandRouter:
             ):
                 return RoutedExecution(
                     handled=True,
-                    reply="Não encontrei esse overlay. Os disponíveis são grid, relative, radar, inputs, spotter, pit lane, barra de delta, combustível e mapa.",
+                    reply="Não encontrei esse overlay. Os disponíveis são grid, relative, radar, inputs, spotter, pit lane, barra de delta, combustível, mapa e Apex AI.",
                     executed_descriptions=[],
                 )
             return RoutedExecution(handled=False, reply="")
 
+        exec_errors: list[str] = []
         executed = self.execute_actions(
             actions,
             state,
@@ -1172,10 +1315,15 @@ class CommandRouter:
             overlay_handler=overlay_handler,
             ui_nav_handler=ui_nav_handler,
             volume_handler=volume_handler,
+            speech_speed_handler=speech_speed_handler,
+            voice_switch_handler=voice_switch_handler,
+            out_errors=exec_errors,
         )
         if not executed:
             return RoutedExecution(handled=False, reply="")
 
+        if len(executed) == 1 and exec_errors:
+            return RoutedExecution(handled=True, reply=exec_errors[0], executed_descriptions=executed)
         if executed and executed[0] == "serviços de box limpos" and len(executed) > 1:
             reply = "Confirmado: demais serviços de box desmarcados, apenas " + ", ".join(executed[1:]) + "."
         elif len(actions) == 1 and actions[0].name == "send_chat_macro" and actions[0].params.get("macro_index") == 1:
@@ -1228,6 +1376,8 @@ class CommandRouter:
                 "qual a programacao",
                 "quais servicos",
                 "o que vou fazer no box",
+                "qual o plano de box",
+                "plano de box",
             )
         ):
             domains += 1
@@ -1394,6 +1544,8 @@ class CommandRouter:
                 "qual a programacao",
                 "quais servicos",
                 "o que vou fazer no box",
+                "qual o plano de box",
+                "plano de box",
             )
         ):
             plan = decode_pit_service_plan(

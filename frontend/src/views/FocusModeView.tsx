@@ -62,7 +62,8 @@ export const FocusModeView: React.FC<{
   onSwitchToDash,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const fastRef = useRef<{ inRms: number; outRms: number; speaking: boolean; status: string }>({
+  const fastRef = useRef<{ connected: boolean; inRms: number; outRms: number; speaking: boolean; status: string }>({
+    connected: false,
     inRms: 0,
     outRms: 0,
     speaking: false,
@@ -82,6 +83,7 @@ export const FocusModeView: React.FC<{
   useEffect(() => {
     const unsub = subscribeFast((f: FastTelemetry) => {
       fastRef.current = {
+        connected: Boolean(f.connected),
         inRms: f.voice_rms || 0,
         outRms: f.output_rms || 0,
         speaking: Boolean(f.is_speaking),
@@ -111,19 +113,22 @@ export const FocusModeView: React.FC<{
           ctx.clearRect(0, 0, size, size);
 
           const f = fastRef.current;
-          const target = f.speaking
+          const target = !f.connected
+            ? 0.08
+            : f.speaking
             ? Math.min(1, f.outRms * 5.0 + 0.16)
             : f.status === 'thinking'
             ? 0.35
             : Math.min(1, f.inRms * 6.0);
           smoothLevel += (target - smoothLevel) * 0.18;
-          phase += f.speaking ? 0.08 : f.status === 'thinking' ? 0.09 : 0.03;
+          phase += !f.connected ? 0.025 : f.speaking ? 0.08 : f.status === 'thinking' ? 0.09 : 0.03;
 
           const cx = size / 2;
           const cy = size / 2;
 
           let mainColor = '47, 214, 117'; // listening emerald
-          if (f.speaking) mainColor = '56, 189, 248'; // speaking sky
+          if (!f.connected) mainColor = '148, 163, 184'; // standby slate
+          else if (f.speaking) mainColor = '56, 189, 248'; // speaking sky
           else if (f.status === 'thinking') mainColor = '245, 184, 46'; // thinking amber
           else if (f.status === 'disabled' || f.status === 'paused') mainColor = '148, 163, 184';
 
@@ -211,6 +216,7 @@ export const FocusModeView: React.FC<{
   };
 
   const handleSubmit = async (raw?: string) => {
+    if (!state?.session.connected) return;
     const txt = (raw ?? cmdText).trim();
     if (!txt || sending) return;
     if (!raw) setCmdText('');
@@ -226,7 +232,10 @@ export const FocusModeView: React.FC<{
     }
   };
 
-  const statusText = state?.voice.is_speaking
+  const isConnected = Boolean(state?.session.connected);
+  const statusText = !isConnected
+    ? 'EM ESPERA'
+    : state?.voice.is_speaking
     ? 'FALANDO'
     : state?.voice.status === 'thinking'
     ? 'PENSANDO'
@@ -236,7 +245,9 @@ export const FocusModeView: React.FC<{
     ? 'ESCUTANDO'
     : 'PAUSADO';
 
-  const statusColor = state?.voice.is_speaking
+  const statusColor = !isConnected
+    ? 'var(--text-muted)'
+    : state?.voice.is_speaking
     ? 'var(--accent-sky)'
     : state?.voice.status === 'thinking'
     ? 'var(--accent-warn)'
@@ -344,7 +355,9 @@ export const FocusModeView: React.FC<{
             <div className="text-lg sm:text-xl 2xl:text-2xl font-bold text-app-primary leading-snug px-2">
               {lastReply
                 ? lastReply.text
-                : 'Estou ouvindo, piloto. Pergunte sobre combustível, pneus, mapa ou plano de box.'}
+                : isConnected
+                ? 'Estou ouvindo, piloto. Pergunte sobre combustível, pneus, mapa ou plano de box.'
+                : 'Aguardando sessão do iRacing para ativar voz e chat.'}
             </div>
           </div>
 
@@ -622,13 +635,14 @@ export const FocusModeView: React.FC<{
                 type="text"
                 value={cmdText}
                 onChange={(e) => setCmdText(e.target.value)}
-                placeholder="Pergunte ao Apex sobre combustível, pneus, mapa ou box..."
-                className="input-field flex-1 min-w-0 h-11 px-4 rounded-xl text-sm"
+                disabled={!isConnected}
+                placeholder={isConnected ? 'Pergunte ao Apex sobre combustível, pneus, mapa ou box...' : 'Entre no iRacing para enviar mensagens...'}
+                className="input-field flex-1 min-w-0 h-11 px-4 rounded-xl text-sm disabled:opacity-55 disabled:cursor-not-allowed"
               />
               <button
                 type="submit"
-                disabled={sending || !cmdText.trim()}
-                className="h-11 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-semibold text-sm flex items-center gap-1.5 shrink-0 disabled:opacity-45"
+                disabled={!isConnected || sending || !cmdText.trim()}
+                className="h-11 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-semibold text-sm flex items-center gap-1.5 shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <Send className="w-4 h-4" /> Enviar
               </button>

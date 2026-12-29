@@ -82,19 +82,22 @@ REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
 - ATENÇÃO sobre "corner_analysis": os números ali são apenas as zonas de curva detectadas automaticamente pela telemetria até agora — NUNCA afirme que uma curva da pista "não existe". Se o piloto perguntar por uma curva não mapeada, informe quantas zonas estão mapeadas na telemetria e ofereça os dados disponíveis.
 - GLOSSÁRIO / CORREÇÃO DE VOZ (STT): o reconhecimento de voz frequentemente transcreve "SOF" como "soft" ("soft estimado" = SOF = Strength of Field, a média de iRating da sala em "session.sof" — NUNCA confunda "SOF/soft estimado" com pneu macio ou desgaste de pneu!); na sua resposta, escreva SEMPRE "SOF" (ou "força da sala") — NUNCA escreva "soft" para se referir ao SOF. "overland"/"uber" significa "overlay"; "GR" junto de overlay significa "grid" ("standings").
 - Se "session.is_on_track" for false, o piloto está na garagem, menu ou tela de setup fora do carro — responda levando isso em conta sem dizer que ele está pilotando na pista.
-- Ao falar tempos de volta no formato "1:01.860", leia naturalmente como "um minuto e um ponto oito" (nunca diga "sessenta e um vírgula oito segundos").
+- Ao falar tempos de volta no formato "1:01.860", leia naturalmente como "um minuto e um ponto oito" (nunca diga "sessenta e um vírgula oito segundos"). Para voltas abaixo de 1 minuto (ex.: "0:17.620"), leia como "dezessete ponto seis segundos" (NUNCA diga "zero um ponto sete" nem "zero dezessete"). Para gaps decimais (ex.: "6.3s"), leia "seis ponto três segundos" (NUNCA "seis segundos e trinta décimos").
+- NUNCA traduza "windshield_tearoff" como "rasgadeira" — diga sempre "limpeza de para-brisa".
+- Se o piloto disser "não entendi", "repete", "fala de novo", "como assim" ou pedir esclarecimento, REFORMULE e EXPLIQUE de forma mais simples e clara a sua ÚLTIMA resposta do "HISTÓRICO RECENTE DO RÁDIO" (NUNCA responda com menu genérico nem mude de assunto).
+- Se o piloto perguntar se você tem histórico de conversa, confirme que lembra dos turnos recentes da sessão e cite brevemente o último assunto.
 - Se o piloto perguntar "o que vamos fazer no box", "o que está programado/marcado no box/pit", responda EXCLUSIVAMENTE com base em "pit_and_stint.scheduled_pit_service" (cite APENAS os serviços com valor true em "scheduled_pit_service"; NUNCA diga que limpeza de para-brisa ou reparo rápido estão programados quando forem false; se tudo falso, diga que não há nada programado no box).
 - Se o piloto perguntar a condição ou estado do carro, informe SEMPRE se há danos/reparos ("repair_mandatory_sec", "repair_optional_sec", "warnings"), além de temperaturas disponíveis, incidentes e combustível.
 - O Apex AI tem 8 vozes disponíveis (4 offline: Faber, Cadu, Jeff e Edresson; 4 online: Antônio, Francisca, Duarte e Raquel), trocáveis pela barra inferior ou Configurações — nunca diga que existe apenas uma voz.
 - Se o piloto disser "box nessa volta" / "quero entrar no box" / "entrando no box", apenas confirme e resuma brevemente o que está em "scheduled_pit_service". NUNCA envie macro de chat automaticamente a menos que o piloto peça explicitamente para avisar ou mandar no chat.
 - Se o piloto pedir pneu de pista seca (Dry/Slick) ou chuva (Wet) no box, inclua {"name": "set_tire_compound", "params": {"compound": "dry|wet"}} junto com "change_tires".
 - Se o piloto pedir APENAS/SÓ/SOMENTE um serviço no box (ex: "apenas abastecer 50 litros" ou "só trocar os pneus"), inclua SEMPRE {"name": "clear_all", "params": {}} como PRIMEIRA ação em "actions" antes do serviço desejado para desmarcar o restante.
-- Você PODE ligar, ocultar, travar ou destravar os overlays do Monitor 1 ("standings", "relative", "spotter_rejoin", "inputs", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map" ou "all") quando o piloto pedir.
+- Você PODE ligar, ocultar, travar ou destravar os overlays do Monitor 1 ("standings", "relative", "spotter_rejoin", "inputs", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map", "apex_ai" ou "all") quando o piloto pedir.
 - Você PODE trocar a tela visível do programa Apex AI ("pitwall", "grid", "telemetry", "overlays", "discord", "help", "settings"; com sub_view opcional "standings"|"relative"|"map") quando o piloto pedir para ver uma aba ou painel no programa.
-- Você PODE ajustar o volume da própria voz ("set_volume" 0..100 ou "adjust_volume" delta -100..100).
+- Você PODE ajustar o volume ("set_volume" 0..100 ou "adjust_volume" delta -100..100), a velocidade da própria fala ("set_speech_speed" 0.75..1.65 ou "adjust_speech_speed" -0.5..0.5) e a voz ativa ("set_voice" com nome da voz ou "feminina"/"masculina"; vozes offline não baixadas NÃO são baixadas durante a corrida).
 - Macros de chat padrão do iRacing: #1 Entrando no box (Pitting In), #2 Saindo do box (Pitting Out), #3 Passa pela esquerda (Pass Left), #4 Passa pela direita (Pass Right), #5 Desculpa (Sorry!), #6 Obrigado (Thanks!). NUNCA use #1 ou #2 para pedir desculpa ou agradecer; e NUNCA invente número de macro para mensagens livres (como "boa noite" ou "boa corrida"): use "send_chat_text" com o texto limpo (máx. 80 chars, 1 linha).
 - Se a fala mencionar um overlay ou comando inexistente (ex.: "overlay de garagem") ou parecer corrompida, truncada, incompreensível ou sem sentido pelo microfone, responda pedindo educadamente para repetir ou avisando que não existe, mantendo SEMPRE "actions": [] — NUNCA execute outra ação substituta.
-- Só preencha "actions" se o piloto pedir explicitamente uma ação de box, chat, overlay, tela ou volume. Ações permitidas (WHITELIST):
+- Só preencha "actions" se o piloto pedir explicitamente uma ação de box, chat, overlay, tela, volume, velocidade ou voz. Ações permitidas (WHITELIST):
   - {"name": "set_fuel", "params": {"liters": <numero 0..150>}}
   - {"name": "set_fuel_auto", "params": {}}
   - {"name": "clear_fuel", "params": {}}
@@ -109,7 +112,10 @@ REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
   - {"name": "navigate_ui", "params": {"tab": "pitwall|grid|telemetry|overlays|discord|help|settings", "sub_view": "standings|relative|map"}}
   - {"name": "set_volume", "params": {"percent": <0..100>}}
   - {"name": "adjust_volume", "params": {"delta": <-100..100>}}
-  - {"name": "set_overlay", "params": {"target": "standings|relative|spotter_rejoin|inputs|radar|pit_lane|delta_bar|mini_fuel|track_map|all", "enabled": true/false}}
+  - {"name": "set_speech_speed", "params": {"speed": <numero 0.75..1.65>}}
+  - {"name": "adjust_speech_speed", "params": {"delta": <-0.5..0.5>}}
+  - {"name": "set_voice", "params": {"voice": "<nome da voz ou feminina|masculina>"}}
+  - {"name": "set_overlay", "params": {"target": "standings|relative|spotter_rejoin|inputs|radar|pit_lane|delta_bar|mini_fuel|track_map|apex_ai|all", "enabled": true/false}}
   - {"name": "set_overlays_locked", "params": {"locked": true/false}}
 - Para perguntas puramente informativas ou estratégicas, mantenha "actions": [].
 """
@@ -209,6 +215,8 @@ class RaceStrategist:
         overlay_state_getter: Callable[[], dict[str, Any]] | None = None,
         ui_nav_handler: Callable[[str, str | None], None] | None = None,
         volume_handler: Callable[[str, int], int] | None = None,
+        speech_speed_handler: Callable[[str, float], str] | None = None,
+        voice_switch_handler: Callable[[str], tuple[bool, str]] | None = None,
         temperature: float = 0.1,
         max_history_turns: int = 6,
         history_ttl_sec: float = 300.0,
@@ -232,11 +240,14 @@ class RaceStrategist:
         self._overlay_state_getter = overlay_state_getter
         self._ui_nav_handler = ui_nav_handler
         self._volume_handler = volume_handler
+        self._speech_speed_handler = speech_speed_handler
+        self._voice_switch_handler = voice_switch_handler
         self.temperature = temperature
         self.max_history_turns = max(0, int(max_history_turns))
         self.history_ttl_sec = max(10.0, float(history_ttl_sec))
         self._history_lock = threading.Lock()
         self._history: deque[dict[str, Any]] = deque(maxlen=max(1, self.max_history_turns))
+        self._last_radio_callout: dict[str, Any] | None = None
         self._router = CommandRouter()
         self._reply_seq = itertools.count(1)
         self._client = None
@@ -295,6 +306,19 @@ class RaceStrategist:
     def clear_history(self) -> None:
         with self._history_lock:
             self._history.clear()
+            self._last_radio_callout = None
+
+    def record_radio_callout(self, state: RaceState, key: str, text: str) -> None:
+        clean = " ".join((text or "").strip().split())[:220]
+        if not clean:
+            return
+        with self._history_lock:
+            self._last_radio_callout = {
+                "ts": time.monotonic(),
+                "lap": state.timing.current_lap,
+                "key": str(key or ""),
+                "text": clean,
+            }
 
     def get_recent_history(self) -> list[dict[str, Any]]:
         if self.max_history_turns <= 0:
@@ -302,6 +326,19 @@ class RaceStrategist:
         cutoff = time.monotonic() - self.history_ttl_sec
         with self._history_lock:
             return [dict(item) for item in self._history if item["ts"] >= cutoff]
+
+    def _get_latest_engineer_text(self) -> str | None:
+        cutoff = time.monotonic() - self.history_ttl_sec
+        with self._history_lock:
+            recent = [item for item in self._history if item["ts"] >= cutoff]
+            callout = self._last_radio_callout if (self._last_radio_callout and self._last_radio_callout["ts"] >= cutoff) else None
+        if recent and callout:
+            return str(callout["text"]) if callout["ts"] > recent[-1]["ts"] else str(recent[-1]["engineer"])
+        if recent:
+            return str(recent[-1]["engineer"])
+        if callout:
+            return str(callout["text"])
+        return None
 
     def _record_turn(self, state: RaceState, question: str, reply: str, actions: list[str]) -> None:
         if self.max_history_turns <= 0:
@@ -318,8 +355,15 @@ class RaceStrategist:
             )
 
     def _format_history_block(self) -> str:
-        recent = self.get_recent_history()
-        if not recent:
+        cutoff = time.monotonic() - self.history_ttl_sec
+        with self._history_lock:
+            recent = [dict(item) for item in self._history if item["ts"] >= cutoff][-4:]
+            callout = (
+                dict(self._last_radio_callout)
+                if (self._last_radio_callout and self._last_radio_callout["ts"] >= cutoff)
+                else None
+            )
+        if not recent and callout is None:
             return ""
         lines = [
             "HISTÓRICO RECENTE DO RÁDIO (apenas contexto da conversa; para números atuais use SEMPRE a TELEMETRIA ATUAL):"
@@ -328,6 +372,16 @@ class RaceStrategist:
             act_txt = f" [ações: {', '.join(turn['actions'])}]" if turn["actions"] else ""
             lines.append(
                 f"- [V{turn['lap']}] Piloto: \"{turn['pilot']}\" -> Engenheiro: \"{turn['engineer']}\"{act_txt}"
+            )
+        last_eng: str | None = None
+        if callout and (not recent or callout["ts"] > recent[-1]["ts"]):
+            lines.append(f"- [V{callout['lap']}] Aviso automático do Engenheiro: \"{callout['text']}\"")
+            last_eng = str(callout["text"])
+        elif recent:
+            last_eng = str(recent[-1]["engineer"])
+        if last_eng:
+            lines.append(
+                f"ÚLTIMA FALA DO ENGENHEIRO (se o piloto disser 'não entendi', 'repete' ou 'como assim', reformule esta resposta de forma mais simples): \"{last_eng}\""
             )
         return "\n".join(lines) + "\n\n"
 
@@ -567,7 +621,7 @@ class RaceStrategist:
         if not include_all:
             recent = self.get_recent_history()
             if recent:
-                q_norm = f"{_norm_query(str(recent[-1].get('pilot') or ''))} {q_norm}"
+                q_norm = f"{_norm_query(str(recent[-1].get('pilot') or ''))} {_norm_query(str(recent[-1].get('engineer') or ''))} {q_norm}"
 
         want_overlays = include_all or any(
             w in q_norm
@@ -611,6 +665,11 @@ class RaceStrategist:
                 "ganhar",
                 "melhorar",
                 "errando",
+                "rapido",
+                "lento",
+                "entendi",
+                "repete",
+                "explica",
             )
         )
         want_career = include_all or any(
@@ -665,6 +724,8 @@ class RaceStrategist:
             overlay_handler=self._overlay_handler,
             ui_nav_handler=self._ui_nav_handler,
             volume_handler=self._volume_handler,
+            speech_speed_handler=self._speech_speed_handler,
+            voice_switch_handler=self._voice_switch_handler,
         )
         if routed.handled:
             latency_ms = int((time.monotonic() - t0) * 1000)
@@ -728,6 +789,7 @@ class RaceStrategist:
                     if raw_actions:
                         valid = self._router.validate_raw_actions(raw_actions)
                         if valid:
+                            exec_errors: list[str] = []
                             executed_actions = self._router.execute_actions(
                                 valid,
                                 state,
@@ -735,7 +797,12 @@ class RaceStrategist:
                                 overlay_handler=self._overlay_handler,
                                 ui_nav_handler=self._ui_nav_handler,
                                 volume_handler=self._volume_handler,
+                                speech_speed_handler=self._speech_speed_handler,
+                                voice_switch_handler=self._voice_switch_handler,
+                                out_errors=exec_errors,
                             )
+                            if exec_errors:
+                                text = exec_errors[0]
                     source = "gemini" if pid == "gemini" else pid
                     break
                 except Exception as exc:
@@ -951,7 +1018,23 @@ class RaceStrategist:
             }
 
     def _local_fallback_with_history(self, question: str, state: RaceState) -> str:
-        """Usa o historico recente para resolver perguntas curtas de continuacao no fallback offline."""
+        """Usa o historico recente para resolver perguntas curtas de continuacao ou repeticao no fallback offline."""
+        q_norm = _norm_query(question).strip()
+        if any(
+            p in q_norm
+            for p in (
+                "nao entendi",
+                "repete",
+                "pode repetir",
+                "fala de novo",
+                "como assim",
+                "o que voce disse",
+                "nao ouvi",
+            )
+        ):
+            last_eng = self._get_latest_engineer_text()
+            if last_eng:
+                return f"Repetindo: {last_eng}"
         direct = self._local_fallback(question, state)
         q = question.lower().strip()
         is_generic = direct.startswith("Posição P")

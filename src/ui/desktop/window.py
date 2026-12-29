@@ -183,6 +183,7 @@ class PitWallWindow(QMainWindow):
             initial_config=self.app.get_public_settings().get("overlays"),
             on_position_changed=self._on_overlay_moved,
             get_track_points=self.app.get_track_map_points,
+            get_apex_live=self.app.get_apex_live_snapshot,
         )
         self.app.register_overlay_callback(self._on_overlays_config_updated)
 

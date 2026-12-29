@@ -1,0 +1,1479 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Clock,
+  ExternalLink,
+  Flag,
+  Fuel,
+  Gauge,
+  Maximize2,
+  Minimize2,
+  Navigation,
+  Palette,
+  RotateCcw,
+  Sliders,
+  Thermometer,
+  Timer,
+  Wind,
+  Wrench,
+  X,
+} from 'lucide-react';
+import type { FastSubscriber } from '../hooks/useApexBridge';
+import type {
+  AllInOnePalette,
+  AllInOnePresetId,
+  AllInOneThemeConfig,
+  ApexState,
+  FastTelemetry,
+  RivalRow,
+  TireCorner,
+} from '../types/telemetry';
+import { CarSilhouette } from '../components/CarSilhouette';
+import { TrackMapCanvas } from '../components/TrackMapCanvas';
+import {
+  ALL_IN_ONE_COLOR_FIELDS,
+  ALL_IN_ONE_PRESETS,
+  contrastTextFor,
+  getPresetById,
+  isValidHex,
+  loadStoredAllInOneConfig,
+  resolveAllInOnePalette,
+  saveStoredAllInOneConfig,
+} from './allInOneThemes';
+
+function fmtLap(sec: number | null | undefined): string {
+  if (!sec || !Number.isFinite(sec) || sec <= 0) return '-:--.---';
+  const mins = Math.floor(sec / 60);
+  const rem = sec - mins * 60;
+  return `${mins}:${rem.toFixed(3).padStart(6, '0')}`;
+}
+
+function fmtLapShort(sec: number | null | undefined): string {
+  if (!sec || !Number.isFinite(sec) || sec <= 0) return '--:--';
+  const mins = Math.floor(sec / 60);
+  const rem = sec - mins * 60;
+  return `${mins}:${rem.toFixed(2).padStart(5, '0')}`;
+}
+
+function fmtDurationMMSS(sec: number | null | undefined): string {
+  if (sec === null || sec === undefined || !Number.isFinite(sec) || sec < 0) return '--:--';
+  const tot = Math.floor(sec);
+  const hh = Math.floor(tot / 3600);
+  const mm = Math.floor((tot % 3600) / 60);
+  const ss = tot % 60;
+  if (hh > 0) return `${hh}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+  return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+}
+
+function fmtClockNow(): string {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function windCardinal(deg: number | null | undefined): string {
+  if (deg === null || deg === undefined || !Number.isFinite(deg)) return '--';
+  const dirs = ['N', 'NE', 'L', 'SE', 'S', 'SO', 'O', 'NO'];
+  const idx = Math.round((((deg % 360) + 360) % 360) / 45) % 8;
+  return dirs[idx];
+}
+
+function fmtGap(gap: number | null | undefined, signed = false): string {
+  if (gap === null || gap === undefined || !Number.isFinite(gap)) return '—';
+  if (signed) return `${gap >= 0 ? '+' : ''}${gap.toFixed(2)}s`;
+  return gap <= 0.01 ? '—' : `+${gap.toFixed(1)}`;
+}
+
+const TireMiniBox: React.FC<{
+  label: string;
+  corner: TireCorner | undefined;
+  isWet: boolean;
+}> = ({ label, corner, isWet }) => {
+  const wear = corner?.last_pit_wear_pct ?? null;
+  const wearColor =
+    wear === null
+      ? 'var(--aio-muted)'
+      : wear >= 65
+      ? 'var(--aio-good)'
+      : wear >= 35
+      ? 'var(--aio-warn)'
+      : 'var(--aio-bad)';
+
+  return (
+    <div
+      className="rounded-lg border px-2 py-1.5 flex flex-col justify-between min-w-0"
+      style={{
+        background: 'var(--aio-surface-alt)',
+        borderColor: 'var(--aio-border)',
+      }}
+    >
+      <div className="flex items-center justify-between gap-1">
+        <span className="text-[0.6rem] font-bold tracking-wider" style={{ color: 'var(--aio-muted)' }}>
+          {label}
+        </span>
+        <span
+          className="w-1.5 h-1.5 rounded-full shrink-0"
+          style={{ background: isWet ? '#38bdf8' : 'var(--aio-good)' }}
+          title={isWet ? 'Chuva' : 'Seco'}
+        />
+      </div>
+      <div className="text-[0.88rem] font-bold tabular leading-tight mt-0.5" style={{ color: 'var(--aio-text)' }}>
+        {corner?.cold_pressure_bar !== null && corner?.cold_pressure_bar !== undefined
+          ? corner.cold_pressure_bar.toFixed(2)
+          : '--'}
+        <span className="text-[0.55rem] font-normal ml-0.5" style={{ color: 'var(--aio-muted)' }}>
+          bar
+        </span>
+      </div>
+      <div className="flex items-center justify-between text-[0.62rem] tabular mt-0.5">
+        <span style={{ color: 'var(--aio-muted)' }}>
+          {corner?.last_pit_temp_c !== null && corner?.last_pit_temp_c !== undefined
+            ? `${corner.last_pit_temp_c}°`
+            : '--°'}
+        </span>
+        <span className="font-bold" style={{ color: wearColor }}>
+          {wear !== null ? `${wear}%` : '--%'}
+        </span>
+      </div>
+      <div className="h-1 rounded-full overflow-hidden mt-1" style={{ background: 'var(--aio-border)' }}>
+        <div
+          className="h-full rounded-full"
+          style={{
+            width: `${wear !== null ? Math.max(4, Math.min(100, wear)) : 0}%`,
+            background: wearColor,
+          }}
+        />
+      </div>
+    </div>
+  );
+};
+
+export const AllInOneDashboardView: React.FC<{
+  state: ApexState | null;
+  isStandalone?: boolean;
+  subscribeFast: (cb: FastSubscriber) => () => void;
+  onPatchSettings: (patch: Record<string, unknown>) => Promise<unknown>;
+  onExit?: () => void;
+}> = ({ state, isStandalone = false, subscribeFast, onPatchSettings, onExit }) => {
+  const [tableMode, setTableMode] = useState<'standings' | 'relative'>('standings');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [pcClock, setPcClock] = useState<string>(fmtClockNow);
+
+  const [themeCfg, setThemeCfg] = useState<AllInOneThemeConfig>(() => {
+    return (
+      loadStoredAllInOneConfig() ??
+      state?.ui?.all_in_one ?? {
+        preset: 'oled_hc',
+        font_scale: 100,
+        density: 'normal',
+        colors: {},
+      }
+    );
+  });
+  const [syncedFromServer, setSyncedFromServer] = useState(false);
+  const saveTimerRef = useRef<number | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
+  const [liveClock, setLiveClock] = useState<{
+    currentLapSec: number;
+    deltaBest: number | null;
+    deltaOpt: number | null;
+  }>({
+    currentLapSec: state?.timing.current_lap_sec ?? 0,
+    deltaBest: state?.timing.delta_best_sec ?? null,
+    deltaOpt: state?.timing.delta_opt_sec ?? null,
+  });
+  const lastLiveUiUpdateRef = useRef(0);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setPcClock(fmtClockNow()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+
+  useEffect(() => {
+    if (!state?.ui?.all_in_one || syncedFromServer) return;
+    setThemeCfg(state.ui.all_in_one);
+    saveStoredAllInOneConfig(state.ui.all_in_one);
+    setSyncedFromServer(true);
+  }, [state?.ui?.all_in_one, syncedFromServer]);
+
+  useEffect(() => {
+    const unsub = subscribeFast((f: FastTelemetry) => {
+      const now = performance.now();
+      if (now - lastLiveUiUpdateRef.current < 90) return;
+      lastLiveUiUpdateRef.current = now;
+      setLiveClock({
+        currentLapSec: f.current_lap_time_sec ?? 0,
+        deltaBest: f.delta_best_sec,
+        deltaOpt: f.delta_opt_sec,
+      });
+    });
+    return unsub;
+  }, [subscribeFast]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && drawerOpen) {
+        e.stopPropagation();
+        setDrawerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [drawerOpen]);
+
+  const persistThemeCfg = useCallback(
+    (next: AllInOneThemeConfig) => {
+      setThemeCfg(next);
+      saveStoredAllInOneConfig(next);
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+      saveTimerRef.current = window.setTimeout(() => {
+        onPatchSettings({ ui: { all_in_one: next }, _silent: true }).catch(() => {});
+      }, 250);
+    },
+    [onPatchSettings]
+  );
+
+  const resolved = useMemo(() => resolveAllInOnePalette(themeCfg), [themeCfg]);
+  const { palette, isLight, fontScale, density } = resolved;
+
+  const handleSelectPreset = (presetId: Exclude<AllInOnePresetId, 'custom'>) => {
+    persistThemeCfg({
+      preset: presetId,
+      font_scale: themeCfg.font_scale ?? 100,
+      density: themeCfg.density ?? 'normal',
+      colors: {},
+    });
+  };
+
+  const handleColorChange = (key: keyof AllInOnePalette, value: string) => {
+    const clean = value.trim().toLowerCase();
+    const nextColors = { ...(themeCfg.colors ?? {}) };
+    if (isValidHex(clean)) {
+      nextColors[key] = clean;
+    } else {
+      return;
+    }
+    persistThemeCfg({
+      preset: themeCfg.preset && themeCfg.preset !== 'custom' ? themeCfg.preset : 'oled_hc',
+      font_scale: themeCfg.font_scale ?? 100,
+      density: themeCfg.density ?? 'normal',
+      colors: nextColors,
+    });
+  };
+
+  const handleResetPreset = () => {
+    const targetPreset = themeCfg.preset && themeCfg.preset !== 'custom' ? themeCfg.preset : 'oled_hc';
+    persistThemeCfg({
+      preset: targetPreset,
+      font_scale: 100,
+      density: 'normal',
+      colors: {},
+    });
+  };
+
+  const handleOpenPopoutWindow = async () => {
+    try {
+      const res = await fetch('/api/allinone/open-window', { method: 'POST' });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok && data?.mode === 'native') return;
+    } catch {
+      // Fallback navegador
+    }
+    window.open('/allinone', 'ApexAI_AllInOne', 'width=1380,height=780,menubar=no,toolbar=no,location=no');
+  };
+
+  const handleToggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (rootRef.current) {
+        await rootRef.current.requestFullscreen();
+      }
+    } catch {
+      // Fullscreen indisponivel
+    }
+  };
+
+  const sess = state?.session;
+  const connected = Boolean(sess?.connected);
+  const fuel = state?.fuel;
+  const timing = state?.timing;
+  const tires = state?.tires;
+  const pit = state?.pit;
+  const diag = state?.diagnostics;
+  const weather = state?.weather;
+  const rows: RivalRow[] = tableMode === 'standings' ? state?.standings ?? [] : state?.relative ?? [];
+  const isCompact = density === 'compact';
+
+  const bestLapSec = timing?.best_lap_sec ?? null;
+  const liveDelta = liveClock.deltaBest ?? timing?.delta_best_sec ?? null;
+  const livePredictedSec =
+    bestLapSec && bestLapSec > 10 && liveDelta !== null && bestLapSec + liveDelta > 10
+      ? bestLapSec + liveDelta
+      : timing?.predicted_lap_sec ?? null;
+  const currentLapDisplay = liveClock.currentLapSec > 0 ? liveClock.currentLapSec : timing?.current_lap_sec ?? 0;
+
+  // Adjacent cars physically on track (from relative, fallback standings)
+  const { carAhead, carBehind } = useMemo(() => {
+    const rel = state?.relative ?? [];
+    const relIdx = rel.findIndex((r) => r.is_player);
+    if (relIdx >= 0) {
+      const ahead = relIdx > 0 ? rel[relIdx - 1] : null;
+      const behind = relIdx < rel.length - 1 ? rel[relIdx + 1] : null;
+      return { carAhead: ahead, carBehind: behind };
+    }
+    const std = state?.standings ?? [];
+    const stdIdx = std.findIndex((r) => r.is_player);
+    if (stdIdx >= 0) {
+      return {
+        carAhead: stdIdx > 0 ? std[stdIdx - 1] : null,
+        carBehind: stdIdx < std.length - 1 ? std[stdIdx + 1] : null,
+      };
+    }
+    return { carAhead: null, carBehind: null };
+  }, [state?.relative, state?.standings]);
+
+  const fuelMax = Math.max(10, fuel?.max_capacity_l ?? 100);
+  const fuelPct = fuel ? Math.max(0, Math.min(100, (fuel.level_l / fuelMax) * 100)) : 0;
+  const canFinish = fuel?.can_finish_without_pit;
+  const fuelToAdd = fuel?.fuel_to_add_l ?? null;
+  const refuelStatusText =
+    canFinish === true
+      ? 'OK'
+      : fuelToAdd !== null && fuelToAdd > 0.1
+      ? `+${fuelToAdd.toFixed(1)}L`
+      : '--';
+  const refuelStatusColor =
+    canFinish === true
+      ? palette.good
+      : fuelToAdd !== null && fuelToAdd > 0.1
+      ? fuelToAdd > fuelMax * 0.45
+        ? palette.bad
+        : palette.warn
+      : palette.muted;
+
+  const fullTankLaps =
+    fuel?.avg_per_lap_l && fuel.avg_per_lap_l > 0 ? fuelMax / fuel.avg_per_lap_l : null;
+  const deltaBarPct = liveDelta === null ? 50 : Math.max(4, Math.min(96, 50 + (liveDelta / 2.0) * 46));
+  const deltaColor =
+    liveDelta === null
+      ? palette.muted
+      : liveDelta <= 0
+      ? palette.good
+      : liveDelta <= 0.4
+      ? palette.warn
+      : palette.bad;
+
+  const mapPalette = useMemo(
+    () => ({
+      trackOuter: isLight ? 'rgba(2,6,23,0.16)' : 'rgba(255,255,255,0.16)',
+      trackInner: isLight ? '#64748b' : '#475569',
+      startFinish: palette.text,
+      player: palette.accent,
+      playerStroke: palette.bg,
+      pitGhost: '#38bdf8',
+      pitGhostText: isLight ? '#0369a1' : '#bae6fd',
+      mutedText: palette.muted,
+      rivalDefault: isLight ? '#1e293b' : '#f1f5f9',
+    }),
+    [palette, isLight]
+  );
+
+  const rootStyle = useMemo(
+    () =>
+      ({
+        '--aio-bg': palette.bg,
+        '--aio-surface': palette.surface,
+        '--aio-surface-alt': palette.surface_alt,
+        '--aio-border': palette.border,
+        '--aio-text': palette.text,
+        '--aio-muted': palette.muted,
+        '--aio-accent': palette.accent,
+        '--aio-good': palette.good,
+        '--aio-warn': palette.warn,
+        '--aio-bad': palette.bad,
+        '--aio-purple': palette.purple,
+        '--aio-player-bg': palette.player_bg,
+        backgroundColor: palette.bg,
+        color: palette.text,
+        fontSize: `${fontScale}%`,
+        colorScheme: isLight ? 'light' : 'dark',
+      }) as React.CSSProperties,
+    [palette, fontScale, isLight]
+  );
+
+  const accentTextColor = contrastTextFor(palette.accent);
+  const sessionBestSec = timing?.session_best_sec ?? null;
+  const isWet = tires?.compound === 'W';
+
+  const padCell = isCompact ? 'px-2 py-0.5' : 'px-2 py-1';
+  const cardPad = isCompact ? 'px-2.5 py-1.5' : 'px-3 py-2';
+
+  const activePreset = getPresetById(themeCfg.preset);
+  const customCount = Object.keys(themeCfg.colors ?? {}).length;
+
+  return (
+    <div
+      ref={rootRef}
+      style={rootStyle}
+      className="h-screen w-screen overflow-hidden flex flex-col select-none relative"
+    >
+      {/* FAIXA 1 — KPI HEADER STRIP */}
+      <header
+        className={`shrink-0 border-b flex items-center justify-between gap-2 ${isCompact ? 'px-2.5 py-1' : 'px-3 py-1.5'}`}
+        style={{ background: 'var(--aio-surface)', borderColor: 'var(--aio-border)' }}
+      >
+        <div className="flex items-center gap-1.5 xl:gap-2 min-w-0 overflow-hidden">
+          <div className="flex items-center gap-1.5 pr-2 border-r shrink-0" style={{ borderColor: 'var(--aio-border)' }}>
+            <span
+              className="w-2.5 h-2.5 rounded-full shrink-0"
+              style={{ background: connected ? 'var(--aio-good)' : 'var(--aio-muted)' }}
+            />
+            <div className="min-w-0">
+              <div className="text-[0.6rem] uppercase tracking-wider font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
+                {connected ? sess?.session_type || 'SESSÃO' : 'OFFLINE'}
+              </div>
+              <div className="text-[0.75rem] font-bold leading-tight truncate max-w-[130px] xl:max-w-[180px]" style={{ color: 'var(--aio-text)' }}>
+                {connected ? sess?.track_name : 'Aguardando iRacing'}
+              </div>
+            </div>
+          </div>
+
+          <div className="px-2 py-0.5 rounded-md border shrink-0" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+            <div className="text-[0.55rem] uppercase tracking-wider font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
+              Na Pista
+            </div>
+            <div className="text-[0.95rem] font-extrabold tabular leading-tight">
+              <span style={{ color: 'var(--aio-good)' }}>{connected && sess?.position ? `P${sess.position}` : '--'}</span>
+              <span className="text-[0.7rem] font-semibold" style={{ color: 'var(--aio-muted)' }}>
+                /{sess?.total_cars || '--'}
+              </span>
+            </div>
+          </div>
+
+          <div className="px-2 py-0.5 rounded-md border shrink-0 hidden sm:block" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+            <div className="text-[0.55rem] uppercase tracking-wider font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
+              Na Classe
+            </div>
+            <div className="text-[0.95rem] font-extrabold tabular leading-tight">
+              <span style={{ color: 'var(--aio-accent)' }}>
+                {connected && (sess?.class_position || sess?.position) ? `P${sess.class_position || sess.position}` : '--'}
+              </span>
+              <span className="text-[0.7rem] font-semibold" style={{ color: 'var(--aio-muted)' }}>
+                /{sess?.class_total || sess?.total_cars || '--'}
+              </span>
+            </div>
+          </div>
+
+          <div className="px-2 py-0.5 rounded-md border shrink-0" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+            <div className="text-[0.55rem] uppercase tracking-wider font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
+              Sessão
+            </div>
+            <div className="text-[0.95rem] font-extrabold tabular leading-tight" style={{ color: 'var(--aio-text)' }}>
+              {connected ? sess?.time_str || '--:--' : '--:--'}
+            </div>
+          </div>
+
+          <div className="px-2 py-0.5 rounded-md border shrink-0" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+            <div className="text-[0.55rem] uppercase tracking-wider font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
+              Volta
+            </div>
+            <div className="text-[0.95rem] font-extrabold tabular leading-tight" style={{ color: 'var(--aio-text)' }}>
+              {connected ? sess?.lap ?? 0 : '--'}
+              <span className="text-[0.7rem] font-semibold" style={{ color: 'var(--aio-muted)' }}>
+                /{sess?.laps_total ?? 0}
+              </span>
+            </div>
+          </div>
+
+          <div className="px-2 py-0.5 rounded-md border shrink-0 hidden md:block" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+            <div className="text-[0.55rem] uppercase tracking-wider font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
+              Carro
+            </div>
+            <div className="text-[0.95rem] font-extrabold tabular leading-tight" style={{ color: 'var(--aio-text)' }}>
+              #{sess?.car_number || '--'}
+            </div>
+          </div>
+
+          <div className="px-2 py-0.5 rounded-md border shrink-0 hidden xl:block" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+            <div className="text-[0.55rem] uppercase tracking-wider font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
+              Melhor Sessão
+            </div>
+            <div className="text-[0.95rem] font-extrabold tabular leading-tight" style={{ color: 'var(--aio-purple)' }}>
+              {timing?.session_best_str || '-:--.---'}
+            </div>
+          </div>
+
+          <div className="px-2 py-0.5 rounded-md border shrink-0 hidden 2xl:block" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+            <div className="text-[0.55rem] uppercase tracking-wider font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
+              Melhor Classe
+            </div>
+            <div className="text-[0.95rem] font-extrabold tabular leading-tight" style={{ color: 'var(--aio-purple)' }}>
+              {timing?.class_best_str || '-:--.---'}
+            </div>
+          </div>
+
+          <div className="px-2 py-0.5 rounded-md border shrink-0" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+            <div className="text-[0.55rem] uppercase tracking-wider font-bold leading-none flex items-center gap-1" style={{ color: 'var(--aio-muted)' }}>
+              <Clock className="w-2.5 h-2.5" />
+              Hora PC
+            </div>
+            <div className="text-[0.95rem] font-extrabold tabular leading-tight" style={{ color: 'var(--aio-text)' }}>
+              {pcClock}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            onClick={() => setDrawerOpen((v) => !v)}
+            title="Configurar tema e cores exclusivas do Painel All-in-One"
+            className="h-8 px-2.5 rounded-lg border text-[0.7rem] font-bold flex items-center gap-1.5 transition hover:opacity-90 active:scale-95 whitespace-nowrap"
+            style={{
+              background: drawerOpen ? 'var(--aio-accent)' : 'var(--aio-surface-alt)',
+              borderColor: drawerOpen ? 'var(--aio-accent)' : 'var(--aio-border)',
+              color: drawerOpen ? accentTextColor : 'var(--aio-text)',
+            }}
+          >
+            <Palette className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden md:inline">Temas & Cores</span>
+          </button>
+
+          {!isStandalone ? (
+            <button
+              onClick={handleOpenPopoutWindow}
+              title="Abrir o Painel All-in-One em janela separada para o monitor superior"
+              className="h-8 px-2.5 rounded-lg border text-[0.7rem] font-bold flex items-center gap-1.5 transition hover:opacity-90 active:scale-95 whitespace-nowrap"
+              style={{
+                background: 'var(--aio-surface-alt)',
+                borderColor: 'var(--aio-border)',
+                color: 'var(--aio-text)',
+              }}
+            >
+              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden lg:inline">Nova Janela</span>
+            </button>
+          ) : (
+            <button
+              onClick={handleToggleFullscreen}
+              title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia (ideal para monitor superior)'}
+              className="h-8 px-2.5 rounded-lg border text-[0.7rem] font-bold flex items-center gap-1.5 transition hover:opacity-90 active:scale-95 whitespace-nowrap"
+              style={{
+                background: 'var(--aio-surface-alt)',
+                borderColor: 'var(--aio-border)',
+                color: 'var(--aio-text)',
+              }}
+            >
+              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              <span className="hidden lg:inline">{isFullscreen ? 'Janela' : 'Tela Cheia'}</span>
+            </button>
+          )}
+
+          {!isStandalone && onExit && (
+            <button
+              onClick={onExit}
+              title="Voltar ao Apex AI"
+              className="h-8 px-2.5 rounded-lg border text-[0.7rem] font-bold flex items-center gap-1.5 transition hover:opacity-90 active:scale-95 whitespace-nowrap"
+              style={{
+                background: 'var(--aio-surface-alt)',
+                borderColor: 'var(--aio-border)',
+                color: 'var(--aio-text)',
+              }}
+            >
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Voltar</span>
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* FAIXA 2 — ÁREA CENTRAL (STANDINGS/RELATIVE + MAPA/CLIMA) */}
+      <div className={`flex-1 min-h-0 grid grid-cols-12 gap-2 ${isCompact ? 'p-1.5' : 'p-2'} overflow-hidden`}>
+        {/* Esquerda — Tabela */}
+        <section
+          className="col-span-12 lg:col-span-8 min-h-0 rounded-xl border flex flex-col overflow-hidden"
+          style={{ background: 'var(--aio-surface)', borderColor: 'var(--aio-border)' }}
+        >
+          <div
+            className="shrink-0 flex items-center justify-between px-3 py-1.5 border-b gap-2"
+            style={{ borderColor: 'var(--aio-border)' }}
+          >
+            <div className="flex items-center gap-2">
+              <div className="inline-flex rounded-lg border overflow-hidden" style={{ borderColor: 'var(--aio-border)' }}>
+                {(['standings', 'relative'] as const).map((m) => {
+                  const active = tableMode === m;
+                  return (
+                    <button
+                      key={m}
+                      onClick={() => setTableMode(m)}
+                      className="px-2.5 py-0.5 text-[0.68rem] font-bold uppercase tracking-wider transition"
+                      style={{
+                        background: active ? 'var(--aio-accent)' : 'var(--aio-surface-alt)',
+                        color: active ? accentTextColor : 'var(--aio-muted)',
+                      }}
+                    >
+                      {m === 'standings' ? 'Standings' : 'Relative'}
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="text-[0.65rem] font-semibold hidden sm:inline" style={{ color: 'var(--aio-muted)' }}>
+                {sess?.class_name ? `${sess.class_name} · ` : ''}
+                {rows.length} carros
+              </span>
+            </div>
+            <div className="text-[0.65rem] font-bold tabular" style={{ color: 'var(--aio-muted)' }}>
+              {sess?.sof && sess.sof > 0 ? `SOF ${sess.sof_k}` : ''}
+              {sess?.incidents !== undefined
+                ? ` · ${sess.incidents}${sess.incident_limit ? `/${sess.incident_limit}` : ''}x`
+                : ''}
+            </div>
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-auto">
+            {rows.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-[0.8rem]" style={{ color: 'var(--aio-muted)' }}>
+                {connected ? 'Aguardando dados do grid...' : 'Conecte ao iRacing ou inicie o modo Mock para exibir a corrida.'}
+              </div>
+            ) : (
+              <table className="w-full border-collapse text-[0.75rem] tabular">
+                <thead
+                  className="sticky top-0 z-10 border-b text-[0.6rem] font-bold uppercase tracking-wider"
+                  style={{
+                    background: 'var(--aio-surface-alt)',
+                    borderColor: 'var(--aio-border)',
+                    color: 'var(--aio-muted)',
+                  }}
+                >
+                  <tr>
+                    <th className={`${padCell} text-left w-[70px]`}>Pos</th>
+                    <th className={`${padCell} text-center w-[42px]`}>#</th>
+                    <th className={`${padCell} text-left`}>Piloto</th>
+                    <th className={`${padCell} text-right w-[40px] hidden sm:table-cell`}>V</th>
+                    <th className={`${padCell} text-right w-[68px]`}>Gap</th>
+                    <th className={`${padCell} text-right w-[86px] hidden md:table-cell`}>Melhor</th>
+                    <th className={`${padCell} text-right w-[86px]`}>Última</th>
+                    <th className={`${padCell} text-right w-[68px] hidden xl:table-cell`}>Stint</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r) => {
+                    const isBestSession =
+                      sessionBestSec !== null &&
+                      r.best_sec !== null &&
+                      r.best_sec !== undefined &&
+                      Math.abs(r.best_sec - sessionBestSec) < 0.002;
+                    const gapTxt =
+                      tableMode === 'relative'
+                        ? fmtGap(r.gap_player, true)
+                        : r.pos === 1
+                        ? '—'
+                        : fmtGap(r.gap_leader, false);
+                    const relColor =
+                      tableMode === 'relative' && !r.is_player
+                        ? r.lap_rel > 0
+                          ? palette.bad
+                          : r.lap_rel < 0
+                          ? '#38bdf8'
+                          : palette.text
+                        : palette.text;
+                    const posDelta = r.pos_delta || 0;
+
+                    return (
+                      <tr
+                        key={`${tableMode}-${r.pos}-${r.num}-${r.name}`}
+                        className="border-b transition-colors"
+                        style={{
+                          borderColor: 'var(--aio-border)',
+                          background: r.is_player ? 'var(--aio-player-bg)' : 'transparent',
+                          boxShadow: r.is_player ? `inset 3px 0 0 ${palette.accent}` : undefined,
+                          color: r.in_pit ? 'var(--aio-muted)' : relColor,
+                        }}
+                      >
+                        <td className={`${padCell} whitespace-nowrap font-bold`}>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span
+                              className="inline-block min-w-[24px] text-center rounded px-1 py-[1px] text-[0.68rem] font-extrabold"
+                              style={{
+                                background: r.is_player ? palette.accent : palette.surface_alt,
+                                color: r.is_player ? accentTextColor : palette.text,
+                                border: `1px solid ${r.is_player ? palette.accent : palette.border}`,
+                              }}
+                            >
+                              {r.pos}
+                            </span>
+                            {posDelta !== 0 && (
+                              <span
+                                className="text-[0.6rem] font-bold"
+                                style={{ color: posDelta > 0 ? palette.good : palette.bad }}
+                              >
+                                {posDelta > 0 ? `+${posDelta}` : posDelta}
+                              </span>
+                            )}
+                          </span>
+                        </td>
+                        <td className={`${padCell} text-center font-semibold`} style={{ color: 'var(--aio-muted)' }}>
+                          {r.num}
+                        </td>
+                        <td className={`${padCell} max-w-[220px]`}>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="truncate font-semibold" style={{ color: r.is_player ? 'var(--aio-text)' : relColor }}>
+                              {r.name}
+                            </span>
+                            {r.in_pit && (
+                              <span
+                                className="px-1 rounded text-[0.55rem] font-bold shrink-0"
+                                style={{ background: 'var(--aio-warn)', color: '#09090b' }}
+                              >
+                                PIT
+                              </span>
+                            )}
+                            {r.towing && (
+                              <span
+                                className="px-1 rounded text-[0.55rem] font-bold shrink-0"
+                                style={{ background: 'var(--aio-bad)', color: '#ffffff' }}
+                              >
+                                TOW
+                              </span>
+                            )}
+                            {r.meatball && (
+                              <span
+                                className="px-1 rounded text-[0.55rem] font-bold shrink-0"
+                                style={{ background: 'var(--aio-bad)', color: '#ffffff' }}
+                              >
+                                REP
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className={`${padCell} text-right hidden sm:table-cell`} style={{ color: 'var(--aio-muted)' }}>
+                          {r.lap}
+                        </td>
+                        <td
+                          className={`${padCell} text-right font-semibold`}
+                          style={{
+                            color:
+                              tableMode === 'relative' && r.gap_player !== null && Math.abs(r.gap_player) < 1.0 && !r.is_player
+                                ? palette.warn
+                                : undefined,
+                          }}
+                        >
+                          {gapTxt}
+                        </td>
+                        <td
+                          className={`${padCell} text-right hidden md:table-cell font-semibold`}
+                          style={{ color: isBestSession ? 'var(--aio-purple)' : 'var(--aio-muted)' }}
+                        >
+                          {r.best || '-:--.---'}
+                        </td>
+                        <td className={`${padCell} text-right font-semibold`}>{r.last}</td>
+                        <td className={`${padCell} text-right hidden xl:table-cell whitespace-nowrap`}>
+                          <span className="inline-flex items-center gap-1">
+                            <span
+                              className="w-4 h-4 rounded-full text-[0.56rem] font-extrabold inline-flex items-center justify-center"
+                              style={{
+                                background: r.tire === 'W' ? '#0284c7' : palette.surface_alt,
+                                color: r.tire === 'W' ? '#ffffff' : palette.text,
+                                border: `1px solid ${r.tire === 'W' ? '#38bdf8' : palette.border}`,
+                              }}
+                            >
+                              {r.tire}
+                            </span>
+                            <span style={{ color: 'var(--aio-muted)' }}>V{r.stint}</span>
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </section>
+
+        {/* Direita — Mapa + Clima + Vento */}
+        <section
+          className="col-span-12 lg:col-span-4 min-h-0 rounded-xl border flex flex-col overflow-hidden"
+          style={{ background: 'var(--aio-surface)', borderColor: 'var(--aio-border)' }}
+        >
+          <div
+            className="shrink-0 flex items-center justify-between px-3 py-1.5 border-b gap-2"
+            style={{ borderColor: 'var(--aio-border)' }}
+          >
+            <div>
+              <div className="text-[0.55rem] font-bold uppercase tracking-wider leading-none" style={{ color: 'var(--aio-muted)' }}>
+                Aderência / Grip
+              </div>
+              <div className="text-[0.8rem] font-bold leading-tight" style={{ color: 'var(--aio-text)' }}>
+                {weather?.track_rubber || weather?.wetness || 'Seco'}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div className="text-right">
+                <div className="text-[0.55rem] font-bold uppercase tracking-wider leading-none flex items-center justify-end gap-1" style={{ color: 'var(--aio-muted)' }}>
+                  <Wind className="w-2.5 h-2.5" />
+                  Vento {windCardinal(weather?.wind_dir_deg)}
+                </div>
+                <div className="text-[0.8rem] font-bold tabular leading-tight" style={{ color: 'var(--aio-text)' }}>
+                  {weather?.wind_vel_kph !== null && weather?.wind_vel_kph !== undefined
+                    ? `${weather.wind_vel_kph.toFixed(1)} km/h`
+                    : '--'}
+                </div>
+              </div>
+              <div
+                className="w-7 h-7 rounded-full border flex items-center justify-center shrink-0"
+                style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}
+                title={`Direção do vento: ${weather?.wind_dir_deg ?? 0}°`}
+              >
+                <Navigation
+                  className="w-3.5 h-3.5 transition-transform"
+                  style={{
+                    color: 'var(--aio-accent)',
+                    transform: `rotate(${Number(weather?.wind_dir_deg ?? 0)}deg)`,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex-1 min-h-[120px] p-1.5 relative">
+            <TrackMapCanvas
+              points={state?.track_map_points ?? null}
+              rivals={state?.standings ?? []}
+              pitExit={pit?.exit_projection ?? null}
+              theme={isLight ? 'light' : 'dark'}
+              palette={mapPalette}
+              showCarNumbers
+            />
+          </div>
+
+          <div
+            className="shrink-0 grid grid-cols-3 gap-1.5 p-2 border-t text-[0.68rem]"
+            style={{ borderColor: 'var(--aio-border)', background: 'var(--aio-surface-alt)' }}
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Thermometer className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--aio-warn)' }} />
+              <div className="min-w-0">
+                <div className="text-[0.55rem] uppercase font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
+                  Ar / Pista
+                </div>
+                <div className="font-bold tabular truncate">
+                  {weather ? `${weather.air_temp_c.toFixed(0)}° / ${weather.track_temp_c.toFixed(0)}°` : '-- / --'}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Fuel className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--aio-accent)' }} />
+              <div className="min-w-0">
+                <div className="text-[0.55rem] uppercase font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
+                  Tanque %
+                </div>
+                <div className="font-bold tabular truncate">{fuelPct.toFixed(0)}%</div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Flag className="w-3.5 h-3.5 shrink-0" style={{ color: weather && weather.precipitation_pct > 10 ? '#38bdf8' : 'var(--aio-good)' }} />
+              <div className="min-w-0">
+                <div className="text-[0.55rem] uppercase font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
+                  Chuva
+                </div>
+                <div className="font-bold tabular truncate">
+                  {weather ? `${weather.precipitation_pct.toFixed(0)}%` : '0%'}
+                </div>
+              </div>
+            </div>
+
+            <div className="col-span-3 pt-1 border-t flex flex-wrap items-center justify-between gap-2 text-[0.65rem] tabular" style={{ borderColor: 'var(--aio-border)', color: 'var(--aio-muted)' }}>
+              <span>
+                Água <strong style={{ color: 'var(--aio-text)' }}>{diag?.water_temp_c ? `${diag.water_temp_c.toFixed(0)}°C` : '--'}</strong>
+              </span>
+              <span>
+                Óleo <strong style={{ color: 'var(--aio-text)' }}>{diag?.oil_temp_c ? `${diag.oil_temp_c.toFixed(0)}°C` : '--'}</strong>
+              </span>
+              <span>
+                BB <strong style={{ color: 'var(--aio-text)' }}>{diag?.brake_bias_pct ? `${diag.brake_bias_pct.toFixed(1)}%` : '--'}</strong>
+              </span>
+              <span>
+                TC/ABS <strong style={{ color: 'var(--aio-text)' }}>{diag?.tc_level ?? '-'}/{diag?.abs_level ?? '-'}</strong>
+              </span>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* FAIXA 3 — COMBUSTÍVEL & ESTRATÉGIA HORIZONTAL */}
+      <section
+        className={`shrink-0 border-y grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-1.5 ${isCompact ? 'px-2 py-1' : 'px-2.5 py-1.5'}`}
+        style={{ background: 'var(--aio-surface)', borderColor: 'var(--aio-border)' }}
+      >
+        <div className="px-2 py-0.5 rounded border" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+          <div className="text-[0.55rem] font-bold uppercase tracking-wider leading-none" style={{ color: 'var(--aio-muted)' }}>
+            Tanque
+          </div>
+          <div className="text-[0.95rem] font-extrabold tabular leading-tight">
+            {fuel ? `${fuel.level_l.toFixed(1)}L` : '--'}
+          </div>
+        </div>
+
+        <div className="px-2 py-0.5 rounded border" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+          <div className="text-[0.55rem] font-bold uppercase tracking-wider leading-none" style={{ color: 'var(--aio-muted)' }}>
+            L / Volta
+          </div>
+          <div className="text-[0.95rem] font-extrabold tabular leading-tight">
+            {fuel?.avg_per_lap_l ? `${fuel.avg_per_lap_l.toFixed(2)}L` : '--'}
+          </div>
+        </div>
+
+        <div className="px-2 py-0.5 rounded border" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+          <div className="text-[0.55rem] font-bold uppercase tracking-wider leading-none" style={{ color: 'var(--aio-muted)' }}>
+            Voltas Tanque
+          </div>
+          <div
+            className="text-[0.95rem] font-extrabold tabular leading-tight"
+            style={{
+              color:
+                fuel?.laps_remaining !== null && fuel?.laps_remaining !== undefined
+                  ? fuel.laps_remaining <= 2
+                    ? 'var(--aio-bad)'
+                    : 'var(--aio-good)'
+                  : 'var(--aio-text)',
+            }}
+          >
+            {fuel?.laps_remaining !== null && fuel?.laps_remaining !== undefined ? fuel.laps_remaining.toFixed(1) : '--'}
+          </div>
+        </div>
+
+        <div className="px-2 py-0.5 rounded border" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+          <div className="text-[0.55rem] font-bold uppercase tracking-wider leading-none" style={{ color: 'var(--aio-muted)' }}>
+            Tempo Tanque
+          </div>
+          <div className="text-[0.95rem] font-extrabold tabular leading-tight">
+            {fmtDurationMMSS(fuel?.fuel_time_sec)}
+          </div>
+        </div>
+
+        <div className="px-2 py-0.5 rounded border" style={{ background: 'var(--aio-surface-alt)', borderColor: refuelStatusColor }}>
+          <div className="text-[0.55rem] font-bold uppercase tracking-wider leading-none" style={{ color: 'var(--aio-muted)' }}>
+            Abastecer
+          </div>
+          <div className="text-[0.95rem] font-extrabold tabular leading-tight" style={{ color: refuelStatusColor }}>
+            {refuelStatusText}
+          </div>
+        </div>
+
+        <div className="px-2 py-0.5 rounded border hidden sm:block" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+          <div className="text-[0.55rem] font-bold uppercase tracking-wider leading-none" style={{ color: 'var(--aio-muted)' }}>
+            Até o Fim
+          </div>
+          <div className="text-[0.95rem] font-extrabold tabular leading-tight">
+            {fuel?.fuel_needed_total_l !== null && fuel?.fuel_needed_total_l !== undefined
+              ? `${fuel.fuel_needed_total_l.toFixed(1)}L`
+              : '--'}
+          </div>
+        </div>
+
+        <div className="px-2 py-0.5 rounded border hidden lg:block" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+          <div className="text-[0.55rem] font-bold uppercase tracking-wider leading-none" style={{ color: 'var(--aio-muted)' }}>
+            Stint Atual
+          </div>
+          <div className="text-[0.95rem] font-extrabold tabular leading-tight">
+            {pit?.stint_laps ?? tires?.stint_laps ?? 0} voltas
+          </div>
+        </div>
+
+        <div className="px-2 py-0.5 rounded border hidden lg:block" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+          <div className="text-[0.55rem] font-bold uppercase tracking-wider leading-none" style={{ color: 'var(--aio-muted)' }}>
+            Paradas (Pit)
+          </div>
+          <div className="text-[0.95rem] font-extrabold tabular leading-tight">
+            {pit?.pit_stops_count ?? 0}
+          </div>
+        </div>
+
+        <div className="px-2 py-0.5 rounded border hidden lg:block" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+          <div className="text-[0.55rem] font-bold uppercase tracking-wider leading-none" style={{ color: 'var(--aio-muted)' }}>
+            Último Pit
+          </div>
+          <div className="text-[0.95rem] font-extrabold tabular leading-tight">
+            {fmtDurationMMSS(pit?.last_pit_duration_sec)}
+          </div>
+        </div>
+      </section>
+
+      {/* FAIXA 4 — 5 MÓDULOS INFERIORES */}
+      <section
+        className={`shrink-0 grid grid-cols-12 gap-2 ${isCompact ? 'p-1.5' : 'p-2'}`}
+        style={{ background: 'var(--aio-bg)' }}
+      >
+        {/* Bloco 1: Cronômetro & Voltas */}
+        <div
+          className={`col-span-6 md:col-span-4 xl:col-span-2 rounded-xl border flex flex-col justify-between gap-1 ${cardPad}`}
+          style={{ background: 'var(--aio-surface)', borderColor: 'var(--aio-border)' }}
+        >
+          <div>
+            <div className="text-[0.55rem] font-bold uppercase tracking-wider flex items-center gap-1" style={{ color: 'var(--aio-muted)' }}>
+              <Timer className="w-2.5 h-2.5" />
+              Volta Atual
+            </div>
+            <div className="text-[1.45rem] font-extrabold tabular leading-tight" style={{ color: 'var(--aio-text)' }}>
+              {currentLapDisplay > 0 ? fmtLapShort(currentLapDisplay) : '--:--'}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 pt-1 border-t" style={{ borderColor: 'var(--aio-border)' }}>
+            <div>
+              <div className="text-[0.52rem] font-bold uppercase" style={{ color: 'var(--aio-muted)' }}>
+                Melhor
+              </div>
+              <div className="text-[0.78rem] font-bold tabular" style={{ color: 'var(--aio-purple)' }}>
+                {timing?.best_lap_str || '-:--.---'}
+              </div>
+            </div>
+            <div>
+              <div className="text-[0.52rem] font-bold uppercase" style={{ color: 'var(--aio-muted)' }}>
+                Última
+              </div>
+              <div className="text-[0.78rem] font-bold tabular" style={{ color: 'var(--aio-warn)' }}>
+                {timing?.last_lap_str || '-:--.---'}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Bloco 2: Tempo Previsto & Delta */}
+        <div
+          className={`col-span-6 md:col-span-4 xl:col-span-2 rounded-xl border flex flex-col justify-between gap-1 ${cardPad}`}
+          style={{ background: 'var(--aio-surface)', borderColor: 'var(--aio-border)' }}
+        >
+          <div>
+            <div className="text-[0.55rem] font-bold uppercase tracking-wider flex items-center gap-1" style={{ color: 'var(--aio-muted)' }}>
+              <Gauge className="w-2.5 h-2.5" />
+              Tempo Previsto
+            </div>
+            <div className="text-[1.45rem] font-extrabold tabular leading-tight" style={{ color: deltaColor }}>
+              {livePredictedSec ? fmtLap(livePredictedSec) : '-:--.---'}
+            </div>
+          </div>
+          <div className="space-y-1 pt-1 border-t" style={{ borderColor: 'var(--aio-border)' }}>
+            <div className="flex items-center justify-between text-[0.62rem] font-bold tabular">
+              <span style={{ color: 'var(--aio-muted)' }}>Δ Best</span>
+              <span style={{ color: deltaColor }}>
+                {liveDelta !== null ? `${liveDelta >= 0 ? '+' : ''}${liveDelta.toFixed(3)}s` : '—'}
+              </span>
+            </div>
+            <div className="h-1.5 rounded-full relative overflow-hidden" style={{ background: 'var(--aio-border)' }}>
+              <div
+                className="absolute top-0 bottom-0 w-0.5 left-1/2 -translate-x-1/2"
+                style={{ background: 'var(--aio-text)' }}
+              />
+              <div
+                className="absolute top-0 bottom-0 w-2.5 -translate-x-1/2 rounded-full"
+                style={{ left: `${deltaBarPct}%`, background: deltaColor }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-[0.58rem] tabular" style={{ color: 'var(--aio-muted)' }}>
+              <span>Δ Ótima</span>
+              <span>
+                {(liveClock.deltaOpt ?? timing?.delta_opt_sec) !== null &&
+                (liveClock.deltaOpt ?? timing?.delta_opt_sec) !== undefined
+                  ? `${(liveClock.deltaOpt ?? timing?.delta_opt_sec ?? 0) >= 0 ? '+' : ''}${(liveClock.deltaOpt ?? timing?.delta_opt_sec ?? 0).toFixed(3)}s`
+                  : '—'}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Bloco 3: Na Pista — Frente & Atrás */}
+        <div
+          className={`col-span-12 md:col-span-4 xl:col-span-3 rounded-xl border flex flex-col justify-between gap-1.5 ${cardPad}`}
+          style={{ background: 'var(--aio-surface)', borderColor: 'var(--aio-border)' }}
+        >
+          <div className="text-[0.55rem] font-bold uppercase tracking-wider text-center" style={{ color: 'var(--aio-muted)' }}>
+            Na Pista — À Frente & Atrás
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 flex-1">
+            {[
+              { label: 'À FRENTE', car: carAhead, fallbackColor: palette.good },
+              { label: 'ATRÁS', car: carBehind, fallbackColor: palette.bad },
+            ].map(({ label, car, fallbackColor }) => {
+              const gapVal = car?.gap_player ?? null;
+              const isClose = gapVal !== null && Math.abs(gapVal) < 1.0;
+              return (
+                <div
+                  key={label}
+                  className="rounded-lg border px-2 py-1 flex flex-col justify-between min-w-0"
+                  style={{
+                    background: 'var(--aio-surface-alt)',
+                    borderColor: isClose ? palette.warn : palette.border,
+                  }}
+                >
+                  <div className="flex items-center justify-between text-[0.55rem] font-bold uppercase" style={{ color: 'var(--aio-muted)' }}>
+                    <span>{label}</span>
+                    {car && <span>P{car.pos} #{car.num}</span>}
+                  </div>
+                  <div
+                    className="text-[1.15rem] font-extrabold tabular leading-tight"
+                    style={{ color: car ? (isClose ? palette.warn : fallbackColor) : palette.muted }}
+                  >
+                    {car ? fmtGap(gapVal, true) : '—'}
+                  </div>
+                  <div className="text-[0.65rem] font-semibold truncate" style={{ color: 'var(--aio-text)' }}>
+                    {car ? car.name : 'Sem tráfego'}
+                  </div>
+                  <div className="text-[0.58rem] tabular truncate" style={{ color: 'var(--aio-muted)' }}>
+                    {car ? `Últ: ${car.last}` : '—'}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Bloco 4: Pneus & Composto */}
+        <div
+          className={`col-span-6 xl:col-span-2 rounded-xl border flex flex-col gap-1 ${cardPad}`}
+          style={{ background: 'var(--aio-surface)', borderColor: 'var(--aio-border)' }}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[0.55rem] font-bold uppercase tracking-wider" style={{ color: 'var(--aio-muted)' }}>
+              Pneus
+            </span>
+            <span
+              className="px-1.5 py-[1px] rounded text-[0.55rem] font-bold"
+              style={{
+                background: isWet ? '#0284c7' : 'var(--aio-surface-alt)',
+                color: isWet ? '#ffffff' : 'var(--aio-text)',
+                border: `1px solid ${isWet ? '#38bdf8' : palette.border}`,
+              }}
+            >
+              {isWet ? 'CHUVA' : 'SECO'}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-1 flex-1">
+            <TireMiniBox label="FL" corner={tires?.fl} isWet={isWet} />
+            <TireMiniBox label="FR" corner={tires?.fr} isWet={isWet} />
+            <TireMiniBox label="RL" corner={tires?.rl} isWet={isWet} />
+            <TireMiniBox label="RR" corner={tires?.rr} isWet={isWet} />
+          </div>
+        </div>
+
+        {/* Bloco 5: Detalhes Combustível & Reparos */}
+        <div
+          className={`col-span-6 xl:col-span-3 rounded-xl border flex items-stretch gap-2.5 ${cardPad}`}
+          style={{ background: 'var(--aio-surface)', borderColor: 'var(--aio-border)' }}
+        >
+          <div className="flex-1 min-w-0 flex flex-col justify-between gap-1 text-[0.68rem] tabular">
+            <div className="flex items-center justify-between">
+              <span className="text-[0.55rem] font-bold uppercase tracking-wider" style={{ color: 'var(--aio-muted)' }}>
+                Resumo Estratégia
+              </span>
+              <span className="font-bold" style={{ color: refuelStatusColor }}>
+                {refuelStatusText}
+              </span>
+            </div>
+
+            <div className="space-y-0.5">
+              <div className="flex justify-between">
+                <span style={{ color: 'var(--aio-muted)' }}>Margem</span>
+                <strong
+                  style={{
+                    color:
+                      fuel?.fuel_margin_laps !== null && fuel?.fuel_margin_laps !== undefined
+                        ? fuel.fuel_margin_laps >= 0
+                          ? 'var(--aio-good)'
+                          : 'var(--aio-bad)'
+                        : 'var(--aio-text)',
+                  }}
+                >
+                  {fuel?.fuel_margin_laps !== null && fuel?.fuel_margin_laps !== undefined
+                    ? `${fuel.fuel_margin_laps >= 0 ? '+' : ''}${fuel.fuel_margin_laps.toFixed(1)}v`
+                    : '--'}
+                </strong>
+              </div>
+              <div className="flex justify-between">
+                <span style={{ color: 'var(--aio-muted)' }}>Últ. volta</span>
+                <strong>{fuel?.last_lap_used_l ? `${fuel.last_lap_used_l.toFixed(2)}L` : '--'}</strong>
+              </div>
+              <div className="flex justify-between">
+                <span style={{ color: 'var(--aio-muted)' }}>Tanque cheio</span>
+                <strong>
+                  {fuelMax.toFixed(0)}L{fullTankLaps ? ` · ${fullTankLaps.toFixed(0)}v` : ''}
+                </strong>
+              </div>
+            </div>
+
+            <div>
+              <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--aio-border)' }}>
+                <div
+                  className="h-full rounded-full"
+                  style={{
+                    width: `${fuelPct}%`,
+                    background: fuelPct <= 15 ? 'var(--aio-bad)' : fuelPct <= 35 ? 'var(--aio-warn)' : 'var(--aio-good)',
+                  }}
+                />
+              </div>
+              <div className="flex justify-between text-[0.58rem] mt-0.5" style={{ color: 'var(--aio-muted)' }}>
+                <span>Voltas rest. corr.</span>
+                <span>
+                  {fuel?.race_laps_remaining_est !== null && fuel?.race_laps_remaining_est !== undefined
+                    ? `${fuel.race_laps_remaining_est.toFixed(1)}v`
+                    : '--'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div
+            className="w-[82px] shrink-0 rounded-lg border p-1.5 flex flex-col items-center justify-between"
+            style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}
+          >
+            <div className="h-[58px] w-full flex items-center justify-center overflow-hidden">
+              <CarSilhouette
+                category={sess?.car_category ?? 'gt'}
+                repairRequiredSec={diag?.pit_repair_left_sec ?? 0}
+                repairOptionalSec={diag?.pit_opt_repair_left_sec ?? 0}
+                theme={isLight ? 'light' : 'dark'}
+                size="fluid"
+              />
+            </div>
+            <div className="w-full text-center leading-tight">
+              <div className="text-[0.5rem] font-bold uppercase flex items-center justify-center gap-0.5" style={{ color: 'var(--aio-muted)' }}>
+                <Wrench className="w-2.5 h-2.5" />
+                Reparo
+              </div>
+              <div
+                className="text-[0.65rem] font-extrabold tabular"
+                style={{
+                  color:
+                    (diag?.pit_repair_left_sec ?? 0) > 0
+                      ? 'var(--aio-bad)'
+                      : (diag?.pit_opt_repair_left_sec ?? 0) > 0
+                      ? 'var(--aio-warn)'
+                      : 'var(--aio-good)',
+                }}
+              >
+                {fmtDurationMMSS(diag?.pit_repair_left_sec ?? 0)} / {fmtDurationMMSS(diag?.pit_opt_repair_left_sec ?? 0)}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* DRAWER LATERAL — TEMAS & CORES (EXCLUSIVO DESTA JANELA) */}
+      {drawerOpen && (
+        <div
+          className="absolute inset-0 z-40 flex justify-end"
+          style={{ background: 'rgba(0,0,0,0.45)' }}
+          onClick={() => setDrawerOpen(false)}
+        >
+          <aside
+            className="w-full max-w-[390px] h-full border-l flex flex-col overflow-hidden shadow-2xl"
+            style={{ background: 'var(--aio-surface)', borderColor: 'var(--aio-border)' }}
+            onClick={(e) => e.stopPropagation()}
+            aria-label="Personalizar tema e cores do Painel All-in-One"
+          >
+            <div
+              className="shrink-0 px-4 py-3 border-b flex items-center justify-between gap-2"
+              style={{ borderColor: 'var(--aio-border)' }}
+            >
+              <div className="min-w-0">
+                <h2 className="text-[0.95rem] font-bold flex items-center gap-2">
+                  <Palette className="w-4 h-4 shrink-0" style={{ color: 'var(--aio-accent)' }} />
+                  Temas & Cores (All-in-One)
+                </h2>
+                <p className="text-[0.68rem] mt-0.5" style={{ color: 'var(--aio-muted)' }}>
+                  Personalização exclusiva desta janela — não altera o Apex AI principal.
+                </p>
+              </div>
+              <button
+                onClick={() => setDrawerOpen(false)}
+                aria-label="Fechar painel de temas"
+                className="w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 hover:opacity-85"
+                style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-5">
+              {/* Presets */}
+              <div className="space-y-2">
+                <div className="text-[0.65rem] font-bold uppercase tracking-wider" style={{ color: 'var(--aio-muted)' }}>
+                  Temas Prontos ({ALL_IN_ONE_PRESETS.length})
+                </div>
+                <div className="grid grid-cols-1 gap-2">
+                  {ALL_IN_ONE_PRESETS.map((preset) => {
+                    const selected = activePreset.id === preset.id && customCount === 0;
+                    return (
+                      <button
+                        key={preset.id}
+                        onClick={() => handleSelectPreset(preset.id)}
+                        className="text-left rounded-xl border p-2.5 flex items-center justify-between gap-2.5 transition hover:opacity-95"
+                        style={{
+                          background: selected ? 'var(--aio-player-bg)' : 'var(--aio-surface-alt)',
+                          borderColor: selected ? 'var(--aio-accent)' : 'var(--aio-border)',
+                        }}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[0.78rem] font-bold leading-snug">{preset.name}</div>
+                          <div className="text-[0.65rem] leading-snug mt-0.5" style={{ color: 'var(--aio-muted)' }}>
+                            {preset.description}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {[preset.palette.bg, preset.palette.surface, preset.palette.text, preset.palette.accent].map(
+                            (sw, i) => (
+                              <span
+                                key={`${preset.id}-${i}`}
+                                className="w-4 h-4 rounded-full border"
+                                style={{ background: sw, borderColor: 'rgba(128,128,128,0.45)' }}
+                              />
+                            )
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Escala e Densidade */}
+              <div className="space-y-2.5 pt-3 border-t" style={{ borderColor: 'var(--aio-border)' }}>
+                <div className="text-[0.65rem] font-bold uppercase tracking-wider flex items-center gap-1.5" style={{ color: 'var(--aio-muted)' }}>
+                  <Sliders className="w-3.5 h-3.5" />
+                  Leitura & Densidade
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[0.72rem] font-semibold">
+                    <span>Escala de fonte</span>
+                    <span className="tabular" style={{ color: 'var(--aio-accent)' }}>
+                      {fontScale}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={85}
+                    max={135}
+                    step={5}
+                    value={fontScale}
+                    onChange={(e) =>
+                      persistThemeCfg({
+                        ...themeCfg,
+                        font_scale: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-sky-400"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  {(['normal', 'compact'] as const).map((d) => {
+                    const active = density === d;
+                    return (
+                      <button
+                        key={d}
+                        onClick={() => persistThemeCfg({ ...themeCfg, density: d })}
+                        className="h-8 rounded-lg border text-[0.72rem] font-bold transition"
+                        style={{
+                          background: active ? 'var(--aio-accent)' : 'var(--aio-surface-alt)',
+                          borderColor: active ? 'var(--aio-accent)' : 'var(--aio-border)',
+                          color: active ? accentTextColor : 'var(--aio-text)',
+                        }}
+                      >
+                        {d === 'normal' ? 'Densidade Normal' : 'Compacto'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Customização Livre de Cores */}
+              <div className="space-y-2 pt-3 border-t" style={{ borderColor: 'var(--aio-border)' }}>
+                <div className="flex items-center justify-between">
+                  <span className="text-[0.65rem] font-bold uppercase tracking-wider" style={{ color: 'var(--aio-muted)' }}>
+                    Cores Personalizadas
+                  </span>
+                  {customCount > 0 && (
+                    <span className="text-[0.62rem] font-bold" style={{ color: 'var(--aio-accent)' }}>
+                      {customCount} alterada{customCount > 1 ? 's' : ''}
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-1.5">
+                  {ALL_IN_ONE_COLOR_FIELDS.map(({ key, label }) => {
+                    const currentVal = palette[key];
+                    return (
+                      <label
+                        key={key}
+                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border"
+                        style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}
+                      >
+                        <span className="text-[0.72rem] font-semibold truncate">{label}</span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <input
+                            type="color"
+                            value={currentVal}
+                            onChange={(e) => handleColorChange(key, e.target.value)}
+                            aria-label={`Cor de ${label}`}
+                            className="w-6 h-6 rounded border cursor-pointer bg-transparent p-0"
+                            style={{ borderColor: 'var(--aio-border)' }}
+                          />
+                          <input
+                            type="text"
+                            value={currentVal.toUpperCase()}
+                            onChange={(e) => {
+                              const raw = e.target.value.startsWith('#') ? e.target.value : `#${e.target.value}`;
+                              if (isValidHex(raw)) {
+                                handleColorChange(key, raw);
+                              }
+                            }}
+                            maxLength={7}
+                            aria-label={`Hex de ${label}`}
+                            className="w-[70px] h-6 px-1.5 rounded border text-[0.68rem] font-mono tabular uppercase"
+                            style={{
+                              background: 'var(--aio-surface)',
+                              borderColor: 'var(--aio-border)',
+                              color: 'var(--aio-text)',
+                            }}
+                          />
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="shrink-0 p-3 border-t" style={{ borderColor: 'var(--aio-border)' }}>
+              <button
+                onClick={handleResetPreset}
+                className="w-full h-9 rounded-lg border text-[0.74rem] font-bold flex items-center justify-center gap-2 transition hover:opacity-90"
+                style={{
+                  background: 'var(--aio-surface-alt)',
+                  borderColor: 'var(--aio-border)',
+                  color: 'var(--aio-text)',
+                }}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Restaurar padrão do preset
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+    </div>
+  );
+};

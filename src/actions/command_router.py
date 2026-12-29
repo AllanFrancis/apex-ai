@@ -36,7 +36,7 @@ OVERLAY_LABELS = {
     "all": "todos os overlays",
 }
 
-VALID_UI_TABS = ("pitwall", "grid", "telemetry", "overlays", "discord", "help", "settings", "credits")
+VALID_UI_TABS = ("pitwall", "grid", "telemetry", "overlays", "discord", "help", "settings", "credits", "allinone")
 VALID_UI_SUBVIEWS = ("standings", "relative", "map")
 UI_TAB_LABELS = {
     "pitwall": "Pit Wall",
@@ -47,6 +47,7 @@ UI_TAB_LABELS = {
     "help": "Ajuda",
     "settings": "Configurações",
     "credits": "Créditos",
+    "allinone": "Painel All-in-One",
 }
 
 ALLOWED_ACTIONS = {
@@ -637,6 +638,8 @@ class CommandRouter:
             return [CommandAction("navigate_ui", {"tab": "help"})]
         if any(p in norm for p in ("creditos", "credito", "agradecimentos", "contribuidores")):
             return [CommandAction("navigate_ui", {"tab": "credits"})]
+        if any(p in norm for p in ("all in one", "allinone", "painel superior", "tela superior", "dashboard superior")):
+            return [CommandAction("navigate_ui", {"tab": "allinone"})]
 
         # Telas compartilhadas com overlays (exigem marcador de app/programa para preservar testes de overlay)
         if has_app_marker:

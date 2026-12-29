@@ -8,6 +8,7 @@ import { VoiceOrbDock } from './components/VoiceOrbDock';
 import { WhatsNewTourModal } from './components/WhatsNewTourModal';
 import { useApexBridge } from './hooks/useApexBridge';
 import type { TabId, ThemeMode, VoiceOption } from './types/telemetry';
+import { AllInOneDashboardView } from './views/AllInOneDashboardView';
 import { CompanionDashView } from './views/CompanionDashView';
 import { CreditsView } from './views/CreditsView';
 import { DiscordView } from './views/DiscordView';
@@ -19,16 +20,18 @@ import { PitWallView } from './views/PitWallView';
 import { SettingsView } from './views/SettingsView';
 import { TelemetryView } from './views/TelemetryView';
 
-function detectStandaloneRoute(): 'app' | 'dash' | 'focus' {
+function detectStandaloneRoute(): 'app' | 'dash' | 'focus' | 'allinone' {
   const path = (window.location.pathname || '/').toLowerCase();
   if (path.startsWith('/dash')) return 'dash';
   if (path.startsWith('/focus')) return 'focus';
+  if (path.startsWith('/allinone')) return 'allinone';
   return 'app';
 }
 
 export function App() {
-  const [route, setRoute] = useState<'app' | 'dash' | 'focus'>(detectStandaloneRoute);
+  const [route, setRoute] = useState<'app' | 'dash' | 'focus' | 'allinone'>(detectStandaloneRoute);
   const [focusModeDesktop, setFocusModeDesktop] = useState(false);
+  const [allInOneDesktop, setAllInOneDesktop] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>('pitwall');
   const [navSubView, setNavSubView] = useState<string | null>(null);
   const [navSeq, setNavSeq] = useState(0);
@@ -102,6 +105,13 @@ export function App() {
     const nav = state?.ui_nav;
     if (!nav || !nav.seq || nav.seq === lastUiNavSeqRef.current) return;
     lastUiNavSeqRef.current = nav.seq;
+    if (nav.tab === 'allinone') {
+      setFocusModeDesktop(false);
+      setAllInOneDesktop(true);
+      setNavSeq(nav.seq);
+      return;
+    }
+    setAllInOneDesktop(false);
     setActiveTab(nav.tab);
     setNavSubView(nav.sub_view ?? null);
     setNavSeq(nav.seq);
@@ -131,6 +141,7 @@ export function App() {
         setTourOpen(false);
         setDiscordOpen(false);
         setFocusModeDesktop(false);
+        setAllInOneDesktop(false);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -259,6 +270,28 @@ export function App() {
     );
   }
 
+  if (route === 'allinone') {
+    return (
+      <AllInOneDashboardView
+        state={state}
+        isStandalone
+        subscribeFast={subscribeFast}
+        onPatchSettings={patchSettings}
+      />
+    );
+  }
+
+  if (allInOneDesktop) {
+    return (
+      <AllInOneDashboardView
+        state={state}
+        subscribeFast={subscribeFast}
+        onPatchSettings={patchSettings}
+        onExit={() => setAllInOneDesktop(false)}
+      />
+    );
+  }
+
   if (focusModeDesktop) {
     return (
       <FocusModeView
@@ -289,6 +322,7 @@ export function App() {
           fontScale={fontScale}
           onChangeFontScale={handleChangeFontScale}
           onOpenFocusMode={() => setFocusModeDesktop(true)}
+          onOpenAllInOne={() => setAllInOneDesktop(true)}
           onToggleMic={() => toggleMic()}
           onOpenSettings={() => setActiveTab('settings')}
           onCheckUpdates={() => setUpdateOpen(true)}

@@ -466,6 +466,64 @@ class _DesktopV2TrayController:
         _cleanup()
 
 
+class _AllInOneWindowController:
+    """Gerencia a janela secundaria independente do Painel All-in-One (Monitor Superior)."""
+
+    def __init__(self, *, dev_url: str | None = None) -> None:
+        self._lock = threading.Lock()
+        self._window: Any = None
+        self._dev_url = dev_url
+
+    def open_or_focus(self, url: str) -> bool:
+        import webview
+
+        target = f"{self._dev_url.rstrip('/')}/allinone" if self._dev_url else url
+        with self._lock:
+            existing = self._window
+        if existing is not None:
+            try:
+                existing.restore()
+                return True
+            except Exception:
+                with self._lock:
+                    if self._window is existing:
+                        self._window = None
+        try:
+            win = webview.create_window(
+                title=f"Apex AI v{__version__} — Painel All-in-One",
+                url=target,
+                width=1380,
+                height=780,
+                min_size=(960, 560),
+                background_color="#000000",
+            )
+            if win is None:
+                return False
+
+            def _on_closed() -> None:
+                with self._lock:
+                    if self._window is win:
+                        self._window = None
+
+            win.events.closed += _on_closed
+            with self._lock:
+                self._window = win
+            return True
+        except Exception as exc:
+            logger.warning("Nao foi possivel abrir janela nativa All-in-One: %s", exc)
+            return False
+
+    def close(self) -> None:
+        with self._lock:
+            win = self._window
+            self._window = None
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
+
 def run_desktop_v2_app(
     app: RaceEngineerApp,
     *,
@@ -485,6 +543,9 @@ def run_desktop_v2_app(
 
     if on_ready is not None:
         on_ready()
+
+    aio_ctrl = _AllInOneWindowController(dev_url=dev_url)
+    bridge.set_allinone_window_callback(aio_ctrl.open_or_focus)
 
     overlay_supervisor = _OverlayHostSupervisor(app, bridge.url)
     overlay_supervisor.start()
@@ -514,6 +575,7 @@ def run_desktop_v2_app(
             start_kwargs["icon"] = str(ico_path)
         webview.start(**start_kwargs)
     finally:
+        aio_ctrl.close()
         tray_ctrl.dispose()
         if single_instance is not None:
             single_instance.set_quit_callback(None)

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertTriangle, CloudRain, Disc, KeyRound, Mic, MicOff, ShieldAlert, X } from 'lucide-react';
+import { AlertTriangle, CloudRain, Disc, KeyRound, Mic, MicOff, Monitor, ShieldAlert, X } from 'lucide-react';
 import type { ApexState } from '../types/telemetry';
 
 export const TopBar: React.FC<{
@@ -8,6 +8,7 @@ export const TopBar: React.FC<{
   fontScale: number;
   onChangeFontScale: (next: number) => void;
   onOpenFocusMode: () => void;
+  onOpenAllInOne: () => void;
   onToggleMic: () => void;
   onOpenSettings: () => void;
   onCheckUpdates: () => void;
@@ -17,6 +18,7 @@ export const TopBar: React.FC<{
   fontScale,
   onChangeFontScale,
   onOpenFocusMode,
+  onOpenAllInOne,
   onToggleMic,
   onOpenSettings,
   onCheckUpdates,
@@ -154,6 +156,15 @@ export const TopBar: React.FC<{
           >
             <Disc className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-sky)' }} />
             <span className="hidden sm:inline">Foco IA</span>
+          </button>
+
+          <button
+            onClick={onOpenAllInOne}
+            title="Abrir Painel All-in-One (Monitor Superior)"
+            className="h-8 px-2.5 rounded-lg action-tile text-[0.7rem] font-semibold text-app-secondary flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Monitor className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-good)' }} />
+            <span className="hidden sm:inline">All-in-One</span>
           </button>
 
           <button

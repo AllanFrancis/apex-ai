@@ -1,6 +1,37 @@
-export type TabId = 'pitwall' | 'grid' | 'telemetry' | 'overlays' | 'discord' | 'help' | 'settings' | 'credits';
+export type TabId = 'pitwall' | 'grid' | 'telemetry' | 'overlays' | 'discord' | 'help' | 'settings' | 'credits' | 'allinone';
 export type ThemeMode = 'dark' | 'light';
 export type CarCategory = 'formula' | 'gt' | 'prototype' | 'rally' | 'stock';
+
+export type AllInOnePresetId =
+  | 'oled_hc'
+  | 'f1_telemetry'
+  | 'gt3_amber'
+  | 'night_red'
+  | 'paddock_green'
+  | 'daylight_hc'
+  | 'custom';
+
+export interface AllInOnePalette {
+  bg: string;
+  surface: string;
+  surface_alt: string;
+  border: string;
+  text: string;
+  muted: string;
+  accent: string;
+  good: string;
+  warn: string;
+  bad: string;
+  purple: string;
+  player_bg: string;
+}
+
+export interface AllInOneThemeConfig {
+  preset?: AllInOnePresetId;
+  font_scale?: number;
+  density?: 'normal' | 'compact';
+  colors?: Partial<AllInOnePalette>;
+}
 
 export interface VoiceOption {
   id: string;
@@ -32,6 +63,7 @@ export interface FastTelemetry {
   abs_active: boolean;
   delta_best_sec: number | null;
   delta_opt_sec: number | null;
+  current_lap_time_sec?: number;
   lap_dist_pct: number;
   voice_rms: number;
   output_rms: number;
@@ -55,6 +87,9 @@ export interface RivalRow {
   gap_player: number | null;
   last: string;
   last_sec: number | null;
+  best?: string;
+  best_sec?: number | null;
+  class_pos?: number;
   tire: string;
   stint: number;
   lap: number;
@@ -146,6 +181,10 @@ export interface ApexState {
     car_category?: CarCategory;
     position: number;
     total_cars: number;
+    car_number?: string;
+    class_position?: number;
+    class_total?: number;
+    class_name?: string;
     lap: number;
     laps_remain: number | null;
     laps_total: number | null;
@@ -201,8 +240,15 @@ export interface ApexState {
     level_l: number;
     max_capacity_l: number;
     avg_per_lap_l: number | null;
+    last_lap_used_l?: number | null;
     laps_remaining: number | null;
     margin_laps: number | null;
+    race_laps_remaining_est?: number | null;
+    fuel_needed_total_l?: number | null;
+    fuel_to_add_l?: number | null;
+    can_finish_without_pit?: boolean | null;
+    fuel_margin_laps?: number | null;
+    fuel_time_sec?: number | null;
     pit_sv_fuel_l: number;
     history: Array<{ lap: number; fuel_l: number }>;
     auto_fuel: {
@@ -213,10 +259,17 @@ export interface ApexState {
     };
   };
   timing: {
+    current_lap_sec?: number;
     last_lap_sec: number | null;
     best_lap_sec: number | null;
     last_lap_str: string;
     best_lap_str: string;
+    predicted_lap_sec?: number | null;
+    predicted_lap_str?: string;
+    session_best_sec?: number | null;
+    session_best_str?: string;
+    class_best_sec?: number | null;
+    class_best_str?: string;
     delta_best_sec: number | null;
     delta_opt_sec: number | null;
     recent_laps: number[];
@@ -227,6 +280,9 @@ export interface ApexState {
     pit_limiter_on: boolean;
     pit_speed_limit_kph: number | null;
     fast_repairs_remaining: number;
+    pit_stops_count?: number;
+    stint_laps?: number;
+    last_pit_duration_sec?: number | null;
     scheduled: {
       has_any_service: boolean;
       fuel_enabled: boolean;
@@ -281,6 +337,7 @@ export interface ApexState {
     show_discord_card?: boolean;
     minimize_to_tray?: boolean;
     start_minimized_to_tray?: boolean;
+    all_in_one?: AllInOneThemeConfig;
   };
   performance?: {
     economy_mode: boolean;

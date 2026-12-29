@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict, deque
+from collections.abc import Callable
 import hmac
 import io
 import logging
 from pathlib import Path
 import socket
 import threading
+import time
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 import wave
@@ -24,7 +26,7 @@ from src.rules.engine import RulesEngine
 from src.telemetry.car_brands import detect_car_category
 from src.telemetry.irating_calc import format_irating_k
 from src.telemetry.session_store import SessionStore
-from src.telemetry.state import RaceState, decode_pit_service_plan, format_lap_time
+from src.telemetry.state import RaceState, compute_fuel_strategy, decode_pit_service_plan, format_lap_time
 from src.updater.integrity import verify_self_integrity
 from src.updater.updater import check_for_updates
 from src.version import __version__, get_resource_path
@@ -185,6 +187,7 @@ _LAN_ADMIN_ROUTES: set[tuple[str, str]] = {
     ("POST", "/api/obs/preview"),
     ("POST", "/api/overlays/reset"),
     ("POST", "/api/companion/regenerate-pin"),
+    ("POST", "/api/allinone/open-window"),
     ("POST", "/api/ai/test"),
 }
 
@@ -253,6 +256,10 @@ class WebUIBridge:
 
         self._fuel_history: deque[dict[str, float | int]] = deque(maxlen=12)
         self._last_fuel_lap = -1
+        self._pit_enter_ts: float | None = None
+        self._last_pit_duration_sec: float | None = None
+        self._was_on_pit_road = False
+        self._open_allinone_cb: Callable[[str], bool] | None = None
         self._sessions_cache: dict[str, dict[str, Any]] = {}
         self._obs_specs_cache: tuple[int, list[dict[str, Any]]] | None = None
         self._track_map_cache: tuple[str, int, list[list[float]]] | None = None
@@ -275,6 +282,9 @@ class WebUIBridge:
             self.app.set_companion_callback(self.sync_companion_site)
         if hasattr(self.app, "register_cache_trim_callback"):
             self.app.register_cache_trim_callback(self.clear_help_audio_cache)
+
+    def set_allinone_window_callback(self, cb: Callable[[str], bool] | None) -> None:
+        self._open_allinone_cb = cb
 
     def clear_help_audio_cache(self) -> None:
         with self._help_audio_lock:
@@ -320,6 +330,7 @@ class WebUIBridge:
             "abs_active": s.incidents.brake_abs_active,
             "delta_best_sec": round(s.timing.delta_to_best_sec, 3) if s.timing.delta_to_best_sec is not None else None,
             "delta_opt_sec": round(s.timing.delta_to_optimal_sec, 3) if s.timing.delta_to_optimal_sec is not None else None,
+            "current_lap_time_sec": round(s.timing.current_lap_time_sec, 3) if s.timing.current_lap_time_sec and s.timing.current_lap_time_sec > 0 else 0.0,
             "lap_dist_pct": round(s.timing.lap_dist_pct, 4),
             "voice_rms": round(float(voice.last_rms), 4) if voice is not None else 0.0,
             "output_rms": round(float(self.app.audio.output_rms), 4),
@@ -391,6 +402,70 @@ class WebUIBridge:
 
         player_row = next((r for r in s.standings if r.is_player), None)
         player_class_name = str(player_row.car_class_name or "") if player_row is not None else ""
+        player_class_id = int(player_row.car_class_id or 0) if player_row is not None else 0
+        player_car_number = str(player_row.car_number or "") if player_row is not None else ""
+        class_rows = (
+            [r for r in s.standings if int(r.car_class_id or 0) == player_class_id]
+            if player_row is not None
+            else list(s.standings)
+        )
+        class_position = int(player_row.class_position or 0) if player_row is not None else 0
+        if class_position <= 0 and player_row is not None:
+            class_position = s.player_position
+        class_total = len(class_rows) if class_rows else s.total_cars
+
+        # Track pit stop duration (in-lane timer)
+        if not s.connected:
+            self._pit_enter_ts = None
+            self._last_pit_duration_sec = None
+            self._was_on_pit_road = False
+        else:
+            in_pit_now = bool(s.pit.on_pit_road or s.pit.in_pit_stall)
+            if in_pit_now and not self._was_on_pit_road:
+                self._pit_enter_ts = time.monotonic()
+            elif not in_pit_now and self._was_on_pit_road and self._pit_enter_ts is not None:
+                dur = time.monotonic() - self._pit_enter_ts
+                if dur >= 1.0:
+                    self._last_pit_duration_sec = round(dur, 1)
+                self._pit_enter_ts = None
+            self._was_on_pit_road = in_pit_now
+
+        # Session / class best and predicted lap
+        all_bests = [r.best_lap_time_sec for r in s.standings if r.best_lap_time_sec and r.best_lap_time_sec > 10.0]
+        if s.timing.best_lap_time_sec and s.timing.best_lap_time_sec > 10.0:
+            all_bests.append(s.timing.best_lap_time_sec)
+        session_best_sec = min(all_bests) if all_bests else None
+
+        cls_bests = [r.best_lap_time_sec for r in class_rows if r.best_lap_time_sec and r.best_lap_time_sec > 10.0]
+        if s.timing.best_lap_time_sec and s.timing.best_lap_time_sec > 10.0:
+            cls_bests.append(s.timing.best_lap_time_sec)
+        class_best_sec = min(cls_bests) if cls_bests else None
+
+        predicted_lap_sec: float | None = None
+        if (
+            s.timing.best_lap_time_sec
+            and s.timing.best_lap_time_sec > 10.0
+            and s.timing.delta_to_best_sec is not None
+        ):
+            cand_pred = s.timing.best_lap_time_sec + s.timing.delta_to_best_sec
+            if 10.0 < cand_pred < 600.0:
+                predicted_lap_sec = round(cand_pred, 3)
+
+        fuel_strat = compute_fuel_strategy(s)
+        ref_lap_sec = (
+            s.timing.best_lap_time_sec
+            if (s.timing.best_lap_time_sec and s.timing.best_lap_time_sec > 10.0)
+            else (
+                s.timing.last_lap_time_sec
+                if (s.timing.last_lap_time_sec and s.timing.last_lap_time_sec > 10.0)
+                else (s.car_est_lap_time_sec if (s.car_est_lap_time_sec and s.car_est_lap_time_sec > 10.0) else None)
+            )
+        )
+        fuel_time_sec = (
+            round(s.fuel.laps_remaining * ref_lap_sec, 0)
+            if (s.fuel.laps_remaining is not None and s.fuel.laps_remaining >= 0 and ref_lap_sec is not None)
+            else None
+        )
         audio_pub = pub_cfg.get("audio") or {}
 
         return {
@@ -412,6 +487,10 @@ class WebUIBridge:
                 "car_category": detect_car_category(s.car_name, player_class_name),
                 "position": s.player_position,
                 "total_cars": s.total_cars,
+                "car_number": player_car_number,
+                "class_position": class_position,
+                "class_total": class_total,
+                "class_name": player_class_name,
                 "lap": s.timing.current_lap,
                 "laps_remain": s.session_laps_remain,
                 "laps_total": laps_total,
@@ -463,17 +542,31 @@ class WebUIBridge:
                 "level_l": round(s.fuel.level_l, 1),
                 "max_capacity_l": round(s.fuel.max_capacity_l, 1) if s.fuel.max_capacity_l else 100.0,
                 "avg_per_lap_l": round(s.fuel.avg_per_lap_l, 2) if s.fuel.avg_per_lap_l is not None else None,
+                "last_lap_used_l": round(s.fuel.last_lap_used_l, 2) if s.fuel.last_lap_used_l is not None else None,
                 "laps_remaining": round(s.fuel.laps_remaining, 1) if s.fuel.laps_remaining is not None else None,
                 "margin_laps": margin_laps,
+                "race_laps_remaining_est": fuel_strat.get("race_laps_remaining_est"),
+                "fuel_needed_total_l": fuel_strat.get("fuel_needed_total_l"),
+                "fuel_to_add_l": fuel_strat.get("fuel_to_add_l"),
+                "can_finish_without_pit": fuel_strat.get("can_finish_without_pit"),
+                "fuel_margin_laps": fuel_strat.get("fuel_margin_laps"),
+                "fuel_time_sec": fuel_time_sec,
                 "pit_sv_fuel_l": round(s.pit.pit_sv_fuel_l, 1) if (s.pit.pit_sv_flags & 0x10) else 0.0,
                 "history": list(self._fuel_history),
                 "auto_fuel": pub_cfg.get("auto_fuel") or {},
             },
             "timing": {
+                "current_lap_sec": round(s.timing.current_lap_time_sec, 3) if s.timing.current_lap_time_sec and s.timing.current_lap_time_sec > 0 else 0.0,
                 "last_lap_sec": round(s.timing.last_lap_time_sec, 3) if s.timing.last_lap_time_sec else None,
                 "best_lap_sec": round(s.timing.best_lap_time_sec, 3) if s.timing.best_lap_time_sec else None,
                 "last_lap_str": format_lap_time(s.timing.last_lap_time_sec) if s.timing.last_lap_time_sec else "-:--.---",
                 "best_lap_str": format_lap_time(s.timing.best_lap_time_sec) if s.timing.best_lap_time_sec else "-:--.---",
+                "predicted_lap_sec": predicted_lap_sec,
+                "predicted_lap_str": format_lap_time(predicted_lap_sec) if predicted_lap_sec else "-:--.---",
+                "session_best_sec": round(session_best_sec, 3) if session_best_sec else None,
+                "session_best_str": format_lap_time(session_best_sec) if session_best_sec else "-:--.---",
+                "class_best_sec": round(class_best_sec, 3) if class_best_sec else None,
+                "class_best_str": format_lap_time(class_best_sec) if class_best_sec else "-:--.---",
                 "delta_best_sec": round(s.timing.delta_to_best_sec, 3) if s.timing.delta_to_best_sec is not None else None,
                 "delta_opt_sec": round(s.timing.delta_to_optimal_sec, 3) if s.timing.delta_to_optimal_sec is not None else None,
                 "recent_laps": [round(t, 3) for t in s.timing.recent_lap_times_sec[-8:]],
@@ -484,6 +577,9 @@ class WebUIBridge:
                 "pit_limiter_on": s.pit.pit_limiter_on,
                 "pit_speed_limit_kph": round(s.pit.pit_speed_limit_kph, 0) if s.pit.pit_speed_limit_kph else None,
                 "fast_repairs_remaining": s.pit.fast_repairs_remaining,
+                "pit_stops_count": int(s.pit.pit_stops_count or 0),
+                "stint_laps": int(stint.stint_laps),
+                "last_pit_duration_sec": self._last_pit_duration_sec,
                 "scheduled": pit_plan,
                 "exit_projection": s.pit_exit_projection,
             },
@@ -565,8 +661,10 @@ class WebUIBridge:
             "local_port": self.port,
             "dash_url": f"http://{lan_ip}:{port}/dash",
             "focus_url": f"http://{lan_ip}:{port}/focus",
+            "allinone_url": f"http://{lan_ip}:{port}/allinone",
             "local_dash_url": f"http://127.0.0.1:{self.port}/dash",
             "local_focus_url": f"http://127.0.0.1:{self.port}/focus",
+            "local_allinone_url": f"http://127.0.0.1:{self.port}/allinone",
             "allow_controls": allow_controls,
             "pin_required": allow_controls and bool(pin),
             "error": err,
@@ -696,10 +794,12 @@ class WebUIBridge:
         wapp.router.add_post("/api/voices/select", self._handle_select_voice)
         wapp.router.add_post("/api/obs/preview", self._handle_obs_preview)
         wapp.router.add_post("/api/overlays/reset", self._handle_overlays_reset)
+        wapp.router.add_post("/api/allinone/open-window", self._handle_open_allinone_window)
         wapp.router.add_post("/api/ai/test", self._handle_ai_test)
         wapp.router.add_post("/api/open-url", self._handle_open_url)
         wapp.router.add_get("/dash", self._handle_spa)
         wapp.router.add_get("/focus", self._handle_spa)
+        wapp.router.add_get("/allinone", self._handle_spa)
 
         if self.assets_dir.is_dir():
             wapp.router.add_static("/assets/", path=str(self.assets_dir), show_index=False)
@@ -1159,6 +1259,19 @@ class WebUIBridge:
             ),
         )
         return web.json_response(result)
+
+    async def _handle_open_allinone_window(self, _request: web.Request) -> web.Response:
+        cb = self._open_allinone_cb
+        target_url = f"{self.url.rstrip('/')}/allinone"
+        if cb is not None:
+            loop = asyncio.get_running_loop()
+            try:
+                ok = await loop.run_in_executor(None, lambda: bool(cb(target_url)))
+                if ok:
+                    return web.json_response({"ok": True, "mode": "native", "url": "/allinone"})
+            except Exception as exc:
+                logger.warning("Falha ao abrir janela nativa All-in-One: %s", exc)
+        return web.json_response({"ok": False, "mode": "browser", "url": "/allinone"})
 
     async def _handle_open_url(self, request: web.Request) -> web.Response:
         try:

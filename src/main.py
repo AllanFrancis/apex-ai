@@ -9,6 +9,7 @@ import gc
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import sys
 import threading
@@ -58,6 +59,60 @@ from src.version import get_resource_path, get_user_data_dir, is_frozen
 
 
 SETTINGS_SCHEMA_VERSION = 2
+
+_AIO_PRESETS: tuple[str, ...] = (
+    "oled_hc",
+    "f1_telemetry",
+    "gt3_amber",
+    "night_red",
+    "paddock_green",
+    "daylight_hc",
+    "custom",
+)
+_AIO_COLOR_KEYS: tuple[str, ...] = (
+    "bg",
+    "surface",
+    "surface_alt",
+    "border",
+    "text",
+    "muted",
+    "accent",
+    "good",
+    "warn",
+    "bad",
+    "purple",
+    "player_bg",
+)
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def _sanitize_all_in_one_ui(raw: Any) -> dict[str, Any]:
+    src = raw if isinstance(raw, dict) else {}
+    preset = str(src.get("preset") or "oled_hc").strip().lower()
+    if preset not in _AIO_PRESETS:
+        preset = "oled_hc"
+    try:
+        font_scale = max(85, min(135, int(round(float(src.get("font_scale", 100))))))
+    except (TypeError, ValueError):
+        font_scale = 100
+    density = str(src.get("density") or "normal").strip().lower()
+    if density not in ("normal", "compact"):
+        density = "normal"
+    raw_colors = src.get("colors")
+    colors: dict[str, str] = {}
+    if isinstance(raw_colors, dict):
+        for key in _AIO_COLOR_KEYS:
+            val = raw_colors.get(key)
+            if isinstance(val, str):
+                clean = val.strip()
+                if _HEX_COLOR_RE.match(clean):
+                    colors[key] = clean.lower()
+    return {
+        "preset": preset,
+        "font_scale": font_scale,
+        "density": density,
+        "colors": colors,
+    }
 
 _ALL_OVERLAY_IDS: tuple[str, ...] = (
     "standings",
@@ -357,7 +412,7 @@ class RaceEngineerApp:
             return self._voice_download_id
 
     def request_ui_navigation(self, tab: str, sub_view: str | None = None) -> None:
-        valid_tabs = ("pitwall", "grid", "telemetry", "overlays", "discord", "help", "settings", "credits")
+        valid_tabs = ("pitwall", "grid", "telemetry", "overlays", "discord", "help", "settings", "credits", "allinone")
         clean_tab = str(tab or "").strip().lower()
         if clean_tab not in valid_tabs:
             return
@@ -906,6 +961,7 @@ class RaceEngineerApp:
                 "show_discord_card": bool(ui_raw.get("show_discord_card", True)),
                 "minimize_to_tray": bool(ui_raw.get("minimize_to_tray", False)),
                 "start_minimized_to_tray": bool(ui_raw.get("start_minimized_to_tray", False)),
+                "all_in_one": _sanitize_all_in_one_ui(ui_raw.get("all_in_one")),
             },
             "auto_fuel": {
                 "enabled": self.auto_fuel.config.enabled,
@@ -1077,6 +1133,24 @@ class RaceEngineerApp:
                     ui_cfg["minimize_to_tray"] = bool(ui_patch["minimize_to_tray"])
                 if "start_minimized_to_tray" in ui_patch:
                     ui_cfg["start_minimized_to_tray"] = bool(ui_patch["start_minimized_to_tray"])
+                if "all_in_one" in ui_patch and isinstance(ui_patch["all_in_one"], dict):
+                    aio_patch = ui_patch["all_in_one"]
+                    cur_aio = _sanitize_all_in_one_ui(ui_cfg.get("all_in_one"))
+                    merged_colors = dict(cur_aio["colors"])
+                    if "colors" in aio_patch and isinstance(aio_patch["colors"], dict):
+                        if len(aio_patch["colors"]) == 0:
+                            merged_colors = {}
+                        else:
+                            for k, v in aio_patch["colors"].items():
+                                if k in _AIO_COLOR_KEYS and isinstance(v, str) and _HEX_COLOR_RE.match(v.strip()):
+                                    merged_colors[k] = v.strip().lower()
+                    merged_aio = {
+                        "preset": aio_patch.get("preset", cur_aio["preset"]),
+                        "font_scale": aio_patch.get("font_scale", cur_aio["font_scale"]),
+                        "density": aio_patch.get("density", cur_aio["density"]),
+                        "colors": merged_colors,
+                    }
+                    ui_cfg["all_in_one"] = _sanitize_all_in_one_ui(merged_aio)
 
             comp_patch = patch.get("companion")
             if isinstance(comp_patch, dict):

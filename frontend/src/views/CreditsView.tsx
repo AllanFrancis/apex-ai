@@ -96,11 +96,11 @@ const CONTRIBUTORS: Contributor[] = [
       {
         id: 'fn-dashboard-aio',
         category: 'idea',
-        status: 'planned',
+        status: 'implemented',
         title: 'Dashboard All-in-One para tela superior',
         description:
           'Compartilhou referência (All-in-One Overtake.gg) com relógio do PC, tempo corrente/previsto, carro à frente/atrás ao vivo e painel completo de combustível para uso no monitor superior.',
-        versionTag: 'No radar',
+        versionTag: 'v2.0',
       },
     ],
   },
@@ -146,6 +146,15 @@ const CONTRIBUTORS: Contributor[] = [
         description:
           'Sugestões de uso em segunda tela, celular/tablet e transmissões ao vivo que deram forma à interface v2.',
         versionTag: 'v2.0',
+      },
+      {
+        id: 'p47-app-themes',
+        category: 'idea',
+        status: 'planned',
+        title: 'Temas e designs alternativos para o Apex AI',
+        description:
+          'Expansão do sistema de temas e paletas personalizáveis (estreado na janela Painel All-in-One) para toda a interface principal do Apex AI.',
+        versionTag: 'No radar',
       },
     ],
   },

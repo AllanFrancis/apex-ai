@@ -150,16 +150,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
   onOpenUrl,
   saveSeq = 0,
 }) => {
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>(() => {
-    const init: Record<string, boolean> = {};
-    providers.forEach((p, idx) => {
-      if (idx === 0 || p.has_key || (p.id === 'ollama' && p.enabled)) {
-        init[p.id] = true;
-      }
-    });
-    if (!Object.keys(init).length && priority[0]) init[priority[0]] = true;
-    return init;
-  });
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [showKeyIds, setShowKeyIds] = useState<Record<string, boolean>>({});
   const [customModelIds, setCustomModelIds] = useState<Record<string, boolean>>({});
   const [testingId, setTestingId] = useState<string | null>(null);

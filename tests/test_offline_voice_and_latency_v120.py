@@ -142,8 +142,8 @@ def test_strategist_local_factual_context_trimming_and_stream_prewarm(monkeypatc
     client.connect()
     state = client.read_state()
 
-    fake_lap = SimpleNamespace(to_ai_summary=lambda: {"zones": [{"corner_id": 1, "loss_s": 0.42}]})
-    fake_store = SimpleNamespace(get_ai_career_context=lambda *_: {"races": 12, "pb": "1:32.100"})
+    fake_lap = SimpleNamespace(session_file=None, to_ai_summary=lambda: {"zones": [{"corner_id": 1, "loss_s": 0.42}]})
+    fake_store = SimpleNamespace(get_lap_comparison=lambda *_: None, get_ai_career_context=lambda *_: {"races": 12, "pb": "1:32.100"})
     fake_ov = lambda: {"locked": True, "standings": {"enabled": True}}
 
     strat = RaceStrategist(

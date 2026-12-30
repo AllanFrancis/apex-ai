@@ -10,6 +10,8 @@ import statistics
 from typing import Any
 import unicodedata
 
+from src.telemetry.state import RaceState, format_lap_time
+
 
 VALID_ENVS = ("online_official", "online_unofficial", "offline", "mock")
 
@@ -211,6 +213,64 @@ class SessionStore:
         tmp_path.write_text(json.dumps(profile, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(tmp_path, p_path)
         return p_path
+
+    def get_recent_avg_fuel(self, car_name: str, track_name: str, environment: str) -> float | None:
+        """Consumo medio por volta das ultimas sessoes salvas (mesmo ambiente primeiro; senao, qualquer um)."""
+        if environment == "mock" or car_name == "Unknown" or track_name == "Unknown":
+            return None
+        sessions = [
+            s
+            for s in self.load_profile(car_name, track_name, environment).get("sessions", [])
+            if 0.05 < float(s.get("avg_fuel_per_lap_l") or 0.0) < 25.0
+        ]
+        pool = [s for s in sessions if s.get("environment") == environment] or sessions
+        if not pool:
+            return None
+        return float(statistics.median(float(s["avg_fuel_per_lap_l"]) for s in pool[-5:]))
+
+    def get_lap_comparison(self, state: RaceState, session_file: Path | None = None) -> dict[str, Any] | None:
+        """Compara ultima volta, melhor da sessao e recorde do carro nesta pista, ja calculado para a IA so narrar.
+
+        `session_file` e a sessao em andamento: fica fora do recorde anterior para nao se comparar consigo mesma.
+        """
+        last = state.timing.last_lap_time_sec or None
+        session_best = state.timing.best_lap_time_sec or None
+
+        previous: float | None = None
+        if state.session_environment != "mock" and "Unknown" not in (state.car_name, state.track_name):
+            profile = self.load_profile(state.car_name, state.track_name, state.session_environment)
+            current_key = f"{session_file.parent.name}/{session_file.name}" if session_file is not None else None
+            previous = min(
+                (
+                    float(s["best_lap_sec"])
+                    for s in profile.get("sessions", [])
+                    if s.get("best_lap_sec") and s.get("file") != current_key
+                ),
+                default=None,
+            )
+
+        record = min((t for t in (previous, session_best) if t), default=None)
+        if last is None and record is None:
+            return None
+
+        verdict: str | None = None
+        if last is not None and record is not None:
+            diff = last - record
+            if abs(diff) < 0.0015:
+                verdict = "a última volta é o recorde"
+            elif diff > 0:
+                verdict = f"{diff:.3f}s mais lenta que o recorde"
+            else:
+                verdict = f"{-diff:.3f}s mais rápida que o recorde, mas ainda não contabilizada como melhor volta"
+
+        return {
+            "ultima_volta": format_lap_time(last) if last else None,
+            "melhor_volta_da_sessao": format_lap_time(session_best) if session_best else None,
+            "recorde_antes_desta_sessao": format_lap_time(previous) if previous else None,
+            "recorde_atual": format_lap_time(record) if record else None,
+            "bateu_recorde_nesta_sessao": (session_best < previous) if session_best and previous else None,
+            "ultima_volta_vs_recorde": verdict,
+        }
 
     def get_ai_career_context(self, car_name: str, track_name: str, environment: str) -> dict[str, Any] | None:
         """Retorna resumo compacto do historico (PB Online vs Offline) para o Gemini."""

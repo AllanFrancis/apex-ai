@@ -51,6 +51,7 @@ from src.input.ptt import PushToTalkMonitor, format_ptt_binding
 from src.obs.overlay_server import OBSOverlayServer
 from src.rules.engine import DEFAULT_ENABLED_RULES, RulesConfig, RulesEngine
 from src.telemetry.base import TelemetryClient
+from src.telemetry.iracing_client import IRacingClient
 from src.telemetry.track_map import TrackMapBuilder, compute_pit_exit_projection
 from src.telemetry.lap_analyzer import LapCornerAnalyzer
 from src.telemetry.monitor import create_client, load_settings, render_plain
@@ -233,6 +234,8 @@ class RaceEngineerApp:
 
         chosen_mode = mode or tel_cfg.get("mode", "auto")
         self.telemetry: TelemetryClient = create_client(chosen_mode, settings)
+        if isinstance(self.telemetry, IRacingClient):
+            self.telemetry.fuel_history_lookup = self.session_store.get_recent_avg_fuel
         self.tts = create_tts_client(settings)
 
         raw_cache_dir = Path(audio_cfg.get("cache_dir", "cache/audio"))

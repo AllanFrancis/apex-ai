@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
+import logging
 import math
 import re
 import statistics
@@ -37,6 +39,8 @@ try:
     import irsdk  # type: ignore[import-untyped]
 except ImportError:  # pragma: no cover - opcional quando rodando apenas em modo mock
     irsdk = None
+
+logger = logging.getLogger(__name__)
 
 
 def parse_pit_speed_limit_kph(raw: Any) -> float | None:
@@ -176,6 +180,9 @@ class IRacingClient(TelemetryClient):
         self._lap_start_fuel_l: float | None = None
         self._lap_fuel_history: deque[float] = deque(maxlen=self._fuel_avg_window_laps)
         self._prior_session_avg_fuel_l: float | None = None
+        # (carro, pista, ambiente) -> consumo medio salvo; ligado pelo app ao SessionStore
+        self.fuel_history_lookup: Callable[[str, str, str], float | None] | None = None
+        self._fuel_history_key: tuple[str, str, str] | None = None
         self._current_lap_dirty_fuel: bool = False
         self._last_lap_fuel_used: float | None = None
         self._last_recorded_lap_time: float | None = None
@@ -254,6 +261,7 @@ class IRacingClient(TelemetryClient):
         self._lap_start_fuel_l = None
         self._lap_fuel_history.clear()
         self._prior_session_avg_fuel_l = None
+        self._fuel_history_key = None
         self._current_lap_dirty_fuel = False
         self._last_lap_fuel_used = None
         self._last_recorded_lap_time = None
@@ -401,8 +409,23 @@ class IRacingClient(TelemetryClient):
                     if c_idx is not None and c_pos is not None and int(c_pos) > 0:
                         self._start_pos_by_idx[int(c_idx)] = int(c_pos)
 
+        self._load_fuel_history_if_needed()
+
         if update_id is not None:
             self._last_session_info_update = update_id
+
+    def _load_fuel_history_if_needed(self) -> None:
+        """Usa o consumo salvo de sessoes anteriores ate existir uma volta valida nesta (uma leitura por carro/pista)."""
+        key = (self._car_name, self._track_name, self._session_environment)
+        if self.fuel_history_lookup is None or "Unknown" in key[:2] or key == self._fuel_history_key:
+            return
+        self._fuel_history_key = key
+        if self._prior_session_avg_fuel_l is not None:
+            return
+        try:
+            self._prior_session_avg_fuel_l = self.fuel_history_lookup(*key)
+        except Exception:
+            logger.warning("Falha ao ler o consumo medio salvo.", exc_info=True)
 
     def _compute_filtered_avg_fuel(self) -> float | None:
         if not self._lap_fuel_history:
@@ -998,7 +1021,8 @@ class IRacingClient(TelemetryClient):
             raw_flags=raw_flags,
         )
 
-        avg_fuel_per_lap = self._compute_filtered_avg_fuel() or self._prior_session_avg_fuel_l
+        session_avg_fuel = self._compute_filtered_avg_fuel()
+        avg_fuel_per_lap = session_avg_fuel or self._prior_session_avg_fuel_l
 
         laps_remaining = (fuel_level / avg_fuel_per_lap) if (avg_fuel_per_lap and avg_fuel_per_lap > 0) else None
 
@@ -1190,6 +1214,7 @@ class IRacingClient(TelemetryClient):
                 last_lap_used_l=self._last_lap_fuel_used,
                 laps_remaining=laps_remaining,
                 max_capacity_l=self._fuel_max_l,
+                avg_is_historical=session_avg_fuel is None and avg_fuel_per_lap is not None,
             ),
             timing=TimingState(
                 current_lap=current_lap,

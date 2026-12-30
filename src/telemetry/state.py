@@ -82,6 +82,7 @@ class FuelState:
     last_lap_used_l: float | None = None
     laps_remaining: float | None = None
     max_capacity_l: float | None = None
+    avg_is_historical: bool = False  # media vinda de sessao anterior, ainda sem volta valida nesta
 
 
 @dataclass(slots=True)
@@ -472,6 +473,7 @@ class RaceState:
                 "avg_per_lap_l": round(self.fuel.avg_per_lap_l, 3)
                 if self.fuel.avg_per_lap_l is not None
                 else None,
+                "avg_from_previous_sessions": self.fuel.avg_is_historical,
                 "laps_remaining": round(self.fuel.laps_remaining, 2)
                 if self.fuel.laps_remaining is not None
                 else None,

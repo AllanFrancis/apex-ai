@@ -93,6 +93,7 @@ class LapCornerAnalyzer:
         gain_threshold_sec: float = -0.25,
         loss_threshold_sec: float = 0.42,
         max_loss_callout_sec: float = 3.0,
+        max_gain_callout_sec: float = 1.5,
         min_baseline_laps: int = 2,
     ) -> None:
         self.output_dir = output_dir
@@ -102,6 +103,7 @@ class LapCornerAnalyzer:
         self.gain_threshold_sec = gain_threshold_sec
         self.loss_threshold_sec = loss_threshold_sec
         self.max_loss_callout_sec = max(1.0, float(max_loss_callout_sec))
+        self.max_gain_callout_sec = max(0.5, float(max_gain_callout_sec))
         self.min_baseline_laps = max(1, min_baseline_laps)
 
         self._lock = threading.Lock()
@@ -127,6 +129,10 @@ class LapCornerAnalyzer:
         self._last_lap_time_sample: float = 0.0
         self._awaiting_lap_time_reset: bool = False
         self._prev_lap_peak_lt: float = 0.0
+        self._finish_seen: bool = False
+        self._finish_closed: bool = False
+        self._saved_result: tuple[int, int] | None = None
+        self._last_result_save: float = 0.0
 
         self._corners: list[CornerDef] = []
         self._evaluated_corners_this_lap: set[int] = set()
@@ -197,6 +203,9 @@ class LapCornerAnalyzer:
             self._last_lap_time_sample = 0.0
             self._awaiting_lap_time_reset = False
             self._prev_lap_peak_lt = 0.0
+            self._finish_seen = False
+            self._finish_closed = False
+            self._saved_result = None
             self._corners.clear()
             self._evaluated_corners_this_lap.clear()
             self._history_by_corner.clear()
@@ -224,6 +233,10 @@ class LapCornerAnalyzer:
                 and state.subsession_id > 0
                 and state.subsession_id != getattr(self, "_subsession_id", 0)
             )
+            if track_changed or car_changed or session_changed or subsession_changed:
+                self._finish_seen = False
+                self._finish_closed = False
+                self._saved_result = None
             if track_changed or car_changed:
                 self._corners.clear()
                 self._history_by_corner.clear()
@@ -259,13 +272,20 @@ class LapCornerAnalyzer:
                 self._subsession_id = state.subsession_id
             self._session_environment = state.session_environment
             self._last_incidents = state.incidents.my_incident_count
-            self._last_position = state.player_position
-            self._last_total_cars = state.total_cars
+            finished = state.race_finished or state.session_state == 6 or "checkered" in state.active_flags
+            # Depois da bandeirada a SDK pode zerar a posicao: mantem a ultima valida
+            if state.player_position > 0 or not (finished or self._finish_seen):
+                self._last_position = state.player_position
+                self._last_total_cars = state.total_cars
 
-            if state.race_finished or state.session_state == 6 or "checkered" in state.active_flags:
-                self._last_dist_pct = state.timing.lap_dist_pct
-                self._last_lap_time_sample = state.timing.current_lap_time_sec
+            if finished or (self._finish_seen and state.session_state in (5, 6)):
+                self._record_after_checkered_unlocked(state)
                 return None
+            if self._finish_seen:
+                # Nova largada na mesma sessao (ex.: restart offline): recomeca a gravar do zero
+                self._finish_seen = False
+                self._finish_closed = False
+                self._begin_lap_unlocked(-1, state)
 
             lap = state.timing.current_lap
             dist = state.timing.lap_dist_pct
@@ -360,19 +380,7 @@ class LapCornerAnalyzer:
                         eff_lt = max(0.0, cur_lt - self._prev_lap_peak_lt)
                 else:
                     eff_lt = cur_lt if cur_lt > 0.0 else max(0.0, now_mono - self._lap_wall_start)
-                self._current_samples.append(
-                    TelemetrySample(
-                        dist_pct=dist,
-                        lap_time_sec=eff_lt,
-                        speed_kph=state.speed_kph,
-                        throttle=state.inputs.throttle,
-                        brake=state.inputs.brake,
-                        steering_rad=state.inputs.steering_rad,
-                        gear=state.gear,
-                        abs_active=state.incidents.brake_abs_active,
-                        on_track=on_track,
-                    )
-                )
+                self._append_sample_unlocked(state, eff_lt, on_track)
 
             callout: CoachingCallout | None = None
             eff_lap_num = lap if lap > 0 else self._virtual_lap
@@ -393,6 +401,82 @@ class LapCornerAnalyzer:
             self._last_dist_pct = dist
             self._last_lap_time_sample = cur_lt
             return callout
+
+    def _append_sample_unlocked(self, state: RaceState, lap_time_sec: float, on_track: bool) -> None:
+        self._current_samples.append(
+            TelemetrySample(
+                dist_pct=state.timing.lap_dist_pct,
+                lap_time_sec=lap_time_sec,
+                speed_kph=state.speed_kph,
+                throttle=state.inputs.throttle,
+                brake=state.inputs.brake,
+                steering_rad=state.inputs.steering_rad,
+                gear=state.gear,
+                abs_active=state.incidents.brake_abs_active,
+                on_track=on_track,
+            )
+        )
+
+    def _begin_lap_unlocked(self, lap: int, state: RaceState) -> None:
+        self._current_lap = lap
+        self._current_samples = []
+        self._current_lap_had_pit = False
+        self._current_lap_had_offtrack = False
+        self._current_lap_had_reset = False
+        self._awaiting_lap_time_reset = False
+        self._prev_lap_peak_lt = 0.0
+        self._evaluated_corners_this_lap.clear()
+        self._lap_start_fuel = state.fuel.level_l
+        self._lap_wall_start = time.monotonic()
+
+    def _record_after_checkered_unlocked(self, state: RaceState) -> None:
+        """Conclui em silencio a volta em andamento quando sai a bandeirada e ignora a volta de resfriamento.
+
+        A bandeira aparece quando o LIDER cruza a linha, entao o piloto ainda pode ter parte da ultima volta
+        pela frente. Se ele bater ou for para os boxes antes da linha, so o resultado final e atualizado.
+        """
+        lap = state.timing.current_lap
+        dist = state.timing.lap_dist_pct
+        cur_lt = state.timing.current_lap_time_sec
+
+        if not self._finish_seen:
+            self._finish_seen = True
+            # Lider que ja cruzou a linha no tick anterior: a volta foi fechada e esta e a de resfriamento
+            already_crossed = state.player_position == 1 and lap == self._current_lap and self._last_dist_pct < 0.05
+            self._finish_closed = self._current_lap == -1 or already_crossed
+
+        if not self._finish_closed:
+            advance = (dist - self._last_dist_pct) % 1.0
+            # Tolera a pequena oscilacao para tras de um carro parado; fora disso, salto = teleporte (box/guincho)
+            continuous = dist >= 0.0 and (advance < 0.08 or advance > 0.98)
+            crossed = self._last_dist_pct > 0.85 and dist < 0.15
+            if not continuous or lap < self._current_lap:
+                self._finish_closed = True
+            elif crossed or lap > self._current_lap:
+                self._finalize_lap(state)
+                self._finish_closed = True
+            else:
+                in_pit = state.pit.on_pit_road or state.pit.in_pit_stall
+                surface = state.incidents.track_surface
+                if in_pit:
+                    self._current_lap_had_pit = True
+                if surface == TrackSurface.OFF_TRACK:
+                    self._current_lap_had_offtrack = True
+                # O cronometro pode zerar 1-2 ticks antes da linha: esses ticks nao entram na volta
+                stale_clock = self._awaiting_lap_time_reset and cur_lt >= self._prev_lap_peak_lt - 5.0
+                if self._current_samples and not stale_clock and cur_lt >= self._current_samples[-1].lap_time_sec:
+                    self._append_sample_unlocked(state, cur_lt, surface == TrackSurface.ON_TRACK and not in_pit)
+            if self._finish_closed:
+                self._current_samples = []
+
+        self._last_dist_pct = dist
+        self._last_lap_time_sample = cur_lt
+
+        # Posicao e incidentes ainda mudam ate o resultado assentar
+        now = time.monotonic()
+        result = (self._last_position, self._last_incidents)
+        if self._laps and result != self._saved_result and (now - self._last_result_save) >= 2.0:
+            self._save_session_report_unlocked()
 
     def _finalize_lap(self, next_state: RaceState) -> None:
         samples = self._current_samples
@@ -644,6 +728,9 @@ class LapCornerAnalyzer:
         """Adiciona passagem limpa a baseline ignorando outliers de incidente/trafego."""
         if not cpass.clean:
             return
+        # Largada parada e pelotao deixam a volta 1 da corrida lenta demais para servir de referencia
+        if cpass.lap <= 1 and "race" in self._session_type.lower():
+            return
         if lap_time_sec is not None:
             known_best = [l.lap_time_sec for l in self._laps if l.clean and l.lap_time_sec and l.lap_time_sec > 15.0]
             if known_best and lap_time_sec > min(known_best) * 1.12:
@@ -689,6 +776,10 @@ class LapCornerAnalyzer:
         )
 
         callout: CoachingCallout | None = None
+
+        # Ganho grande demais indica referencia ruim (transito, erro anterior), nao merito do piloto
+        if delta < -self.max_gain_callout_sec:
+            return None
 
         if delta <= self.gain_threshold_sec or (cpass.exit_speed_kph >= base_exit + 6.0 and delta <= -0.15):
             dec = abs(delta)
@@ -790,6 +881,8 @@ class LapCornerAnalyzer:
             }
 
     def _save_session_report_unlocked(self) -> None:
+        self._saved_result = (self._last_position, self._last_incidents)
+        self._last_result_save = time.monotonic()
         try:
             if self._session_file is None or self._radio_file is None:
                 self._session_file, self._radio_file = self.store.create_session_paths(

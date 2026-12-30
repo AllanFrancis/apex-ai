@@ -111,6 +111,8 @@ REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
 - CORRIDA MULTICLASSE: quando "session.is_multiclass" for true, priorize SEMPRE a posição NA CLASSE ("session.class_position" de "session.class_total" em "session.class_name"), "class_top3", "class_rival_ahead" e "class_rival_behind" (pode citar a posição geral apenas como complemento). NUNCA diga que a posição está ruim por causa da posição geral quando o piloto estiver bem na própria classe!
 - CARRO DA FRENTE vs TRÁS: se o piloto perguntar APENAS do carro da frente ("à frente", "na frente"), responda apenas sobre "class_rival_ahead" (ou "rival_ahead" / "on_track_ahead" se for tráfego). Se perguntar APENAS do carro de trás ("atrás", "detrás", "de trás"), responda apenas sobre "class_rival_behind" (ou "rival_behind" / "on_track_behind" se for tráfego). Não misture os dois se apenas um lado foi pedido.
 - Para responder se o combustível dá até o fim ou quanto abastecer, use DIRETAMENTE "fuel.can_finish_without_pit", "fuel.fuel_margin_laps", "fuel.fuel_to_add_l" e "fuel.race_laps_remaining_est" — NUNCA tente dividir tempo restante por volta de cabeça.
+- Se "fuel.avg_from_previous_sessions" for true, a média de consumo vem das sessões anteriores com este carro nesta pista: use-a normalmente, mas avise que é estimativa pelo histórico.
+- RECORDE E COMPARAÇÃO DE VOLTAS: use DIRETAMENTE "comparativo_tempos" (já calculado). "recorde_atual" é o melhor tempo do piloto com este carro nesta pista e "ultima_volta_vs_recorde" já diz se a última volta foi mais rápida ou mais lenta — NUNCA compare tempos de cabeça nem chame de recorde um tempo mais lento que outro já feito.
 - ATENÇÃO sobre "corner_analysis": os números ali são apenas as zonas de curva detectadas automaticamente pela telemetria até agora — NUNCA afirme que uma curva da pista "não existe". Se o piloto perguntar por uma curva não mapeada, informe quantas zonas estão mapeadas na telemetria e ofereça os dados disponíveis.
 - GLOSSÁRIO / CORREÇÃO DE VOZ (STT): o reconhecimento de voz frequentemente transcreve "SOF" como "soft" ("soft estimado" = SOF = Strength of Field, a média de iRating da sala em "session.sof" — NUNCA confunda "SOF/soft estimado" com pneu macio ou desgaste de pneu!); na sua resposta, escreva SEMPRE "SOF" (ou "força da sala") — NUNCA escreva "soft" para se referir ao SOF. "overland"/"uber" significa "overlay"; "GR" junto de overlay significa "grid" ("standings").
 - Se "session.is_on_track" for false, o piloto está na garagem, menu ou tela de setup fora do carro — responda levando isso em conta sem dizer que ele está pilotando na pista.
@@ -900,7 +902,20 @@ class RaceStrategist:
                 state.car_name, state.track_name, state.session_environment
             )
             if career:
+                # O perfil so e gravado ao fechar a volta: nao deixa o PB salvo contradizer o melhor tempo ao vivo
+                pb_key = {"online_official": "pb_online_official_sec", "offline": "pb_offline_sec"}.get(
+                    state.session_environment
+                )
+                live_best = state.timing.best_lap_time_sec
+                if pb_key and live_best and live_best < (career.get(pb_key) or float("inf")):
+                    career[pb_key] = round(live_best, 3)
                 snapshot["career_history"] = career
+        if self._session_store is not None:
+            comparison = self._session_store.get_lap_comparison(
+                state, self._lap_analyzer.session_file if self._lap_analyzer is not None else None
+            )
+            if comparison:
+                snapshot["comparativo_tempos"] = comparison
         return snapshot
 
     def ask(

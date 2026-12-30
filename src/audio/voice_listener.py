@@ -11,7 +11,7 @@ import unicodedata
 
 import numpy as np
 
-from src.audio.local_stt import LocalWhisperSTT, SileroVADDetector
+from src.audio.local_stt import GroqWhisperSTT, LocalWhisperSTT, SileroVADDetector
 from src.audio.model_paths import DEFAULT_WHISPER_MODEL
 from src.audio.player import PORTAUDIO_LOCK
 
@@ -59,6 +59,8 @@ class WakeWordVoiceListener:
         stt_provider: str = "whisper",
         whisper_model: str = DEFAULT_WHISPER_MODEL,
         silence_timeout_sec: float = 0.90,
+        groq_whisper_auto: bool = True,
+        get_groq_api_key: Callable[[], str] | None = None,
         should_listen: Callable[[], bool] | None = None,
         should_pause_wake: Callable[[], bool] | None = None,
         on_barge_in: Callable[[], None] | None = None,
@@ -76,6 +78,8 @@ class WakeWordVoiceListener:
         self.stt_provider = prov if prov in VALID_STT_PROVIDERS else "whisper"
         self.whisper_model = (whisper_model or DEFAULT_WHISPER_MODEL).strip()
         self.silence_timeout_sec = max(0.5, min(2.5, float(silence_timeout_sec)))
+        self.groq_whisper_auto = bool(groq_whisper_auto)
+        self.get_groq_api_key = get_groq_api_key
         self.should_listen = should_listen
         self.should_pause_wake = should_pause_wake
         self.on_barge_in = on_barge_in
@@ -91,6 +95,7 @@ class WakeWordVoiceListener:
         self._last_heard: str = ""
         self._recognizer = sr.Recognizer() if sr is not None else None
         self._local_stt = LocalWhisperSTT(model_name=self.whisper_model)
+        self._groq_stt = GroqWhisperSTT()
         self._silero_vad = SileroVADDetector()
         self._metrics_lock = threading.Lock()
         self._last_turn_metrics: dict[str, object] | None = None
@@ -117,11 +122,46 @@ class WakeWordVoiceListener:
                 )
         return devices
 
+    def _get_valid_groq_key(self) -> str:
+        if self.get_groq_api_key is None:
+            return ""
+        try:
+            raw = str(self.get_groq_api_key() or "").strip()
+        except Exception:
+            return ""
+        if len(raw) < 12:
+            return ""
+        low = raw.lower()
+        if any(tok in low for tok in ("placeholder", "your_api_key", "sua_chave", "xxx")):
+            return ""
+        return raw
+
+    @property
+    def groq_key_available(self) -> bool:
+        return bool(self._get_valid_groq_key())
+
+    @property
+    def active_stt_engine(self) -> str:
+        if self.stt_provider == "google":
+            return "google"
+        if (
+            self.stt_provider == "whisper"
+            and self.groq_whisper_auto
+            and self.groq_key_available
+            and not self._groq_stt.is_in_cooldown()
+        ):
+            return "groq_whisper"
+        if self._local_stt.is_configured:
+            return "whisper_local"
+        return "google"
+
     @property
     def is_available(self) -> bool:
         if sd is None:
             return False
-        if self.stt_provider == "whisper" and self._local_stt.is_configured:
+        if self.stt_provider == "whisper" and (
+            self._local_stt.is_configured or (self.groq_whisper_auto and self.groq_key_available)
+        ):
             return True
         return sr is not None
 
@@ -216,6 +256,7 @@ class WakeWordVoiceListener:
         stt_provider: str | None = None,
         whisper_model: str | None = None,
         silence_timeout_sec: float | None = None,
+        groq_whisper_auto: bool | None = None,
     ) -> None:
         if wake_words is not None:
             self.wake_words = [w.strip() for w in wake_words if w.strip()] or ["apex", "engenheiro"]
@@ -226,6 +267,10 @@ class WakeWordVoiceListener:
                 self.silence_timeout_sec = max(0.5, min(2.5, float(silence_timeout_sec)))
             except (TypeError, ValueError):
                 pass
+        if groq_whisper_auto is not None:
+            self.groq_whisper_auto = bool(groq_whisper_auto)
+            if self.groq_whisper_auto:
+                self._groq_stt.clear_cooldown()
         if mode is not None and mode in VALID_VOICE_MODES:
             self.mode = mode
         if stt_provider is not None:
@@ -282,7 +327,7 @@ class WakeWordVoiceListener:
         assert sd is not None
         block_sec = 0.08
         blocksize = int(self.sample_rate * block_sec)
-        pre_buffer: deque[bytes] = deque(maxlen=9)
+        pre_buffer: deque[bytes] = deque(maxlen=10)
         recording_chunks: list[bytes] = []
         is_recording = False
         recording_during_speech = False
@@ -295,133 +340,169 @@ class WakeWordVoiceListener:
         if use_silero:
             self._silero_vad.reset()
 
-        stream = None
-        try:
-            with PORTAUDIO_LOCK:
-                stream = sd.InputStream(
-                    samplerate=self.sample_rate,
-                    channels=1,
-                    dtype="int16",
-                    blocksize=blocksize,
-                    device=self.mic_device,
-                )
-                stream.start()
-            self._restore_idle_status()
-            while not self._stop_event.is_set():
-                data, _ = stream.read(blocksize)
-                if self.should_listen is not None and not self.should_listen():
-                    self._last_rms = 0.0
-                    is_recording = False
-                    recording_during_speech = False
-                    recording_chunks = []
-                    pre_buffer.clear()
-                    with self._ptt_lock:
-                        self._ptt_active = False
-                        self._ptt_chunks = []
-                    continue
+        consecutive_errors = 0
+        use_default_fallback = False
 
-                pcm = data.reshape(-1)
-                rms = float(np.sqrt(np.mean((pcm.astype(np.float32) / 32768.0) ** 2)))
-                self._last_rms = rms
-                raw = pcm.tobytes()
-
-                with self._ptt_lock:
-                    ptt_now = self._ptt_active
-                    if ptt_now:
-                        if not self._ptt_chunks and pre_buffer:
-                            self._ptt_chunks.extend(list(pre_buffer)[-4:])
-                        if len(self._ptt_chunks) < max_ptt_blocks:
-                            self._ptt_chunks.append(raw)
-
-                if ptt_now:
-                    is_recording = False
-                    recording_during_speech = False
-                    recording_chunks = []
-                    pre_buffer.clear()
-                    continue
-
-                if self.mode == "ptt":
-                    pre_buffer.append(raw)
-                    continue
-
-                speaking_now = bool(self.should_pause_wake is not None and self.should_pause_wake())
-                if speaking_now and self.on_barge_in is None:
-                    if not is_recording:
-                        pre_buffer.clear()
-                    continue
-
-                # Limiar adaptativo suave + Silero VAD: ignora ronco continuo de motor e protege contra eco durante fala
-                if not is_recording:
-                    if not speaking_now and rms < self.energy_threshold * 2.0:
-                        noise_floor = noise_floor * 0.96 + rms * 0.04
-                    eff_thresh = max(self.energy_threshold, min(self.energy_threshold * 2.2, noise_floor * 2.1))
-                    start_thresh = max(eff_thresh * 1.35, self.energy_threshold * 1.45) if speaking_now else eff_thresh
-                    vad_min = 0.50 if speaking_now else 0.45
-                    pre_buffer.append(raw)
-                    if rms >= start_thresh:
-                        vad_ok = True
-                        if use_silero:
-                            vad_ok = self._silero_vad.speech_probability(pcm, self.sample_rate) >= vad_min
-                        if vad_ok:
-                            is_recording = True
-                            recording_during_speech = speaking_now
-                            silence_blocks = 0
-                            recording_chunks = list(pre_buffer)
-                            if not speaking_now:
-                                self._set_status("hearing", "Captando voz...")
-                else:
-                    recording_during_speech = recording_during_speech or speaking_now
-                    eff_thresh = max(self.energy_threshold, min(self.energy_threshold * 2.2, noise_floor * 2.1))
-                    active_thresh = max(eff_thresh * 1.35, self.energy_threshold * 1.45) if speaking_now else eff_thresh
-                    recording_chunks.append(raw)
-                    if use_silero:
-                        speech_prob = self._silero_vad.speech_probability(pcm, self.sample_rate)
-                        is_silent = speech_prob < 0.28 and rms < active_thresh * 0.65
-                    else:
-                        is_silent = rms < active_thresh * 0.72
-                    if is_silent:
-                        silence_blocks += 1
-                    else:
-                        silence_blocks = 0
-
-                    if speaking_now and recording_during_speech:
-                        eff_silence_sec = min(self.silence_timeout_sec, 0.55)
-                        eff_max_blocks = max_barge_blocks
-                    else:
-                        eff_silence_sec = self.silence_timeout_sec if use_silero else max(self.silence_timeout_sec, 1.25)
-                        eff_max_blocks = max_blocks
-                    silence_limit = max(1, int(round(eff_silence_sec / block_sec)))
-                    if silence_blocks >= silence_limit or len(recording_chunks) >= eff_max_blocks:
-                        utterance = b"".join(recording_chunks)
-                        vad_wait_sec = silence_blocks * block_sec
-                        speech_end_ts = time.monotonic() - vad_wait_sec
-                        was_during_speech = recording_during_speech
+        while not self._stop_event.is_set():
+            stream = None
+            target_device = None if use_default_fallback else self.mic_device
+            try:
+                with PORTAUDIO_LOCK:
+                    stream = sd.InputStream(
+                        samplerate=self.sample_rate,
+                        channels=1,
+                        dtype="int16",
+                        blocksize=blocksize,
+                        device=target_device,
+                    )
+                    stream.start()
+                if consecutive_errors > 0:
+                    logger.info("Microfone reconectado com sucesso (device=%s).", target_device)
+                consecutive_errors = 0
+                is_recording = False
+                recording_during_speech = False
+                recording_chunks = []
+                silence_blocks = 0
+                pre_buffer.clear()
+                self._restore_idle_status()
+                while not self._stop_event.is_set():
+                    data, _ = stream.read(blocksize)
+                    if self.should_listen is not None and not self.should_listen():
+                        self._last_rms = 0.0
                         is_recording = False
                         recording_during_speech = False
                         recording_chunks = []
                         pre_buffer.clear()
+                        with self._ptt_lock:
+                            self._ptt_active = False
+                            self._ptt_chunks = []
+                        continue
+
+                    pcm = data.reshape(-1)
+                    rms = float(np.sqrt(np.mean((pcm.astype(np.float32) / 32768.0) ** 2)))
+                    self._last_rms = rms
+                    raw = pcm.tobytes()
+
+                    with self._ptt_lock:
+                        ptt_now = self._ptt_active
+                        if ptt_now:
+                            if not self._ptt_chunks and pre_buffer:
+                                self._ptt_chunks.extend(list(pre_buffer)[-7:])
+                            if len(self._ptt_chunks) < max_ptt_blocks:
+                                self._ptt_chunks.append(raw)
+
+                    if ptt_now:
+                        is_recording = False
+                        recording_during_speech = False
+                        recording_chunks = []
+                        pre_buffer.clear()
+                        continue
+
+                    if self.mode == "ptt":
+                        pre_buffer.append(raw)
+                        continue
+
+                    speaking_now = bool(self.should_pause_wake is not None and self.should_pause_wake())
+                    if speaking_now and self.on_barge_in is None:
+                        if not is_recording:
+                            pre_buffer.clear()
+                        continue
+
+                    # Limiar adaptativo suave + Silero VAD: ignora ronco continuo de motor e protege contra eco durante fala
+                    if not is_recording:
+                        if not speaking_now and rms < self.energy_threshold * 2.0:
+                            noise_floor = noise_floor * 0.96 + rms * 0.04
+                        eff_thresh = max(self.energy_threshold, min(self.energy_threshold * 2.2, noise_floor * 2.1))
+                        start_thresh = max(eff_thresh * 1.35, self.energy_threshold * 1.45) if speaking_now else eff_thresh
+                        vad_min = 0.50 if speaking_now else 0.45
+                        pre_buffer.append(raw)
+                        if rms >= start_thresh:
+                            vad_ok = True
+                            if use_silero:
+                                vad_ok = self._silero_vad.speech_probability(pcm, self.sample_rate) >= vad_min
+                            if vad_ok:
+                                is_recording = True
+                                recording_during_speech = speaking_now
+                                silence_blocks = 0
+                                recording_chunks = list(pre_buffer)
+                                if not speaking_now:
+                                    self._set_status("hearing", "Captando voz...")
+                    else:
+                        recording_during_speech = recording_during_speech or speaking_now
+                        eff_thresh = max(self.energy_threshold, min(self.energy_threshold * 2.2, noise_floor * 2.1))
+                        active_thresh = max(eff_thresh * 1.35, self.energy_threshold * 1.45) if speaking_now else eff_thresh
+                        recording_chunks.append(raw)
                         if use_silero:
-                            self._silero_vad.reset()
-                        min_dur_sec = 0.28 if was_during_speech else 0.35
-                        if len(utterance) >= self.sample_rate * 2 * min_dur_sec:
-                            try:
-                                self._audio_queue.put_nowait(
-                                    (utterance, False, speech_end_ts, int(round(vad_wait_sec * 1000)), was_during_speech)
-                                )
-                            except queue.Full:
-                                pass
-                        elif not was_during_speech:
-                            self._restore_idle_status()
-        except Exception as exc:
-            logger.exception("Erro no microfone: %s", exc)
-            self._set_status("error", f"Erro no microfone: {exc}")
-        finally:
-            if stream is not None:
-                with PORTAUDIO_LOCK:
-                    try:
-                        stream.stop()
-                    finally:
-                        stream.close()
+                            speech_prob = self._silero_vad.speech_probability(pcm, self.sample_rate)
+                            is_silent = speech_prob < 0.28 and rms < active_thresh * 0.65
+                        else:
+                            is_silent = rms < active_thresh * 0.72
+                        if is_silent:
+                            silence_blocks += 1
+                        else:
+                            silence_blocks = 0
+
+                        if speaking_now and recording_during_speech:
+                            eff_silence_sec = min(self.silence_timeout_sec, 0.55)
+                            eff_max_blocks = max_barge_blocks
+                        else:
+                            eff_silence_sec = self.silence_timeout_sec if use_silero else max(self.silence_timeout_sec, 1.25)
+                            eff_max_blocks = max_blocks
+                        silence_limit = max(1, int(round(eff_silence_sec / block_sec)))
+                        if silence_blocks >= silence_limit or len(recording_chunks) >= eff_max_blocks:
+                            utterance = b"".join(recording_chunks)
+                            vad_wait_sec = silence_blocks * block_sec
+                            speech_end_ts = time.monotonic() - vad_wait_sec
+                            was_during_speech = recording_during_speech
+                            is_recording = False
+                            recording_during_speech = False
+                            recording_chunks = []
+                            pre_buffer.clear()
+                            if use_silero:
+                                self._silero_vad.reset()
+                            min_dur_sec = 0.28 if was_during_speech else 0.35
+                            if len(utterance) >= self.sample_rate * 2 * min_dur_sec:
+                                try:
+                                    self._audio_queue.put_nowait(
+                                        (utterance, False, speech_end_ts, int(round(vad_wait_sec * 1000)), was_during_speech)
+                                    )
+                                except queue.Full:
+                                    pass
+                            elif not was_during_speech:
+                                self._restore_idle_status()
+            except Exception as exc:
+                if self._stop_event.is_set():
+                    break
+                consecutive_errors += 1
+                use_default_fallback = (
+                    self.mic_device is not None
+                    and consecutive_errors >= 2
+                    and (consecutive_errors % 2 == 0)
+                )
+                backoff = min(10.0, 1.5 * (2 ** min(consecutive_errors - 1, 3)))
+                logger.warning(
+                    "Erro no microfone (tentativa %d, fallback_padrao=%s): %s — reconectando em %.1fs.",
+                    consecutive_errors,
+                    use_default_fallback,
+                    exc,
+                    backoff,
+                )
+                if consecutive_errors <= 2:
+                    self._set_status("reconnecting", "Reconectando microfone...")
+                else:
+                    self._set_status("error", f"Erro no microfone: {exc} (tentando reconectar...)")
+                self._stop_event.wait(backoff)
+            finally:
+                if stream is not None:
+                    with PORTAUDIO_LOCK:
+                        try:
+                            stream.stop()
+                        except Exception:
+                            pass
+                        try:
+                            stream.close()
+                        except Exception:
+                            pass
 
     def _restore_idle_status(self) -> None:
         if self._ptt_active:
@@ -522,7 +603,8 @@ class WakeWordVoiceListener:
 
     def _stt_loop(self) -> None:
         can_listen_now = self.should_listen is None or self.should_listen()
-        if can_listen_now and self.stt_provider == "whisper" and self._local_stt.is_configured:
+        use_groq_startup = self.groq_whisper_auto and self.groq_key_available
+        if can_listen_now and self.stt_provider == "whisper" and self._local_stt.is_configured and not use_groq_startup:
             self._set_status("loading", "Carregando reconhecimento de voz local...")
             self._local_stt.warmup()
         if not self._stop_event.is_set():
@@ -540,17 +622,43 @@ class WakeWordVoiceListener:
                 if is_ptt or not during_speech:
                     self._set_status("transcribing", "Reconhecendo fala...")
                 t_stt0 = time.monotonic()
-                if self.stt_provider == "whisper" and self._local_stt.is_configured:
-                    transcript = self._local_stt.transcribe_pcm16(
-                        utterance,
-                        sample_rate=self.sample_rate,
-                        language=self.language,
-                    )
+                used_engine = "google"
+                transcript = ""
+                if self.stt_provider == "whisper":
+                    groq_key = self._get_valid_groq_key() if self.groq_whisper_auto else ""
+                    groq_done = False
+                    if groq_key and not self._groq_stt.is_in_cooldown():
+                        try:
+                            transcript = self._groq_stt.transcribe_pcm16(
+                                utterance,
+                                api_key=groq_key,
+                                sample_rate=self.sample_rate,
+                                language=self.language,
+                            )
+                            used_engine = "groq_whisper"
+                            groq_done = True
+                        except Exception as exc:
+                            logger.warning("Groq Whisper falhou (%s) — usando fallback local.", exc)
+                    if not groq_done:
+                        if self._local_stt.is_configured:
+                            transcript = self._local_stt.transcribe_pcm16(
+                                utterance,
+                                sample_rate=self.sample_rate,
+                                language=self.language,
+                            )
+                            used_engine = "whisper_local"
+                        else:
+                            if sr is None or self._recognizer is None:
+                                raise RuntimeError("Groq Whisper indisponivel e modelo Whisper local ausente.")
+                            audio_data = sr.AudioData(utterance, self.sample_rate, 2)
+                            transcript = self._recognizer.recognize_google(audio_data, language=self.language)
+                            used_engine = "google"
                 else:
                     if sr is None or self._recognizer is None:
                         raise RuntimeError("SpeechRecognition indisponivel e modelo Whisper local ausente.")
                     audio_data = sr.AudioData(utterance, self.sample_rate, 2)
                     transcript = self._recognizer.recognize_google(audio_data, language=self.language)
+                    used_engine = "google"
                 stt_ms = int(round((time.monotonic() - t_stt0) * 1000))
                 transcript = transcript.strip()
                 if not transcript:
@@ -564,6 +672,7 @@ class WakeWordVoiceListener:
                         "speech_end_ts": speech_end_ts,
                         "vad_wait_ms": vad_wait_ms,
                         "stt_ms": stt_ms,
+                        "stt_engine": used_engine,
                     }
 
                 handled = self._handle_transcript(

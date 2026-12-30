@@ -21,6 +21,7 @@ import numpy as np
 from src.audio.radio_fx import apply_radio_filter
 from src.audio.tts_client import list_voice_catalog
 from src.input.ptt import capture_next_ptt_binding, format_ptt_binding, list_ptt_controllers
+from src.input.wheel_catalog import detect_connected_wheel, list_wheel_catalog_dicts, resolve_wheel_model
 from src.obs.overlay_server import OBS_LOCAL_DIR, OBS_OVERLAY_SPECS, _serialize_rival
 from src.rules.engine import RulesEngine
 from src.telemetry.car_brands import detect_car_category
@@ -339,6 +340,17 @@ class WebUIBridge:
             "delta_opt_sec": round(s.timing.delta_to_optimal_sec, 3) if s.timing.delta_to_optimal_sec is not None else None,
             "current_lap_time_sec": round(s.timing.current_lap_time_sec, 3) if s.timing.current_lap_time_sec and s.timing.current_lap_time_sec > 0 else 0.0,
             "lap_dist_pct": round(s.timing.lap_dist_pct, 4),
+            "track_cars": [
+                [int(r.car_idx), round(float(r.lap_dist_pct), 4)]
+                for r in s.relative
+                if r.lap_dist_pct >= 0.0 and not r.is_towing
+            ],
+            "pit_exit_pct": (
+                round(float(s.pit_exit_projection["exit_lap_dist_pct"]), 4)
+                if isinstance(s.pit_exit_projection, dict)
+                and s.pit_exit_projection.get("exit_lap_dist_pct") is not None
+                else None
+            ),
             "voice_rms": round(float(voice.last_rms), 4) if voice is not None else 0.0,
             "output_rms": round(float(self.app.audio.output_rms), 4),
             "voice_status": voice.status if voice is not None else "disabled",
@@ -539,6 +551,8 @@ class WebUIBridge:
                 "compound": s.tires.compound_label or "D",
                 "stint_laps": stint.stint_laps,
                 "wear_level": stint.wear_level,
+                "estimated_wear_pct": stint.estimated_wear_pct,
+                "has_pit_measurement": bool(s.tires.has_pit_measurement),
                 "pace_drop_sec": round(stint.pace_drop_sec, 3) if stint.pace_drop_sec is not None else 0.0,
                 "fl": _tire(s.tires.fl),
                 "fr": _tire(s.tires.fr),
@@ -593,6 +607,7 @@ class WebUIBridge:
             "standings": [_serialize_rival(r) for r in s.standings],
             "relative": [_serialize_rival(r) for r in s.relative],
             "track_map_points": track_pts_payload,
+            "track_map_progress": int(self.app.track_map.get_recording_progress()),
             "feed": self.app.get_recent_feed()[-40:],
             "race_control": self.app.get_race_control_log()[-20:],
             "voice": {
@@ -600,6 +615,9 @@ class WebUIBridge:
                 "mode": voice.mode if voice else "wake_word",
                 "status": voice.status if voice else "disabled",
                 "stt_provider": voice.stt_provider if voice else "whisper",
+                "groq_whisper_auto": bool(voice.groq_whisper_auto) if voice else True,
+                "active_stt_engine": voice.active_stt_engine if voice else "whisper_local",
+                "groq_key_available": bool(self.app.strategist.get_provider_key("groq")),
                 "ptt_binding": self.app.ptt.binding,
                 "ptt_formatted": format_ptt_binding(self.app.ptt.binding),
                 "last_heard": voice.last_heard if voice else "",
@@ -631,6 +649,13 @@ class WebUIBridge:
             },
             "overlays": pub_cfg.get("overlays") or {},
             "overlays_reset_seq": int(getattr(self.app, "overlays_reset_seq", 0)),
+            "wheel_info": {
+                "detected": detect_connected_wheel(),
+                "active_model": resolve_wheel_model(
+                    (((pub_cfg.get("overlays") or {}).get("inputs") or {}).get("wheel_model"))
+                ),
+                "catalog": list_wheel_catalog_dicts(),
+            },
             "obs": {
                 **(pub_cfg.get("obs") or {}),
                 "preview_mode": bool(self.app.obs_server.preview_mode),

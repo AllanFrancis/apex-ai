@@ -223,7 +223,7 @@ def test_point4_stt_prompt_ptt_prebuffer_and_typo_fixes() -> None:
     for term in ("desgaste", "gap", "reparo rápido", "reverter", "Faber", "Cadu", "iRacing"):
         assert term in RACING_STT_PROMPT
 
-    assert "list(pre_buffer)[-4:]" in inspect.getsource(WakeWordVoiceListener._capture_loop)
+    assert "list(pre_buffer)[-7:]" in inspect.getsource(WakeWordVoiceListener._capture_loop)
 
     cases = {
         "com mutar desgaste dos pneus": "como ta desgaste dos pneus",
@@ -284,7 +284,7 @@ def test_point5_local_routing_coverage_and_gemini_failover_timeout() -> None:
         assert res.handled is True, f"Nao caiu no local: {q!r}"
         assert must_contain.lower() in res.reply.lower(), f"{q!r} -> {res.reply!r}"
 
-    # Verifica que _get_client(fast_failover=True) cria client com HttpOptions(timeout=5500)
+    # Gemini API rejeita deadlines < 10s (400 INVALID_ARGUMENT); fast_failover deve usar 10500ms.
     captured = {}
 
     class _FakeGenai:
@@ -306,7 +306,8 @@ def test_point5_local_routing_coverage_and_gemini_failover_timeout() -> None:
     )
     with patch("src.ai.strategist._load_gemini_sdk", return_value=(_FakeGenai, _FakeTypes)):
         strat._get_client(fast_failover=True)
-    assert captured["timeout"] == 5500
+    assert captured["timeout"] == 10500
+    assert captured["timeout"] >= 10000
 
 
 def test_point6_stint_outlier_filter_and_apex_ai_in_context() -> None:

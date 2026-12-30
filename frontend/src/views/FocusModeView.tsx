@@ -542,9 +542,11 @@ export const FocusModeView: React.FC<{
                       <div className="flex-1 min-h-[150px] panel-inset p-1.5">
                         <TrackMapCanvas
                           points={state?.track_map_points ?? null}
-                          rivals={state?.standings ?? []}
+                          rivals={state?.relative?.length ? state.relative : state?.standings ?? []}
                           pitExit={proj ?? null}
                           theme={theme}
+                          subscribeFast={subscribeFast}
+                          recordingProgress={state?.track_map_progress ?? 0}
                         />
                       </div>
                     </div>

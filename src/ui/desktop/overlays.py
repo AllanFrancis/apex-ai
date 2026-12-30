@@ -17,6 +17,7 @@ from src.ui.desktop.bo2_widgets import (
 from src.ui.desktop.extra_overlays import (
     ApexAIOverlayWidget,
     DeltaBarWidget,
+    GapRivalsWidget,
     MiniFuelWidget,
     PitLaneBarWidget,
 )
@@ -27,19 +28,20 @@ from src.ui.desktop.track_map_widget import TrackMapWidget
 DEFAULT_OVERLAY_CONFIG: dict[str, Any] = {
     "locked": True,
     "scale": 1.0,
-    "opacity": 0.95,
+    "opacity": 0.96,
     "standings_rows": 10,
     "relative_each_side": 4,
     "standings": {"enabled": False, "x": None, "y": None, "w": 650, "h": 318},
     "relative": {"enabled": False, "x": None, "y": None, "w": 530, "h": 276},
     "spotter_rejoin": {"enabled": False, "x": None, "y": None, "w": 480, "h": 78},
-    "inputs": {"enabled": False, "x": None, "y": None, "w": 540, "h": 116},
+    "inputs": {"enabled": False, "wheel_model": "auto", "x": None, "y": None, "w": 540, "h": 116},
     "radar": {"enabled": False, "x": None, "y": None, "w": 260, "h": 260, "opacity": 0.80},
     "pit_lane": {"enabled": False, "x": None, "y": None, "w": 460, "h": 88},
     "delta_bar": {"enabled": False, "x": None, "y": None, "w": 360, "h": 74},
+    "gap_rivals": {"enabled": False, "x": None, "y": None, "w": 340, "h": 96},
     "mini_fuel": {"enabled": False, "x": None, "y": None, "w": 300, "h": 84},
     "track_map": {"enabled": False, "x": None, "y": None, "w": 320, "h": 260},
-    "apex_ai": {"enabled": False, "show_context_cards": False, "x": None, "y": None, "w": 420, "h": 116},
+    "apex_ai": {"enabled": False, "show_context_cards": False, "x": None, "y": None, "w": 420, "h": 90},
 }
 
 _META_KEYS = frozenset({"locked", "scale", "opacity", "standings_rows", "relative_each_side"})
@@ -48,6 +50,7 @@ _PREVIEWABLE_TYPES = (
     ForzaRadarWidget,
     PitLaneBarWidget,
     DeltaBarWidget,
+    GapRivalsWidget,
     MiniFuelWidget,
     TrackMapWidget,
     ApexAIOverlayWidget,
@@ -170,6 +173,7 @@ class OverlayManager:
         self.radar_widget = ForzaRadarWidget()
         self.pit_lane_widget = PitLaneBarWidget()
         self.delta_widget = DeltaBarWidget()
+        self.gap_rivals_widget = GapRivalsWidget()
         self.mini_fuel_widget = MiniFuelWidget()
         self.track_map_widget = TrackMapWidget()
         self.apex_ai_widget = ApexAIOverlayWidget()
@@ -182,6 +186,7 @@ class OverlayManager:
             "radar": OverlayContainerWindow("radar", "RADAR PROXIMIDADE", self.radar_widget, self._handle_move),
             "pit_lane": OverlayContainerWindow("pit_lane", "PIT LANE BAR", self.pit_lane_widget, self._handle_move),
             "delta_bar": OverlayContainerWindow("delta_bar", "DELTA BAR F1", self.delta_widget, self._handle_move),
+            "gap_rivals": OverlayContainerWindow("gap_rivals", "DELTA FRENTE & TRÁS", self.gap_rivals_widget, self._handle_move),
             "mini_fuel": OverlayContainerWindow("mini_fuel", "MINI COMBUSTÍVEL", self.mini_fuel_widget, self._handle_move),
             "track_map": OverlayContainerWindow("track_map", "MAPA DA PISTA", self.track_map_widget, self._handle_move),
             "apex_ai": OverlayContainerWindow("apex_ai", "APEX AI AO VIVO", self.apex_ai_widget, self._handle_move),
@@ -237,6 +242,8 @@ class OverlayManager:
             return geo.x() + max(20, (geo.width() - w) // 2), geo.y() + 190
         if oid == "delta_bar":
             return geo.x() + max(20, (geo.width() - w) // 2), geo.y() + 104
+        if oid == "gap_rivals":
+            return geo.x() + max(20, (geo.width() - w) // 2), geo.y() + 186
         if oid == "mini_fuel":
             return geo.x() + 24, geo.y() + max(20, geo.height() - h - 26)
         if oid == "track_map":
@@ -277,7 +284,7 @@ class OverlayManager:
             return True
         if oid == "pit_lane":
             return bool(state.pit.on_pit_road or state.pit.in_pit_stall)
-        if oid in ("inputs", "spotter_rejoin", "radar", "delta_bar", "mini_fuel", "track_map") and not state.is_on_track:
+        if oid in ("inputs", "spotter_rejoin", "radar", "delta_bar", "gap_rivals", "mini_fuel", "track_map") and not state.is_on_track:
             return False
         return True
 
@@ -315,6 +322,7 @@ class OverlayManager:
         self.standings_widget.set_max_rows(int(self._config["standings_rows"]))
         self.relative_widget.set_cars_each_side(int(self._config["relative_each_side"]))
         self.apex_ai_widget.set_show_context_cards(bool(self._config["apex_ai"].get("show_context_cards", False)))
+        self.inputs_widget.set_wheel_model(str(self._config["inputs"].get("wheel_model", "auto") or "auto"))
 
         state = self._get_state()
         for oid, win in self.windows.items():
@@ -388,7 +396,7 @@ class OverlayManager:
         return any(self._enabled.values())
 
     def _tick_fast(self) -> None:
-        fast_ids = ("inputs", "spotter_rejoin", "radar", "pit_lane", "delta_bar", "apex_ai")
+        fast_ids = ("inputs", "spotter_rejoin", "radar", "pit_lane", "delta_bar", "track_map", "apex_ai")
         if not any(self._enabled.get(oid) for oid in fast_ids):
             return
         state = self._get_state()
@@ -414,6 +422,9 @@ class OverlayManager:
             self.pit_lane_widget.set_state(state)
         if self._enabled.get("delta_bar") and self.windows["delta_bar"].isVisible():
             self.delta_widget.set_state(state)
+        if self._enabled.get("track_map") and self.windows["track_map"].isVisible():
+            pts = self._get_track_points(state.track_name) if self._get_track_points is not None else None
+            self.track_map_widget.set_state(state, track_points=pts)
         if self._enabled.get("apex_ai") and self.windows["apex_ai"].isVisible():
             live = self._get_apex_live() if self._get_apex_live is not None else None
             pts = (
@@ -437,11 +448,10 @@ class OverlayManager:
             self.standings_widget.set_state(state)
         if self._enabled.get("relative") and self.windows["relative"].isVisible():
             self.relative_widget.set_state(state)
+        if self._enabled.get("gap_rivals") and self.windows["gap_rivals"].isVisible():
+            self.gap_rivals_widget.set_state(state)
         if self._enabled.get("mini_fuel") and self.windows["mini_fuel"].isVisible():
             self.mini_fuel_widget.set_state(state)
-        if self._enabled.get("track_map") and self.windows["track_map"].isVisible():
-            pts = self._get_track_points(state.track_name) if self._get_track_points is not None else None
-            self.track_map_widget.set_state(state, track_points=pts)
 
     def close_all(self) -> None:
         self._fast_timer.stop()

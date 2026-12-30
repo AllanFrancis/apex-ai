@@ -215,7 +215,7 @@ def test_apex_ai_live_overlay_and_snapshot(tmp_path: Path) -> None:
 
 def test_sync_local_obs_files_idempotent(tmp_path: Path) -> None:
     paths = sync_local_obs_files(port=4747, target_dir=tmp_path)
-    assert set(paths.keys()) == {"standings", "relative", "inputs", "spotter", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map", "apex_ai"}
+    assert set(paths.keys()) == {"standings", "relative", "inputs", "spotter", "radar", "pit_lane", "delta_bar", "gap_rivals", "mini_fuel", "track_map", "apex_ai"}
     for p in paths.values():
         assert p.is_file()
 

@@ -58,6 +58,7 @@ class StintEstimate:
     pace_drop_sec: float | None
     track_temp_c: float
     wear_level: str  # "baixo" | "moderado" | "alto"
+    estimated_wear_pct: int = 100
 
 
 class RulesEngine:
@@ -361,9 +362,35 @@ class RulesEngine:
         else:
             wear = "baixo"
 
+        is_wet_tire = (state.tires.compound_label or "D").upper() == "W"
+        if is_wet_tire and state.weather.track_wetness <= TrackWetness.MOSTLY_DRY:
+            rate = 4.2
+        elif is_wet_tire:
+            rate = 1.9
+        elif temp >= 38.0:
+            rate = 3.4
+        elif temp >= 28.0:
+            rate = 2.6
+        else:
+            rate = 2.1
+
+        pace_pen = min(22.0, max(0.0, (pace_drop - 0.25) * 14.0)) if pace_drop is not None else 0.0
+        pit_wears = [
+            float(t.last_pit_wear_pct)
+            for t in (state.tires.fl, state.tires.fr, state.tires.rl, state.tires.rr)
+            if t.last_pit_wear_pct is not None
+        ]
+        if stint_laps <= 0:
+            est_pct = int(round(min(pit_wears))) if pit_wears else 100
+        else:
+            est_pct = max(15, min(100, int(round(100.0 - stint_laps * rate - pace_pen))))
+            if pit_wears and min(pit_wears) < est_pct and stint_laps <= 1:
+                est_pct = min(est_pct, int(round(min(pit_wears))))
+
         return StintEstimate(
             stint_laps=stint_laps,
             pace_drop_sec=pace_drop,
             track_temp_c=temp,
             wear_level=wear,
+            estimated_wear_pct=est_pct,
         )

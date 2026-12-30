@@ -52,7 +52,7 @@ const DEMO_DETAILS: Record<string, { engineer: string; effect: string }> = {
   },
   offline_overlay_hide: {
     engineer: 'Confirmado: overlay de grid ocultado.',
-    effect: 'Liga, oculta, trava ou destrava qualquer um dos 9 overlays por voz.',
+    effect: 'Liga, oculta, trava ou destrava qualquer um dos 11 overlays por voz.',
   },
   ai_undercut: {
     engineer: 'P3 está dois décimos mais lento. Parar agora abre uma janela limpa de undercut.',
@@ -324,8 +324,8 @@ export const HelpView: React.FC<{
                     <WifiOff className="w-4 h-4" /> Funciona 100% Offline (0 tokens)
                   </div>
                   <p className="text-[12px] text-app-secondary leading-relaxed">
-                    Piper TTS, Whisper STT, Silero VAD, 9 overlays, Auto-Fuel, alertas de bandeira,
-                    comandos de box/chat e consultas factuais diretas não usam internet.
+                    Piper TTS, Whisper STT local, Silero VAD, <strong>11 overlays nativos/OBS</strong>, Auto-Fuel, alertas de bandeira,
+                    comandos de box/chat, <strong>reverter</strong>, controle de voz/volume e consultas factuais diretas não precisam de internet.
                   </p>
                 </div>
                 <div className="panel-card p-4 space-y-1.5">
@@ -333,7 +333,28 @@ export const HelpView: React.FC<{
                     <Cpu className="w-4 h-4" /> Com IA Multi-Provedor (Opcional)
                   </div>
                   <p className="text-[12px] text-app-secondary leading-relaxed">
-                    Cadastre uma ou mais chaves (Gemini, Groq, OpenRouter, xAI Grok, OpenAI ou Ollama local) com failover automático em Configurações para liberar perguntas abertas de estratégia, undercut, leitura de curvas e memória de conversa.
+                    Cadastre uma ou mais chaves (Groq, Gemini, OpenRouter, xAI Grok, OpenAI ou Ollama local) com prioridade e failover automático em Configurações para estratégia aberta, undercut, multiclasse, leitura de curvas e conversa livre.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="panel-card p-3.5 space-y-1">
+                  <div className="text-[12.5px] font-semibold text-app-primary">Dashboard All-in-One</div>
+                  <p className="text-[11.5px] text-app-secondary leading-relaxed">
+                    Painel completo para tela superior com Standings multiclasse, mapa 60 FPS, delta frente/trás, pneus, combustível e <strong>Temas &amp; Cores</strong> (incl. OLED Preto Puro e escala de fonte).
+                  </p>
+                </div>
+                <div className="panel-card p-3.5 space-y-1">
+                  <div className="text-[12.5px] font-semibold text-app-primary">Companion Mobile &amp; Modo Foco IA</div>
+                  <p className="text-[11.5px] text-app-secondary leading-relaxed">
+                    Acompanhe a corrida pelo celular/tablet na rede local protegido por <strong>PIN</strong>, ou use o <strong>Modo Foco IA</strong> com apenas a orbe animada e cards dinâmicos.
+                  </p>
+                </div>
+                <div className="panel-card p-3.5 space-y-1">
+                  <div className="text-[12.5px] font-semibold text-app-primary">Desgaste Estimado de Pneus</div>
+                  <p className="text-[11.5px] text-app-secondary leading-relaxed">
+                    A SDK oficial do iRacing só mede desgaste real ao parar no box; por isso o Apex calcula uma estimativa volta a volta (<code>~XX% est.</code>) pelo composto e queda de ritmo.
                   </p>
                 </div>
               </div>
@@ -352,6 +373,24 @@ export const HelpView: React.FC<{
                 </p>
               </div>
               {renderDemoCards('offline')}
+
+              <div className="panel-card p-4 space-y-2.5">
+                <div className="text-[13px] font-semibold text-app-primary">Comandos rápidos de voz (0 tokens · &lt; 2 ms)</div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11.5px] text-app-secondary">
+                  <div className="panel-inset p-2.5">
+                    <strong className="text-app-primary">Box &amp; Pneus:</strong> “coloca 40 litros”, “só 30 litros sem pneus”, “desmarca tudo no box”, “trocar pneu dianteiro direito”, “pneu de chuva + fast repair”.
+                  </div>
+                  <div className="panel-inset p-2.5">
+                    <strong className="text-app-primary">Reverter &amp; Interrupção:</strong> fale “Apex” enquanto ele fala para interromper na hora, ou diga <strong>“Apex reverter”</strong> para desfazer o último comando de box/overlay.
+                  </div>
+                  <div className="panel-inset p-2.5">
+                    <strong className="text-app-primary">11 Overlays &amp; Telas:</strong> “ativar overlay frente e trás”, “ocultar mapa”, “mostrar overlay do Apex”, “abrir tela de pneus”, “abrir painel All-in-One”.
+                  </div>
+                  <div className="panel-inset p-2.5">
+                    <strong className="text-app-primary">Voz, Volume &amp; Chat:</strong> “volume em 60%”, “falar mais rápido”, “trocar voz para Cadu”, “manda boa noite no chat”, “como está minha posição na classe?”.
+                  </div>
+                </div>
+              </div>
             </>
           )}
 
@@ -361,7 +400,7 @@ export const HelpView: React.FC<{
                 <div>
                   <div className="panel-label" style={{ color: 'var(--accent-warn)' }}>Com IA (Multi-Provedor)</div>
                   <h2 className="text-[18px] font-semibold text-app-primary mt-0.5">
-                    Estratégia aberta, curvas e memória de rádio
+                    Estratégia aberta, multiclasse, curvas e memória de rádio
                   </h2>
                   <p className="text-[12px] text-app-muted mt-0.5">
                     {state?.ai.configured
@@ -370,7 +409,7 @@ export const HelpView: React.FC<{
                             ? ` (${state.ai.configured_count} provedores com failover)`
                             : ''
                         }`
-                      : 'Modo offline ativo — configure ao menos uma chave gratuita (Gemini, Groq ou OpenRouter) nas Configurações.'}
+                      : 'Modo offline ativo — configure ao menos uma chave gratuita (Groq, Gemini ou OpenRouter) nas Configurações.'}
                   </p>
                 </div>
                 <button
@@ -382,6 +421,13 @@ export const HelpView: React.FC<{
                 </button>
               </div>
               {renderDemoCards('ai')}
+
+              <div className="panel-card p-4 space-y-2">
+                <div className="text-[13px] font-semibold text-app-primary">Como funciona o Multi-Provedor e Multiclasse</div>
+                <p className="text-[12px] text-app-secondary leading-relaxed">
+                  <strong>Groq</strong> e <strong>Google Gemini</strong> possuem plano gratuito excelente para corridas (recomendamos Groq em 1º pela velocidade). Se um provedor atingir cota (429) ou falhar, o Apex tenta automaticamente o próximo da sua lista de prioridade. Em corridas <strong>multiclasse</strong>, a IA recebe sua posição na classe, líder da classe, rivais da classe e tráfego físico separado.
+                </p>
+              </div>
             </>
           )}
 
@@ -394,27 +440,33 @@ export const HelpView: React.FC<{
                 </div>
                 <p className="text-[12px] text-app-secondary leading-relaxed">
                   Você pode falar dizendo <strong>“Apex”</strong> ou <strong>“Engenheiro”</strong>, ou gravar
-                  qualquer botão/combinação do volante (como <strong>RSB + A</strong>) em <em>Configurações → Gravar</em>.
-                  No modo PTT o engenheiro não precisa de palavra de ativação e responde ainda mais rápido.
+                  qualquer botão/combinação do volante (via Raw Input / DirectInput / XInput, ex.: <strong>Botão 5</strong> ou <strong>RSB + A</strong>) em <em>Configurações → Gravar</em>.
+                  No modo PTT o engenheiro captura ~560 ms antes do clique para nunca cortar o início da frase e responde ainda mais rápido.
                 </p>
               </div>
               <div className="panel-card p-4 space-y-2">
                 <div className="text-[14px] font-semibold text-app-primary">
-                  Motor de voz 100% offline (Piper + Whisper)
+                  Groq Whisper Turbo vs Motor Offline (Piper + Whisper Local)
                 </div>
                 <p className="text-[12px] text-app-secondary leading-relaxed">
-                  O reconhecimento usa <strong>Whisper base INT8</strong> com <strong>Silero VAD v6</strong> e a fala
-                  usa <strong>Piper Neural pt-BR</strong> com todos os modelos já embutidos no instalador.
+                  Por padrão o Apex funciona 100% offline com <strong>Whisper base INT8</strong> + <strong>Silero VAD v6</strong> + <strong>Piper Neural pt-BR</strong> (Faber, Cadu, Edresson).
+                  Se você cadastrar uma chave da <strong>Groq</strong> e deixar ativo <strong>Groq Whisper Turbo</strong> nas Configurações, o reconhecimento de voz usa o modelo gratuito <code>whisper-large-v3-turbo</code> (~300 ms e precisão muito superior em termos de corrida em português) com fallback automático para o Whisper local se a internet oscilar.
                 </p>
               </div>
               <div className="panel-card p-4 space-y-2">
                 <div className="text-[14px] font-semibold text-app-primary">
-                  OBS Studio (Overlays transparentes na live)
+                  11 Overlays Nativos, Volante Real no Inputs 60 Hz &amp; OBS Studio
                 </div>
                 <p className="text-[12px] text-app-secondary leading-relaxed">
-                  Na aba <strong>Overlays & OBS</strong>, copie o caminho de <em>Arquivo HTML Local</em> e adicione no OBS
-                  como <strong>Fonte → Navegador → Arquivo local</strong> usando a largura e altura indicadas.
-                  Ative o <em>Modo Preview</em> para posicionar com o iRacing fechado.
+                  Na aba <strong>Overlays &amp; OBS</strong>, você encontra <strong>11 overlays</strong> (Standings multiclasse, Relative, Delta Frente &amp; Trás, Inputs 60 Hz com detecção do modelo do seu volante, Mapa 60 FPS, Spotter/Rejoin, Radar, Pit Lane, Delta F1, Mini Combustível e Apex AI Live). Para transmissões, adicione a URL local ou <em>Arquivo HTML Local</em> no OBS e use o <em>Modo Preview</em> para posicionar com o iRacing fechado.
+                </p>
+              </div>
+              <div className="panel-card p-4 space-y-2">
+                <div className="text-[14px] font-semibold text-app-primary">
+                  Modo Economia (PCs com menos RAM)
+                </div>
+                <p className="text-[12px] text-app-secondary leading-relaxed">
+                  Em <em>Configurações → Desempenho</em>, ative o <strong>Modo Economia</strong> para reduzir o uso de memória RAM (desliga pré-carregamento do Whisper local quando desnecessário, pausa servidores OBS/Companion sem uso e reduz frequência secundária).
                 </p>
               </div>
             </div>
@@ -425,11 +477,12 @@ export const HelpView: React.FC<{
               <div className="panel-card p-4 space-y-2.5">
                 <h2 className="text-[16px] font-semibold text-app-primary">Checklist de Primeiro Uso</h2>
                 {[
-                  'Abra Configurações e escolha seu microfone e saída de áudio.',
-                  'Opcional: grave um botão/combo Push-to-Talk no volante.',
-                  'Opcional: cadastre uma ou mais chaves de IA (Gemini, Groq, OpenRouter, xAI, OpenAI ou Ollama local) em Configurações.',
-                  'Deixe o iRacing em Borderless Windowed para usar os overlays transparentes.',
-                  'Entre numa sessão (ou teste no modo Mock) e chame “Apex, quanto combustível?”',
+                  'Abra Configurações e escolha seu microfone, saída de áudio e voz do engenheiro (Faber, Cadu ou Edresson).',
+                  'Opcional: grave um botão Push-to-Talk direto no seu volante em Configurações → Voz.',
+                  'Opcional: cadastre uma chave gratuita da Groq (libera IA ultrarrápida + Groq Whisper Turbo) e/ou Google Gemini como backup.',
+                  'Deixe o iRacing em Borderless Windowed para usar os 11 overlays transparentes no Monitor 1.',
+                  'Quer tela superior ou celular? Abra o Painel All-in-One (botão no topo) ou ative o Companion Mobile com PIN.',
+                  'Entre numa sessão (ou teste no modo Mock) e diga “Apex, quanto combustível até o fim?”',
                 ].map((step, i) => (
                   <div key={i} className="flex items-start gap-2.5 text-[12px] text-app-secondary">
                     <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--accent-good)' }} />

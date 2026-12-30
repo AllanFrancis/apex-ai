@@ -107,7 +107,9 @@ REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
 - Baseie-se EXCLUSIVAMENTE nos números do JSON de telemetria fornecido para DADOS AO VIVO da corrida (combustível, posição, volta, gaps, pneus, danos, box, bandeiras). Se um dado ao vivo for null ou ausente, diga objetivamente que ainda não está disponível — NUNCA invente números da corrida nem combustível/pneus de adversários.
 - CONVERSA GERAL E CURIOSIDADES (LIBERADO): se o piloto fizer perguntas de conhecimento geral, curiosidades sobre a pista, cidade, história, carro real, automobilismo ou bater um papo leve para descontrair em corridas longas, responda de forma natural, amigável e breve (2 a 3 frases curtas no estilo engenheiro de corrida pelo rádio), mantendo SEMPRE "actions": [].
 - Se houver "HISTÓRICO RECENTE DO RÁDIO", use-o para entender continuidade e referências do piloto (ex.: "eles", "ele", "isso", "e quanto aguenta?", "e no box?"), mas para QUALQUER número atual (combustível, posição, volta, gap, desgaste) use SEMPRE a TELEMETRIA ATUAL — nunca repita valores antigos do histórico se já mudaram. Para carro da frente ("rival_ahead") e carro de trás ("rival_behind"), use SEMPRE os nomes, posições e "gap_sec" da TELEMETRIA ATUAL (atualizada em tempo real a 60 Hz) — nunca cite nomes ou tempos de rivais de turnos antigos do histórico.
-- Para desgaste dos seus pneus, use apenas "tire_stint_estimate". ATENÇÃO: "voltas_ja_rodadas_no_stint" significa quantas voltas você JÁ rodou com esse jogo de pneus (NÃO é autonomia restante!).
+- Para desgaste dos seus pneus, use apenas "tire_stint_estimate". ATENÇÃO: "voltas_ja_rodadas_no_stint" significa quantas voltas você JÁ rodou com esse jogo de pneus (NÃO é autonomia restante!). Quando citar "desgaste_estimado_restante_pct", deixe claro que é estimativa (pois a SDK oficial do iRacing só atualiza desgaste medido ao parar no box).
+- CORRIDA MULTICLASSE: quando "session.is_multiclass" for true, priorize SEMPRE a posição NA CLASSE ("session.class_position" de "session.class_total" em "session.class_name"), "class_top3", "class_rival_ahead" e "class_rival_behind" (pode citar a posição geral apenas como complemento). NUNCA diga que a posição está ruim por causa da posição geral quando o piloto estiver bem na própria classe!
+- CARRO DA FRENTE vs TRÁS: se o piloto perguntar APENAS do carro da frente ("à frente", "na frente"), responda apenas sobre "class_rival_ahead" (ou "rival_ahead" / "on_track_ahead" se for tráfego). Se perguntar APENAS do carro de trás ("atrás", "detrás", "de trás"), responda apenas sobre "class_rival_behind" (ou "rival_behind" / "on_track_behind" se for tráfego). Não misture os dois se apenas um lado foi pedido.
 - Para responder se o combustível dá até o fim ou quanto abastecer, use DIRETAMENTE "fuel.can_finish_without_pit", "fuel.fuel_margin_laps", "fuel.fuel_to_add_l" e "fuel.race_laps_remaining_est" — NUNCA tente dividir tempo restante por volta de cabeça.
 - ATENÇÃO sobre "corner_analysis": os números ali são apenas as zonas de curva detectadas automaticamente pela telemetria até agora — NUNCA afirme que uma curva da pista "não existe". Se o piloto perguntar por uma curva não mapeada, informe quantas zonas estão mapeadas na telemetria e ofereça os dados disponíveis.
 - GLOSSÁRIO / CORREÇÃO DE VOZ (STT): o reconhecimento de voz frequentemente transcreve "SOF" como "soft" ("soft estimado" = SOF = Strength of Field, a média de iRating da sala em "session.sof" — NUNCA confunda "SOF/soft estimado" com pneu macio ou desgaste de pneu!); na sua resposta, escreva SEMPRE "SOF" (ou "força da sala") — NUNCA escreva "soft" para se referir ao SOF. "overland"/"uber" significa "overlay"; "GR" junto de overlay significa "grid" ("standings").
@@ -760,6 +762,11 @@ class RaceStrategist:
             )
             return any(self._is_provider_usable_unlocked(pid) for pid in self._provider_priority)
 
+    def get_provider_key(self, provider_id: str) -> str:
+        """Primeira chave cadastrada do provedor (usada pelo reconhecimento de voz via Groq)."""
+        keys = self.get_provider_keys((provider_id or "").strip().lower())
+        return keys[0] if keys else ""
+
     def get_api_key_masked(self) -> str:
         with self._client_lock:
             if self._provider_keys.get("gemini"):
@@ -787,7 +794,7 @@ class RaceStrategist:
                 if self._fast_client is None:
                     self._fast_client = genai_mod.Client(
                         api_key=key,
-                        http_options=types_mod.HttpOptions(timeout=5500),
+                        http_options=types_mod.HttpOptions(timeout=10500),
                     )
                 return self._fast_client
             if self._client is None:
@@ -801,6 +808,8 @@ class RaceStrategist:
             "voltas_ja_rodadas_no_stint": stint.stint_laps,
             "pace_drop_sec": stint.pace_drop_sec,
             "wear_level": stint.wear_level,
+            "desgaste_estimado_restante_pct": stint.estimated_wear_pct,
+            "nota_sdk": "leitura oficial do iRacing atualiza apenas no box",
         }
 
         include_all = not (question or "").strip()
@@ -1242,7 +1251,7 @@ class RaceStrategist:
                 return f"Repetindo: {last_eng}"
         direct = self._local_fallback(question, state)
         q = question.lower().strip()
-        is_generic = direct.startswith("Posição P")
+        is_generic = direct.startswith("Posição P") or direct.startswith("Não consegui conectar")
         if is_generic and len(q.split()) <= 7:
             recent = self.get_recent_history()
             if recent:
@@ -1286,12 +1295,12 @@ class RaceStrategist:
             return "Programado para o box: " + ", ".join(items) + "."
 
         if any(w in q for w in ("o que significa sof", "o que significa soft", "o que e sof", "o que é sof")):
-            sof_extra = f" Nesta corrida o SOF está em {state.sof}." if state.sof > 0 else ""
+            sof_extra = f" Nesta corrida o SOF está em {state.sof}." if state.sof >= 100 else ""
             return f"SOF é a força média de iRating da sala (Strength of Field) — quanto maior o SOF, mais pontos a corrida vale.{sof_extra}"
 
         if any(w in q for w in ("irating", "i-rating", "i hate", "arreio", "sof", "rating", "pontos de ir", "ganho de ir")):
             parts = []
-            if state.sof > 0:
+            if state.sof >= 100:
                 parts.append(f"SOF do split em {state.sof}")
             if state.player_irating_delta is not None:
                 sign = "ganhando" if state.player_irating_delta >= 0 else "perdendo"
@@ -1300,18 +1309,37 @@ class RaceStrategist:
                 parts.append(f"seu iRating atual é {state.player_irating}")
             return (". ".join(parts) + ".") if parts else "Dados de iRating ainda não disponíveis nesta sessão."
 
-        if any(w in q for w in ("frente", "tras", "trás", "gap", "rival", "advers", "atras", "atrás", "distancia")):
+        if any(w in q for w in ("frente", "tras", "trás", "gap", "rival", "advers", "atras", "atrás", "detras", "detrás", "distancia", "distância")):
+            ask_ahead = any(w in q for w in ("frente", "adiante"))
+            ask_behind = any(w in q for w in ("tras", "trás", "atras", "atrás", "detras", "detrás"))
+            if not ask_ahead and not ask_behind:
+                ask_ahead = ask_behind = True
+            p_row = next((e for e in state.standings if e.is_player), None)
+            cls_ids = {e.car_class_id for e in state.standings if e.car_class_id}
+            is_mc = len(cls_ids) > 1
             parts = []
-            if state.rival_ahead and state.rival_ahead.gap_to_player_sec is not None:
-                pit_txt = " e está nos boxes" if state.rival_ahead.on_pit_road else ""
-                parts.append(
-                    f"Carro da frente em P{state.rival_ahead.position} está a {abs(state.rival_ahead.gap_to_player_sec):.1f} segundos{pit_txt}"
-                )
-            if state.rival_behind and state.rival_behind.gap_to_player_sec is not None:
-                pit_txt = " e entrou nos boxes" if state.rival_behind.on_pit_road else ""
-                parts.append(
-                    f"carro de trás em P{state.rival_behind.position} a {abs(state.rival_behind.gap_to_player_sec):.1f} segundos{pit_txt}"
-                )
+            if ask_ahead:
+                if state.rival_ahead and state.rival_ahead.gap_to_player_sec is not None:
+                    pit_txt = " e está nos boxes" if state.rival_ahead.on_pit_road else ""
+                    pos_num = (state.rival_ahead.class_position or state.rival_ahead.position) if is_mc else state.rival_ahead.position
+                    cls_tag = " na classe" if is_mc else ""
+                    parts.append(
+                        f"Carro da frente em P{pos_num}{cls_tag} está a {abs(state.rival_ahead.gap_to_player_sec):.1f} segundos{pit_txt}"
+                    )
+                elif p_row and is_mc and (p_row.class_position or 0) == 1:
+                    parts.append("Você já é o líder da sua classe")
+                elif state.player_position == 1:
+                    parts.append("Você já está liderando a corrida")
+            if ask_behind:
+                if state.rival_behind and state.rival_behind.gap_to_player_sec is not None:
+                    pit_txt = " e entrou nos boxes" if state.rival_behind.on_pit_road else ""
+                    pos_num = (state.rival_behind.class_position or state.rival_behind.position) if is_mc else state.rival_behind.position
+                    cls_tag = " na classe" if is_mc else ""
+                    parts.append(
+                        f"carro de trás em P{pos_num}{cls_tag} a {abs(state.rival_behind.gap_to_player_sec):.1f} segundos{pit_txt}"
+                    )
+                elif ask_behind and not ask_ahead:
+                    parts.append("Sem carro atrás registrado agora")
             return (". ".join(parts) + ".") if parts else "Sem adversários próximos registrados agora."
 
         if any(w in q for w in ("freio", "balanco", "balanço")) or re.search(r"\babs\b", q):
@@ -1374,7 +1402,15 @@ class RaceStrategist:
                 f"{wt}{ot}. {state.incidents.my_incident_count} incidentes registrados.{mb}"
             )
 
-        if any(w in q for w in ("combust", "fuel", "gasolina", "box", "parar", "pit", "tanque", "autonomia")):
+        is_def_question = any(
+            w in q
+            for w in ("o que significa", "o que e ", "o que é ", "significa ", "conceito de ")
+        )
+        is_cmd_like = is_def_question or any(
+            w in q
+            for w in ("desmarc", "desmarqu", "desativ", "limpa", "overlay", "reverte", "revest", "troca", "coloca", "composto")
+        )
+        if not is_cmd_like and any(w in q for w in ("combust", "fuel", "gasolina", "box", "parar", "pit", "tanque", "autonomia")):
             lvl = state.fuel.level_l
             laps = state.fuel.laps_remaining
             if laps is not None:
@@ -1384,13 +1420,13 @@ class RaceStrategist:
                 )
             return f"Você tem {lvl:.1f} litros no tanque. Ainda calculando a média por volta."
 
-        if any(w in q for w in ("chuva", "clima", "pista", "temp", "molhad", "seca")):
+        if not is_cmd_like and any(w in q for w in ("chuva", "clima", "pista", "temp", "molhad", "seca")):
             return (
                 f"Pista a {state.weather.track_temp_c:.0f} graus, "
                 f"condição {state.weather.track_wetness.label_pt.lower()} com {state.weather.precipitation_pct:.0f} por cento de chuva."
             )
 
-        if any(w in q for w in ("pressao", "pressão", "composto", "bar")):
+        if any(w in q for w in ("pressao", "pressão", "composto", "bar")) and not any(w in q for w in ("troca", "coloca", "muda", "overlay")):
             comp_pt = "de chuva" if state.tires.compound_label == "W" else "seco"
             fl = state.tires.fl.cold_pressure_bar
             rl = state.tires.rl.cold_pressure_bar
@@ -1398,24 +1434,35 @@ class RaceStrategist:
                 return f"Você está com composto {comp_pt}, pressão fria de {fl:.2f} bar na dianteira e {rl:.2f} bar na traseira."
             return f"Você está com composto {comp_pt}. Pressão fria ainda não reportada pela SDK."
 
-        if any(w in q for w in ("pneu", "stint", "ritmo", "volta", "desgaste", "tempo")):
+        if not is_cmd_like and any(w in q for w in ("pneu", "stint", "ritmo", "volta", "desgaste", "tempo")):
             best = format_lap_time(state.timing.best_lap_time_sec)
             return (
-                f"Volta {stint.stint_laps} do stint, desgaste estimado {stint.wear_level}. "
+                f"Volta {stint.stint_laps} do stint, desgaste estimado {stint.wear_level} (~{stint.estimated_wear_pct}%). "
                 f"Melhor volta {best}."
             )
 
-        pos_prefix = f"Posição P{state.player_position}, " if state.player_position > 0 else "Sessão de treino, "
-        fuel_txt = (
-            f"combustível para {state.fuel.laps_remaining:.1f} voltas"
-            if state.fuel.laps_remaining is not None
-            else f"{state.fuel.level_l:.1f} litros no tanque"
-        )
-        mb = " Atenção: bandeira de reparo obrigatório ativa." if "repair" in state.active_flags else ""
-        return (
-            f"{pos_prefix}volta {state.timing.current_lap}, "
-            f"{fuel_txt} e {state.incidents.my_incident_count} incidentes.{mb}"
-        )
+        if any(
+            w in q
+            for w in ("resumo", "status", "posicao", "posição", "como estou", "como estamos", "volta", "corrida", "sessao", "sessão")
+        ):
+            p_row = next((e for e in state.standings if e.is_player), None)
+            cls_ids = {e.car_class_id for e in state.standings if e.car_class_id}
+            if len(cls_ids) > 1 and p_row and (p_row.class_position or 0) > 0:
+                pos_prefix = f"Posição P{p_row.class_position} na classe {p_row.car_class_name} (P{state.player_position} geral), "
+            else:
+                pos_prefix = f"Posição P{state.player_position}, " if state.player_position > 0 else "Sessão de treino, "
+            fuel_txt = (
+                f"combustível para {state.fuel.laps_remaining:.1f} voltas"
+                if state.fuel.laps_remaining is not None
+                else f"{state.fuel.level_l:.1f} litros no tanque"
+            )
+            mb = " Atenção: bandeira de reparo obrigatório ativa." if "repair" in state.active_flags else ""
+            return (
+                f"{pos_prefix}volta {state.timing.current_lap}, "
+                f"{fuel_txt} e {state.incidents.my_incident_count} incidentes.{mb}"
+            )
+
+        return "Não consegui conectar à IA agora para responder isso. Repita o comando ou verifique suas chaves de IA em Configurações."
 
     def generate_post_race_debrief(
         self,

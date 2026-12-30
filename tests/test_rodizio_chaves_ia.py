@@ -22,6 +22,7 @@ from src.ai.providers import (
     parse_retry_delay,
 )
 from src.ai.strategist import RaceStrategist
+from src.audio.voice_listener import WakeWordVoiceListener
 from src.diagnostics.crash_reporter import sanitize_text
 from src.main import RaceEngineerApp
 from src.telemetry.mock_client import MockTelemetryClient
@@ -357,3 +358,17 @@ def test_testing_a_saved_key_uses_that_key(monkeypatch) -> None:
 def test_crash_report_redacts_numbered_and_new_format_keys() -> None:
     clean = sanitize_text("GROQ_API_KEY_12=segredo-curto\nerro com AQ.Ab8RN6SegredoGemini1234567890")
     assert "segredo-curto" not in clean and "SegredoGemini" not in clean
+
+
+def test_voz_groq_recebe_uma_chave_valida_e_nao_a_lista():
+    strat = RaceStrategist(provider_priority=["groq"], provider_keys={"groq": [G1, G2]})
+    assert strat.get_provider_key(" GROQ ") == G1
+    assert strat.get_provider_key("gemini") == ""
+    assert strat.get_provider_key("desconhecido") == ""
+
+    voice = WakeWordVoiceListener(get_groq_api_key=lambda: strat.get_provider_key("groq"))
+    assert voice._get_valid_groq_key() == G1
+
+    strat.configure_providers(provider_keys={"groq": []})
+    assert strat.get_provider_key("groq") == ""
+    assert voice.groq_key_available is False

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 import math
 import re
 import time
@@ -10,7 +11,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
-from src.telemetry.state import RaceState, decode_pit_service_plan, fuel_lasts_to_finish
+from src.telemetry.state import RaceState, RivalInfo, decode_pit_service_plan, format_lap_time, fuel_lasts_to_finish
 from src.ui.desktop.assets import make_font
 
 
@@ -444,14 +445,22 @@ class MiniFuelWidget(QWidget):
 class ApexAIOverlayWidget(QWidget):
     """Overlay nativo flutuante da orbe fluida do Apex AI com transcricao e cards dinamicos opcionais."""
 
-    BASE_HEIGHT_COMPACT = 116
-    BASE_HEIGHT_EXPANDED = 258
+    BASE_HEIGHT_COMPACT = 90
+    BASE_HEIGHT_EXPANDED = 196
+    _CARD_HEIGHTS: dict[str, int] = {
+        "fuel": 176,
+        "weather": 182,
+        "pit": 182,
+        "tires": 188,
+        "grid": 212,
+        "map": 220,
+    }
     CARD_HOLD_SEC = 14.0
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setMinimumSize(320, 92)
+        self.setMinimumSize(320, 82)
         self._state: RaceState | None = None
         self._live: dict[str, Any] = {}
         self._track_points: list[tuple[float, float]] | None = None
@@ -486,7 +495,7 @@ class ApexAIOverlayWidget(QWidget):
 
     def desired_base_height(self) -> int:
         if self._show_context_cards and self._active_card:
-            return self.BASE_HEIGHT_EXPANDED
+            return self._CARD_HEIGHTS.get(self._active_card, self.BASE_HEIGHT_EXPANDED)
         return self.BASE_HEIGHT_COMPACT
 
     def set_live_data(
@@ -671,12 +680,12 @@ class ApexAIOverlayWidget(QWidget):
         p.setPen(QPen(QColor(148, 163, 184, 55), 1.0))
         p.drawLine(QPointF(rect.left(), rect.top()), QPointF(rect.right(), rect.top()))
 
-        body_top = rect.top() + 6.0 * sc
+        body_top = rect.top() + 5.0 * sc
         p.setFont(make_font(pixel_size=max(7, int(round(8.0 * sc))), weight=QFont.Weight.Bold))
         p.setPen(accent)
-        p.drawText(QRectF(rect.left(), body_top, rect.width() * 0.6, 14.0 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, titles.get(card_id, card_id.upper()))
+        p.drawText(QRectF(rect.left(), body_top, rect.width() * 0.6, 13.0 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, titles.get(card_id, card_id.upper()))
 
-        inner = QRectF(rect.left(), body_top + 17.0 * sc, rect.width(), max(30.0, rect.bottom() - body_top - 17.0 * sc))
+        inner = QRectF(rect.left(), body_top + 15.0 * sc, rect.width(), max(30.0, rect.bottom() - body_top - 15.0 * sc))
 
         if card_id == "grid":
             sof_txt = f"SOF {state.sof:,}".replace(",", ".") if state.sof > 0 else "SOF --"
@@ -739,8 +748,8 @@ class ApexAIOverlayWidget(QWidget):
             p.setPen(QColor("#94a3b8"))
             p.drawText(QRectF(rect.left(), body_top, rect.width(), 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"Média: {avg_txt}")
 
-            box_w = (inner.width() - 12.0 * sc) / 3.0
-            box_h = inner.height() - 16.0 * sc
+            box_w = (inner.width() - 10.0 * sc) / 3.0
+            box_h = max(36.0 * sc, inner.height() - 13.0 * sc)
             kpis = [
                 ("TANQUE", f"{lvl_l:.1f} L", QColor("#f8fafc")),
                 ("AUTONOMIA", f"{laps_rem:.1f} v" if laps_rem is not None else "--", QColor("#38bdf8")),
@@ -751,18 +760,18 @@ class ApexAIOverlayWidget(QWidget):
                 ),
             ]
             for i, (lbl, val, col) in enumerate(kpis):
-                bx = QRectF(inner.left() + i * (box_w + 6.0 * sc), inner.top(), box_w, max(38.0 * sc, box_h))
+                bx = QRectF(inner.left() + i * (box_w + 5.0 * sc), inner.top(), box_w, box_h)
                 p.setPen(QPen(QColor(71, 85, 105, 120), 1.0))
                 p.setBrush(QColor(22, 30, 44, 175))
                 p.drawRoundedRect(bx, 6.0 * sc, 6.0 * sc)
-                p.setFont(make_font(pixel_size=max(7, int(round(7.6 * sc))), weight=QFont.Weight.Bold))
+                p.setFont(make_font(pixel_size=max(7, int(round(7.4 * sc))), weight=QFont.Weight.Bold))
                 p.setPen(QColor("#94a3b8"))
-                p.drawText(QRectF(bx.left() + 6, bx.top() + 6 * sc, bx.width() - 12, 13 * sc), Qt.AlignmentFlag.AlignCenter, lbl)
-                p.setFont(make_font(pixel_size=max(11, int(round(15.0 * sc))), weight=QFont.Weight.Bold))
+                p.drawText(QRectF(bx.left() + 4, bx.top() + 5 * sc, bx.width() - 8, 12 * sc), Qt.AlignmentFlag.AlignCenter, lbl)
+                p.setFont(make_font(pixel_size=max(11, int(round(14.5 * sc))), weight=QFont.Weight.Bold))
                 p.setPen(col)
-                p.drawText(QRectF(bx.left() + 4, bx.top() + 22 * sc, bx.width() - 8, bx.height() - 24 * sc), Qt.AlignmentFlag.AlignCenter, val)
+                p.drawText(QRectF(bx.left() + 4, bx.top() + 17 * sc, bx.width() - 8, bx.height() - 20 * sc), Qt.AlignmentFlag.AlignCenter, val)
 
-            bar = QRectF(inner.left(), inner.bottom() - 9.0 * sc, inner.width(), 7.0 * sc)
+            bar = QRectF(inner.left(), inner.bottom() - 7.0 * sc, inner.width(), 6.0 * sc)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(30, 41, 59, 190))
             p.drawRoundedRect(bar, 3.5 * sc, 3.5 * sc)
@@ -793,16 +802,16 @@ class ApexAIOverlayWidget(QWidget):
                 p.drawRoundedRect(bx, 6.0 * sc, 6.0 * sc)
                 p.setFont(make_font(pixel_size=max(7, int(round(8.2 * sc))), weight=QFont.Weight.Bold))
                 p.setPen(QColor("#94a3b8"))
-                p.drawText(QRectF(bx.left() + 8 * sc, bx.top() + 4 * sc, 28 * sc, 14 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, lbl)
+                p.drawText(QRectF(bx.left() + 8 * sc, bx.top() + 3 * sc, 28 * sc, 13 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, lbl)
                 wear_txt = f"{c.last_pit_wear_pct:.0f}%" if c.last_pit_wear_pct is not None else "--%"
                 wear_col = QColor("#4ade80") if (c.last_pit_wear_pct is None or c.last_pit_wear_pct >= 65) else (QColor("#fbbf24") if c.last_pit_wear_pct >= 35 else QColor("#f87171"))
                 p.setPen(wear_col)
-                p.drawText(QRectF(bx.left(), bx.top() + 4 * sc, bx.width() - 8 * sc, 14 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, wear_txt)
+                p.drawText(QRectF(bx.left(), bx.top() + 3 * sc, bx.width() - 8 * sc, 13 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, wear_txt)
                 pres_txt = f"{c.cold_pressure_bar:.2f} bar" if c.cold_pressure_bar is not None else "-- bar"
                 temp_txt = f"{c.last_pit_temp_c:.0f}°C" if c.last_pit_temp_c is not None else "--°C"
-                p.setFont(make_font(pixel_size=max(9, int(round(10.5 * sc))), weight=QFont.Weight.Bold))
+                p.setFont(make_font(pixel_size=max(9, int(round(10.2 * sc))), weight=QFont.Weight.Bold))
                 p.setPen(QColor("#f8fafc"))
-                p.drawText(QRectF(bx.left() + 8 * sc, bx.top() + 20 * sc, bx.width() - 16 * sc, bx.height() - 22 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, f"{pres_txt}  ·  {temp_txt}")
+                p.drawText(QRectF(bx.left() + 8 * sc, bx.top() + 16 * sc, bx.width() - 16 * sc, bx.height() - 18 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, f"{pres_txt}  ·  {temp_txt}")
             return
 
         if card_id == "map":
@@ -896,10 +905,10 @@ class ApexAIOverlayWidget(QWidget):
                 p.drawRoundedRect(box, 6.0 * sc, 6.0 * sc)
                 p.setFont(make_font(pixel_size=max(7, int(round(7.6 * sc))), weight=QFont.Weight.Bold))
                 p.setPen(QColor("#94a3b8"))
-                p.drawText(QRectF(box.left() + 8 * sc, box.top() + 4 * sc, box.width() - 16 * sc, 13 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, lbl)
-                p.setFont(make_font(pixel_size=max(10, int(round(13.0 * sc))), weight=QFont.Weight.Bold))
+                p.drawText(QRectF(box.left() + 8 * sc, box.top() + 3 * sc, box.width() - 16 * sc, 12 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, lbl)
+                p.setFont(make_font(pixel_size=max(10, int(round(12.2 * sc))), weight=QFont.Weight.Bold))
                 p.setPen(col)
-                p.drawText(QRectF(box.left() + 8 * sc, box.top() + 18 * sc, box.width() - 16 * sc, box.height() - 20 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, val)
+                p.drawText(QRectF(box.left() + 8 * sc, box.top() + 14 * sc, box.width() - 16 * sc, box.height() - 16 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, val)
             return
 
         if card_id == "pit":
@@ -919,10 +928,10 @@ class ApexAIOverlayWidget(QWidget):
                 p.drawRoundedRect(bx, 6.0 * sc, 6.0 * sc)
                 p.setFont(make_font(pixel_size=max(7, int(round(7.6 * sc))), weight=QFont.Weight.Bold))
                 p.setPen(QColor("#94a3b8"))
-                p.drawText(QRectF(bx.left() + 8 * sc, bx.top() + 5 * sc, bx.width() - 16 * sc, 13 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, lbl)
-                p.setFont(make_font(pixel_size=max(9, int(round(11.5 * sc))), weight=QFont.Weight.Bold))
+                p.drawText(QRectF(bx.left() + 8 * sc, bx.top() + 3 * sc, bx.width() - 16 * sc, 12 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, lbl)
+                p.setFont(make_font(pixel_size=max(9, int(round(11.0 * sc))), weight=QFont.Weight.Bold))
                 p.setPen(QColor("#7dd3fc") if on else QColor("#64748b"))
-                p.drawText(QRectF(bx.left() + 8 * sc, bx.top() + 19 * sc, bx.width() - 16 * sc, bx.height() - 21 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, val)
+                p.drawText(QRectF(bx.left() + 8 * sc, bx.top() + 15 * sc, bx.width() - 16 * sc, bx.height() - 17 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, val)
             if state.diagnostics.pit_repair_left_sec > 0 or state.diagnostics.pit_opt_repair_left_sec > 0:
                 rep_txt = f"Reparo: {state.diagnostics.pit_repair_left_sec:.0f}s / opc {state.diagnostics.pit_opt_repair_left_sec:.0f}s"
                 p.setFont(make_font(pixel_size=max(7, int(round(8.0 * sc))), weight=QFont.Weight.Bold))
@@ -989,11 +998,11 @@ class ApexAIOverlayWidget(QWidget):
             p.setPen(QPen(brd_col, 1.5))
             p.drawRoundedRect(panel, 12.0 * sc, 12.0 * sc)
 
-            has_card = bool(self._show_context_cards and self._active_card and h >= 175.0 * sc)
-            top_h = min(h, 112.0 * sc) if has_card else h
+            has_card = bool(self._show_context_cards and self._active_card and h >= 140.0 * sc)
+            top_h = min(h, 82.0 * sc) if has_card else h
 
             # Orbe fluida organica a esquerda (identica ao VoiceOrbDock / FocusModeView)
-            orb_area = min(top_h - 14.0 * sc, 82.0 * sc)
+            orb_area = min(top_h - 10.0 * sc, 66.0 * sc)
             cx = 10.0 * sc + orb_area * 0.5
             cy = top_h * 0.5
             rgb = (
@@ -1007,8 +1016,8 @@ class ApexAIOverlayWidget(QWidget):
 
             # Textos a direita
             tx = cx + orb_area * 0.5 + 8.0 * sc
-            tw = max(80.0, w - tx - 12.0 * sc)
-            top_y = 10.0 * sc
+            tw = max(80.0, w - tx - 10.0 * sc)
+            top_y = 8.0 * sc
 
             p.setFont(make_font(pixel_size=max(8, int(round(9.8 * sc))), weight=QFont.Weight.Bold))
             p.setPen(QColor("#e2e8f0"))
@@ -1053,15 +1062,15 @@ class ApexAIOverlayWidget(QWidget):
                     p.setPen(QColor("#fbbf24"))
                     p.drawText(a_rect, Qt.AlignmentFlag.AlignCenter, act_elided)
 
-            cur_y = top_y + 20.0 * sc
+            cur_y = top_y + 18.0 * sc
             if pilot_txt:
-                pf = make_font(pixel_size=max(8, int(round(9.5 * sc))), weight=QFont.Weight.Medium)
+                pf = make_font(pixel_size=max(8, int(round(9.2 * sc))), weight=QFont.Weight.Medium)
                 pf.setItalic(True)
                 p.setFont(pf)
                 p.setPen(QColor("#94a3b8"))
                 elided_p = p.fontMetrics().elidedText(f"“{pilot_txt}”", Qt.TextElideMode.ElideRight, int(tw))
-                p.drawText(QRectF(tx, cur_y, tw, 15.0 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, elided_p)
-                cur_y += 16.0 * sc
+                p.drawText(QRectF(tx, cur_y, tw, 13.5 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, elided_p)
+                cur_y += 14.5 * sc
 
             if not reply_txt:
                 reply_txt = (
@@ -1069,13 +1078,185 @@ class ApexAIOverlayWidget(QWidget):
                     if connected
                     else "Aguardando sessão do iRacing (modo espera)."
                 )
-            p.setFont(make_font(pixel_size=max(9, int(round(11.0 * sc))), weight=QFont.Weight.DemiBold))
+            p.setFont(make_font(pixel_size=max(9, int(round(10.5 * sc))), weight=QFont.Weight.DemiBold))
             p.setPen(QColor("#f8fafc" if connected or self._preview_mode else "#cbd5e1"))
-            reply_rect = QRectF(tx, cur_y, tw, max(20.0, top_h - cur_y - 8.0 * sc))
+            reply_rect = QRectF(tx, cur_y, tw, max(18.0, top_h - cur_y - 5.0 * sc))
             p.drawText(reply_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, reply_txt)
 
             if has_card:
-                card_rect = QRectF(12.0 * sc, top_h + 2.0 * sc, w - 24.0 * sc, max(40.0, h - top_h - 10.0 * sc))
+                card_rect = QRectF(10.0 * sc, top_h + 1.0 * sc, w - 20.0 * sc, max(40.0, h - top_h - 8.0 * sc))
                 self._draw_context_card(p, card_rect, sc, accent)
         finally:
             p.end()
+
+
+class GapRivalsWidget(QWidget):
+    """Overlay compacto estilo SimHub ON TRACK: delta ao vivo e tendencia para o carro a frente e atras."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setMinimumSize(260, 74)
+        self._state: RaceState | None = None
+        self._preview_mode = False
+        self._last_sig: tuple | None = None
+        self._ahead_hist: deque[tuple[float, float]] = deque(maxlen=24)
+        self._behind_hist: deque[tuple[float, float]] = deque(maxlen=24)
+
+    def set_preview_mode(self, enabled: bool) -> None:
+        if self._preview_mode != bool(enabled):
+            self._preview_mode = bool(enabled)
+            self._last_sig = None
+            self.update()
+
+    @staticmethod
+    def _pick_on_track(state: RaceState | None) -> tuple[RivalInfo | None, RivalInfo | None]:
+        if state is None:
+            return None, None
+        ahead: RivalInfo | None = None
+        behind: RivalInfo | None = None
+        rel_ahead = [r for r in state.relative if not r.is_player and r.gap_to_player_sec is not None and r.gap_to_player_sec > 0.0]
+        rel_behind = [r for r in state.relative if not r.is_player and r.gap_to_player_sec is not None and r.gap_to_player_sec < 0.0]
+        if rel_ahead:
+            ahead = min(rel_ahead, key=lambda r: float(r.gap_to_player_sec or 999.0))
+        elif state.rival_ahead is not None:
+            ahead = state.rival_ahead
+        if rel_behind:
+            behind = max(rel_behind, key=lambda r: float(r.gap_to_player_sec or -999.0))
+        elif state.rival_behind is not None:
+            behind = state.rival_behind
+        return ahead, behind
+
+    @staticmethod
+    def _record_trend(hist: deque[tuple[float, float]], now: float, gap_abs: float | None) -> float | None:
+        if gap_abs is None:
+            hist.clear()
+            return None
+        hist.append((now, gap_abs))
+        while hist and (now - hist[0][0]) > 4.0:
+            hist.popleft()
+        if len(hist) >= 2 and (now - hist[0][0]) >= 0.8:
+            return gap_abs - hist[0][1]
+        return None
+
+    def set_state(self, state: RaceState) -> None:
+        self._state = state
+        if self._preview_mode:
+            return
+        now = time.monotonic()
+        ahead, behind = self._pick_on_track(state)
+        ag = abs(float(ahead.gap_to_player_sec)) if (ahead and ahead.gap_to_player_sec is not None) else None
+        bg = abs(float(behind.gap_to_player_sec)) if (behind and behind.gap_to_player_sec is not None) else None
+        tr_a = self._record_trend(self._ahead_hist, now, ag)
+        tr_b = self._record_trend(self._behind_hist, now, bg)
+        sig = (
+            ahead.car_idx if ahead else None,
+            round(ag, 2) if ag is not None else None,
+            round(tr_a, 2) if tr_a is not None else None,
+            behind.car_idx if behind else None,
+            round(bg, 2) if bg is not None else None,
+            round(tr_b, 2) if tr_b is not None else None,
+        )
+        if sig != self._last_sig:
+            self._last_sig = sig
+            self.update()
+
+    @staticmethod
+    def _contrast(col: QColor) -> QColor:
+        lum = 0.299 * col.red() + 0.587 * col.green() + 0.114 * col.blue()
+        return QColor("#090b0f") if lum > 135 else QColor("#f8fafc")
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        sc = max(0.75, min(1.50, w / 340.0))
+
+        ahead, behind = self._pick_on_track(self._state)
+        use_sample = self._preview_mode and ahead is None and behind is None
+        if use_sample:
+            cards = [
+                ("À FRENTE", "P2 #7", "M2", "#38bdf8", "Yuji Sato", "+0.68s", True, "▲ -0.14s · 1:33.5", QColor("#4ade80")),
+                ("ATRÁS", "P4 #12", "GT3", "#f59e0b", "D. Eisenbach", "-1.42s", False, "▼ +0.09s · 1:34.1", QColor("#f87171")),
+            ]
+        else:
+            def _make_card(label: str, r: RivalInfo | None, sign: str, base_col: QColor, hist: deque[tuple[float, float]]):
+                if r is None:
+                    return (label, "--", "", "#475569", "Sem tráfego", "—", False, "—", QColor("#64748b"))
+                gap_abs = abs(float(r.gap_to_player_sec)) if r.gap_to_player_sec is not None else None
+                is_close = gap_abs is not None and gap_abs < 1.0
+                gap_txt = f"{sign}{gap_abs:.2f}s" if gap_abs is not None else "—"
+                pos_n = r.class_position or r.position
+                badge_txt = f"P{pos_n} #{r.car_number}" if r.car_number else f"P{pos_n}"
+                trend_txt = ""
+                if len(hist) >= 2 and (hist[-1][0] - hist[0][0]) >= 0.8:
+                    diff = hist[-1][1] - hist[0][1]
+                    if diff <= -0.05:
+                        trend_txt = f"▲ {diff:.2f}s"
+                    elif diff >= 0.05:
+                        trend_txt = f"▼ +{diff:.2f}s"
+                lap_txt = format_lap_time(r.last_lap_time_sec) if r.last_lap_time_sec else "-:--.---"
+                meta = f"{trend_txt} · {lap_txt}" if trend_txt else f"Últ {lap_txt}"
+                col = QColor("#fbbf24") if is_close else base_col
+                return (label, badge_txt, r.car_class_name, r.car_class_color or "#38bdf8", r.driver_name, gap_txt, is_close, meta, col)
+
+            cards = [
+                _make_card("À FRENTE", ahead, "+", QColor("#4ade80"), self._ahead_hist),
+                _make_card("ATRÁS", behind, "-", QColor("#f87171"), self._behind_hist),
+            ]
+
+        any_close = any(c[6] for c in cards)
+        panel = QRectF(2.0, 2.0, w - 4.0, h - 4.0)
+        p.setBrush(QColor(10, 13, 18, 246))
+        p.setPen(QPen(QColor("#f59e0b" if any_close else "#243142"), 1.5))
+        p.drawRoundedRect(panel, 8.0 * sc, 8.0 * sc)
+
+        hdr_h = 16.0 * sc
+        p.setFont(make_font(pixel_size=max(7, int(round(8.2 * sc))), weight=QFont.Weight.Bold))
+        p.setPen(QColor("#94a3b8"))
+        p.drawText(QRectF(8 * sc, 3.0 * sc, w - 16 * sc, hdr_h), Qt.AlignmentFlag.AlignCenter, "NA PISTA  ·  FRENTE & TRÁS")
+
+        pad = 7.0 * sc
+        gap_x = 6.0 * sc
+        card_w = (w - pad * 2.0 - gap_x) * 0.5
+        card_y = hdr_h + 3.0 * sc
+        card_h = max(36.0, h - card_y - pad)
+
+        for idx, (lbl, badge_txt, _cls, cls_hex, name, gap_txt, is_close, meta, val_col) in enumerate(cards):
+            cx = pad + idx * (card_w + gap_x)
+            cr = QRectF(cx, card_y, card_w, card_h)
+            p.setBrush(QColor(18, 23, 31, 246))
+            p.setPen(QPen(QColor("#f59e0b" if is_close else "#2d3b4f"), 1.1))
+            p.drawRoundedRect(cr, 6.0 * sc, 6.0 * sc)
+
+            p.setFont(make_font(pixel_size=max(7, int(round(7.6 * sc))), weight=QFont.Weight.Bold))
+            p.setPen(QColor("#94a3b8"))
+            p.drawText(QRectF(cx + 6 * sc, card_y + 3 * sc, card_w * 0.45, 13 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, lbl)
+
+            if badge_txt and badge_txt != "--":
+                cc = QColor(cls_hex)
+                if not cc.isValid():
+                    cc = QColor("#38bdf8")
+                bw = min(card_w * 0.46, 52.0 * sc)
+                br = QRectF(cx + card_w - bw - 5 * sc, card_y + 3 * sc, bw, 13 * sc)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(cc)
+                p.drawRoundedRect(br, 3.0, 3.0)
+                p.setPen(self._contrast(cc))
+                p.setFont(make_font(pixel_size=max(7, int(round(7.6 * sc))), weight=QFont.Weight.Bold))
+                p.drawText(br, Qt.AlignmentFlag.AlignCenter, badge_txt)
+
+            p.setPen(val_col)
+            p.setFont(make_font(pixel_size=max(13, int(round(19.0 * sc))), weight=QFont.Weight.Bold))
+            p.drawText(QRectF(cx + 6 * sc, card_y + 16 * sc, card_w - 12 * sc, 24 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, gap_txt)
+
+            p.setPen(QColor("#f1f5f9"))
+            p.setFont(make_font(pixel_size=max(8, int(round(9.4 * sc))), weight=QFont.Weight.DemiBold))
+            el_name = p.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, int(card_w - 12 * sc))
+            p.drawText(QRectF(cx + 6 * sc, card_y + 40 * sc, card_w - 12 * sc, 13 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, el_name)
+
+            p.setPen(QColor("#94a3b8"))
+            p.setFont(make_font(pixel_size=max(7, int(round(7.8 * sc))), weight=QFont.Weight.Medium))
+            el_meta = p.fontMetrics().elidedText(meta, Qt.TextElideMode.ElideRight, int(card_w - 12 * sc))
+            p.drawText(QRectF(cx + 6 * sc, card_y + card_h - 15 * sc, card_w - 12 * sc, 12 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, el_meta)

@@ -154,7 +154,7 @@ def test_bat_launcher_runs_until_the_app_starts(tmp_path: Path, has_env: bool) -
     output = result.stdout.decode("utf-8", errors="replace")
     assert result.returncode == 0, output + result.stderr.decode("utf-8", errors="replace")
     assert "APP --mode mock" in output
-    assert ("Ollama local) em Configuracoes!" in output) is not has_env
+    assert ("Ollama local - em Configuracoes!" in output) is not has_env
 
 
 def test_help_guide_dialog_pages_images_and_audio_demos(tmp_path: Path, monkeypatch) -> None:

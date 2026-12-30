@@ -163,6 +163,46 @@ def build_interlagos_preset() -> list[tuple[float, float]]:
 _INTERLAGOS_PRESET: list[tuple[float, float]] = build_interlagos_preset()
 
 
+def _build_preset_catalog() -> tuple[tuple[tuple[str, ...], list[tuple[float, float]]], ...]:
+    """Tracados vetoriais estilizados (200 pontos, substituidos automaticamente apos 1 volta real completa)."""
+    def _cr(ctrl: list[tuple[float, float]]) -> list[tuple[float, float]]:
+        return _catmull_rom_resample(ctrl, target_n=200)
+
+    return (
+        (("interlagos", "jose carlos pace", "jose_carlos_pace"), _INTERLAGOS_PRESET),
+        (("sebring",), _cr([(0.16, 0.80), (0.36, 0.80), (0.58, 0.78), (0.78, 0.78), (0.86, 0.68), (0.82, 0.56), (0.64, 0.52), (0.56, 0.40), (0.72, 0.34), (0.86, 0.24), (0.76, 0.14), (0.52, 0.18), (0.32, 0.14), (0.16, 0.24), (0.20, 0.44), (0.12, 0.62)])),
+        (("monza",), _cr([(0.20, 0.82), (0.58, 0.82), (0.84, 0.78), (0.88, 0.68), (0.80, 0.58), (0.66, 0.44), (0.56, 0.26), (0.40, 0.16), (0.24, 0.16), (0.16, 0.28), (0.26, 0.40), (0.20, 0.54), (0.12, 0.68)])),
+        (("spa", "francorchamps"), _cr([(0.16, 0.78), (0.26, 0.74), (0.30, 0.60), (0.42, 0.36), (0.56, 0.16), (0.74, 0.14), (0.88, 0.24), (0.82, 0.38), (0.68, 0.44), (0.78, 0.58), (0.62, 0.70), (0.48, 0.60), (0.38, 0.72), (0.24, 0.84)])),
+        (("daytona",), _cr([(0.18, 0.78), (0.56, 0.80), (0.84, 0.70), (0.88, 0.44), (0.76, 0.20), (0.50, 0.16), (0.24, 0.22), (0.14, 0.46), (0.22, 0.64), (0.34, 0.50), (0.50, 0.58), (0.62, 0.44), (0.46, 0.34), (0.30, 0.38)])),
+        (("lime rock", "lime_rock"), _cr([(0.20, 0.78), (0.68, 0.78), (0.86, 0.68), (0.82, 0.48), (0.64, 0.42), (0.54, 0.24), (0.34, 0.18), (0.16, 0.30), (0.18, 0.52), (0.12, 0.68)])),
+        (("okayama",), _cr([(0.22, 0.80), (0.64, 0.80), (0.84, 0.70), (0.78, 0.52), (0.60, 0.56), (0.52, 0.36), (0.68, 0.24), (0.56, 0.14), (0.34, 0.20), (0.20, 0.36), (0.30, 0.54), (0.14, 0.68)])),
+        (("virginia", "vir"), _cr([(0.18, 0.78), (0.58, 0.78), (0.84, 0.70), (0.78, 0.52), (0.62, 0.46), (0.74, 0.30), (0.58, 0.16), (0.38, 0.22), (0.44, 0.40), (0.24, 0.38), (0.14, 0.54)])),
+        (("laguna seca", "laguna_seca"), _cr([(0.18, 0.76), (0.48, 0.82), (0.76, 0.74), (0.86, 0.54), (0.74, 0.34), (0.58, 0.22), (0.44, 0.34), (0.32, 0.22), (0.18, 0.32), (0.22, 0.52), (0.12, 0.64)])),
+        (("watkins glen", "watkins_glen"), _cr([(0.18, 0.78), (0.56, 0.82), (0.84, 0.70), (0.82, 0.44), (0.66, 0.20), (0.46, 0.16), (0.36, 0.36), (0.52, 0.48), (0.36, 0.62), (0.16, 0.52), (0.12, 0.68)])),
+        (("suzuka",), _cr([(0.18, 0.78), (0.48, 0.78), (0.70, 0.68), (0.66, 0.48), (0.50, 0.44), (0.58, 0.26), (0.82, 0.20), (0.88, 0.36), (0.72, 0.50), (0.44, 0.60), (0.26, 0.34), (0.14, 0.48)])),
+        (("road atlanta", "road_atlanta"), _cr([(0.16, 0.74), (0.52, 0.82), (0.84, 0.70), (0.80, 0.48), (0.60, 0.44), (0.52, 0.24), (0.30, 0.16), (0.16, 0.28), (0.26, 0.46), (0.12, 0.60)])),
+        (("silverstone",), _cr([(0.18, 0.74), (0.46, 0.82), (0.76, 0.74), (0.88, 0.54), (0.76, 0.36), (0.62, 0.22), (0.42, 0.16), (0.24, 0.24), (0.14, 0.44), (0.28, 0.56), (0.14, 0.66)])),
+        (("imola",), _cr([(0.14, 0.68), (0.36, 0.78), (0.66, 0.80), (0.86, 0.66), (0.82, 0.44), (0.64, 0.34), (0.48, 0.20), (0.28, 0.24), (0.18, 0.44)])),
+        (("red bull ring", "red_bull_ring"), _cr([(0.16, 0.74), (0.56, 0.80), (0.84, 0.66), (0.74, 0.38), (0.58, 0.18), (0.32, 0.22), (0.40, 0.44), (0.20, 0.52)])),
+        (("nurburgring", "nordschleife"), _cr([(0.16, 0.76), (0.46, 0.82), (0.78, 0.76), (0.88, 0.56), (0.74, 0.36), (0.82, 0.20), (0.56, 0.14), (0.34, 0.24), (0.20, 0.42), (0.32, 0.58), (0.14, 0.64)])),
+        (("tsukuba",), _cr([(0.20, 0.74), (0.68, 0.76), (0.84, 0.58), (0.72, 0.30), (0.48, 0.22), (0.24, 0.34), (0.34, 0.54), (0.14, 0.58)])),
+        (("summit point", "summit_point"), _cr([(0.18, 0.76), (0.66, 0.78), (0.84, 0.62), (0.76, 0.36), (0.52, 0.20), (0.26, 0.24), (0.16, 0.44), (0.30, 0.56), (0.14, 0.64)])),
+        (("charlotte",), _cr([(0.20, 0.76), (0.74, 0.76), (0.88, 0.52), (0.74, 0.24), (0.26, 0.24), (0.12, 0.52)])),
+    )
+
+
+_PRESET_CATALOG = _build_preset_catalog()
+
+
+def find_track_preset(track_name: str) -> list[tuple[float, float]] | None:
+    low = (track_name or "").lower()
+    slug = slugify(track_name or "")
+    for keywords, pts in _PRESET_CATALOG:
+        if any(k in low or slugify(k) in slug for k in keywords):
+            return list(pts)
+    return None
+
+
 def compute_pit_exit_projection(
     state: RaceState,
     pit_loss_sec: float = 24.0,
@@ -241,6 +281,8 @@ class TrackMapBuilder:
         self._maps_cache: dict[str, TrackMapData] = {}
         self._active_track_slug: str | None = None
         self._recording_pts: list[tuple[float, float]] = []
+        self._recording_samples: list[tuple[float, float, float]] = []
+        self._covered_pct: float = 0.0
         self._pos_x: float = 0.0
         self._pos_y: float = 0.0
         self._last_dist_pct: float | None = None
@@ -253,6 +295,8 @@ class TrackMapBuilder:
     def reset(self) -> None:
         with self._lock:
             self._recording_pts.clear()
+            self._recording_samples.clear()
+            self._covered_pct = 0.0
             self._pos_x = 0.0
             self._pos_y = 0.0
             self._last_dist_pct = None
@@ -261,6 +305,12 @@ class TrackMapBuilder:
             self._pit_entered_at = None
             self._pit_entry_dist_pct = None
             self._was_on_pit = False
+
+    def get_recording_progress(self) -> int:
+        with self._lock:
+            if not self._recording_started:
+                return 0
+            return max(0, min(99, int(round(self._covered_pct * 100.0))))
 
     def get_pit_loss_sec(self, track_name: str) -> float:
         slug = slugify(track_name or "unknown")
@@ -290,12 +340,12 @@ class TrackMapBuilder:
                 except Exception:
                     pass
 
-            low = (track_name or "").lower()
-            if "interlagos" in low or "jose carlos pace" in low or "jose_carlos_pace" in slug:
+            preset_pts = find_track_preset(track_name)
+            if preset_pts is not None:
                 return TrackMapData(
-                    track_name=track_name or "Interlagos",
+                    track_name=track_name or "Track",
                     track_slug=slug,
-                    points=list(_INTERLAGOS_PRESET),
+                    points=preset_pts,
                     is_preset=True,
                 )
             return None
@@ -364,6 +414,8 @@ class TrackMapBuilder:
             # Aborta gravacao parcial ao sair da pista, entrar no pit ou parar/resetar
             if not state.is_on_track or state.pit.on_pit_road:
                 self._recording_pts.clear()
+                self._recording_samples.clear()
+                self._covered_pct = 0.0
                 self._recording_started = False
                 self._last_dist_pct = None
                 self._last_ts = ts
@@ -390,37 +442,63 @@ class TrackMapBuilder:
                 self._pos_x += wx * dt
                 self._pos_y += wy * dt
 
+            if not self._recording_started:
+                self._recording_pts.clear()
+                self._recording_samples.clear()
+                self._covered_pct = 0.0
+                self._pos_x = 0.0
+                self._pos_y = 0.0
+                self._recording_started = True
+                self._recording_samples.append((dist_pct, 0.0, 0.0))
+                self._recording_pts.append((0.0, 0.0))
+                self._last_dist_pct = dist_pct
+                return existing
+
             if self._last_dist_pct is not None:
-                wrapped = self._last_dist_pct > 0.85 and 0.0 <= dist_pct < 0.15
-                if wrapped:
-                    if self._recording_started and len(self._recording_pts) >= 40:
-                        norm_pts = _close_and_normalize(self._recording_pts, target_n=200)
-                        if len(norm_pts) == 200:
-                            saved = TrackMapData(
-                                track_name=state.track_name,
-                                track_slug=slug,
-                                points=norm_pts,
-                                is_preset=False,
-                            )
-                            self._save_map(saved)
-                            self._recording_pts.clear()
-                            self._recording_started = False
-                            self._last_dist_pct = dist_pct
-                            return saved
+                d_pct = (dist_pct - self._last_dist_pct) % 1.0
+                if d_pct > 0.5:
+                    # Salto para tras (reset de carro) -> reinicia gravacao
                     self._recording_pts.clear()
+                    self._recording_samples.clear()
+                    self._covered_pct = 0.0
                     self._pos_x = 0.0
                     self._pos_y = 0.0
-                    self._recording_started = True
-                elif self._recording_started and dist_pct + 0.05 < self._last_dist_pct:
-                    self._recording_pts.clear()
-                    self._recording_started = False
+                    self._recording_samples.append((dist_pct, 0.0, 0.0))
+                    self._recording_pts.append((0.0, 0.0))
+                    self._last_dist_pct = dist_pct
+                    return existing
+                if 0.0 < d_pct <= 0.15:
+                    self._covered_pct += d_pct
 
-            if self._recording_started:
-                if not self._recording_pts or math.hypot(
-                    self._pos_x - self._recording_pts[-1][0],
-                    self._pos_y - self._recording_pts[-1][1],
-                ) >= 4.0:
-                    self._recording_pts.append((self._pos_x, self._pos_y))
+            if not self._recording_pts or math.hypot(
+                self._pos_x - self._recording_pts[-1][0],
+                self._pos_y - self._recording_pts[-1][1],
+            ) >= 4.0:
+                self._recording_pts.append((self._pos_x, self._pos_y))
+                self._recording_samples.append((dist_pct, self._pos_x, self._pos_y))
+
+            if self._covered_pct >= 0.985 and len(self._recording_samples) >= 40:
+                sf_idx = min(
+                    range(len(self._recording_samples)),
+                    key=lambda i: min(self._recording_samples[i][0], 1.0 - self._recording_samples[i][0]),
+                )
+                ordered = self._recording_samples[sf_idx:] + self._recording_samples[:sf_idx]
+                pts_ordered = [(x, y) for _d, x, y in ordered]
+                norm_pts = _close_and_normalize(pts_ordered, target_n=200)
+                if len(norm_pts) == 200:
+                    saved = TrackMapData(
+                        track_name=state.track_name,
+                        track_slug=slug,
+                        points=norm_pts,
+                        is_preset=False,
+                    )
+                    self._save_map(saved)
+                    self._recording_pts.clear()
+                    self._recording_samples.clear()
+                    self._covered_pct = 0.0
+                    self._recording_started = False
+                    self._last_dist_pct = dist_pct
+                    return saved
 
             self._last_dist_pct = dist_pct
             return existing

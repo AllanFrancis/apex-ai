@@ -691,26 +691,31 @@ class IRacingClient(TelemetryClient):
             player_est_live = live_meta[player_entry.car_idx][2] if player_entry else None
 
             if standings:
-                leader = standings[0]
-                leader_prog = live_meta[leader.car_idx][1]
-                leader_est = live_meta[leader.car_idx][2]
+                is_multiclass_live = len({e.car_class_id for e in standings}) > 1
+                class_leader_by_id: dict[int, RivalInfo] = {}
+                prev_in_class: dict[int, RivalInfo] = {}
                 for i, entry in enumerate(standings):
                     entry_prog = live_meta[entry.car_idx][1]
                     entry_est = live_meta[entry.car_idx][2]
-                    if i == 0:
+                    cid = entry.car_class_id
+                    if cid not in class_leader_by_id:
+                        class_leader_by_id[cid] = entry
                         entry.gap_to_leader_sec = 0.0
                         entry.interval_sec = 0.0
                     else:
+                        ref_leader = class_leader_by_id[cid] if is_multiclass_live else standings[0]
+                        ref_leader_prog = live_meta[ref_leader.car_idx][1]
+                        ref_leader_est = live_meta[ref_leader.car_idx][2]
                         live_gap_leader = compute_live_gap_sec(
-                            prog_a=leader_prog,
-                            est_a=leader_est,
+                            prog_a=ref_leader_prog,
+                            est_a=ref_leader_est,
                             prog_b=entry_prog,
                             est_b=entry_est,
                             est_lap_sec=est_lap_sec,
                         )
                         if live_gap_leader is not None:
                             entry.gap_to_leader_sec = max(0.0, live_gap_leader)
-                        prev = standings[i - 1]
+                        prev = prev_in_class[cid] if is_multiclass_live else standings[i - 1]
                         prev_prog = live_meta[prev.car_idx][1]
                         prev_est = live_meta[prev.car_idx][2]
                         live_interval = compute_live_gap_sec(
@@ -724,6 +729,7 @@ class IRacingClient(TelemetryClient):
                             entry.interval_sec = max(0.0, live_interval)
                         elif entry.gap_to_leader_sec is not None and prev.gap_to_leader_sec is not None:
                             entry.interval_sec = max(0.0, entry.gap_to_leader_sec - prev.gap_to_leader_sec)
+                    prev_in_class[cid] = entry
 
                     if entry.is_player:
                         entry.gap_to_player_sec = 0.0
@@ -738,17 +744,73 @@ class IRacingClient(TelemetryClient):
                         if live_gap_player is not None:
                             entry.gap_to_player_sec = live_gap_player
         else:
-            standings = [e for e in all_entries if e.position > 0]
-            standings.sort(key=lambda r: (r.position, r.car_idx))
-            for i, entry in enumerate(standings):
-                if i == 0:
-                    entry.interval_sec = 0.0
-                else:
-                    prev = standings[i - 1]
-                    if entry.gap_to_leader_sec is not None and prev.gap_to_leader_sec is not None:
-                        entry.interval_sec = max(0.0, entry.gap_to_leader_sec - prev.gap_to_leader_sec)
-            player_entry = next((e for e in all_entries if e.is_player), None)
+            def _non_live_sort_key(entry: RivalInfo) -> tuple[int, float, int, int]:
+                if entry.position > 0:
+                    return (0, float(entry.position), entry.car_class_id, entry.car_idx)
+                if entry.best_lap_time_sec is not None and entry.best_lap_time_sec > 5.0:
+                    return (1, float(entry.best_lap_time_sec), entry.car_class_id, entry.car_idx)
+                car_num = int(entry.car_number) if entry.car_number.isdigit() else 9999
+                return (2, float(car_num), entry.car_class_id, entry.car_idx)
+
+            standings = sorted(all_entries, key=_non_live_sort_key)
+            class_rank_counter_nl: dict[int, int] = {}
+            for rank, entry in enumerate(standings, start=1):
+                if entry.position <= 0:
+                    entry.position = rank
+                c_rank = class_rank_counter_nl.get(entry.car_class_id, 0) + 1
+                class_rank_counter_nl[entry.car_class_id] = c_rank
+                entry.class_position = c_rank
+
+            player_entry = next((e for e in standings if e.is_player), None)
             player_est_live = live_meta[player_entry.car_idx][2] if player_entry else None
+
+            if not is_race:
+                class_best_by_id: dict[int, float] = {}
+                for entry in standings:
+                    if entry.best_lap_time_sec is not None and entry.best_lap_time_sec > 5.0:
+                        cid = entry.car_class_id
+                        if cid not in class_best_by_id or entry.best_lap_time_sec < class_best_by_id[cid]:
+                            class_best_by_id[cid] = entry.best_lap_time_sec
+
+                prev_by_cls_nl: dict[int, RivalInfo] = {}
+                for entry in standings:
+                    cid = entry.car_class_id
+                    if entry.best_lap_time_sec is not None and entry.best_lap_time_sec > 5.0 and cid in class_best_by_id:
+                        entry.gap_to_leader_sec = round(max(0.0, entry.best_lap_time_sec - class_best_by_id[cid]), 3)
+                    elif entry.class_position == 1 and entry.position == 1:
+                        entry.gap_to_leader_sec = 0.0
+                    else:
+                        entry.gap_to_leader_sec = None
+
+                    prev_nl = prev_by_cls_nl.get(cid)
+                    if prev_nl is None:
+                        entry.interval_sec = 0.0
+                    elif entry.gap_to_leader_sec is not None and prev_nl.gap_to_leader_sec is not None:
+                        entry.interval_sec = round(max(0.0, entry.gap_to_leader_sec - prev_nl.gap_to_leader_sec), 3)
+                    else:
+                        entry.interval_sec = None
+                    prev_by_cls_nl[cid] = entry
+
+                    if entry.is_player:
+                        entry.gap_to_player_sec = 0.0
+                    elif (
+                        player_entry is not None
+                        and player_entry.best_lap_time_sec is not None
+                        and player_entry.best_lap_time_sec > 5.0
+                        and entry.best_lap_time_sec is not None
+                        and entry.best_lap_time_sec > 5.0
+                    ):
+                        entry.gap_to_player_sec = round(player_entry.best_lap_time_sec - entry.best_lap_time_sec, 3)
+                    else:
+                        entry.gap_to_player_sec = None
+            else:
+                for i, entry in enumerate(standings):
+                    if i == 0:
+                        entry.interval_sec = 0.0
+                    else:
+                        prev = standings[i - 1]
+                        if entry.gap_to_leader_sec is not None and prev.gap_to_leader_sec is not None:
+                            entry.interval_sec = max(0.0, entry.gap_to_leader_sec - prev.gap_to_leader_sec)
 
         # Calcula ±iR por classe (Elo par-a-par) e SOF da classe do piloto
         by_class: dict[int, list[RivalInfo]] = {}
@@ -772,8 +834,15 @@ class IRacingClient(TelemetryClient):
         sof = compute_sof([e.irating for e in sof_pool if e.irating])
 
         rivals = [e for e in standings if not e.is_player]
-        rival_ahead = next((r for r in rivals if r.position == live_player_pos - 1), None) if live_player_pos > 1 else None
-        rival_behind = next((r for r in rivals if r.position == live_player_pos + 1), None) if live_player_pos > 0 else None
+        is_multiclass_field = len({e.car_class_id for e in standings}) > 1
+        if is_multiclass_field and player_entry is not None:
+            same_class_rivals = [e for e in standings if e.car_class_id == player_class_id and not e.is_player]
+            p_cpos = int(player_entry.class_position or 0)
+            rival_ahead = next((r for r in same_class_rivals if r.class_position == p_cpos - 1), None) if p_cpos > 1 else None
+            rival_behind = next((r for r in same_class_rivals if r.class_position == p_cpos + 1), None) if p_cpos > 0 else None
+        else:
+            rival_ahead = next((r for r in rivals if r.position == live_player_pos - 1), None) if live_player_pos > 1 else None
+            rival_behind = next((r for r in rivals if r.position == live_player_pos + 1), None) if live_player_pos > 0 else None
 
         relative: list[RivalInfo] = []
         player_total_dist = float(max(0, player_lap)) + max(0.0, player_dist)

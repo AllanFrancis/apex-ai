@@ -108,7 +108,7 @@ if errorlevel 1 (
 if not exist ".env" (
     echo [INFO] Nenhuma chave de IA configurada ainda.
     echo        O app abrira normalmente em modo offline — voce pode cadastrar uma ou mais
-    echo        chaves (Gemini, Groq, OpenRouter, xAI, OpenAI ou Ollama local) em Configuracoes!
+    echo        chaves ^(Gemini, Groq, OpenRouter, xAI, OpenAI ou Ollama local^) em Configuracoes!
 )
 
 echo [OK] Tudo pronto.

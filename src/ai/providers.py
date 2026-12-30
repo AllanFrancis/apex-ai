@@ -27,6 +27,10 @@ class ProviderSpec:
     base_url: str
     console_url: str
     placeholder: str
+    # Limite de requisicoes separado por modelo: ao estourar um, os outros sugeridos ainda tem cota
+    rotates_models: bool = False
+    # Limite global da conta: ao estourar, outra chave do mesmo provedor nao ajuda
+    shared_rate_limit: bool = False
 
 
 PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
@@ -45,6 +49,7 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         base_url="https://api.groq.com/openai/v1",
         console_url="https://console.groq.com/keys",
         placeholder="Cole sua chave gsk_...",
+        rotates_models=True,
     ),
     ProviderSpec(
         id="gemini",
@@ -82,6 +87,7 @@ PROVIDER_CATALOG: tuple[ProviderSpec, ...] = (
         base_url="https://openrouter.ai/api/v1",
         console_url="https://openrouter.ai/keys",
         placeholder="Cole sua chave sk-or-v1-...",
+        shared_rate_limit=True,
     ),
     ProviderSpec(
         id="xai",
@@ -163,7 +169,16 @@ DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434/v1"
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 _LEADING_STATUS_RE = re.compile(r"\s*(?:http\s+|error\s+)?([45]\d{2})\b", re.IGNORECASE)
-_RETRY_DELAY_RE = re.compile(r"retry\s+in\s+(\d+(?:\.\d+)?)s", re.IGNORECASE)
+# "retry in 45.2s" / "retryDelay": "45s" (Gemini) e "try again in 14m24.5s" / "750ms" (Groq)
+_RETRY_DELAY_RE = re.compile(
+    r"(?:(?:retry|again)\s+in\s+|retrydelay['\"]?\s*:\s*['\"])((?:\d+(?:\.\d+)?\s*(?:ms|h|m|s)\s*)+)",
+    re.IGNORECASE,
+)
+_DURATION_PART_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(ms|h|m|s)", re.IGNORECASE)
+_DURATION_UNITS = {"h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001}
+_DEFAULT_RATE_LIMIT_SEC = 60.0
+_DAILY_RATE_LIMIT_SEC = 900.0
+_MAX_RATE_LIMIT_SEC = 3600.0
 
 
 def normalize_provider_priority(raw_priority: list[str] | tuple[str, ...] | None) -> list[str]:
@@ -270,11 +285,29 @@ def parse_structured_engineer_response(raw_text: str) -> tuple[str, list[dict[st
     return " ".join(cleaned.split()).strip(), []
 
 
+def parse_retry_delay(text: str) -> float | None:
+    """Tempo de espera, em segundos, que o provedor informou no texto do erro."""
+    m = _RETRY_DELAY_RE.search(text or "")
+    if m is None:
+        return None
+    return sum(float(num) * _DURATION_UNITS[unit.lower()] for num, unit in _DURATION_PART_RE.findall(m.group(1)))
+
+
+def _parse_retry_after_header(value: str | None) -> float | None:
+    try:
+        return max(0.0, float(value)) if value else None
+    except ValueError:  # formato de data HTTP: o texto do erro ou o padrao decidem
+        return None
+
+
 class ProviderHTTPStatusError(RuntimeError):
     """Erro HTTP padronizado preservando codigo numerico para classificacao de failover."""
 
-    def __init__(self, status_code: int, body_excerpt: str) -> None:
+    def __init__(self, status_code: int, body_excerpt: str, retry_after: str | None = None) -> None:
         self.status_code = int(status_code)
+        header_sec = _parse_retry_after_header(retry_after)
+        # Lido do corpo inteiro: o trecho abaixo pode cortar justamente o tempo de espera
+        self.retry_after_sec = header_sec if header_sec is not None else parse_retry_delay(body_excerpt)
         self.body_excerpt = " ".join((body_excerpt or "").split())[:260]
         super().__init__(f"HTTP {self.status_code}: {self.body_excerpt}")
 
@@ -287,6 +320,29 @@ def _extract_status_code(exc: Exception) -> int | None:
             return val
     m = _LEADING_STATUS_RE.match(str(exc or ""))
     return int(m.group(1)) if m else None
+
+
+def _rate_limit_cooldown(exc: Exception, msg: str) -> float:
+    delay = getattr(exc, "retry_after_sec", None)
+    if delay is None:
+        delay = parse_retry_delay(str(exc or ""))
+    if delay is None:
+        delay = _DEFAULT_RATE_LIMIT_SEC
+    if "perday" in msg:  # Gemini informa poucos segundos mesmo quando a cota estourada e a diaria
+        delay = max(delay, _DAILY_RATE_LIMIT_SEC)
+    return min(_MAX_RATE_LIMIT_SEC, max(1.0, delay))
+
+
+def failure_scope(spec: ProviderSpec, kind: str, exc: Exception) -> str:
+    """O que a falha bloqueia: 'slot' (chave+modelo), 'key', 'model' ou 'provider' inteiro."""
+    code = _extract_status_code(exc)
+    if kind == "rate_limit":
+        return "provider" if spec.shared_rate_limit else "slot"
+    if kind == "fatal":
+        return "model" if code == 404 else "key"
+    if kind == "transient" and code is None:  # timeout/conexao: insistir com outra chave so atrasa a resposta
+        return "provider"
+    return "model"
 
 
 def classify_provider_error(provider_name: str, exc: Exception) -> tuple[str, str, float]:
@@ -353,12 +409,10 @@ def classify_provider_error(provider_name: str, exc: Exception) -> tuple[str, st
     if code == 429 or (
         code is None and _has("resource_exhausted", "rate_limit", "rate limit", "too many requests")
     ):
-        m = _RETRY_DELAY_RE.search(str(exc or ""))
-        cooldown = max(15.0, min(120.0, float(m.group(1)))) if m else 60.0
         return (
             "rate_limit",
-            f"Limite de requisições de {provider_name} atingido (429). Tentando próximo provedor.",
-            cooldown,
+            f"Limite de requisições de {provider_name} atingido (429).",
+            _rate_limit_cooldown(exc, msg),
         )
     if is_server_error or _has(
         "unavailable",
@@ -473,7 +527,9 @@ class OpenAICompatClient:
             resp = sess.post(url, headers=headers, json=payload, timeout=timeout)
 
         if resp.status_code >= 400:
-            raise ProviderHTTPStatusError(resp.status_code, resp.text or resp.reason)
+            raise ProviderHTTPStatusError(
+                resp.status_code, resp.text or resp.reason, resp.headers.get("Retry-After")
+            )
 
         text = self._extract_choice_text(resp.json(), provider_id)
         if not text and int(payload.get("max_tokens", 0)) < 360:
@@ -481,7 +537,11 @@ class OpenAICompatClient:
             payload.pop("response_format", None)
             retry_resp = sess.post(url, headers=headers, json=payload, timeout=timeout)
             if retry_resp.status_code >= 400:
-                raise ProviderHTTPStatusError(retry_resp.status_code, retry_resp.text or retry_resp.reason)
+                raise ProviderHTTPStatusError(
+                    retry_resp.status_code,
+                    retry_resp.text or retry_resp.reason,
+                    retry_resp.headers.get("Retry-After"),
+                )
             text = self._extract_choice_text(retry_resp.json(), provider_id)
         if not text:
             raise RuntimeError(f"{provider_id} retornou conteúdo vazio.")

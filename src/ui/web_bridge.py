@@ -1251,6 +1251,7 @@ class WebUIBridge:
             return web.json_response({"ok": False, "error": "JSON inválido"}, status=400)
         provider_id = str(body.get("provider_id") or "").strip().lower()
         api_key = body.get("api_key")
+        key_id = body.get("key_id")
         model = body.get("model")
         base_url = body.get("base_url")
         if not provider_id:
@@ -1261,6 +1262,7 @@ class WebUIBridge:
             lambda: self.app.strategist.test_provider(
                 provider_id,
                 api_key=str(api_key) if api_key is not None else None,
+                key_id=str(key_id) if key_id is not None else None,
                 model=str(model) if model is not None else None,
                 base_url=str(base_url) if base_url is not None else None,
             ),

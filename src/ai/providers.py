@@ -162,6 +162,7 @@ def normalize_provider_model(provider_id: str, model: str | None) -> str:
 DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434/v1"
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+_LEADING_STATUS_RE = re.compile(r"\s*(?:http\s+|error\s+)?([45]\d{2})\b", re.IGNORECASE)
 _RETRY_DELAY_RE = re.compile(r"retry\s+in\s+(\d+(?:\.\d+)?)s", re.IGNORECASE)
 
 
@@ -278,13 +279,32 @@ class ProviderHTTPStatusError(RuntimeError):
         super().__init__(f"HTTP {self.status_code}: {self.body_excerpt}")
 
 
+def _extract_status_code(exc: Exception) -> int | None:
+    """Codigo HTTP real do erro: atributo (HTTP proprio / SDK google-genai) ou prefixo da mensagem."""
+    for attr in ("status_code", "code"):
+        val = getattr(exc, attr, None)
+        if isinstance(val, int) and 400 <= val <= 599:
+            return val
+    m = _LEADING_STATUS_RE.match(str(exc or ""))
+    return int(m.group(1)) if m else None
+
+
 def classify_provider_error(provider_name: str, exc: Exception) -> tuple[str, str, float]:
-    """Classifica erro como ('fatal'|'rate_limit'|'transient'|'other', msg_amigavel, cooldown_sec)."""
+    """Classifica erro como ('fatal'|'rate_limit'|'transient'|'other', msg_amigavel, cooldown_sec).
+
+    O codigo HTTP decide; o texto so desempata casos que o codigo nao distingue, pois o corpo
+    pode conter numeros ("Used 5401") e termos ("billing") sem relacao com a causa.
+    """
     msg = str(exc or "").lower()
-    if any(
-        tok in msg
-        for tok in (
-            "401",
+    code = _extract_status_code(exc)
+
+    def _has(*tokens: str) -> bool:
+        return any(tok in msg for tok in tokens)
+
+    is_server_error = code is not None and code >= 500
+    if code == 401 or (
+        code in (None, 400, 403)
+        and _has(
             "unauthenticated",
             "api_key_invalid",
             "invalid_api_key",
@@ -299,16 +319,18 @@ def classify_provider_error(provider_name: str, exc: Exception) -> tuple[str, st
             f"Chave da API {provider_name} recusada (401). Verifique ou gere uma chave válida.",
             300.0,
         )
-    if any(
-        tok in msg
-        for tok in (
-            "402",
-            "prepayment",
-            "billing",
-            "insufficient_quota",
-            "credit_balance_exhausted",
-            "no credits remaining",
-            "payment required",
+    # "billing" sozinho nao basta em 429: o Gemini cita "plan and billing details" em limite temporario
+    if code == 402 or (
+        not is_server_error
+        and (
+            _has(
+                "prepayment",
+                "insufficient_quota",
+                "credit_balance_exhausted",
+                "no credits remaining",
+                "payment required",
+            )
+            or (code != 429 and _has("billing"))
         )
     ):
         return (
@@ -316,54 +338,36 @@ def classify_provider_error(provider_name: str, exc: Exception) -> tuple[str, st
             f"Sem créditos na API {provider_name} (402) — esta API é paga ou esgotou o saldo pré-pago. Verifique o faturamento ou use um provedor gratuito (Groq, Gemini ou OpenRouter :free).",
             300.0,
         )
-    if "404" in msg and any(
-        tok in msg
-        for tok in (
-            "does not exist",
-            "no longer available",
-            "not_found",
-            "model",
-        )
-    ):
+    if code == 404 and _has("does not exist", "no longer available", "not_found", "model"):
         return (
             "fatal",
             f"Modelo indisponível ou descontinuado em {provider_name} (404). Selecione outro modelo na lista.",
             120.0,
         )
-    if any(tok in msg for tok in ("403", "permission_denied", "forbidden")):
+    if code == 403 or (code is None and _has("permission_denied", "forbidden")):
         return (
             "fatal",
             f"Permissão negada na API {provider_name} (403). Verifique as restrições da chave.",
             300.0,
         )
-    if any(tok in msg for tok in ("429", "resource_exhausted", "rate_limit", "rate limit", "too many requests")):
+    if code == 429 or (
+        code is None and _has("resource_exhausted", "rate_limit", "rate limit", "too many requests")
+    ):
         m = _RETRY_DELAY_RE.search(str(exc or ""))
-        cooldown = 60.0
-        if m:
-            try:
-                cooldown = max(15.0, min(120.0, float(m.group(1))))
-            except ValueError:
-                cooldown = 60.0
+        cooldown = max(15.0, min(120.0, float(m.group(1)))) if m else 60.0
         return (
             "rate_limit",
             f"Limite de requisições de {provider_name} atingido (429). Tentando próximo provedor.",
             cooldown,
         )
-    if any(
-        tok in msg
-        for tok in (
-            "500",
-            "502",
-            "503",
-            "504",
-            "unavailable",
-            "high demand",
-            "overloaded",
-            "timeout",
-            "timed out",
-            "connection",
-            "connecterror",
-        )
+    if is_server_error or _has(
+        "unavailable",
+        "high demand",
+        "overloaded",
+        "timeout",
+        "timed out",
+        "connection",
+        "connecterror",
     ):
         return (
             "transient",

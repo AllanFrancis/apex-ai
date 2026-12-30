@@ -13,11 +13,12 @@ PROVIDER_ENV_VARS: dict[str, str] = {
     "openai": "OPENAI_API_KEY",
 }
 _PLACEHOLDER_KEYS = {"", "sua_chave_aqui", "your_api_key_here", "coloque_sua_chave_aqui"}
+_PLACEHOLDER_KEY_RE = re.compile(r"your_(?:[a-z]+_)*key_here", re.IGNORECASE)
 
 
 def normalize_api_key(api_key: str | None) -> str:
     raw = (api_key or "").strip().strip('"').strip("'").strip()
-    if raw.lower() in _PLACEHOLDER_KEYS:
+    if raw.lower() in _PLACEHOLDER_KEYS or _PLACEHOLDER_KEY_RE.fullmatch(raw):
         return ""
     return raw
 

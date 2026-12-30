@@ -36,9 +36,10 @@ def _deserialize_rival(d: dict[str, Any]) -> RivalInfo:
     pos = int(d.get("pos") or 0)
     num = str(d.get("num") or "")
     try:
-        car_idx = int(num) if num.isdigit() else pos
+        fallback_idx = int(num) if num.isdigit() else pos
     except ValueError:
-        car_idx = pos
+        fallback_idx = pos
+    car_idx = int(d["car_idx"]) if d.get("car_idx") is not None else fallback_idx
     return RivalInfo(
         car_idx=car_idx,
         driver_name=str(d.get("name") or ""),
@@ -47,14 +48,17 @@ def _deserialize_rival(d: dict[str, Any]) -> RivalInfo:
         lap_dist_pct=float(d.get("dist_pct") or 0.0),
         on_pit_road=bool(d.get("in_pit", False)),
         last_lap_time_sec=float(d["last_sec"]) if d.get("last_sec") is not None else None,
+        best_lap_time_sec=float(d["best_sec"]) if d.get("best_sec") is not None else None,
         gap_to_player_sec=float(d["gap_player"]) if d.get("gap_player") is not None else None,
         irating=_parse_ir_k(d.get("ir_k")),
         is_player=bool(d.get("is_player", False)),
+        class_position=int(d.get("class_pos") or 0),
         pos_delta=int(d.get("pos_delta") or 0),
         country_code=str(d.get("cc") or "IR"),
         license_letter=str(d.get("lic_letter") or "R"),
         license_str=str(d.get("lic_str") or "R 2.5"),
         irating_delta=int(d["ir_delta"]) if d.get("ir_delta") is not None else None,
+        car_class_id=int(d.get("class_id") or 0),
         car_class_name=str(d.get("class_name") or ""),
         car_class_color=str(d.get("class_color") or "#38bdf8"),
         car_screen_name=car_screen,
@@ -64,6 +68,7 @@ def _deserialize_rival(d: dict[str, Any]) -> RivalInfo:
         tire_compound=str(d.get("tire") or "D"),
         is_towing=bool(d.get("towing", False)),
         has_meatball=bool(d.get("meatball", False)),
+        out_lap=bool(d.get("out_lap", False)),
         lap_rel=int(d.get("lap_rel") or 0),
     )
 
@@ -92,6 +97,27 @@ def apply_bridge_messages_to_state(state: RaceState, msg: dict[str, Any]) -> Non
             float(msg["delta_opt_sec"]) if msg.get("delta_opt_sec") is not None else None
         )
         state.timing.lap_dist_pct = float(msg.get("lap_dist_pct") or 0.0)
+        raw_cars = msg.get("track_cars")
+        if isinstance(raw_cars, list) and raw_cars:
+            pos_map: dict[int, float] = {}
+            for item in raw_cars:
+                if isinstance(item, (list, tuple)) and len(item) >= 2:
+                    try:
+                        pos_map[int(item[0])] = float(item[1])
+                    except (TypeError, ValueError):
+                        pass
+            if pos_map:
+                for r in state.standings:
+                    if r.car_idx in pos_map:
+                        r.lap_dist_pct = pos_map[r.car_idx]
+                for r in state.relative:
+                    if r.car_idx in pos_map:
+                        r.lap_dist_pct = pos_map[r.car_idx]
+        if msg.get("pit_exit_pct") is not None and isinstance(state.pit_exit_projection, dict):
+            try:
+                state.pit_exit_projection["exit_lap_dist_pct"] = float(msg["pit_exit_pct"])
+            except (TypeError, ValueError):
+                pass
         return
 
     if mtype != "state":

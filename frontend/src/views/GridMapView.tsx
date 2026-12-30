@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import type { FastSubscriber } from '../hooks/useApexBridge';
 import type { ApexState, ThemeMode } from '../types/telemetry';
 import { StandingsTable } from '../components/StandingsTable';
 import { TrackMapCanvas } from '../components/TrackMapCanvas';
@@ -6,9 +7,10 @@ import { TrackMapCanvas } from '../components/TrackMapCanvas';
 export const GridMapView: React.FC<{
   state: ApexState | null;
   theme: ThemeMode;
+  subscribeFast?: (cb: FastSubscriber) => () => void;
   requestedSubView?: string | null;
   navSeq?: number;
-}> = ({ state, theme, requestedSubView, navSeq }) => {
+}> = ({ state, theme, subscribeFast, requestedSubView, navSeq }) => {
   const [mode, setMode] = useState<'standings' | 'relative'>('standings');
 
   useEffect(() => {
@@ -78,9 +80,12 @@ export const GridMapView: React.FC<{
         <div className="flex-1 flex items-center justify-center panel-inset p-3 min-h-[240px]">
           <TrackMapCanvas
             points={state?.track_map_points ?? null}
-            rivals={state?.standings ?? []}
+            rivals={state?.relative?.length ? state.relative : state?.standings ?? []}
             pitExit={proj ?? null}
             theme={theme}
+            showCarNumbers
+            subscribeFast={subscribeFast}
+            recordingProgress={state?.track_map_progress ?? 0}
           />
         </div>
         <div className="panel-inset p-3.5 text-[12px] space-y-1.5">

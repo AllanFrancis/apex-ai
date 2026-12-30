@@ -61,14 +61,25 @@ function flagSvg(cc) {
   if (c === 'AU' || c === 'NZ') return `<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#00247d"/><rect width="10" height="8" fill="#012169"/><path d="M5,0 V8 M0,4 H10" stroke="#fff" stroke-width="2"/><path d="M5,0 V8 M0,4 H10" stroke="#c8102e" stroke-width="1"/></svg>`;
   return `<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#1e293b"/><text x="12" y="11" fill="#cbd5e1" font-size="8" font-weight="700" text-anchor="middle">${c.slice(0,2)}</text></svg>`;
 }
+function contrastFg(hex) {
+  const c = String(hex || '#38bdf8').replace('#','');
+  if (c.length !== 6) return '#090b0f';
+  const r = parseInt(c.slice(0,2),16), g = parseInt(c.slice(2,4),16), b = parseInt(c.slice(4,6),16);
+  return (0.299*r + 0.587*g + 0.114*b) > 135 ? '#090b0f' : '#f8fafc';
+}
 function licPillHtml(r) {
   const [bg, brd, fg] = LIC_PALETTE[r.lic_letter] || LIC_PALETTE.R;
+  const noIr = !r.ir_k || r.ir_k === '-.-k' || r.ir_k === '--';
+  if (noIr) {
+    const shortLic = (!r.lic_str || String(r.lic_str).endsWith('0.0')) ? `${r.lic_letter || 'R'} --` : r.lic_str;
+    return `<div class="pill" style="background:${bg};border-color:${brd};color:${fg}"><span>${shortLic}</span></div>`;
+  }
   let dTxt = '', dCol = fg;
   if (r.ir_delta !== null && r.ir_delta !== undefined) {
     dTxt = r.ir_delta >= 0 ? `+${r.ir_delta}` : `${r.ir_delta}`;
     dCol = r.ir_delta > 0 ? '#86efac' : (r.ir_delta < 0 ? '#fca5a5' : fg);
   }
-  return `<div class="pill" style="background:${bg};border-color:${brd};color:${fg}"><span>${r.lic_str}</span><span>${r.ir_k}</span><span style="color:${dCol}">${dTxt}</span></div>`;
+  return `<div class="pill" style="background:${bg};border-color:${brd};color:${fg}"><span>${r.lic_letter || r.lic_str}</span><span>${r.ir_k}</span>${dTxt ? `<span style="color:${dCol}">${dTxt}</span>` : ''}</div>`;
 }
 function tireBadgeHtml(tire) {
   const [col, ch] = TIRE_MAP[tire] || TIRE_MAP.S;

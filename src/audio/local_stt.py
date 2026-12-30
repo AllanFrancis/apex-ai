@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import logging
 import os
 from pathlib import Path
 import re
 import threading
+import time
 from typing import Any
 import unicodedata
+import wave
 
 import numpy as np
+import requests
 
 from src.audio.model_paths import (
     DEFAULT_WHISPER_MODEL,
@@ -25,13 +29,19 @@ def _has_package(name: str) -> bool:
 
 logger = logging.getLogger(__name__)
 
+GROQ_STT_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+GROQ_STT_MODEL = "whisper-large-v3-turbo"
+
 RACING_STT_PROMPT = (
     "iRacing, Apex, engenheiro, box, pit, combustível, litros, pneus, desgaste, composto seco, chuva, "
     "SOF, iRating, Safety Rating, gap, carro da frente, carro de trás, overlay, grid, relative, radar, "
     "delta, mapa da pista, reparo rápido, fast repair, para-brisa, undercut, stint, incidente, "
     "volume, aumentar, abaixar, silenciar, reverter, desfazer, Faber, Cadu, Jeff, Edresson, Antônio, Francisca, "
     "chat, boa corrida, sorry, thanks, desculpa, obrigado, telemetria, discord, configurações, "
-    "entrar no box, apenas abastecer, trocar pneus."
+    "entrar no box, apenas abastecer, trocar pneus, "
+    "inputs, 60 Hz, Apex AI ao vivo, dianteiro direito, dianteiro esquerdo, traseiro direito, traseiro esquerdo, "
+    "desmarcar tudo, desativar tudo, não fazer nada, pista molhada, composto molhado, "
+    "multiclasse, classe, detrás, à frente."
 )
 
 # Alucinacoes classicas do Whisper quando recebe silencio / ruido baixo
@@ -260,6 +270,125 @@ class LocalWhisperSTT:
             text = " ".join(seg.text.strip() for seg in segments if seg.text and seg.text.strip())
 
         text = " ".join(text.split()).strip()
+        if not text:
+            return ""
+        if rms < 0.004 and _norm_text(text) in _SILENCE_HALLUCINATIONS:
+            return ""
+        return text
+
+
+class GroqWhisperSTT:
+    """STT rapido na nuvem via Groq Whisper (whisper-large-v3-turbo), com cooldown e fallback local."""
+
+    def __init__(
+        self,
+        initial_prompt: str = RACING_STT_PROMPT,
+        timeout_sec: tuple[float, float] = (2.5, 6.0),
+    ) -> None:
+        self.initial_prompt = initial_prompt
+        self.timeout_sec = timeout_sec
+        self._lock = threading.Lock()
+        self._cooldown_until: float = 0.0
+        self._last_error: str | None = None
+
+    @property
+    def last_error(self) -> str | None:
+        with self._lock:
+            return self._last_error
+
+    def is_in_cooldown(self) -> bool:
+        with self._lock:
+            return time.monotonic() < self._cooldown_until
+
+    def clear_cooldown(self) -> None:
+        with self._lock:
+            self._cooldown_until = 0.0
+            self._last_error = None
+
+    def _set_cooldown(self, seconds: float, error: str) -> None:
+        with self._lock:
+            self._cooldown_until = time.monotonic() + max(1.0, float(seconds))
+            self._last_error = error
+
+    @staticmethod
+    def _pcm16_to_wav_bytes(pcm_bytes: bytes, sample_rate: int = 16000) -> tuple[bytes, float]:
+        pcm = np.frombuffer(pcm_bytes, dtype=np.int16)
+        if pcm.size == 0:
+            return b"", 0.0
+        sr_out = sample_rate if sample_rate > 0 else 16000
+        audio = pcm.astype(np.float32) / 32768.0
+        rms = float(np.sqrt(np.mean(audio * audio)))
+        if rms > 0.004:
+            gain = min(4.0, 0.08 / rms)
+            audio = np.clip(audio * gain, -0.98, 0.98).astype(np.float32)
+        pad = np.zeros(int(sr_out * 0.12), dtype=np.float32)
+        padded = np.concatenate([pad, audio, pad])
+        out_int16 = np.clip(padded * 32767.0, -32768.0, 32767.0).astype(np.int16)
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr_out)
+            wf.writeframes(out_int16.tobytes())
+        return buf.getvalue(), rms
+
+    def transcribe_pcm16(
+        self,
+        pcm_bytes: bytes,
+        api_key: str,
+        sample_rate: int = 16000,
+        language: str = "pt",
+    ) -> str:
+        clean_key = (api_key or "").strip()
+        if not clean_key:
+            raise RuntimeError("groq_stt_missing_key")
+        if self.is_in_cooldown():
+            raise RuntimeError(self.last_error or "groq_stt_cooldown")
+        wav_bytes, rms = self._pcm16_to_wav_bytes(pcm_bytes, sample_rate=sample_rate)
+        if not wav_bytes:
+            return ""
+        lang_code = (language or "pt").split("-")[0].strip().lower() or "pt"
+        try:
+            resp = requests.post(
+                GROQ_STT_URL,
+                headers={"Authorization": f"Bearer {clean_key}"},
+                files={"file": ("speech.wav", wav_bytes, "audio/wav")},
+                data={
+                    "model": GROQ_STT_MODEL,
+                    "language": lang_code,
+                    "prompt": self.initial_prompt,
+                    "temperature": "0",
+                    "response_format": "json",
+                },
+                timeout=self.timeout_sec,
+            )
+        except requests.RequestException as exc:
+            err = f"groq_stt_network_error:{type(exc).__name__}"
+            self._set_cooldown(15.0, err)
+            raise RuntimeError(err) from exc
+
+        status = int(resp.status_code)
+        if status == 429:
+            self._set_cooldown(45.0, "groq_stt_rate_limit")
+            raise RuntimeError("groq_stt_rate_limit")
+        if status in (401, 403):
+            self._set_cooldown(180.0, "groq_stt_auth_error")
+            raise RuntimeError("groq_stt_auth_error")
+        if status >= 400:
+            err = f"groq_stt_http_{status}"
+            self._set_cooldown(15.0, err)
+            raise RuntimeError(err)
+
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            err = "groq_stt_invalid_json"
+            self._set_cooldown(15.0, err)
+            raise RuntimeError(err) from exc
+
+        with self._lock:
+            self._last_error = None
+        text = " ".join(str(payload.get("text") or "").split()).strip()
         if not text:
             return ""
         if rms < 0.004 and _norm_text(text) in _SILENCE_HALLUCINATIONS:

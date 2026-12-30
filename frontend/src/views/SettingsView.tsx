@@ -277,6 +277,7 @@ export const SettingsView: React.FC<{
         enabled: Boolean(cfg.voice.enabled),
         mode: cfg.voice.mode,
         stt_provider: cfg.voice.stt_provider,
+        groq_whisper_auto: Boolean(cfg.voice.groq_whisper_auto ?? true),
         ptt_binding: cfg.voice.ptt_binding,
         wake_words: wakeWords.length ? wakeWords : ['apex', 'engenheiro'],
         mic_device: cfg.voice.mic_device,
@@ -834,10 +835,32 @@ export const SettingsView: React.FC<{
               onChange={(e) => updateSection('voice', { stt_provider: e.target.value })}
               className="input-field w-full rounded-lg"
             >
-              <option value="whisper">Whisper Local Offline (Zero internet)</option>
+              <option value="whisper">Whisper (Groq Turbo auto / Local offline)</option>
               <option value="google">Google Speech Online (Legacy)</option>
             </select>
           </label>
+          {(cfg.voice.stt_provider ?? 'whisper') !== 'google' && (
+            <label className="md:col-span-2 flex items-start gap-2.5 px-3 py-2.5 rounded-lg border border-app-border bg-app-surface/50 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(cfg.voice.groq_whisper_auto ?? true)}
+                onChange={(e) => updateSection('voice', { groq_whisper_auto: e.target.checked })}
+                className="accent-emerald-500 mt-0.5 shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="text-[12px] font-medium text-app-primary leading-snug">
+                  Usar Groq Whisper (whisper-large-v3-turbo) automaticamente quando houver chave Groq
+                </div>
+                <div className="text-[11px] text-app-muted leading-snug mt-0.5">
+                  {Boolean(cfg.voice.groq_whisper_auto ?? true)
+                    ? cfg.voice.groq_key_available
+                      ? 'Ativo via Groq (grátis na mesma chave API, ~250ms) com fallback automático para Whisper local offline.'
+                      : 'Nenhuma chave Groq configurada — operando com Whisper local offline até você cadastrar uma chave gratuita do Groq.'
+                    : 'Forçando Whisper 100% local offline (zero envio de áudio para a nuvem).'}
+                </div>
+              </div>
+            </label>
+          )}
           <label className="flex flex-col gap-1.5">
             <span className="text-[11px] text-app-muted">Palavras Wake Word (vírgula)</span>
             <input

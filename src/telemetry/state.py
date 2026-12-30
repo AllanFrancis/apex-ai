@@ -285,6 +285,8 @@ class RaceState:
                 return None
             return {
                 "pos": r.position,
+                "class_pos": r.class_position or r.position,
+                "class_name": r.car_class_name or None,
                 "car_ref": f"P{r.position} (#{r.car_number})" if r.car_number else f"P{r.position}",
                 "driver": r.driver_name,
                 "car_model": r.car_screen_name or None,
@@ -302,9 +304,77 @@ class RaceState:
 
         player_entry = next((e for e in self.standings if e.is_player), None)
         leader_entry = self.standings[0] if self.standings else None
+
+        distinct_class_ids = {e.car_class_id for e in self.standings if e.car_class_id}
+        distinct_class_names = {e.car_class_name for e in self.standings if e.car_class_name}
+        is_multiclass = len(distinct_class_ids) > 1 or (not distinct_class_ids and len(distinct_class_names) > 1)
+
+        if player_entry is not None and is_multiclass:
+            class_entries = [
+                e
+                for e in self.standings
+                if (e.car_class_id == player_entry.car_class_id if player_entry.car_class_id else e.car_class_name == player_entry.car_class_name)
+            ]
+        else:
+            class_entries = list(self.standings)
+
+        class_pos: int | None = None
+        if player_entry is not None:
+            if player_entry.class_position and player_entry.class_position > 0:
+                class_pos = int(player_entry.class_position)
+            else:
+                for idx_c, ce in enumerate(class_entries, start=1):
+                    if ce.is_player:
+                        class_pos = idx_c
+                        break
+        elif self.player_position > 0:
+            class_pos = self.player_position
+
+        class_total = len(class_entries) if class_entries else self.total_cars
+        class_name = (
+            (player_entry.car_class_name or self.car_name)
+            if player_entry is not None
+            else (self.car_name or None)
+        )
+        class_leader_entry = class_entries[0] if class_entries else None
+        class_top3 = [
+            {
+                "class_pos": e.class_position or idx_c,
+                "pos": e.position,
+                "driver": e.driver_name,
+                "car_model": e.car_screen_name or None,
+                "gap_leader_sec": round(e.gap_to_leader_sec, 2) if e.gap_to_leader_sec is not None else 0.0,
+                "last_lap": format_lap_time(e.last_lap_time_sec) if e.last_lap_time_sec else None,
+                "in_pit": e.on_pit_road,
+            }
+            for idx_c, e in enumerate(class_entries[:3], start=1)
+        ]
+        class_rival_ahead: RivalInfo | None = None
+        class_rival_behind: RivalInfo | None = None
+        if class_pos is not None and class_pos > 0:
+            class_rival_ahead = next(
+                (e for e in class_entries if not e.is_player and (e.class_position or e.position) == class_pos - 1),
+                None,
+            )
+            class_rival_behind = next(
+                (e for e in class_entries if not e.is_player and (e.class_position or e.position) == class_pos + 1),
+                None,
+            )
+
+        rel_ahead_candidates = [
+            r for r in self.relative if not r.is_player and r.gap_to_player_sec is not None and r.gap_to_player_sec > 0
+        ]
+        rel_behind_candidates = [
+            r for r in self.relative if not r.is_player and r.gap_to_player_sec is not None and r.gap_to_player_sec < 0
+        ]
+        on_track_ahead = min(rel_ahead_candidates, key=lambda r: float(r.gap_to_player_sec or 0.0)) if rel_ahead_candidates else None
+        on_track_behind = max(rel_behind_candidates, key=lambda r: float(r.gap_to_player_sec or 0.0)) if rel_behind_candidates else None
+
         top3 = [
             {
                 "pos": e.position,
+                "class_pos": e.class_position or e.position,
+                "class_name": e.car_class_name or None,
                 "driver": e.driver_name,
                 "car_model": e.car_screen_name or None,
                 "gap_leader_sec": round(e.gap_to_leader_sec, 2) if e.gap_to_leader_sec is not None else 0.0,
@@ -317,19 +387,24 @@ class RaceState:
         ahead_pack = [
             {
                 "pos": e.position,
+                "class_pos": e.class_position or e.position,
                 "driver": e.driver_name,
                 "car_model": e.car_screen_name or None,
                 "gap_sec": round(e.gap_to_player_sec, 2) if e.gap_to_player_sec is not None else None,
                 "last_lap": format_lap_time(e.last_lap_time_sec) if e.last_lap_time_sec else None,
                 "in_pit": e.on_pit_road,
             }
-            for e in self.standings
-            if not e.is_player and self.player_position > 0 and 0 < (self.player_position - e.position) <= 5
+            for e in (class_entries if is_multiclass else self.standings)
+            if not e.is_player
+            and (class_pos if is_multiclass else self.player_position)
+            and 0 < ((class_pos or 0) - (e.class_position or e.position) if is_multiclass else (self.player_position - e.position)) <= 5
         ]
 
         rel_traffic = [
             {
                 "pos": r.position,
+                "class_pos": r.class_position or r.position,
+                "class_name": r.car_class_name or None,
                 "car_model": r.car_screen_name or None,
                 "rel_gap_sec": round(r.gap_to_player_sec, 2) if r.gap_to_player_sec is not None else None,
                 "lap_rel": "volta_a_frente" if r.lap_rel > 0 else ("retardatario" if r.lap_rel < 0 else "mesma_volta"),
@@ -346,6 +421,11 @@ class RaceState:
                 "is_on_track": self.is_on_track,
                 "track": self.track_name,
                 "car": self.car_name,
+                "is_multiclass": is_multiclass,
+                "class_name": class_name,
+                "class_position": class_pos,
+                "class_total": class_total,
+                "overall_position": self.player_position,
                 "pos": self.player_position,
                 "start_pos": player_entry.start_position if player_entry else None,
                 "pos_delta": player_entry.pos_delta if player_entry else 0,
@@ -353,7 +433,7 @@ class RaceState:
                 if (player_entry and player_entry.gap_to_leader_sec is not None)
                 else None,
                 "total_cars": self.total_cars,
-                "sof": self.sof if self.sof > 0 else None,
+                "sof": self.sof if self.sof >= 100 else None,
                 "player_irating": self.player_irating,
                 "player_irating_delta_est": self.player_irating_delta,
                 "player_license": self.player_license_str,
@@ -364,6 +444,14 @@ class RaceState:
                 "flags": self.active_flags,
             },
             "top3": top3,
+            "class_top3": class_top3,
+            "class_leader": {
+                "driver": class_leader_entry.driver_name,
+                "car_model": class_leader_entry.car_screen_name or None,
+                "last_lap": format_lap_time(class_leader_entry.last_lap_time_sec) if class_leader_entry.last_lap_time_sec else None,
+            }
+            if class_leader_entry
+            else None,
             "ahead_pack": ahead_pack,
             "leader": {
                 "driver": leader_entry.driver_name,
@@ -463,6 +551,10 @@ class RaceState:
             },
             "rival_ahead": _fmt_rival(self.rival_ahead),
             "rival_behind": _fmt_rival(self.rival_behind),
+            "class_rival_ahead": _fmt_rival(class_rival_ahead),
+            "class_rival_behind": _fmt_rival(class_rival_behind),
+            "on_track_ahead": _fmt_rival(on_track_ahead),
+            "on_track_behind": _fmt_rival(on_track_behind),
         }
 
 

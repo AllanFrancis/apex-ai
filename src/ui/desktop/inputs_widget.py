@@ -4,11 +4,29 @@ from collections import deque
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
+from src.input.wheel_catalog import get_wheel_image_path, resolve_wheel_model
 from src.telemetry.state import RaceState
 from src.ui.desktop.assets import make_font
+
+
+_WHEEL_PIXMAP_CACHE: dict[str, QPixmap] = {}
+
+
+def _get_wheel_pixmap(model_id: str, _target_px: int = 128) -> QPixmap | None:
+    cached = _WHEEL_PIXMAP_CACHE.get(model_id)
+    if cached is not None:
+        return cached
+    img_path = get_wheel_image_path(model_id)
+    if not img_path.is_file():
+        return None
+    pm = QPixmap(str(img_path))
+    if pm.isNull():
+        return None
+    _WHEEL_PIXMAP_CACHE[model_id] = pm
+    return pm
 
 
 class InputsTelemetryWidget(QWidget):
@@ -28,8 +46,15 @@ class InputsTelemetryWidget(QWidget):
         self._brake: float = 0.0
         self._clutch: float = 0.0
         self._abs_active: bool = False
+        self._wheel_override: str = "auto"
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMinimumSize(280 if embedded else 380, 72 if embedded else 84)
+
+    def set_wheel_model(self, model_id: str | None) -> None:
+        val = str(model_id or "auto").strip().lower() or "auto"
+        if val != self._wheel_override:
+            self._wheel_override = val
+            self.update()
 
     def clear(self) -> None:
         self._samples.clear()
@@ -241,32 +266,40 @@ class InputsTelemetryWidget(QWidget):
         p.drawText(QRectF(rcx - rr, rcy + rr * 0.56, rr * 2, rr * 0.36), Qt.AlignmentFlag.AlignCenter, "KM/H")
 
     def _draw_steering(self, p: QPainter, x: float, width: float, h: float, s: float) -> None:
-        scx, scy = x + width * 0.5, h * 0.46
-        sr = min(width * 0.43, h * 0.35)
+        scx, scy = x + width * 0.5, h * 0.45
+        sr = min(width * 0.46, h * 0.39)
         steer_deg = -math.degrees(self._steer_rad)
         st_rect = QRectF(scx - sr, scy - sr, sr * 2, sr * 2)
 
-        p.setPen(QPen(QColor(255, 255, 255, 24), max(3.5, 4.2 * s), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        p.setBrush(QColor(15, 21, 31, 210))
-        p.drawEllipse(st_rect)
-
         clamped_deg = max(-160.0, min(160.0, steer_deg))
         if abs(clamped_deg) > 1.5:
-            p.setPen(QPen(QColor("#38bdf8"), max(3.5, 4.2 * s), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            arc_r = sr + 2.5 * s
+            arc_rect = QRectF(scx - arc_r, scy - arc_r, arc_r * 2, arc_r * 2)
+            p.setPen(QPen(QColor("#38bdf8"), max(2.4, 3.0 * s), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawArc(st_rect, 90 * 16, -int(round(clamped_deg * 16)))
+            p.drawArc(arc_rect, 90 * 16, -int(round(clamped_deg * 16)))
+
+        model_id = resolve_wheel_model(self._wheel_override)
+        pm = _get_wheel_pixmap(model_id, int(round(sr * 2.0)))
 
         p.save()
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         p.translate(scx, scy)
         p.rotate(steer_deg)
-        p.setPen(QPen(QColor("#cbd5e1"), max(2.2, 2.6 * s), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        p.drawLine(QPointF(-sr * 0.72, 0), QPointF(sr * 0.72, 0))
-        p.drawLine(QPointF(0, 0), QPointF(0, sr * 0.68))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#38bdf8"))
-        p.drawEllipse(QPointF(0, 0), sr * 0.20, sr * 0.20)
-        p.setBrush(QColor("#f59e0b"))
-        p.drawRoundedRect(QRectF(-2.6 * s, -sr - 2.2 * s, 5.2 * s, 6.2 * s), 2.0, 2.0)
+        if pm is not None:
+            p.drawPixmap(QRectF(-sr, -sr, sr * 2.0, sr * 2.0), pm, QRectF(pm.rect()))
+        else:
+            p.setPen(QPen(QColor(255, 255, 255, 24), max(3.5, 4.2 * s), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.setBrush(QColor(15, 21, 31, 210))
+            p.drawEllipse(QRectF(-sr, -sr, sr * 2, sr * 2))
+            p.setPen(QPen(QColor("#cbd5e1"), max(2.2, 2.6 * s), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(QPointF(-sr * 0.72, 0), QPointF(sr * 0.72, 0))
+            p.drawLine(QPointF(0, 0), QPointF(0, sr * 0.68))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#38bdf8"))
+            p.drawEllipse(QPointF(0, 0), sr * 0.20, sr * 0.20)
+            p.setBrush(QColor("#f59e0b"))
+            p.drawRoundedRect(QRectF(-2.6 * s, -sr - 2.2 * s, 5.2 * s, 6.2 * s), 2.0, 2.0)
         p.restore()
 
         p.setPen(QColor("#94a3b8"))

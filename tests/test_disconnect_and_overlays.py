@@ -89,6 +89,7 @@ def test_overlays_auto_hide_when_disconnected_or_in_garage() -> None:
             "radar": {"enabled": True},
             "pit_lane": {"enabled": True},
             "delta_bar": {"enabled": True},
+            "gap_rivals": {"enabled": True},
             "mini_fuel": {"enabled": True},
             "track_map": {"enabled": True},
             "apex_ai": {"enabled": True},

@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 from typing import Any
+import uuid
 
 from dotenv import load_dotenv
 import yaml
@@ -122,6 +123,7 @@ _ALL_OVERLAY_IDS: tuple[str, ...] = (
     "radar",
     "pit_lane",
     "delta_bar",
+    "gap_rivals",
     "mini_fuel",
     "track_map",
     "apex_ai",
@@ -306,6 +308,7 @@ class RaceEngineerApp:
         )
 
         self._state_lock = threading.Lock()
+        self._config_file_lock = threading.Lock()
         self._latest_state: RaceState = RaceState()
         self._stop_event = threading.Event()
         self._loop_thread: threading.Thread | None = None
@@ -334,6 +337,8 @@ class RaceEngineerApp:
             stt_provider=stt_provider,
             whisper_model=whisper_model,
             silence_timeout_sec=float(voice_cfg.get("silence_timeout_sec", 0.90)),
+            groq_whisper_auto=bool(voice_cfg.get("groq_whisper_auto", True)),
+            get_groq_api_key=lambda: self.strategist.get_provider_key("groq"),
             should_listen=lambda: self.latest_state.connected,
             should_pause_wake=lambda: self.audio.is_speaking,
             on_barge_in=self._on_voice_barge_in,
@@ -353,6 +358,7 @@ class RaceEngineerApp:
             port=int(obs_cfg.get("port", 4747)),
             get_track_points=self.get_track_map_points,
             get_apex_live=self.get_apex_live_snapshot,
+            get_wheel_model=self.get_active_wheel_model,
         )
         perf_cfg = settings.get("performance") if isinstance(settings.get("performance"), dict) else {}
         self._economy_mode = bool(perf_cfg.get("economy_mode", False))
@@ -373,6 +379,14 @@ class RaceEngineerApp:
     def get_track_map_points(self, track_name: str) -> list[tuple[float, float]] | None:
         m = self.track_map.get_map(track_name)
         return list(m.points) if m is not None else None
+
+    def get_active_wheel_model(self) -> str:
+        from src.input.wheel_catalog import resolve_wheel_model
+
+        with self._settings_lock:
+            ov_inp = (self.settings.get("overlays") or {}).get("inputs") or {}
+            override = ov_inp.get("wheel_model") if isinstance(ov_inp, dict) else None
+        return resolve_wheel_model(override)
 
     def _current_radio_log_path(self) -> Path:
         state = self.latest_state
@@ -920,6 +934,9 @@ class RaceEngineerApp:
                 "enabled": bool(self.voice and self.voice.is_running),
                 "mode": self.voice.mode if self.voice else "wake_word",
                 "stt_provider": self.voice.stt_provider if self.voice else "whisper",
+                "groq_whisper_auto": bool(self.voice.groq_whisper_auto) if self.voice else True,
+                "active_stt_engine": self.voice.active_stt_engine if self.voice else "whisper_local",
+                "groq_key_available": bool(self.strategist.get_provider_key("groq")),
                 "whisper_model": self.voice.whisper_model if self.voice else DEFAULT_WHISPER_MODEL,
                 "ptt_binding": self.ptt.binding,
                 "ptt_formatted": format_ptt_binding(self.ptt.binding) if self.ptt.binding else "",
@@ -1063,6 +1080,7 @@ class RaceEngineerApp:
                     stt_provider=voice_patch.get("stt_provider"),
                     whisper_model=voice_patch.get("whisper_model"),
                     silence_timeout_sec=voice_patch.get("silence_timeout_sec"),
+                    groq_whisper_auto=voice_patch.get("groq_whisper_auto"),
                 )
                 if "ptt_binding" in voice_patch:
                     self.ptt.set_binding(voice_patch.get("ptt_binding"))
@@ -1077,6 +1095,7 @@ class RaceEngineerApp:
                 v_cfg["enabled"] = self.voice.is_running
                 v_cfg["mode"] = self.voice.mode
                 v_cfg["stt_provider"] = self.voice.stt_provider
+                v_cfg["groq_whisper_auto"] = bool(self.voice.groq_whisper_auto)
                 v_cfg["whisper_model"] = self.voice.whisper_model
                 v_cfg["ptt_binding"] = self.ptt.binding
                 v_cfg["wake_words"] = list(self.voice.wake_words)
@@ -1432,17 +1451,41 @@ class RaceEngineerApp:
             self.add_race_control_event(ai_feed_msg[2])
 
         if yaml_text is not None:
-            try:
-                tmp_cfg = self.config_path.with_suffix(self.config_path.suffix + ".tmp")
-                tmp_cfg.write_text(yaml_text, encoding="utf-8")
-                os.replace(tmp_cfg, self.config_path)
-            except Exception as exc:
-                print(f"[AVISO] Falha ao salvar {self.config_path}: {exc}")
+            self._write_config_atomic(self.config_path, yaml_text, self._config_file_lock)
 
         if not patch.get("_silent"):
             self._add_feed("pit", "CONFIG", "Configurações atualizadas e salvas.")
             self.add_race_control_event("CONFIGURAÇÕES ATUALIZADAS")
         return self.get_public_settings()
+
+    @staticmethod
+    def _write_config_atomic(cfg_path: Path, yaml_text: str, lock: threading.Lock | None = None) -> None:
+        ctx = lock if lock is not None else threading.Lock()
+        with ctx:
+            tmp_cfg = cfg_path.with_name(
+                f"{cfg_path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
+            )
+            try:
+                cfg_path.parent.mkdir(parents=True, exist_ok=True)
+                tmp_cfg.write_text(yaml_text, encoding="utf-8")
+                last_exc: Exception | None = None
+                for attempt in range(4):
+                    try:
+                        os.replace(tmp_cfg, cfg_path)
+                        return
+                    except (PermissionError, OSError) as exc:
+                        last_exc = exc
+                        if attempt < 3:
+                            time.sleep(0.04 * (attempt + 1))
+                if last_exc is not None:
+                    raise last_exc
+            except Exception as exc:
+                print(f"[AVISO] Falha ao salvar {cfg_path}: {exc}")
+                try:
+                    if tmp_cfg.exists():
+                        tmp_cfg.unlink()
+                except Exception:
+                    pass
 
     def _sync_ptt_running(self) -> None:
         need_ptt = bool(
@@ -1898,12 +1941,10 @@ def main() -> None:
         settings = load_settings(cfg_path)
         if migrate_settings_for_offline_voice(settings):
             try:
-                tmp_cfg = cfg_path.with_suffix(cfg_path.suffix + ".tmp")
-                tmp_cfg.write_text(
+                RaceEngineerApp._write_config_atomic(
+                    cfg_path,
                     yaml.safe_dump(settings, sort_keys=False, allow_unicode=True),
-                    encoding="utf-8",
                 )
-                os.replace(tmp_cfg, cfg_path)
             except Exception as exc:
                 print(f"[AVISO] Falha ao salvar migracao de {cfg_path}: {exc}")
         app = RaceEngineerApp(

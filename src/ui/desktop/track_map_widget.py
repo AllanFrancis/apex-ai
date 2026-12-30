@@ -84,14 +84,14 @@ class TrackMapWidget(QWidget):
             state.connected,
             state.is_on_track,
             state.track_name,
-            round(state.timing.lap_dist_pct, 3),
+            round(state.timing.lap_dist_pct, 4),
             pts_sig,
             tuple(
-                (r.car_idx, round(r.lap_dist_pct, 3), r.on_pit_road)
-                for r in state.relative[:20]
+                (r.car_idx, round(r.lap_dist_pct, 4), r.on_pit_road)
+                for r in state.relative[:24]
             ),
             (
-                round(float(self._projection["exit_lap_dist_pct"]), 3),
+                round(float(self._projection["exit_lap_dist_pct"]), 4),
                 self._projection.get("projected_position"),
                 self._projection.get("traffic_status"),
                 self._projection.get("gap_ahead_sec"),
@@ -188,42 +188,63 @@ class TrackMapWidget(QWidget):
             p.setFont(make_font(pixel_size=max(7, int(round(8.0 * sc))), weight=QFont.Weight.Bold))
             p.drawText(tag_rect, Qt.AlignmentFlag.AlignCenter, "BOX")
 
+        def _dot_fg(col: QColor) -> QColor:
+            lum = 0.299 * col.red() + 0.587 * col.green() + 0.114 * col.blue()
+            return QColor("#090b0f") if lum > 135 else QColor("#f8fafc")
+
         rivals = st.relative if (live and st is not None) else []
         if self._preview_mode and not rivals:
-            for pct, col_hex, in_pit in (
-                (0.12, "#f59e0b", False),
-                (0.24, "#38bdf8", False),
-                (0.41, "#38bdf8", True),
-                (0.68, "#22c55e", False),
-                (0.84, "#a855f7", False),
+            for pct, col_hex, in_pit, lbl in (
+                (0.12, "#f59e0b", False, "1"),
+                (0.24, "#38bdf8", False, "2"),
+                (0.41, "#38bdf8", True, "5"),
+                (0.68, "#22c55e", False, "3"),
+                (0.84, "#ec4899", False, "1"),
             ):
                 rp = _map(_sample_track_point(pts, pct))
                 rc = QColor(col_hex)
-                rc.setAlpha(105 if in_pit else 235)
+                rc.setAlpha(135 if in_pit else 245)
+                rad = 6.5 * sc
                 p.setBrush(rc)
-                p.setPen(QPen(QColor("#0f172a"), 1.2))
-                p.drawEllipse(rp, 4.6 * sc, 4.6 * sc)
+                p.setPen(QPen(QColor("#090b0f"), 1.3))
+                p.drawEllipse(rp, rad, rad)
+                p.setPen(_dot_fg(rc))
+                p.setFont(make_font(pixel_size=max(6, int(round(7.4 * sc))), weight=QFont.Weight.Bold))
+                p.drawText(QRectF(rp.x() - rad, rp.y() - rad, rad * 2, rad * 2), Qt.AlignmentFlag.AlignCenter, lbl)
         else:
             for r in rivals:
                 if r.is_player or r.is_towing or r.lap_dist_pct < 0:
                     continue
                 rp = _map(_sample_track_point(pts, r.lap_dist_pct))
-                rc = QColor(r.car_class_color or "#f8fafc")
-                if rc.lightness() < 80:
+                rc = QColor(r.car_class_color or "#38bdf8")
+                if not rc.isValid() or rc.lightness() < 60:
                     rc = QColor("#e2e8f0")
-                rc.setAlpha(105 if r.on_pit_road else 235)
+                rc.setAlpha(135 if r.on_pit_road else 245)
+                rad = 6.5 * sc
                 p.setBrush(rc)
-                p.setPen(QPen(QColor("#0f172a"), 1.2))
-                p.drawEllipse(rp, 4.4 * sc, 4.4 * sc)
+                p.setPen(QPen(QColor("#090b0f"), 1.25))
+                p.drawEllipse(rp, rad, rad)
+                lbl = str(r.class_position or r.position or "")
+                if lbl:
+                    p.setPen(_dot_fg(rc))
+                    p.setFont(make_font(pixel_size=max(6, int(round(7.2 * sc))), weight=QFont.Weight.Bold))
+                    p.drawText(QRectF(rp.x() - rad, rp.y() - rad, rad * 2, rad * 2), Qt.AlignmentFlag.AlignCenter, lbl)
 
         p_pct = st.timing.lap_dist_pct if (live and st is not None) else 0.56
         pp = _map(_sample_track_point(pts, p_pct))
-        p.setBrush(QColor(56, 189, 248, 70))
+        p_me = next((r for r in rivals if r.is_player), None)
+        p_lbl = str((p_me.class_position or p_me.position) if p_me else (st.player_position if st else ""))
+        pr = 8.2 * sc
+        p.setBrush(QColor(245, 158, 11, 80))
         p.setPen(Qt.PenStyle.NoPen)
-        p.drawEllipse(pp, 10.0 * sc, 10.0 * sc)
-        p.setBrush(QColor("#38bdf8"))
-        p.setPen(QPen(QColor("#ffffff"), 2.0))
-        p.drawEllipse(pp, 5.8 * sc, 5.8 * sc)
+        p.drawEllipse(pp, pr + 4.2 * sc, pr + 4.2 * sc)
+        p.setBrush(QColor("#f59e0b"))
+        p.setPen(QPen(QColor("#ffffff"), 1.8))
+        p.drawEllipse(pp, pr, pr)
+        if p_lbl and p_lbl != "0":
+            p.setPen(QColor("#090b0f"))
+            p.setFont(make_font(pixel_size=max(7, int(round(8.4 * sc))), weight=QFont.Weight.Bold))
+            p.drawText(QRectF(pp.x() - pr, pp.y() - pr, pr * 2, pr * 2), Qt.AlignmentFlag.AlignCenter, p_lbl)
 
         pill_rect = QRectF(10.0 * sc, h - pill_h - 6.0 * sc, w - 20.0 * sc, pill_h)
         if isinstance(proj, dict):

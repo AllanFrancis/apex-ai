@@ -18,6 +18,7 @@ VALID_OVERLAY_IDS = (
     "radar",
     "pit_lane",
     "delta_bar",
+    "gap_rivals",
     "mini_fuel",
     "track_map",
     "apex_ai",
@@ -30,6 +31,7 @@ OVERLAY_LABELS = {
     "radar": "radar de proximidade",
     "pit_lane": "overlay de pit lane",
     "delta_bar": "barra de delta",
+    "gap_rivals": "delta frente e trás",
     "mini_fuel": "mini overlay de combustível",
     "track_map": "mapa da pista",
     "apex_ai": "overlay do Apex AI",
@@ -151,6 +153,35 @@ def _fix_stt_typos(norm: str) -> str:
     fixed = re.sub(r"\bcall\s+plan\s+de\s+box\b", "qual o plano de box", fixed)
     fixed = re.sub(r"\bcomo\s+tal\s+desgaste\b", "como ta o desgaste", fixed)
     fixed = re.sub(r"\bsof(?:icais|\s+cais)\b", "qual o sof", fixed)
+    # Erros foneticos reais das corridas de 29/12/2026 + variacoes PT-PT/PT-BR
+    fixed = re.sub(
+        r"^(?:e\s+vestir|devistei|revestes?|revertei?)(?:[\s,.;:!?]+(?:porra|caralho|merda))?[\s,.;:!?]*$",
+        "reverter",
+        fixed,
+    )
+    fixed = re.sub(r"\be\s+zaciv(a|ar)\b", r"desativ\1", fixed)
+    fixed = re.sub(r"\b(?:zaciv|disativ)(a|ar)\b", r"desativ\1", fixed)
+    fixed = re.sub(r"\bdesativ(a|ar)[\s,.;:!?]+(?:a[\s,.;:!?]+)?(?:todos|todo)\b", r"desativ\1 tudo", fixed)
+    fixed = re.sub(r"\broca(?:[\s,.;:!?]+to[\s,.;:!?]+dos|[\s,.;:!?]+todos)\b", "troca todos", fixed)
+    fixed = re.sub(r"\b(?:em[\s,.;:!?]+put[sz]?|imput[sz]?|in[\s,.;:!?]+put[sz]?)(?:[\s,.;:!?]*60[\s,.;:!?]*(?:hz|h|hertz))?\b", "inputs", fixed)
+    fixed = re.sub(
+        r"\bo\s+verde\s+(?:de|do|da|e)\s+(grid|grigia|grintes|relative|relativo|radar|inputs|delta|mapa)\b",
+        r"overlay de \1",
+        fixed,
+    )
+    fixed = re.sub(r"\b(?:grintes|grigia)\b", "grid", fixed)
+    fixed = re.sub(r"\brelativ\b", "relative", fixed)
+    fixed = re.sub(r"\b(?:alvivo|ai[\s,.;:!?]+vivo)\b", "apex ai", fixed)
+    fixed = re.sub(r"\bdeota\b", "delta", fixed)
+    fixed = re.sub(r"\b(?:estint|estinte|extint)\b", "stint", fixed)
+    fixed = re.sub(r"\bdiante[\s,.;:!?]+direto\b", "dianteiro direito", fixed)
+    fixed = re.sub(r"\bdiante[\s,.;:!?]+esquerdo\b", "dianteiro esquerdo", fixed)
+    fixed = re.sub(r"\bpara\s+mulhar\b", "para molhado", fixed)
+    fixed = re.sub(r"\bpaul\s+plano\b", "qual o plano", fixed)
+    fixed = re.sub(r"\bvota\s+as\s+pessoas\b", "quantas pessoas", fixed)
+    fixed = re.sub(r"\bboxe\b", "box", fixed)
+    fixed = re.sub(r"\bdetras\b", "de tras", fixed)
+    fixed = re.sub(r"\batraz\b", "atras", fixed)
     return fixed
 
 
@@ -690,6 +721,11 @@ class CommandRouter:
             extracted = m_after.group(1)
 
         if extracted:
+            if re.search(
+                r"\b(?:em\s+(?:ingles|espanhol|alemao|frances|italiano)|traduz\w*|em\s+english)\b",
+                norm,
+            ):
+                return None
             candidate = _sanitize_chat_text(extracted)
             cand_norm = _normalize(candidate)
             if cand_norm in _MACRO_TEXT_ALIASES:
@@ -765,6 +801,14 @@ class CommandRouter:
                 "desativar tudo",
                 "desmarca tudo",
                 "desmarcar tudo",
+                "desmarque tudo",
+                "desmarquei tudo",
+                "nao fazer nada",
+                "nao faca nada",
+                "sem fazer nada",
+                "nao faz nada",
+                "sem nenhum servico",
+                "sem servicos no box",
                 "limpa o box",
                 "limpar o box",
                 "limpa box",
@@ -802,7 +846,20 @@ class CommandRouter:
 
         if any(
             p in norm
-            for p in ("sem combustivel", "nao abastece", "nao abastecer", "limpa combustivel", "limpar combustivel", "tira combustivel")
+            for p in (
+                "sem combustivel",
+                "nao abastece",
+                "nao abastecer",
+                "nao quero abastecer",
+                "nao vou abastecer",
+                "nao precisa abastecer",
+                "nao quero combustivel",
+                "sem abastecer",
+                "sem reabastecer",
+                "limpa combustivel",
+                "limpar combustivel",
+                "tira combustivel",
+            )
         ) or re.search(
             r"\b(?:desativa|desativar|desmarca|desmarcar|tira|tirar|limpa|limpar|cancela|cancelar|nao)\s+(?:o\s+)?(?:abastecimento|reabastecimento|combustivel|gasolina|fuel)\b",
             norm,
@@ -864,6 +921,10 @@ class CommandRouter:
                 "pneu seco",
                 "pneus secos",
                 "composto seco",
+                "para seco",
+                "pra seco",
+                "para pista seca",
+                "pra pista seca",
                 "slick",
                 "slicks",
                 "composto dry",
@@ -884,23 +945,50 @@ class CommandRouter:
                 "composto wet",
                 "pneu wet",
                 "pneus wet",
+                "composto molhado",
+                "composto de molhado",
+                "pneu molhado",
+                "pneus molhados",
+                "para molhado",
+                "pra molhado",
+                "pista molhada",
+                "para molhada",
+                "pra molhada",
             )
         ):
             compound_selected = "wet"
+
+        has_front_kw = any(w in norm for w in ("dianteiro", "dianteira", "frente"))
+        has_rear_kw = any(w in norm for w in ("traseiro", "traseira", "atras", "tras"))
+        has_left_kw = "esquerd" in norm
+        has_right_kw = "direit" in norm
+        has_tire_word = bool(re.search(r"\b(?:pneu|pneus)\b", norm))
 
         if compound_selected is not None:
             actions.append(CommandAction("set_tire_compound", {"compound": compound_selected}))
             actions.append(CommandAction("change_tires", {"lf": True, "rf": True, "lr": True, "rr": True}))
         elif re.search(r"\b(?:sem|nao\s+(?:quero\s+|vou\s+|precisa\s+|vai\s+)?troc\w*|nao\s+(?:quero\s+|vou\s+|precisa\s+|vai\s+)?mud\w*|limp\w*|tir\w*|desmar(?:c|qu)\w*)\s+(?:os\s+|o\s+|nenhum\s+)?pneus?\b", norm):
             actions.append(CommandAction("clear_tires"))
+        elif has_tire_word and (has_front_kw or has_rear_kw) and (has_left_kw or has_right_kw) and wants_pit_tire_intent:
+            actions.append(
+                CommandAction(
+                    "change_tires",
+                    {
+                        "lf": bool(has_front_kw and has_left_kw),
+                        "rf": bool(has_front_kw and has_right_kw),
+                        "lr": bool(has_rear_kw and has_left_kw),
+                        "rr": bool(has_rear_kw and has_right_kw),
+                    },
+                )
+            )
         elif any(p in norm for p in ("quatro pneus", "4 pneus", "todos os pneus", "troca pneu", "trocar pneu", "pneus novos")):
-            if any(p in norm for p in ("dianteiro", "frente")):
+            if has_front_kw and not has_rear_kw:
                 actions.append(CommandAction("change_tires", {"lf": True, "rf": True, "lr": False, "rr": False}))
-            elif any(p in norm for p in ("traseiro", "atras", "tras")):
+            elif has_rear_kw and not has_front_kw:
                 actions.append(CommandAction("change_tires", {"lf": False, "rf": False, "lr": True, "rr": True}))
-            elif "esquerd" in norm:
+            elif has_left_kw and not has_right_kw:
                 actions.append(CommandAction("change_tires", {"lf": True, "rf": False, "lr": True, "rr": False}))
-            elif "direit" in norm:
+            elif has_right_kw and not has_left_kw:
                 actions.append(CommandAction("change_tires", {"lf": False, "rf": True, "lr": False, "rr": True}))
             else:
                 actions.append(CommandAction("change_tires", {"lf": True, "rf": True, "lr": True, "rr": True}))
@@ -1005,7 +1093,17 @@ class CommandRouter:
             targets.append("radar")
         if any(w in norm for w in ("pit lane", "pitlane", "barra de pit", "barra do pit", "limitador")):
             targets.append("pit_lane")
-        if any(w in norm for w in ("barra de delta", "delta bar")) or (has_overlay_word and "delta" in norm):
+        has_gap_rivals = any(
+            w in norm
+            for w in ("frente e tras", "frente tras", "delta frente", "gap rivais", "rivais frente", "carros frente", "delta rivais")
+        )
+        if has_gap_rivals:
+            targets.append("gap_rivals")
+        if not has_gap_rivals and (
+            any(w in norm for w in ("barra de delta", "delta bar"))
+            or (has_overlay_word and "delta" in norm)
+            or bool(re.search(r"\b(?:o\s+)?delta\b", norm))
+        ):
             targets.append("delta_bar")
         if any(w in norm for w in ("mini combustivel", "overlay de combustivel", "combustivel flutuante", "mini fuel")):
             targets.append("mini_fuel")
@@ -1022,6 +1120,7 @@ class CommandRouter:
             re.search(r"\b(orbe|bolinha)\s+(?:do|da)\s+(?:apex|ia|engenheiro)\b", norm)
             or re.search(r"\b(?:overlay|overlays|overland|overlands|uber|ubers)\s+(?:do|da)\s+(?:apex|ia|engenheiro)\b", norm)
             or bool(re.search(r"\bapex\s+ai\b", norm))
+            or (has_overlay_word and "ao vivo" in norm)
         ):
             targets.append("apex_ai")
 
@@ -1047,6 +1146,14 @@ class CommandRouter:
                     "barra do pit",
                     "barra de delta",
                     "delta bar",
+                    "delta",
+                    "frente e tras",
+                    "frente tras",
+                    "delta frente",
+                    "gap rivais",
+                    "rivais frente",
+                    "carros frente",
+                    "delta rivais",
                     "mini combustivel",
                     "mini fuel",
                     "mapa",
@@ -1055,6 +1162,7 @@ class CommandRouter:
                     "orbe",
                     "bolinha",
                     "apex ai",
+                    "ao vivo",
                 )
             ):
                 return [CommandAction("set_overlay", {"target": t, "enabled": enabled}) for t in targets]
@@ -1839,7 +1947,7 @@ class CommandRouter:
             )
         ):
             if state.total_cars > 0:
-                sof_txt = f", com SOF estimado em {state.sof}." if state.sof > 0 else "."
+                sof_txt = f", com SOF estimado em {state.sof}." if state.sof >= 100 else "."
                 return RoutedExecution(handled=True, reply=f"São {state.total_cars} carros na sessão{sof_txt}")
             return RoutedExecution(handled=True, reply="Quantidade de carros na sessão ainda não disponível.")
 
@@ -1887,7 +1995,7 @@ class CommandRouter:
             return RoutedExecution(handled=True, reply=" ".join(parts))
 
         if any(p in norm for p in ("o que significa sof", "o que significa soft", "o que e sof")):
-            sof_extra = f" Nesta corrida o SOF está em {state.sof}." if state.sof > 0 else ""
+            sof_extra = f" Nesta corrida o SOF está em {state.sof}." if state.sof >= 100 else ""
             return RoutedExecution(
                 handled=True,
                 reply=f"SOF é a força média de iRating da sala — quanto maior o SOF, mais pontos a corrida vale.{sof_extra}",
@@ -1897,7 +2005,7 @@ class CommandRouter:
             for p in ("qual o sof", "qual sof", "sof da sala", "sof do split", "quanto irating", "ganho de ir", "pontos de ir")
         ) or re.search(r"\b(estou|to)\s+(?:ganhando|perdendo)\s+(?:quanto\s+)?(?:de\s+)?i-?rating\b", norm):
             parts: list[str] = []
-            if state.sof > 0:
+            if state.sof >= 100:
                 parts.append(f"SOF em {state.sof}")
             if state.player_irating_delta is not None:
                 sign = "ganhando" if state.player_irating_delta >= 0 else "perdendo"
@@ -1979,6 +2087,10 @@ class CommandRouter:
                 "qual minha posicao",
                 "qual a minha posicao",
                 "qual e a posicao",
+                "posicao na classe",
+                "posicao na minha classe",
+                "posicao na categoria",
+                "posicao na minha categoria",
                 "em que posicao estou",
                 "em que posicao eu to",
                 "que posicao eu to",
@@ -1994,7 +2106,16 @@ class CommandRouter:
             )
         ):
             bits: list[str] = []
-            if state.player_position > 0:
+            p_row = next((e for e in state.standings if e.is_player), None)
+            cls_ids = {e.car_class_id for e in state.standings if e.car_class_id}
+            is_mc = len(cls_ids) > 1
+            if is_mc and p_row is not None and (p_row.class_position or 0) > 0:
+                cls_rows = [e for e in state.standings if e.car_class_id == p_row.car_class_id]
+                cls_tot = len(cls_rows)
+                cls_name = f" {p_row.car_class_name}" if p_row.car_class_name else ""
+                overall_txt = f" (P{state.player_position} geral)" if state.player_position > 0 else ""
+                bits.append(f"Você está em P{p_row.class_position} de {cls_tot} na classe{cls_name}{overall_txt}")
+            elif state.player_position > 0:
                 tot = f" de {state.total_cars}" if state.total_cars > 0 else ""
                 bits.append(f"Você está em P{state.player_position}{tot}")
             if state.timing.current_lap > 0:
@@ -2032,6 +2153,10 @@ class CommandRouter:
                 "distancia para o carro da frente",
                 "distancia pro carro de tras",
                 "distancia para o carro de tras",
+                "diferenca pro carro da frente",
+                "diferenca para o carro da frente",
+                "diferenca pro carro de tras",
+                "diferenca para o carro de tras",
                 "quanto ta o carro da frente",
                 "quanto esta o carro da frente",
                 "quanto ta o carro de tras",
@@ -2040,19 +2165,47 @@ class CommandRouter:
                 "gap para frente",
                 "gap pra tras",
                 "gap para tras",
+                "carro da frente",
+                "carro a frente",
+                "carro a minha frente",
+                "quem ta na frente",
+                "quem esta na frente",
+                "quem ta atras",
+                "quem esta atras",
+                "carro de tras",
+                "carro atras",
             )
         ):
+            ask_ahead = any(w in norm for w in ("frente", "adiante"))
+            ask_behind = any(w in norm for w in ("tras", "atras"))
+            if not ask_ahead and not ask_behind:
+                ask_ahead = ask_behind = True
+            p_row = next((e for e in state.standings if e.is_player), None)
+            cls_ids = {e.car_class_id for e in state.standings if e.car_class_id}
+            is_mc = len(cls_ids) > 1
             parts = []
-            if state.rival_ahead and state.rival_ahead.gap_to_player_sec is not None:
-                pit_txt = " e está nos boxes" if state.rival_ahead.on_pit_road else ""
-                parts.append(
-                    f"Carro da frente em P{state.rival_ahead.position} está a {abs(state.rival_ahead.gap_to_player_sec):.1f} segundos{pit_txt}"
-                )
-            if state.rival_behind and state.rival_behind.gap_to_player_sec is not None:
-                pit_txt = " e entrou nos boxes" if state.rival_behind.on_pit_road else ""
-                parts.append(
-                    f"carro de trás em P{state.rival_behind.position} a {abs(state.rival_behind.gap_to_player_sec):.1f} segundos{pit_txt}"
-                )
+            if ask_ahead:
+                if state.rival_ahead and state.rival_ahead.gap_to_player_sec is not None:
+                    pit_txt = " e está nos boxes" if state.rival_ahead.on_pit_road else ""
+                    pos_num = (state.rival_ahead.class_position or state.rival_ahead.position) if is_mc else state.rival_ahead.position
+                    cls_tag = " na classe" if is_mc else ""
+                    parts.append(
+                        f"Carro da frente em P{pos_num}{cls_tag} está a {abs(state.rival_ahead.gap_to_player_sec):.1f} segundos{pit_txt}"
+                    )
+                elif p_row and is_mc and (p_row.class_position or 0) == 1:
+                    parts.append("Você já é o líder da sua classe")
+                elif state.player_position == 1:
+                    parts.append("Você já está liderando a corrida")
+            if ask_behind:
+                if state.rival_behind and state.rival_behind.gap_to_player_sec is not None:
+                    pit_txt = " e entrou nos boxes" if state.rival_behind.on_pit_road else ""
+                    pos_num = (state.rival_behind.class_position or state.rival_behind.position) if is_mc else state.rival_behind.position
+                    cls_tag = " na classe" if is_mc else ""
+                    parts.append(
+                        f"carro de trás em P{pos_num}{cls_tag} a {abs(state.rival_behind.gap_to_player_sec):.1f} segundos{pit_txt}"
+                    )
+                elif ask_behind and not ask_ahead:
+                    parts.append("Sem carro atrás registrado agora")
             return RoutedExecution(
                 handled=True,
                 reply=(". ".join(parts) + ".") if parts else "Sem adversários próximos registrados agora.",

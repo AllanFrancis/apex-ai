@@ -252,17 +252,24 @@ def draw_license_irating_pill(
     irating_delta: int | None,
     pixel_size: int,
 ) -> None:
-    bg_hex, brd_hex, txt_hex = LICENSE_PALETTE.get(license_letter.upper(), LICENSE_PALETTE["R"])
+    lic_key = (license_letter or "R").upper()
+    bg_hex, brd_hex, txt_hex = LICENSE_PALETTE.get(lic_key, LICENSE_PALETTE["R"])
     p.save()
     p.setBrush(QColor(bg_hex))
-    p.setPen(QPen(QColor(brd_hex), 1.25))
-    p.drawRoundedRect(rect, 4.5, 4.5)
+    p.setPen(QPen(QColor(brd_hex), 1.15))
+    p.drawRoundedRect(rect, 3.5, 3.5)
 
-    ir_txt = format_irating_k(irating)
-    delta_txt = f" {'+' if irating_delta >= 0 else ''}{irating_delta}" if irating_delta is not None else ""
+    clean_lic = (license_str or lic_key).strip()
+    if irating is None or irating <= 0:
+        label = f"{lic_key} --" if clean_lic.endswith("0.0") or not clean_lic else clean_lic
+    else:
+        ir_txt = format_irating_k(irating)
+        delta_txt = f" {'+' if irating_delta >= 0 else ''}{irating_delta}" if irating_delta is not None else ""
+        label = f"{lic_key} {ir_txt}{delta_txt}" if rect.width() < 96 else f"{clean_lic}  {ir_txt}{delta_txt}"
+
     p.setPen(QColor(txt_hex))
-    p.setFont(make_font(pixel_size=pixel_size, weight=QFont.Weight.Medium))
-    p.drawText(rect.adjusted(2, 0, -2, 0), Qt.AlignmentFlag.AlignCenter, f"{license_str}  {ir_txt}{delta_txt}")
+    p.setFont(make_font(pixel_size=max(8, pixel_size), weight=QFont.Weight.DemiBold))
+    p.drawText(rect.adjusted(2, 0, -2, 0), Qt.AlignmentFlag.AlignCenter, label)
     p.restore()
 
 

@@ -289,7 +289,7 @@ def test_apex_ai_fluid_orb_and_optional_context_cards() -> None:
             track_points=pts if expected_card == "map" else None,
         )
         assert widget._active_card == expected_card
-        assert widget.desired_base_height() == widget.BASE_HEIGHT_EXPANDED
+        assert widget.BASE_HEIGHT_COMPACT < widget.desired_base_height() <= 230
         widget.resize(420, widget.BASE_HEIGHT_EXPANDED)
         img_exp.fill(0)
         widget.render(img_exp)
@@ -310,7 +310,7 @@ def test_apex_ai_fluid_orb_and_optional_context_cards() -> None:
         assert mgr.windows["apex_ai"].height() == ApexAIOverlayWidget.BASE_HEIGHT_COMPACT
         mgr.apply_config({"locked": True, "apex_ai": {"enabled": True, "show_context_cards": True}})
         mgr._tick_fast()
-        assert mgr.windows["apex_ai"].height() == ApexAIOverlayWidget.BASE_HEIGHT_EXPANDED
+        assert mgr.windows["apex_ai"].height() == mgr.apex_ai_widget.desired_base_height()
     finally:
         mgr.close_all()
 

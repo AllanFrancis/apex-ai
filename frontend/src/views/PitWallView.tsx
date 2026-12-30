@@ -45,9 +45,21 @@ export const TireCell: React.FC<{
   corner: TireCorner;
   compound: string;
   compact?: boolean;
-}> = ({ label, corner, compound, compact = false }) => {
+  estimatedWearPct?: number;
+  stintLaps?: number;
+}> = ({ label, corner, compound, compact = false, estimatedWearPct, stintLaps = 0 }) => {
   const isWet = compound === 'W';
-  const wear = corner.last_pit_wear_pct;
+  const rawPitWear = corner.last_pit_wear_pct;
+  const useEstimated =
+    typeof estimatedWearPct === 'number' &&
+    Number.isFinite(estimatedWearPct) &&
+    (rawPitWear === null || (stintLaps >= 1 && rawPitWear >= 99.5 && estimatedWearPct < 99));
+  const wear = useEstimated ? Math.round(estimatedWearPct) : rawPitWear;
+  const wearTitle = useEstimated
+    ? 'Estimativa por voltas/ritmo do stint — o iRacing só atualiza a leitura oficial dos pneus ao parar no box.'
+    : rawPitWear !== null
+    ? 'Última leitura oficial medida no box (a SDK do iRacing não atualiza desgaste ao vivo na pista).'
+    : 'Aguardando leitura oficial no box ou voltas do stint.';
   const wearColor =
     wear === null
       ? 'var(--border-strong)'
@@ -81,8 +93,8 @@ export const TireCell: React.FC<{
       </div>
       <div className={`${compact ? 'text-[0.68rem]' : 'text-[0.7rem] 2xl:text-sm'} font-medium tabular text-app-secondary flex justify-between leading-tight`}>
         <span>{corner.last_pit_temp_c !== null ? `${corner.last_pit_temp_c}°C` : '--°C'}</span>
-        <span style={{ color: wear !== null ? wearColor : 'var(--text-muted)' }}>
-          {wear !== null ? `${wear}%` : '--%'}
+        <span style={{ color: wear !== null ? wearColor : 'var(--text-muted)' }} title={wearTitle}>
+          {wear !== null ? (useEstimated ? `~${wear}% est.` : `${wear}%`) : '--%'}
         </span>
       </div>
       <div className={`${compact ? 'h-1' : 'h-1.5 2xl:h-2'} rounded-full overflow-hidden`} style={{ background: 'var(--bg-hover)' }}>
@@ -253,8 +265,20 @@ export const PitWallView: React.FC<{
           </div>
           <div className="flex-1 min-h-0 w-full max-h-[320px] my-auto grid grid-cols-[minmax(0,1fr)_minmax(72px,0.72fr)_minmax(0,1fr)] 2xl:grid-cols-[minmax(0,1fr)_minmax(96px,0.75fr)_minmax(0,1fr)] gap-2 2xl:gap-2.5 items-stretch">
             <div className="grid grid-rows-2 gap-2 2xl:gap-2.5 min-w-0 h-full min-h-0">
-              <TireCell label="FL" corner={tires?.fl ?? emptyCorner} compound={tires?.compound ?? 'D'} />
-              <TireCell label="RL" corner={tires?.rl ?? emptyCorner} compound={tires?.compound ?? 'D'} />
+              <TireCell
+                label="FL"
+                corner={tires?.fl ?? emptyCorner}
+                compound={tires?.compound ?? 'D'}
+                estimatedWearPct={tires?.estimated_wear_pct}
+                stintLaps={tires?.stint_laps ?? 0}
+              />
+              <TireCell
+                label="RL"
+                corner={tires?.rl ?? emptyCorner}
+                compound={tires?.compound ?? 'D'}
+                estimatedWearPct={tires?.estimated_wear_pct}
+                stintLaps={tires?.stint_laps ?? 0}
+              />
             </div>
             <div className="flex items-center justify-center h-full min-h-0 py-1">
               <CarSilhouette
@@ -267,8 +291,20 @@ export const PitWallView: React.FC<{
               />
             </div>
             <div className="grid grid-rows-2 gap-2 2xl:gap-2.5 min-w-0 h-full min-h-0">
-              <TireCell label="FR" corner={tires?.fr ?? emptyCorner} compound={tires?.compound ?? 'D'} />
-              <TireCell label="RR" corner={tires?.rr ?? emptyCorner} compound={tires?.compound ?? 'D'} />
+              <TireCell
+                label="FR"
+                corner={tires?.fr ?? emptyCorner}
+                compound={tires?.compound ?? 'D'}
+                estimatedWearPct={tires?.estimated_wear_pct}
+                stintLaps={tires?.stint_laps ?? 0}
+              />
+              <TireCell
+                label="RR"
+                corner={tires?.rr ?? emptyCorner}
+                compound={tires?.compound ?? 'D'}
+                estimatedWearPct={tires?.estimated_wear_pct}
+                stintLaps={tires?.stint_laps ?? 0}
+              />
             </div>
           </div>
         </section>
@@ -466,7 +502,12 @@ export const PitWallView: React.FC<{
               <div className="min-w-0">
                 <div className="text-xs 2xl:text-sm font-semibold text-app-primary leading-tight">Rádio do Engenheiro</div>
                 <div className="text-[0.625rem] 2xl:text-[0.68rem] text-app-muted truncate">
-                  {state?.voice.stt_provider ?? 'whisper'} local · {state?.voice.tts_provider ?? 'piper'}
+                  {state?.voice.active_stt_engine === 'groq_whisper'
+                    ? 'groq whisper'
+                    : state?.voice.active_stt_engine === 'google'
+                    ? 'google stt'
+                    : 'whisper local'}{' '}
+                  · {state?.voice.tts_provider ?? 'piper'}
                   {state?.voice.ptt_binding ? ` · PTT: ${state.voice.ptt_formatted}` : ''}
                 </div>
               </div>
@@ -718,9 +759,11 @@ export const PitWallView: React.FC<{
             {rightTab === 'map' ? (
               <TrackMapCanvas
                 points={state?.track_map_points ?? null}
-                rivals={state?.standings ?? []}
+                rivals={state?.relative?.length ? state.relative : state?.standings ?? []}
                 pitExit={proj ?? null}
                 theme={theme}
+                subscribeFast={subscribeFast}
+                recordingProgress={state?.track_map_progress ?? 0}
               />
             ) : (
               <StandingsTable
@@ -751,9 +794,11 @@ export const PitWallView: React.FC<{
             <div className="flex-1 min-h-0 panel-inset p-1.5 flex items-center justify-center">
               <TrackMapCanvas
                 points={state?.track_map_points ?? null}
-                rivals={state?.standings ?? []}
+                rivals={state?.relative?.length ? state.relative : state?.standings ?? []}
                 pitExit={proj ?? null}
                 theme={theme}
+                subscribeFast={subscribeFast}
+                recordingProgress={state?.track_map_progress ?? 0}
               />
             </div>
           </section>

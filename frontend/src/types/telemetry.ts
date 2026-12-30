@@ -65,6 +65,8 @@ export interface FastTelemetry {
   delta_opt_sec: number | null;
   current_lap_time_sec?: number;
   lap_dist_pct: number;
+  track_cars?: Array<[number, number]>;
+  pit_exit_pct?: number | null;
   voice_rms: number;
   output_rms: number;
   voice_status: string;
@@ -73,6 +75,7 @@ export interface FastTelemetry {
 }
 
 export interface RivalRow {
+  car_idx?: number;
   pos: number;
   pos_delta: number;
   num: string;
@@ -89,6 +92,7 @@ export interface RivalRow {
   last_sec: number | null;
   best?: string;
   best_sec?: number | null;
+  class_id?: number;
   class_pos?: number;
   tire: string;
   stint: number;
@@ -96,6 +100,7 @@ export interface RivalRow {
   in_pit: boolean;
   towing: boolean;
   meatball: boolean;
+  out_lap?: boolean;
   is_player: boolean;
   lap_rel: number;
   dist_pct: number;
@@ -230,6 +235,8 @@ export interface ApexState {
     compound: string;
     stint_laps: number;
     wear_level: string;
+    estimated_wear_pct?: number;
+    has_pit_measurement?: boolean;
     pace_drop_sec: number;
     fl: TireCorner;
     fr: TireCorner;
@@ -298,6 +305,7 @@ export interface ApexState {
   standings: RivalRow[];
   relative: RivalRow[];
   track_map_points: Array<[number, number]> | null;
+  track_map_progress?: number;
   feed: FeedItem[];
   race_control: RaceControlItem[];
   voice: {
@@ -305,6 +313,9 @@ export interface ApexState {
     mode: string;
     status: string;
     stt_provider: string;
+    groq_whisper_auto?: boolean;
+    active_stt_engine?: string;
+    groq_key_available?: boolean;
     ptt_binding: string | null;
     ptt_formatted: string;
     last_heard: string;
@@ -354,6 +365,16 @@ export interface ApexState {
     sub_view?: string | null;
   };
   overlays: Record<string, any>;
+  wheel_info?: {
+    detected: {
+      model_id: string;
+      label: string;
+      device_name: string;
+      detected: boolean;
+    };
+    active_model: string;
+    catalog: Array<{ id: string; label: string; brand: string; style: string }>;
+  };
   obs: {
     enabled?: boolean;
     running?: boolean;

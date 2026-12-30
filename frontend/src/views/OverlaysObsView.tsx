@@ -10,6 +10,7 @@ const OVERLAY_LIST: Array<{ id: string; title: string; desc: string }> = [
   { id: 'radar', title: 'Radar Forza', desc: 'Proximidade lateral no centro da tela' },
   { id: 'pit_lane', title: 'Pit Lane Bar', desc: 'Velocidade, limite do pit e tempo de reparo' },
   { id: 'delta_bar', title: 'Delta Bar F1', desc: 'Delta ao vivo contra melhor e ótima volta' },
+  { id: 'gap_rivals', title: 'Delta Frente & Trás', desc: 'Gap ao vivo e tendência para o carro à frente e atrás' },
   { id: 'mini_fuel', title: 'Mini Combustível', desc: 'Tanque, autonomia, margem e box sugerido' },
   { id: 'track_map', title: 'Mapa da Pista', desc: 'Posição dos carros + Pit Exit Ghost' },
   { id: 'apex_ai', title: 'Apex AI Ao Vivo', desc: 'Orbe animada da IA, transcrição e ações no Monitor 1' },
@@ -88,7 +89,7 @@ export const OverlaysObsView: React.FC<{
           <div>
             <h2 className="text-[16px] font-semibold text-app-primary">Overlays Transparentes & OBS</h2>
             <p className="text-[11.5px] text-app-muted mt-0.5">
-              Controle os 10 overlays sobre o iRacing (Borderless) ou adicione no OBS Studio sem atualizar cache.
+              Controle os 11 overlays sobre o iRacing (Borderless) ou adicione no OBS Studio sem atualizar cache.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -209,6 +210,43 @@ export const OverlaysObsView: React.FC<{
             className="w-full accent-sky-500"
           />
         </label>
+        <div className="md:col-span-2 lg:col-span-4 pt-3 border-t border-app flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src={`/assets/wheels/${encodeURIComponent(state?.wheel_info?.active_model || 'generic_gt')}.png`}
+              alt="Volante Inputs 60 Hz"
+              className="w-12 h-12 object-contain shrink-0 rounded-lg p-1 border border-app"
+              style={{ background: 'var(--bg-inset)' }}
+            />
+            <div className="min-w-0">
+              <div className="text-[12px] font-semibold text-app-primary">
+                Ícone do Volante no Overlay Inputs 60 Hz
+              </div>
+              <div className="text-[11px] text-app-muted truncate">
+                {state?.wheel_info?.detected?.detected
+                  ? `Detectado: ${state.wheel_info.detected.device_name || state.wheel_info.detected.label}`
+                  : 'Nenhum volante físico detectado agora — usando fallback GT Esportivo (ou escolha manualmente).'}
+              </div>
+            </div>
+          </div>
+          <select
+            value={String(ov.inputs?.wheel_model || 'auto')}
+            onChange={(e) =>
+              onPatchSettings({ overlays: { inputs: { wheel_model: e.target.value } }, _silent: true })
+            }
+            className="h-9 px-3 rounded-xl border border-app text-[12px] font-medium text-app-primary min-w-[240px]"
+            style={{ background: 'var(--bg-tile)' }}
+          >
+            <option value="auto">
+              Automático ({state?.wheel_info?.detected?.label || 'GT Esportivo'})
+            </option>
+            {(state?.wheel_info?.catalog ?? []).map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.label}
+              </option>
+            ))}
+          </select>
+        </div>
       </section>
 
       <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">

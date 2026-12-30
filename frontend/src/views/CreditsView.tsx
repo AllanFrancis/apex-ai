@@ -102,6 +102,24 @@ const CONTRIBUTORS: Contributor[] = [
           'Compartilhou referência (All-in-One Overtake.gg) com relógio do PC, tempo corrente/previsto, carro à frente/atrás ao vivo e painel completo de combustível para uso no monitor superior.',
         versionTag: 'v2.0',
       },
+      {
+        id: 'fn-multiclass-grid',
+        category: 'bug',
+        status: 'implemented',
+        title: 'IA multiclasse, grid na volta 0 e GAP real no Qualify',
+        description:
+          'Reportou falta de posição na classe em corridas multiclasse, grid atrasando mais de 1 volta para aparecer e GAP incorreto em Open Qualify; corrigidos telemetria, contexto da IA e serialização dos overlays.',
+        versionTag: 'v2.0.2',
+      },
+      {
+        id: 'fn-visual-overlays-aio',
+        category: 'idea',
+        status: 'implemented',
+        title: 'Redesign visual dos Overlays multiclasse, mapa 60 FPS e Dashboard AIO',
+        description:
+          'Enviou comparativo detalhado do cockpit com sugestões de separação visual por categoria nos overlays, mapa fluido desde a 1ª volta e visual mais limpo/legível no Dashboard AIO.',
+        versionTag: 'v2.1',
+      },
     ],
   },
   {
@@ -117,8 +135,8 @@ const CONTRIBUTORS: Contributor[] = [
         status: 'planned',
         title: 'Overlay de direção e força do vento',
         description:
-          'Sugeriu nos comentários do YouTube um overlay dedicado mostrando direção e intensidade do vento em tempo real (Issue #1).',
-        versionTag: 'Issue #1',
+          'Sugeriu nos comentários do YouTube um overlay dedicado mostrando direção e intensidade do vento em tempo real (Issue #3).',
+        versionTag: 'Issue #3',
       },
     ],
   },
@@ -137,6 +155,78 @@ const CONTRIBUTORS: Contributor[] = [
         description:
           'Reportou o bloqueio heurístico (HEUR:Trojan.Win32.Generic) no Kaspersky Plus e validou a nova build nativa em Inno Setup 6 (0/60 no VirusTotal) com metadados PE oficiais e pacote portátil.',
         versionTag: 'v2.0.1',
+      },
+    ],
+  },
+  {
+    id: 'gamer-darm',
+    initials: 'GD',
+    name: 'gamer_darm',
+    origin: 'Comunidade · Discord',
+    accent: 'good',
+    contributions: [
+      {
+        id: 'gd-stt-ahead-behind',
+        category: 'bug',
+        status: 'implemented',
+        title: 'Reconhecimento de voz e distinção frente vs. trás',
+        description:
+          'Sugeriu melhorar a precisão do entendimento das palavras do piloto e diferenciar perguntas sobre o carro à frente vs. detrás; atendido com Groq Whisper opcional, correções fonéticas PT-BR/PT-PT e roteamento separado.',
+        versionTag: 'v2.0.2',
+      },
+      {
+        id: 'gd-tire-wear-est',
+        category: 'idea',
+        status: 'implemented',
+        title: 'Desgaste estimado de pneus volta a volta',
+        description:
+          'Reportou que o desgaste só atualizava ao ir ao box (limitação da SDK oficial do iRacing); adicionada estimativa dinâmica por voltas e ritmo do stint com indicação visual clara.',
+        versionTag: 'v2.0.2',
+      },
+      {
+        id: 'gd-gap-overlay',
+        category: 'idea',
+        status: 'implemented',
+        title: 'Overlay dedicado de delta frente & trás',
+        description:
+          'Sugeriu um overlay compacto exibindo o delta em tempo real para o carro da frente e o carro de trás.',
+        versionTag: 'v2.1',
+      },
+    ],
+  },
+  {
+    id: 'carlos-meca',
+    initials: 'CM',
+    name: '@Carlos-MECA',
+    origin: 'Inscrito · YouTube',
+    accent: 'sky',
+    contributions: [
+      {
+        id: 'cm-backup-restore',
+        category: 'idea',
+        status: 'planned',
+        title: 'Backup e restauração de histórico de corridas e configurações',
+        description:
+          'Sugeriu nos comentários do YouTube proteger e permitir backup do histórico de voltas e estatísticas entre atualizações de versão (Issue #5).',
+        versionTag: 'Issue #5',
+      },
+    ],
+  },
+  {
+    id: 'aluisio-cabrall',
+    initials: 'AC',
+    name: '@AluisioCabrall',
+    origin: 'Inscrito · YouTube',
+    accent: 'sky',
+    contributions: [
+      {
+        id: 'ac-start-with-windows',
+        category: 'idea',
+        status: 'planned',
+        title: 'Iniciar automaticamente com o Windows',
+        description:
+          'Sugeriu nos comentários do YouTube adicionar a opção de iniciar o Apex AI junto com o Windows (Issue #6).',
+        versionTag: 'Issue #6',
       },
     ],
   },

@@ -345,6 +345,7 @@ export function App() {
               <GridMapView
                 state={state}
                 theme={theme}
+                subscribeFast={subscribeFast}
                 requestedSubView={navSubView}
                 navSeq={navSeq}
               />

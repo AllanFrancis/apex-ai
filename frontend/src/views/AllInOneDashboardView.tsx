@@ -28,7 +28,6 @@ import type {
   RivalRow,
   TireCorner,
 } from '../types/telemetry';
-import { CarSilhouette } from '../components/CarSilhouette';
 import { TrackMapCanvas } from '../components/TrackMapCanvas';
 import {
   ALL_IN_ONE_COLOR_FIELDS,
@@ -87,8 +86,18 @@ const TireMiniBox: React.FC<{
   label: string;
   corner: TireCorner | undefined;
   isWet: boolean;
-}> = ({ label, corner, isWet }) => {
-  const wear = corner?.last_pit_wear_pct ?? null;
+  estimatedWearPct?: number;
+  stintLaps?: number;
+}> = ({ label, corner, isWet, estimatedWearPct, stintLaps = 0 }) => {
+  const rawPitWear = corner?.last_pit_wear_pct ?? null;
+  const useEstimated =
+    typeof estimatedWearPct === 'number' &&
+    Number.isFinite(estimatedWearPct) &&
+    (rawPitWear === null || (stintLaps >= 1 && rawPitWear >= 99.5 && estimatedWearPct < 99));
+  const wear = useEstimated ? Math.round(estimatedWearPct) : rawPitWear;
+  const wearTitle = useEstimated
+    ? 'Estimativa por voltas/ritmo do stint — a SDK oficial do iRacing só atualiza desgaste ao parar no box.'
+    : 'Última leitura oficial medida no box.';
   const wearColor =
     wear === null
       ? 'var(--aio-muted)'
@@ -100,47 +109,43 @@ const TireMiniBox: React.FC<{
 
   return (
     <div
-      className="rounded-lg border px-2 py-1.5 flex flex-col justify-between min-w-0"
+      className="rounded-lg border px-2 py-1 flex flex-col justify-between min-w-0 relative overflow-hidden"
       style={{
         background: 'var(--aio-surface-alt)',
         borderColor: 'var(--aio-border)',
+        boxShadow: `inset 3px 0 0 ${wearColor}`,
       }}
     >
-      <div className="flex items-center justify-between gap-1">
-        <span className="text-[0.6rem] font-bold tracking-wider" style={{ color: 'var(--aio-muted)' }}>
+      <div className="flex items-center justify-between gap-1 pl-0.5">
+        <span className="text-[0.58rem] font-extrabold tracking-wider" style={{ color: 'var(--aio-muted)' }}>
           {label}
+        </span>
+        <span
+          className="text-[0.66rem] font-extrabold tabular"
+          style={{ color: wearColor }}
+          title={wearTitle}
+        >
+          {wear !== null ? (useEstimated ? `~${wear}%` : `${wear}%`) : '--%'}
+        </span>
+      </div>
+      <div className="text-[1.02rem] font-black tabular leading-tight pl-0.5" style={{ color: 'var(--aio-text)' }}>
+        {corner?.cold_pressure_bar !== null && corner?.cold_pressure_bar !== undefined
+          ? corner.cold_pressure_bar.toFixed(2)
+          : '--'}
+        <span className="text-[0.52rem] font-semibold ml-0.5" style={{ color: 'var(--aio-muted)' }}>
+          b
+        </span>
+      </div>
+      <div className="flex items-center justify-between text-[0.64rem] font-semibold tabular pl-0.5">
+        <span style={{ color: 'var(--aio-muted)' }}>
+          {corner?.last_pit_temp_c !== null && corner?.last_pit_temp_c !== undefined
+            ? `${corner.last_pit_temp_c}°C`
+            : '--°'}
         </span>
         <span
           className="w-1.5 h-1.5 rounded-full shrink-0"
           style={{ background: isWet ? '#38bdf8' : 'var(--aio-good)' }}
           title={isWet ? 'Chuva' : 'Seco'}
-        />
-      </div>
-      <div className="text-[0.88rem] font-bold tabular leading-tight mt-0.5" style={{ color: 'var(--aio-text)' }}>
-        {corner?.cold_pressure_bar !== null && corner?.cold_pressure_bar !== undefined
-          ? corner.cold_pressure_bar.toFixed(2)
-          : '--'}
-        <span className="text-[0.55rem] font-normal ml-0.5" style={{ color: 'var(--aio-muted)' }}>
-          bar
-        </span>
-      </div>
-      <div className="flex items-center justify-between text-[0.62rem] tabular mt-0.5">
-        <span style={{ color: 'var(--aio-muted)' }}>
-          {corner?.last_pit_temp_c !== null && corner?.last_pit_temp_c !== undefined
-            ? `${corner.last_pit_temp_c}°`
-            : '--°'}
-        </span>
-        <span className="font-bold" style={{ color: wearColor }}>
-          {wear !== null ? `${wear}%` : '--%'}
-        </span>
-      </div>
-      <div className="h-1 rounded-full overflow-hidden mt-1" style={{ background: 'var(--aio-border)' }}>
-        <div
-          className="h-full rounded-full"
-          style={{
-            width: `${wear !== null ? Math.max(4, Math.min(100, wear)) : 0}%`,
-            background: wearColor,
-          }}
         />
       </div>
     </div>
@@ -155,6 +160,7 @@ export const AllInOneDashboardView: React.FC<{
   onExit?: () => void;
 }> = ({ state, isStandalone = false, subscribeFast, onPatchSettings, onExit }) => {
   const [tableMode, setTableMode] = useState<'standings' | 'relative'>('standings');
+  const [classFilter, setClassFilter] = useState<'multiclass' | 'my_class' | 'all'>('multiclass');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pcClock, setPcClock] = useState<string>(fmtClockNow);
@@ -311,8 +317,58 @@ export const AllInOneDashboardView: React.FC<{
   const pit = state?.pit;
   const diag = state?.diagnostics;
   const weather = state?.weather;
-  const rows: RivalRow[] = tableMode === 'standings' ? state?.standings ?? [] : state?.relative ?? [];
+  const rawStandings: RivalRow[] = state?.standings ?? [];
+  const rawRelative: RivalRow[] = state?.relative ?? [];
+  const rows: RivalRow[] = tableMode === 'standings' ? rawStandings : rawRelative;
   const isCompact = density === 'compact';
+
+  // Escala de fonte usa --font-scale no :root para que todos os tamanhos `rem` respondam imediatamente
+  useEffect(() => {
+    const html = document.documentElement;
+    const prev = html.style.getPropertyValue('--font-scale');
+    html.style.setProperty('--font-scale', String(fontScale / 100));
+    return () => {
+      if (prev) html.style.setProperty('--font-scale', prev);
+      else html.style.removeProperty('--font-scale');
+    };
+  }, [fontScale]);
+
+  const { isMulticlass, groupedStandings, playerClassKey } = useMemo(() => {
+    const groups = new Map<string, RivalRow[]>();
+    for (const r of rawStandings) {
+      const key = String(r.class_id || r.class_name || 'default');
+      const list = groups.get(key);
+      if (list) list.push(r);
+      else groups.set(key, [r]);
+    }
+    const player = rawStandings.find((r) => r.is_player);
+    const pKey = player ? String(player.class_id || player.class_name || 'default') : null;
+    const mc = groups.size > 1;
+    const orderedKeys = Array.from(groups.keys()).sort(
+      (a, b) =>
+        Math.min(...(groups.get(a) ?? []).map((x) => x.pos || 999)) -
+        Math.min(...(groups.get(b) ?? []).map((x) => x.pos || 999))
+    );
+    const grouped = orderedKeys.map((key) => {
+      const allInCls = groups.get(key) ?? [];
+      const isPlayerCls = key === pKey;
+      const shown =
+        !mc || classFilter === 'all' || isPlayerCls ? allInCls : allInCls.slice(0, 3);
+      return {
+        key,
+        name: allInCls[0]?.class_name || 'Classe',
+        color: allInCls[0]?.class_color || '#38bdf8',
+        totalCount: allInCls.length,
+        isPlayerCls,
+        rows: shown,
+      };
+    });
+    return {
+      isMulticlass: mc,
+      groupedStandings: classFilter === 'my_class' && pKey ? grouped.filter((g) => g.isPlayerCls) : grouped,
+      playerClassKey: pKey,
+    };
+  }, [rawStandings, classFilter]);
 
   const bestLapSec = timing?.best_lap_sec ?? null;
   const liveDelta = liveClock.deltaBest ?? timing?.delta_best_sec ?? null;
@@ -415,8 +471,8 @@ export const AllInOneDashboardView: React.FC<{
   const sessionBestSec = timing?.session_best_sec ?? null;
   const isWet = tires?.compound === 'W';
 
-  const padCell = isCompact ? 'px-2 py-0.5' : 'px-2 py-1';
-  const cardPad = isCompact ? 'px-2.5 py-1.5' : 'px-3 py-2';
+  const padCell = isCompact ? 'px-1.5 py-[2px] text-[0.70rem]' : 'px-2 py-1 text-[0.76rem]';
+  const cardPad = isCompact ? 'px-2 py-1' : 'px-3 py-2';
 
   const activePreset = getPresetById(themeCfg.preset);
   const customCount = Object.keys(themeCfg.colors ?? {}).length;
@@ -442,92 +498,92 @@ export const AllInOneDashboardView: React.FC<{
               <div className="text-[0.6rem] uppercase tracking-wider font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
                 {connected ? sess?.session_type || 'SESSÃO' : 'OFFLINE'}
               </div>
-              <div className="text-[0.75rem] font-bold leading-tight truncate max-w-[130px] xl:max-w-[180px]" style={{ color: 'var(--aio-text)' }}>
+              <div className="text-[0.75rem] font-bold leading-tight truncate max-w-[150px] xl:max-w-[260px] 2xl:max-w-[360px]" style={{ color: 'var(--aio-text)' }}>
                 {connected ? sess?.track_name : 'Aguardando iRacing'}
               </div>
             </div>
           </div>
 
-          <div className="px-2 py-0.5 rounded-md border shrink-0" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+          <div className="px-2 py-0.5 shrink-0">
             <div className="text-[0.55rem] uppercase tracking-wider font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
               Na Pista
             </div>
-            <div className="text-[0.95rem] font-extrabold tabular leading-tight">
+            <div className="text-[1.15rem] font-black tabular leading-tight">
               <span style={{ color: 'var(--aio-good)' }}>{connected && sess?.position ? `P${sess.position}` : '--'}</span>
-              <span className="text-[0.7rem] font-semibold" style={{ color: 'var(--aio-muted)' }}>
+              <span className="text-[0.72rem] font-semibold" style={{ color: 'var(--aio-muted)' }}>
                 /{sess?.total_cars || '--'}
               </span>
             </div>
           </div>
 
-          <div className="px-2 py-0.5 rounded-md border shrink-0 hidden sm:block" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+          <div className="px-2 py-0.5 border-l shrink-0 hidden sm:block" style={{ borderColor: 'var(--aio-border)' }}>
             <div className="text-[0.55rem] uppercase tracking-wider font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
               Na Classe
             </div>
-            <div className="text-[0.95rem] font-extrabold tabular leading-tight">
+            <div className="text-[1.15rem] font-black tabular leading-tight">
               <span style={{ color: 'var(--aio-accent)' }}>
                 {connected && (sess?.class_position || sess?.position) ? `P${sess.class_position || sess.position}` : '--'}
               </span>
-              <span className="text-[0.7rem] font-semibold" style={{ color: 'var(--aio-muted)' }}>
+              <span className="text-[0.72rem] font-semibold" style={{ color: 'var(--aio-muted)' }}>
                 /{sess?.class_total || sess?.total_cars || '--'}
               </span>
             </div>
           </div>
 
-          <div className="px-2 py-0.5 rounded-md border shrink-0" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+          <div className="px-2 py-0.5 border-l shrink-0" style={{ borderColor: 'var(--aio-border)' }}>
             <div className="text-[0.55rem] uppercase tracking-wider font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
               Sessão
             </div>
-            <div className="text-[0.95rem] font-extrabold tabular leading-tight" style={{ color: 'var(--aio-text)' }}>
+            <div className="text-[1.12rem] font-black tabular leading-tight" style={{ color: 'var(--aio-text)' }}>
               {connected ? sess?.time_str || '--:--' : '--:--'}
             </div>
           </div>
 
-          <div className="px-2 py-0.5 rounded-md border shrink-0" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+          <div className="px-2 py-0.5 border-l shrink-0" style={{ borderColor: 'var(--aio-border)' }}>
             <div className="text-[0.55rem] uppercase tracking-wider font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
               Volta
             </div>
-            <div className="text-[0.95rem] font-extrabold tabular leading-tight" style={{ color: 'var(--aio-text)' }}>
+            <div className="text-[1.12rem] font-black tabular leading-tight" style={{ color: 'var(--aio-text)' }}>
               {connected ? sess?.lap ?? 0 : '--'}
-              <span className="text-[0.7rem] font-semibold" style={{ color: 'var(--aio-muted)' }}>
+              <span className="text-[0.72rem] font-semibold" style={{ color: 'var(--aio-muted)' }}>
                 /{sess?.laps_total ?? 0}
               </span>
             </div>
           </div>
 
-          <div className="px-2 py-0.5 rounded-md border shrink-0 hidden md:block" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+          <div className="px-2 py-0.5 border-l shrink-0 hidden md:block" style={{ borderColor: 'var(--aio-border)' }}>
             <div className="text-[0.55rem] uppercase tracking-wider font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
               Carro
             </div>
-            <div className="text-[0.95rem] font-extrabold tabular leading-tight" style={{ color: 'var(--aio-text)' }}>
+            <div className="text-[1.12rem] font-black tabular leading-tight" style={{ color: 'var(--aio-text)' }}>
               #{sess?.car_number || '--'}
             </div>
           </div>
 
-          <div className="px-2 py-0.5 rounded-md border shrink-0 hidden xl:block" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+          <div className="px-2 py-0.5 border-l shrink-0 hidden xl:block" style={{ borderColor: 'var(--aio-border)' }}>
             <div className="text-[0.55rem] uppercase tracking-wider font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
               Melhor Sessão
             </div>
-            <div className="text-[0.95rem] font-extrabold tabular leading-tight" style={{ color: 'var(--aio-purple)' }}>
+            <div className="text-[1.1rem] font-black tabular leading-tight" style={{ color: 'var(--aio-purple)' }}>
               {timing?.session_best_str || '-:--.---'}
             </div>
           </div>
 
-          <div className="px-2 py-0.5 rounded-md border shrink-0 hidden 2xl:block" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+          <div className="px-2 py-0.5 border-l shrink-0 hidden 2xl:block" style={{ borderColor: 'var(--aio-border)' }}>
             <div className="text-[0.55rem] uppercase tracking-wider font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
               Melhor Classe
             </div>
-            <div className="text-[0.95rem] font-extrabold tabular leading-tight" style={{ color: 'var(--aio-purple)' }}>
+            <div className="text-[1.1rem] font-black tabular leading-tight" style={{ color: 'var(--aio-purple)' }}>
               {timing?.class_best_str || '-:--.---'}
             </div>
           </div>
 
-          <div className="px-2 py-0.5 rounded-md border shrink-0" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
+          <div className="px-2 py-0.5 border-l shrink-0" style={{ borderColor: 'var(--aio-border)' }}>
             <div className="text-[0.55rem] uppercase tracking-wider font-bold leading-none flex items-center gap-1" style={{ color: 'var(--aio-muted)' }}>
               <Clock className="w-2.5 h-2.5" />
               Hora PC
             </div>
-            <div className="text-[0.95rem] font-extrabold tabular leading-tight" style={{ color: 'var(--aio-text)' }}>
+            <div className="text-[1.12rem] font-black tabular leading-tight" style={{ color: 'var(--aio-text)' }}>
               {pcClock}
             </div>
           </div>
@@ -536,45 +592,45 @@ export const AllInOneDashboardView: React.FC<{
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             onClick={() => setDrawerOpen((v) => !v)}
-            title="Configurar tema e cores exclusivas do Painel All-in-One"
-            className="h-8 px-2.5 rounded-lg border text-[0.7rem] font-bold flex items-center gap-1.5 transition hover:opacity-90 active:scale-95 whitespace-nowrap"
+            title="Temas & Cores"
+            aria-label="Temas & Cores"
+            className="w-8 h-8 rounded-lg border flex items-center justify-center transition hover:opacity-90 active:scale-95"
             style={{
               background: drawerOpen ? 'var(--aio-accent)' : 'var(--aio-surface-alt)',
               borderColor: drawerOpen ? 'var(--aio-accent)' : 'var(--aio-border)',
               color: drawerOpen ? accentTextColor : 'var(--aio-text)',
             }}
           >
-            <Palette className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden md:inline">Temas & Cores</span>
+            <Palette className="w-4 h-4 shrink-0" />
           </button>
 
           {!isStandalone ? (
             <button
               onClick={handleOpenPopoutWindow}
               title="Abrir o Painel All-in-One em janela separada para o monitor superior"
-              className="h-8 px-2.5 rounded-lg border text-[0.7rem] font-bold flex items-center gap-1.5 transition hover:opacity-90 active:scale-95 whitespace-nowrap"
+              aria-label="Abrir em nova janela"
+              className="w-8 h-8 rounded-lg border flex items-center justify-center transition hover:opacity-90 active:scale-95"
               style={{
                 background: 'var(--aio-surface-alt)',
                 borderColor: 'var(--aio-border)',
                 color: 'var(--aio-text)',
               }}
             >
-              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden lg:inline">Nova Janela</span>
+              <ExternalLink className="w-4 h-4 shrink-0" />
             </button>
           ) : (
             <button
               onClick={handleToggleFullscreen}
               title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia (ideal para monitor superior)'}
-              className="h-8 px-2.5 rounded-lg border text-[0.7rem] font-bold flex items-center gap-1.5 transition hover:opacity-90 active:scale-95 whitespace-nowrap"
+              aria-label={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
+              className="w-8 h-8 rounded-lg border flex items-center justify-center transition hover:opacity-90 active:scale-95"
               style={{
                 background: 'var(--aio-surface-alt)',
                 borderColor: 'var(--aio-border)',
                 color: 'var(--aio-text)',
               }}
             >
-              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-              <span className="hidden lg:inline">{isFullscreen ? 'Janela' : 'Tela Cheia'}</span>
+              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
             </button>
           )}
 
@@ -582,15 +638,15 @@ export const AllInOneDashboardView: React.FC<{
             <button
               onClick={onExit}
               title="Voltar ao Apex AI"
-              className="h-8 px-2.5 rounded-lg border text-[0.7rem] font-bold flex items-center gap-1.5 transition hover:opacity-90 active:scale-95 whitespace-nowrap"
+              aria-label="Voltar ao Apex AI"
+              className="w-8 h-8 rounded-lg border flex items-center justify-center transition hover:opacity-90 active:scale-95"
               style={{
                 background: 'var(--aio-surface-alt)',
                 borderColor: 'var(--aio-border)',
                 color: 'var(--aio-text)',
               }}
             >
-              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">Voltar</span>
+              <ArrowLeft className="w-4 h-4 shrink-0" />
             </button>
           )}
         </div>
@@ -626,15 +682,39 @@ export const AllInOneDashboardView: React.FC<{
                   );
                 })}
               </div>
+              {tableMode === 'standings' && isMulticlass && (
+                <div className="inline-flex rounded-lg border overflow-hidden" style={{ borderColor: 'var(--aio-border)' }}>
+                  {([
+                    ['multiclass', 'Classes'],
+                    ['my_class', 'Minha Classe'],
+                    ['all', 'Todos'],
+                  ] as const).map(([fid, flbl]) => {
+                    const active = classFilter === fid;
+                    return (
+                      <button
+                        key={fid}
+                        onClick={() => setClassFilter(fid)}
+                        className="px-2 py-0.5 text-[0.62rem] font-bold uppercase tracking-wider transition"
+                        style={{
+                          background: active ? 'var(--aio-player-bg)' : 'var(--aio-surface-alt)',
+                          color: active ? 'var(--aio-text)' : 'var(--aio-muted)',
+                        }}
+                      >
+                        {flbl}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               <span className="text-[0.65rem] font-semibold hidden sm:inline" style={{ color: 'var(--aio-muted)' }}>
                 {sess?.class_name ? `${sess.class_name} · ` : ''}
                 {rows.length} carros
               </span>
             </div>
             <div className="text-[0.65rem] font-bold tabular" style={{ color: 'var(--aio-muted)' }}>
-              {sess?.sof && sess.sof > 0 ? `SOF ${sess.sof_k}` : ''}
+              {sess?.sof && sess.sof >= 100 ? `SOF ${sess.sof_k} · ` : ''}
               {sess?.incidents !== undefined
-                ? ` · ${sess.incidents}${sess.incident_limit ? `/${sess.incident_limit}` : ''}x`
+                ? `${sess.incidents}${sess.incident_limit ? `/${sess.incident_limit}` : ''}x`
                 : ''}
             </div>
           </div>
@@ -645,7 +725,7 @@ export const AllInOneDashboardView: React.FC<{
                 {connected ? 'Aguardando dados do grid...' : 'Conecte ao iRacing ou inicie o modo Mock para exibir a corrida.'}
               </div>
             ) : (
-              <table className="w-full border-collapse text-[0.75rem] tabular">
+              <table className="w-full border-collapse text-[0.76rem] tabular">
                 <thead
                   className="sticky top-0 z-10 border-b text-[0.6rem] font-bold uppercase tracking-wider"
                   style={{
@@ -655,8 +735,8 @@ export const AllInOneDashboardView: React.FC<{
                   }}
                 >
                   <tr>
-                    <th className={`${padCell} text-left w-[70px]`}>Pos</th>
-                    <th className={`${padCell} text-center w-[42px]`}>#</th>
+                    <th className={`${padCell} text-left w-[72px]`}>Pos</th>
+                    <th className={`${padCell} text-center w-[46px]`}>#</th>
                     <th className={`${padCell} text-left`}>Piloto</th>
                     <th className={`${padCell} text-right w-[40px] hidden sm:table-cell`}>V</th>
                     <th className={`${padCell} text-right w-[68px]`}>Gap</th>
@@ -666,7 +746,43 @@ export const AllInOneDashboardView: React.FC<{
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((r) => {
+                  {(tableMode === 'standings' && isMulticlass
+                    ? groupedStandings.flatMap((grp) => [
+                        { kind: 'hdr' as const, grp },
+                        ...grp.rows.map((r) => ({ kind: 'row' as const, r })),
+                      ])
+                    : rows.map((r) => ({ kind: 'row' as const, r }))
+                  ).map((item, idx) => {
+                    if (item.kind === 'hdr') {
+                      const { grp } = item;
+                      return (
+                        <tr key={`hdr-${grp.key}`}>
+                          <td colSpan={8} className="p-0">
+                            <div
+                              className="flex items-center justify-between px-2.5 py-0.5 text-[0.62rem] font-extrabold uppercase tracking-wider border-y"
+                              style={{
+                                background: 'var(--aio-surface-alt)',
+                                borderColor: grp.color,
+                              }}
+                            >
+                              <span
+                                className="px-2 py-[1px] rounded-sm"
+                                style={{ background: grp.color, color: contrastTextFor(grp.color) }}
+                              >
+                                {grp.name}
+                              </span>
+                              <span style={{ color: 'var(--aio-muted)' }}>
+                                {grp.totalCount} carros
+                                {playerClassKey === grp.key ? ' · SUA CLASSE' : ''}
+                              </span>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    }
+                    const r = item.r;
+                    const clsColor = r.class_color || palette.accent;
+                    const dispPos = isMulticlass ? r.class_pos || r.pos : r.pos;
                     const isBestSession =
                       sessionBestSec !== null &&
                       r.best_sec !== null &&
@@ -675,7 +791,7 @@ export const AllInOneDashboardView: React.FC<{
                     const gapTxt =
                       tableMode === 'relative'
                         ? fmtGap(r.gap_player, true)
-                        : r.pos === 1
+                        : dispPos === 1
                         ? '—'
                         : fmtGap(r.gap_leader, false);
                     const relColor =
@@ -690,26 +806,26 @@ export const AllInOneDashboardView: React.FC<{
 
                     return (
                       <tr
-                        key={`${tableMode}-${r.pos}-${r.num}-${r.name}`}
+                        key={`${tableMode}-${r.car_idx ?? idx}-${r.pos}-${r.num}`}
                         className="border-b transition-colors"
                         style={{
                           borderColor: 'var(--aio-border)',
                           background: r.is_player ? 'var(--aio-player-bg)' : 'transparent',
-                          boxShadow: r.is_player ? `inset 3px 0 0 ${palette.accent}` : undefined,
+                          boxShadow: `inset 4px 0 0 ${r.is_player ? palette.accent : clsColor}`,
                           color: r.in_pit ? 'var(--aio-muted)' : relColor,
                         }}
                       >
-                        <td className={`${padCell} whitespace-nowrap font-bold`}>
+                        <td className={`${padCell} whitespace-nowrap font-bold pl-2.5`}>
                           <span className="inline-flex items-center gap-1.5">
                             <span
-                              className="inline-block min-w-[24px] text-center rounded px-1 py-[1px] text-[0.68rem] font-extrabold"
+                              className="inline-block min-w-[24px] text-center rounded px-1 py-[1px] text-[0.7rem] font-black"
                               style={{
                                 background: r.is_player ? palette.accent : palette.surface_alt,
                                 color: r.is_player ? accentTextColor : palette.text,
                                 border: `1px solid ${r.is_player ? palette.accent : palette.border}`,
                               }}
                             >
-                              {r.pos}
+                              {dispPos}
                             </span>
                             {posDelta !== 0 && (
                               <span
@@ -721,8 +837,13 @@ export const AllInOneDashboardView: React.FC<{
                             )}
                           </span>
                         </td>
-                        <td className={`${padCell} text-center font-semibold`} style={{ color: 'var(--aio-muted)' }}>
-                          {r.num}
+                        <td className={`${padCell} text-center`}>
+                          <span
+                            className="inline-block min-w-[30px] rounded px-1 py-[1px] text-[0.66rem] font-black"
+                            style={{ background: clsColor, color: contrastTextFor(clsColor) }}
+                          >
+                            #{r.num}
+                          </span>
                         </td>
                         <td className={`${padCell} max-w-[220px]`}>
                           <div className="flex items-center gap-1.5 min-w-0">
@@ -735,6 +856,14 @@ export const AllInOneDashboardView: React.FC<{
                                 style={{ background: 'var(--aio-warn)', color: '#09090b' }}
                               >
                                 PIT
+                              </span>
+                            )}
+                            {r.out_lap && !r.in_pit && (
+                              <span
+                                className="px-1 rounded text-[0.55rem] font-bold shrink-0"
+                                style={{ background: '#2563eb', color: '#ffffff' }}
+                              >
+                                OUT
                               </span>
                             )}
                             {r.towing && (
@@ -759,7 +888,7 @@ export const AllInOneDashboardView: React.FC<{
                           {r.lap}
                         </td>
                         <td
-                          className={`${padCell} text-right font-semibold`}
+                          className={`${padCell} text-right font-bold`}
                           style={{
                             color:
                               tableMode === 'relative' && r.gap_player !== null && Math.abs(r.gap_player) < 1.0 && !r.is_player
@@ -849,11 +978,13 @@ export const AllInOneDashboardView: React.FC<{
           <div className="flex-1 min-h-[120px] p-1.5 relative">
             <TrackMapCanvas
               points={state?.track_map_points ?? null}
-              rivals={state?.standings ?? []}
+              rivals={rawRelative.length ? rawRelative : rawStandings}
               pitExit={pit?.exit_projection ?? null}
               theme={isLight ? 'light' : 'dark'}
               palette={mapPalette}
               showCarNumbers
+              subscribeFast={subscribeFast}
+              recordingProgress={state?.track_map_progress ?? 0}
             />
           </div>
 
@@ -1027,7 +1158,7 @@ export const AllInOneDashboardView: React.FC<{
               <Timer className="w-2.5 h-2.5" />
               Volta Atual
             </div>
-            <div className="text-[1.45rem] font-extrabold tabular leading-tight" style={{ color: 'var(--aio-text)' }}>
+            <div className="text-[1.72rem] font-black tabular leading-tight" style={{ color: 'var(--aio-text)' }}>
               {currentLapDisplay > 0 ? fmtLapShort(currentLapDisplay) : '--:--'}
             </div>
           </div>
@@ -1061,7 +1192,7 @@ export const AllInOneDashboardView: React.FC<{
               <Gauge className="w-2.5 h-2.5" />
               Tempo Previsto
             </div>
-            <div className="text-[1.45rem] font-extrabold tabular leading-tight" style={{ color: deltaColor }}>
+            <div className="text-[1.72rem] font-black tabular leading-tight" style={{ color: deltaColor }}>
               {livePredictedSec ? fmtLap(livePredictedSec) : '-:--.---'}
             </div>
           </div>
@@ -1118,12 +1249,22 @@ export const AllInOneDashboardView: React.FC<{
                     borderColor: isClose ? palette.warn : palette.border,
                   }}
                 >
-                  <div className="flex items-center justify-between text-[0.55rem] font-bold uppercase" style={{ color: 'var(--aio-muted)' }}>
+                  <div className="flex items-center justify-between gap-1 text-[0.55rem] font-bold uppercase" style={{ color: 'var(--aio-muted)' }}>
                     <span>{label}</span>
-                    {car && <span>P{car.pos} #{car.num}</span>}
+                    {car && (
+                      <span
+                        className="px-1 py-[0.5px] rounded-sm font-black"
+                        style={{
+                          background: car.class_color || palette.accent,
+                          color: contrastTextFor(car.class_color || palette.accent),
+                        }}
+                      >
+                        P{isMulticlass ? car.class_pos || car.pos : car.pos} #{car.num}
+                      </span>
+                    )}
                   </div>
                   <div
-                    className="text-[1.15rem] font-extrabold tabular leading-tight"
+                    className="text-[1.35rem] font-black tabular leading-tight"
                     style={{ color: car ? (isClose ? palette.warn : fallbackColor) : palette.muted }}
                   >
                     {car ? fmtGap(gapVal, true) : '—'}
@@ -1161,111 +1302,80 @@ export const AllInOneDashboardView: React.FC<{
             </span>
           </div>
           <div className="grid grid-cols-2 gap-1 flex-1">
-            <TireMiniBox label="FL" corner={tires?.fl} isWet={isWet} />
-            <TireMiniBox label="FR" corner={tires?.fr} isWet={isWet} />
-            <TireMiniBox label="RL" corner={tires?.rl} isWet={isWet} />
-            <TireMiniBox label="RR" corner={tires?.rr} isWet={isWet} />
+            <TireMiniBox label="FL" corner={tires?.fl} isWet={isWet} estimatedWearPct={tires?.estimated_wear_pct} stintLaps={tires?.stint_laps ?? 0} />
+            <TireMiniBox label="FR" corner={tires?.fr} isWet={isWet} estimatedWearPct={tires?.estimated_wear_pct} stintLaps={tires?.stint_laps ?? 0} />
+            <TireMiniBox label="RL" corner={tires?.rl} isWet={isWet} estimatedWearPct={tires?.estimated_wear_pct} stintLaps={tires?.stint_laps ?? 0} />
+            <TireMiniBox label="RR" corner={tires?.rr} isWet={isWet} estimatedWearPct={tires?.estimated_wear_pct} stintLaps={tires?.stint_laps ?? 0} />
           </div>
         </div>
 
         {/* Bloco 5: Detalhes Combustível & Reparos */}
         <div
-          className={`col-span-6 xl:col-span-3 rounded-xl border flex items-stretch gap-2.5 ${cardPad}`}
+          className={`col-span-6 xl:col-span-3 rounded-xl border flex flex-col justify-between gap-1.5 ${cardPad}`}
           style={{ background: 'var(--aio-surface)', borderColor: 'var(--aio-border)' }}
         >
-          <div className="flex-1 min-w-0 flex flex-col justify-between gap-1 text-[0.68rem] tabular">
-            <div className="flex items-center justify-between">
-              <span className="text-[0.55rem] font-bold uppercase tracking-wider" style={{ color: 'var(--aio-muted)' }}>
-                Resumo Estratégia
-              </span>
-              <span className="font-bold" style={{ color: refuelStatusColor }}>
-                {refuelStatusText}
-              </span>
-            </div>
-
-            <div className="space-y-0.5">
-              <div className="flex justify-between">
-                <span style={{ color: 'var(--aio-muted)' }}>Margem</span>
-                <strong
-                  style={{
-                    color:
-                      fuel?.fuel_margin_laps !== null && fuel?.fuel_margin_laps !== undefined
-                        ? fuel.fuel_margin_laps >= 0
-                          ? 'var(--aio-good)'
-                          : 'var(--aio-bad)'
-                        : 'var(--aio-text)',
-                  }}
-                >
-                  {fuel?.fuel_margin_laps !== null && fuel?.fuel_margin_laps !== undefined
-                    ? `${fuel.fuel_margin_laps >= 0 ? '+' : ''}${fuel.fuel_margin_laps.toFixed(1)}v`
-                    : '--'}
-                </strong>
-              </div>
-              <div className="flex justify-between">
-                <span style={{ color: 'var(--aio-muted)' }}>Últ. volta</span>
-                <strong>{fuel?.last_lap_used_l ? `${fuel.last_lap_used_l.toFixed(2)}L` : '--'}</strong>
-              </div>
-              <div className="flex justify-between">
-                <span style={{ color: 'var(--aio-muted)' }}>Tanque cheio</span>
-                <strong>
-                  {fuelMax.toFixed(0)}L{fullTankLaps ? ` · ${fullTankLaps.toFixed(0)}v` : ''}
-                </strong>
-              </div>
-            </div>
-
+          <div className="flex items-baseline justify-between gap-2">
             <div>
-              <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--aio-border)' }}>
-                <div
-                  className="h-full rounded-full"
-                  style={{
-                    width: `${fuelPct}%`,
-                    background: fuelPct <= 15 ? 'var(--aio-bad)' : fuelPct <= 35 ? 'var(--aio-warn)' : 'var(--aio-good)',
-                  }}
-                />
+              <div className="text-[0.55rem] font-bold uppercase tracking-wider" style={{ color: 'var(--aio-muted)' }}>
+                Estratégia · Abastecer
               </div>
-              <div className="flex justify-between text-[0.58rem] mt-0.5" style={{ color: 'var(--aio-muted)' }}>
-                <span>Voltas rest. corr.</span>
-                <span>
-                  {fuel?.race_laps_remaining_est !== null && fuel?.race_laps_remaining_est !== undefined
-                    ? `${fuel.race_laps_remaining_est.toFixed(1)}v`
-                    : '--'}
-                </span>
+              <div className="text-[1.5rem] font-black tabular leading-none mt-0.5" style={{ color: refuelStatusColor }}>
+                {refuelStatusText}
+              </div>
+            </div>
+            <div className="text-right tabular">
+              <div className="text-[0.55rem] font-bold uppercase tracking-wider" style={{ color: 'var(--aio-muted)' }}>
+                Margem
+              </div>
+              <div
+                className="text-[1.1rem] font-black leading-tight"
+                style={{
+                  color:
+                    fuel?.fuel_margin_laps !== null && fuel?.fuel_margin_laps !== undefined
+                      ? fuel.fuel_margin_laps >= 0
+                        ? 'var(--aio-good)'
+                        : 'var(--aio-bad)'
+                      : 'var(--aio-text)',
+                }}
+              >
+                {fuel?.fuel_margin_laps !== null && fuel?.fuel_margin_laps !== undefined
+                  ? `${fuel.fuel_margin_laps >= 0 ? '+' : ''}${fuel.fuel_margin_laps.toFixed(1)}v`
+                  : '--'}
               </div>
             </div>
           </div>
 
-          <div
-            className="w-[82px] shrink-0 rounded-lg border p-1.5 flex flex-col items-center justify-between"
-            style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}
-          >
-            <div className="h-[58px] w-full flex items-center justify-center overflow-hidden">
-              <CarSilhouette
-                category={sess?.car_category ?? 'gt'}
-                repairRequiredSec={diag?.pit_repair_left_sec ?? 0}
-                repairOptionalSec={diag?.pit_opt_repair_left_sec ?? 0}
-                theme={isLight ? 'light' : 'dark'}
-                size="fluid"
-              />
-            </div>
-            <div className="w-full text-center leading-tight">
-              <div className="text-[0.5rem] font-bold uppercase flex items-center justify-center gap-0.5" style={{ color: 'var(--aio-muted)' }}>
-                <Wrench className="w-2.5 h-2.5" />
-                Reparo
-              </div>
-              <div
-                className="text-[0.65rem] font-extrabold tabular"
+          <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--aio-border)' }}>
+            <div
+              className="h-full rounded-full"
+              style={{
+                width: `${fuelPct}%`,
+                background: fuelPct <= 15 ? 'var(--aio-bad)' : fuelPct <= 35 ? 'var(--aio-warn)' : 'var(--aio-good)',
+              }}
+            />
+          </div>
+
+          <div className="flex items-center justify-between text-[0.65rem] tabular">
+            <span style={{ color: 'var(--aio-muted)' }}>
+              Últ: <strong style={{ color: 'var(--aio-text)' }}>{fuel?.last_lap_used_l ? `${fuel.last_lap_used_l.toFixed(2)}L` : '--'}</strong> · Cheio: <strong style={{ color: 'var(--aio-text)' }}>{fuelMax.toFixed(0)}L{fullTankLaps ? ` (${fullTankLaps.toFixed(0)}v)` : ''}</strong>
+            </span>
+            {((diag?.pit_repair_left_sec ?? 0) > 0 || (diag?.pit_opt_repair_left_sec ?? 0) > 0 || sess?.active_flags?.includes('repair')) ? (
+              <span
+                className="px-1.5 py-[1px] rounded font-extrabold flex items-center gap-1"
                 style={{
-                  color:
-                    (diag?.pit_repair_left_sec ?? 0) > 0
-                      ? 'var(--aio-bad)'
-                      : (diag?.pit_opt_repair_left_sec ?? 0) > 0
-                      ? 'var(--aio-warn)'
-                      : 'var(--aio-good)',
+                  background: (diag?.pit_repair_left_sec ?? 0) > 0 || sess?.active_flags?.includes('repair') ? 'var(--aio-bad)' : 'var(--aio-warn)',
+                  color: (diag?.pit_repair_left_sec ?? 0) > 0 || sess?.active_flags?.includes('repair') ? '#ffffff' : '#09090b',
                 }}
               >
+                <Wrench className="w-2.5 h-2.5" />
                 {fmtDurationMMSS(diag?.pit_repair_left_sec ?? 0)} / {fmtDurationMMSS(diag?.pit_opt_repair_left_sec ?? 0)}
-              </div>
-            </div>
+              </span>
+            ) : (
+              <span className="font-bold flex items-center gap-1" style={{ color: 'var(--aio-good)' }}>
+                <Wrench className="w-2.5 h-2.5" />
+                Sem danos
+              </span>
+            )}
           </div>
         </div>
       </section>

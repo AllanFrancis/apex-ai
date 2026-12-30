@@ -15,34 +15,33 @@ html, body {
 .hidden { opacity: 0; pointer-events: none; transition: opacity 0.14s ease; }
 .visible { opacity: 1; transition: opacity 0.14s ease; }
 
-#root { width: 100%; border-radius: 4px; overflow: hidden; }
-.top { display:flex; align-items:center; justify-content:space-between; background:rgba(12,14,18,0.96); padding:5px 10px; font-size:14px; font-weight:500; }
-.cls { display:flex; align-items:center; background:rgba(16,18,22,0.95); border-top:2px solid #f5f5f5; font-size:12px; }
-.cls-tag { background:#fff; color:#0b0c0f; font-weight:700; padding:3px 10px; min-width:128px; }
-.cls-meta { display:flex; align-items:center; gap:8px; padding:0 10px; flex:1; }
-.sof-box { border:1px solid #9ca3af; border-radius:2px; padding:0 4px; font-size:10px; font-weight:700; color:#e5e7eb; }
-.hdr-cols { display:flex; align-items:center; color:#d4d4d8; font-size:11px; font-weight:500; padding-right:6px; }
+#root { width: 100%; border-radius: 5px; overflow: hidden; background: rgba(8,10,14,0.94); border: 1px solid rgba(255,255,255,0.08); }
+.top { display:flex; align-items:center; justify-content:space-between; background:rgba(8,10,14,0.98); padding:4px 10px; font-size:13px; font-weight:600; border-bottom:1px solid rgba(255,255,255,0.09); }
+.cls { display:flex; align-items:center; background:rgba(11,13,18,0.98); border-bottom:1.5px solid #38bdf8; font-size:11px; height:21px; }
+.cls-tag { font-weight:700; padding:0 9px; min-width:118px; height:100%; display:flex; align-items:center; letter-spacing:0.03em; text-transform:uppercase; }
+.cls-meta { display:flex; align-items:center; gap:7px; padding:0 9px; flex:1; color:#e2e8f0; font-weight:600; font-size:10px; }
+.hdr-cols { display:flex; align-items:center; color:#cbd5e1; font-size:9.5px; font-weight:700; letter-spacing:0.04em; padding-right:4px; }
 .hdr-cols span { text-align:center; }
-.row { display:flex; align-items:center; height:24px; border-bottom:1px solid rgba(82,88,98,0.65); font-size:13px; }
-.row.even { background:rgba(36,40,47,0.92); }
-.row.odd { background:rgba(48,53,62,0.92); }
-.row.player { background:rgba(156,122,22,0.94); font-weight:600; }
-.c-pos { width:26px; text-align:center; }
-.c-chg { width:30px; height:23px; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:600; gap:2px; }
-.chg-up { background:rgba(62,122,68,0.95); }
-.chg-dn { background:rgba(142,70,62,0.95); }
-.c-num { width:40px; height:23px; background:#fff; color:#0a0a0c; font-weight:700; display:flex; align-items:center; justify-content:center; font-size:12px; }
-.c-flg { width:28px; display:flex; justify-content:center; }
-.c-flg svg { width:20px; height:13px; border-radius:1.5px; display:block; }
-.c-name { flex:1; min-width:80px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:0 6px; }
-.logo { width:22px; height:17px; object-fit:contain; margin-right:6px; flex-shrink:0; }
-.pill { width:126px; height:18px; border:1.2px solid; border-radius:4px; display:flex; align-items:center; justify-content:space-around; font-size:11px; font-weight:500; margin-right:6px; flex-shrink:0; }
-.c-gap { width:42px; text-align:center; font-size:12px; }
-.c-last { width:64px; text-align:center; font-size:12px; }
-.c-delta { width:44px; text-align:center; font-size:12px; }
-.c-stint { width:44px; display:flex; align-items:center; justify-content:center; gap:4px; font-size:12px; color:#facc15; padding-right:4px; }
-.tire { width:16px; height:16px; border:1.5px solid; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:9px; font-weight:700; }
-.sep { height:14px; background:rgba(18,22,28,0.94); color:#9ca3af; font-size:10px; display:flex; align-items:center; justify-content:center; }
+.row { display:flex; align-items:center; height:24px; border-bottom:1px solid rgba(255,255,255,0.07); font-size:12.5px; position:relative; }
+.row.even { background:rgba(14,17,22,0.96); }
+.row.odd { background:rgba(19,23,30,0.96); }
+.row.player { background:rgba(176,122,16,0.96); font-weight:700; }
+.c-bar { width:3px; height:100%; flex-shrink:0; }
+.c-pos { width:24px; text-align:center; font-weight:600; }
+.c-chg { width:26px; height:22px; display:flex; align-items:center; justify-content:center; font-size:10px; font-weight:700; gap:1px; }
+.chg-up { background:rgba(22,120,62,0.95); }
+.chg-dn { background:rgba(160,48,48,0.95); }
+.c-num { width:36px; height:22px; font-weight:700; display:flex; align-items:center; justify-content:center; font-size:11.5px; flex-shrink:0; }
+.c-flg { width:24px; display:flex; justify-content:center; }
+.c-flg svg { width:18px; height:12px; border-radius:1.5px; display:block; }
+.c-name { flex:1; min-width:74px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:0 5px; font-weight:500; }
+.logo { width:20px; height:15px; object-fit:contain; margin-right:4px; flex-shrink:0; }
+.pill { width:78px; height:17px; border:1.1px solid; border-radius:3.5px; display:flex; align-items:center; justify-content:space-around; font-size:9.5px; font-weight:600; margin-right:4px; flex-shrink:0; }
+.c-best { width:60px; text-align:center; font-size:11px; color:#e2e8f0; }
+.c-last { width:58px; text-align:center; font-size:11px; color:#cbd5e1; }
+.c-gap { width:42px; text-align:center; font-size:11px; font-weight:600; }
+.c-stint { width:46px; display:flex; align-items:center; justify-content:center; gap:3px; font-size:11px; font-weight:600; color:#facc15; padding-right:4px; }
+.tire { width:14px; height:14px; border:1.4px solid; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:8px; font-weight:700; }
 </style></head><body><div id="root" class="hidden"></div><script>
 
 const API_BASE = 'http://127.0.0.1:4747';
@@ -75,14 +74,25 @@ function flagSvg(cc) {
   if (c === 'AU' || c === 'NZ') return `<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#00247d"/><rect width="10" height="8" fill="#012169"/><path d="M5,0 V8 M0,4 H10" stroke="#fff" stroke-width="2"/><path d="M5,0 V8 M0,4 H10" stroke="#c8102e" stroke-width="1"/></svg>`;
   return `<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#1e293b"/><text x="12" y="11" fill="#cbd5e1" font-size="8" font-weight="700" text-anchor="middle">${c.slice(0,2)}</text></svg>`;
 }
+function contrastFg(hex) {
+  const c = String(hex || '#38bdf8').replace('#','');
+  if (c.length !== 6) return '#090b0f';
+  const r = parseInt(c.slice(0,2),16), g = parseInt(c.slice(2,4),16), b = parseInt(c.slice(4,6),16);
+  return (0.299*r + 0.587*g + 0.114*b) > 135 ? '#090b0f' : '#f8fafc';
+}
 function licPillHtml(r) {
   const [bg, brd, fg] = LIC_PALETTE[r.lic_letter] || LIC_PALETTE.R;
+  const noIr = !r.ir_k || r.ir_k === '-.-k' || r.ir_k === '--';
+  if (noIr) {
+    const shortLic = (!r.lic_str || String(r.lic_str).endsWith('0.0')) ? `${r.lic_letter || 'R'} --` : r.lic_str;
+    return `<div class="pill" style="background:${bg};border-color:${brd};color:${fg}"><span>${shortLic}</span></div>`;
+  }
   let dTxt = '', dCol = fg;
   if (r.ir_delta !== null && r.ir_delta !== undefined) {
     dTxt = r.ir_delta >= 0 ? `+${r.ir_delta}` : `${r.ir_delta}`;
     dCol = r.ir_delta > 0 ? '#86efac' : (r.ir_delta < 0 ? '#fca5a5' : fg);
   }
-  return `<div class="pill" style="background:${bg};border-color:${brd};color:${fg}"><span>${r.lic_str}</span><span>${r.ir_k}</span><span style="color:${dCol}">${dTxt}</span></div>`;
+  return `<div class="pill" style="background:${bg};border-color:${brd};color:${fg}"><span>${r.lic_letter || r.lic_str}</span><span>${r.ir_k}</span>${dTxt ? `<span style="color:${dCol}">${dTxt}</span>` : ''}</div>`;
 }
 function tireBadgeHtml(tire) {
   const [col, ch] = TIRE_MAP[tire] || TIRE_MAP.S;
@@ -125,48 +135,83 @@ function startLoop(onState, onDisconnect, liveMs, retryMs = 350) {
   step();
 }
 
-function selectRows(all, maxRows) {
-  if (all.length <= maxRows) return all;
-  const pIdx = all.findIndex(r => r.is_player);
-  if (pIdx === -1 || pIdx < maxRows) return all.slice(0, maxRows);
-  const top = all.slice(0, 3);
-  const rem = Math.max(3, maxRows - 3);
-  let s = Math.max(3, pIdx - Math.floor(rem / 2));
-  let e = s + rem;
-  if (e > all.length) { e = all.length; s = Math.max(3, e - rem); }
-  return [...top, {sep:true}, ...all.slice(s, e)];
+function buildItems(all, maxRows) {
+  const groups = new Map();
+  for (const r of all) {
+    const cid = r.class_id || r.class_name || 0;
+    if (!groups.has(cid)) groups.set(cid, []);
+    groups.get(cid).push(r);
+  }
+  if (groups.size <= 1) return { mc: false, items: all.slice(0, maxRows) };
+  const order = [...groups.keys()].sort((a, b) => Math.min(...groups.get(a).map(x => x.pos || 999)) - Math.min(...groups.get(b).map(x => x.pos || 999)));
+  const player = all.find(r => r.is_player);
+  const pCid = player ? (player.class_id || player.class_name || 0) : null;
+  const pick = new Set();
+  if (player) pick.add(player.car_idx ?? `${player.pos}-${player.num}`);
+  for (const cid of order) {
+    if (pick.size < maxRows) {
+      const g = groups.get(cid);
+      pick.add(g[0].car_idx ?? `${g[0].pos}-${g[0].num}`);
+    }
+  }
+  for (const cid of order) {
+    if (cid === pCid) continue;
+    for (const r of groups.get(cid).slice(1, 3)) {
+      if (pick.size < maxRows) pick.add(r.car_idx ?? `${r.pos}-${r.num}`);
+    }
+  }
+  if (pCid !== null && groups.has(pCid)) {
+    for (const r of groups.get(pCid)) {
+      if (pick.size < maxRows) pick.add(r.car_idx ?? `${r.pos}-${r.num}`);
+    }
+  }
+  for (const cid of order) {
+    for (const r of groups.get(cid)) {
+      if (pick.size < maxRows) pick.add(r.car_idx ?? `${r.pos}-${r.num}`);
+    }
+  }
+  const items = [];
+  for (const cid of order) {
+    const g = groups.get(cid);
+    const sel = g.filter(r => pick.has(r.car_idx ?? `${r.pos}-${r.num}`));
+    if (!sel.length) continue;
+    items.push({ hdr: true, name: g[0].class_name || 'Class', color: g[0].class_color || '#38bdf8', count: g.length });
+    for (const r of sel) items.push(r);
+  }
+  return { mc: true, items };
 }
 const root = document.getElementById('root');
-function hideOverlay() {
-  root.className = 'hidden';
-}
+function hideOverlay() { root.className = 'hidden'; }
 function renderState(st) {
-  if ((!st.connected && !PREVIEW) || !st.standings.length) {
-    hideOverlay(); return;
-  }
+  if ((!st.connected && !PREVIEW) || !st.standings.length) { hideOverlay(); return; }
   root.className = 'visible';
   const lapTxt = st.laps_total ? `Lap ${st.lap}/~${st.laps_total}` : `Lap ${st.lap}`;
-  const clsName = st.standings[0]?.class_name || 'Class';
-  const player = st.standings.find(r => r.is_player);
-  const pLast = player?.last_sec;
-  const rows = selectRows(st.standings, 10);
+  const { mc, items } = buildItems(st.standings, 12);
+  const isRace = String(st.session_type || '').toLowerCase().includes('race');
+  const bestOverall = Math.min(...st.standings.map(r => r.best_sec || 99999));
+  const hdrCols = `<div class="hdr-cols"><span style="width:60px">BEST</span><span style="width:58px">LAST</span><span style="width:42px">GAP</span><span style="width:46px">STINT</span></div>`;
   let html = `<div class="top"><span>${st.session_type}</span><span>${lapTxt}</span><span>${st.time_str}</span></div>`;
-  html += `<div class="cls"><span class="cls-tag">${clsName}</span><span class="cls-meta"><span class="sof-box">SOF</span><span>${st.sof_k}</span><span>· ${st.total_cars}</span></span><div class="hdr-cols"><span style="width:42px">GAP</span><span style="width:64px">LAST</span><span style="width:44px">DELTA</span><span style="width:44px">STINT</span></div></div>`;
-  let ri = 0;
-  for (const r of rows) {
-    if (r.sep) { html += `<div class="sep">· · ·</div>`; continue; }
+  if (!mc) {
+    const cName = st.standings[0]?.class_name || 'Class';
+    const cCol = st.standings[0]?.class_color || '#38bdf8';
+    html += `<div class="cls" style="border-bottom-color:${cCol}"><span class="cls-tag" style="background:${cCol};color:${contrastFg(cCol)}">${cName}</span><span class="cls-meta">SOF ${st.sof_k} · ${st.total_cars}</span>${hdrCols}</div>`;
+  }
+  let ri = 0, firstHdr = true;
+  for (const r of items) {
+    if (r.hdr) {
+      html += `<div class="cls" style="border-bottom-color:${r.color}"><span class="cls-tag" style="background:${r.color};color:${contrastFg(r.color)}">${r.name}</span><span class="cls-meta">${r.count} carros</span>${firstHdr ? hdrCols : ''}</div>`;
+      firstHdr = false;
+      continue;
+    }
     const cls = r.is_player ? 'player' : (ri % 2 === 0 ? 'even' : 'odd');
     ri++;
+    const cCol = r.class_color || '#38bdf8';
+    const dispPos = mc ? (r.class_pos || r.pos) : r.pos;
     const chg = r.pos_delta > 0 ? `<span class="c-chg chg-up">▲${r.pos_delta}</span>` : (r.pos_delta < 0 ? `<span class="c-chg chg-dn">▼${Math.abs(r.pos_delta)}</span>` : `<span class="c-chg"></span>`);
-    const gap = r.pos === 1 ? `L${r.lap || st.lap}` : (r.gap_leader !== null ? r.gap_leader.toFixed(1) : '-');
-    let dHtml = '';
-    if (!r.is_player && pLast && r.last_sec) {
-      const diff = r.last_sec - pLast;
-      const dc = diff >= 0 ? '#4ade80' : '#f87171';
-      dHtml = `<span style="color:${dc}">${diff >= 0 ? '+' : ''}${diff.toFixed(1)}</span>`;
-    }
-    const stint = r.towing ? `<span style="background:#7f1d1d;color:#fecaca;padding:0 3px;border-radius:2px;font-size:10px">TOW</span>` : (r.in_pit ? `<span style="background:#78350f;color:#fde68a;padding:0 3px;border-radius:2px;font-size:10px">PIT</span>` : `${tireBadgeHtml(r.tire)}<span>L${r.stint}</span>`);
-    html += `<div class="row ${cls}"><span class="c-pos">${r.pos}</span>${chg}<span class="c-num">#${r.num}</span><span class="c-flg">${flagSvg(r.cc)}</span><span class="c-name">${r.name}</span>${logoHtml(r)}${licPillHtml(r)}<span class="c-gap">${gap}</span><span class="c-last">${r.last}</span><span class="c-delta">${dHtml}</span><span class="c-stint">${stint}</span></div>`;
+    const gap = dispPos === 1 ? (isRace ? `L${r.lap || st.lap}` : '0.0') : (r.gap_leader !== null && r.gap_leader !== undefined ? (r.gap_leader > 0 ? `+${r.gap_leader.toFixed(1)}` : '0.0') : '--');
+    const bCol = (r.best_sec && Math.abs(r.best_sec - bestOverall) < 0.005) ? '#d8b4fe' : '#e2e8f0';
+    const stint = r.towing ? `<span style="background:#dc2626;color:#fff;padding:0 3px;border-radius:2px;font-size:9px">TOW</span>` : (r.in_pit ? `<span style="background:#ea580c;color:#fff;padding:0 3px;border-radius:2px;font-size:9px">PIT</span>` : (r.out_lap ? `<span style="background:#2563eb;color:#fff;padding:0 3px;border-radius:2px;font-size:9px">OUT</span>` : `${tireBadgeHtml(r.tire)}<span>L${r.stint}</span>`));
+    html += `<div class="row ${cls}"><span class="c-bar" style="background:${r.is_player ? '#fde047' : cCol}"></span><span class="c-pos">${dispPos}</span>${chg}<span class="c-num" style="background:${cCol};color:${contrastFg(cCol)}">#${r.num}</span><span class="c-flg">${flagSvg(r.cc)}</span><span class="c-name">${r.name}</span>${logoHtml(r)}${licPillHtml(r)}<span class="c-best" style="color:${bCol}">${r.best || '-:--.---'}</span><span class="c-last">${r.last}</span><span class="c-gap">${gap}</span><span class="c-stint">${stint}</span></div>`;
   }
   root.innerHTML = html;
 }

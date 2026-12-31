@@ -19,6 +19,7 @@ from src.telemetry.irating_calc import (
     resolve_country_iso,
 )
 from src.telemetry.state import (
+    LAP_START_MAX_PCT,
     CarDiagnosticsState,
     DriverInputState,
     FuelState,
@@ -513,10 +514,12 @@ class IRacingClient(TelemetryClient):
             and 0.0 <= lap_dist_pct < 0.15
         )
 
+        # App aberto ou sessao trocada no meio da volta: o que falta dela nao e uma volta inteira
+        partial_lap = not 0.0 <= lap_dist_pct <= LAP_START_MAX_PCT
         if self._last_lap_seen == -1:
             self._last_lap_seen = current_lap
             self._lap_start_fuel_l = fuel_level_l
-            self._current_lap_dirty_fuel = dirty_tick
+            self._current_lap_dirty_fuel = dirty_tick or partial_lap
         elif current_lap > self._last_lap_seen or wrapped_finish:
             if (
                 self._lap_start_fuel_l is not None
@@ -537,7 +540,7 @@ class IRacingClient(TelemetryClient):
             self._last_lap_seen = current_lap
             self._lap_start_fuel_l = fuel_level_l
             self._stint_laps = 0
-            self._current_lap_dirty_fuel = dirty_tick
+            self._current_lap_dirty_fuel = dirty_tick or partial_lap
 
         self._last_player_dist_pct = lap_dist_pct
         self._was_on_pit_road = on_pit_road

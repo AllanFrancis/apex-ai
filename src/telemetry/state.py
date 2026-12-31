@@ -652,6 +652,23 @@ def decode_session_flags(raw_flags: int) -> list[str]:
     return flags
 
 
+# Volta vista pela primeira vez depois deste ponto da pista e um pedaco: o consumo dela nao serve de media
+LAP_START_MAX_PCT = 0.02
+
+
+def _laps_until_time_ends(state: RaceState, ref_lap: float) -> float:
+    """Voltas que o piloto ainda da ate a bandeirada de uma corrida por tempo, no ritmo do lider."""
+    player_dist = max(0.0, min(0.999, float(state.timing.lap_dist_pct or 0.0)))
+    if state.leader_lap_dist_pct is not None and 0.0 <= state.leader_lap_dist_pct < 1.0:
+        leader_dist = float(state.leader_lap_dist_pct)
+    else:
+        leader_dist = player_dist
+    leader_time_to_sf = max(0.0, 1.0 - leader_dist) * ref_lap
+    time_after_sf = max(0.0, float(state.session_time_remain_sec or 0.0) - leader_time_to_sf)
+    full_laps_after = math.ceil(time_after_sf / ref_lap) if time_after_sf > 0.05 else 0
+    return max(0.0, 1.0 - player_dist) + full_laps_after
+
+
 def compute_fuel_strategy(state: RaceState, extra_laps_margin: float = 0.8) -> dict[str, Any]:
     """Calcula voltas restantes, combustivel necessario e autonomia ate o fim seguindo regras do iRacing."""
     avg = state.fuel.avg_per_lap_l
@@ -685,17 +702,11 @@ def compute_fuel_strategy(state: RaceState, extra_laps_margin: float = 0.8) -> d
             race_laps_rem = max(0.0, float(state.session_laps_remain) - player_dist)
         else:
             race_laps_rem = float(state.session_laps_remain)
+        # Corrida com os dois limites. Antes da largada, ou zerado, o relogio nao diz quanto falta de corrida
+        if ref_lap is not None and state.session_state == 4 and (state.session_time_remain_sec or 0.0) > 0.0:
+            race_laps_rem = min(race_laps_rem, _laps_until_time_ends(state, ref_lap))
     elif state.session_time_remain_sec is not None and ref_lap is not None and ref_lap > 10.0:
-        player_dist = max(0.0, min(0.999, float(state.timing.lap_dist_pct or 0.0)))
-        player_rem_lap = max(0.0, 1.0 - player_dist)
-        if state.leader_lap_dist_pct is not None and 0.0 <= state.leader_lap_dist_pct < 1.0:
-            leader_dist = float(state.leader_lap_dist_pct)
-        else:
-            leader_dist = player_dist
-        leader_time_to_sf = max(0.0, 1.0 - leader_dist) * ref_lap
-        time_after_sf = max(0.0, float(state.session_time_remain_sec) - leader_time_to_sf)
-        full_laps_after = math.ceil(time_after_sf / ref_lap) if time_after_sf > 0.05 else 0
-        race_laps_rem = player_rem_lap + full_laps_after
+        race_laps_rem = _laps_until_time_ends(state, ref_lap)
 
     if avg is None or avg <= 0.0 or race_laps_rem is None:
         return {

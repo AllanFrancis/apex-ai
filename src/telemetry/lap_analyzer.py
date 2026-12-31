@@ -10,7 +10,7 @@ import time
 from typing import Any
 
 from src.telemetry.session_store import SessionStore
-from src.telemetry.state import RaceState, TrackSurface
+from src.telemetry.state import LAP_START_MAX_PCT, RaceState, TrackSurface
 
 
 @dataclass(slots=True)
@@ -75,6 +75,16 @@ class LapRecord:
     corners: list[CornerPass] = field(default_factory=list)
 
 
+def _lap_start_fuel(state: RaceState) -> float | None:
+    """Combustivel no inicio da volta, ou None se ela ja ia no meio: o que falta nao e consumo de volta inteira."""
+    return state.fuel.level_l if 0.0 <= state.timing.lap_dist_pct <= LAP_START_MAX_PCT else None
+
+
+def _is_neutralized(state: RaceState) -> bool:
+    """Volta em ritmo lento por regra (caution, aquecimento ou apresentacao): gasta menos que uma de corrida."""
+    return state.session_state in (2, 3) or bool({"caution", "caution_waving"} & set(state.active_flags))
+
+
 class LapCornerAnalyzer:
     """Gravador de telemetria 60 Hz + detector automatico de curvas/apex + coach anti-spam.
 
@@ -123,6 +133,7 @@ class LapCornerAnalyzer:
         self._current_lap_had_pit: bool = False
         self._current_lap_had_offtrack: bool = False
         self._current_lap_had_reset: bool = False
+        self._current_lap_neutralized: bool = False
         self._lap_start_fuel: float | None = None
         self._lap_wall_start: float = 0.0
         self._last_dist_pct: float = 0.0
@@ -197,6 +208,7 @@ class LapCornerAnalyzer:
             self._current_lap_had_pit = False
             self._current_lap_had_offtrack = False
             self._current_lap_had_reset = False
+            self._current_lap_neutralized = False
             self._lap_start_fuel = None
             self._lap_wall_start = 0.0
             self._last_dist_pct = 0.0
@@ -297,7 +309,8 @@ class LapCornerAnalyzer:
             if self._current_lap == -1:
                 self._current_lap = lap
                 self._virtual_lap = max(1, lap) if lap > 0 else 1
-                self._lap_start_fuel = state.fuel.level_l
+                self._lap_start_fuel = _lap_start_fuel(state)
+                self._current_lap_neutralized = False
                 self._lap_wall_start = now_mono
                 self._last_dist_pct = dist
                 self._last_lap_time_sample = cur_lt
@@ -322,6 +335,7 @@ class LapCornerAnalyzer:
                 self._current_lap_had_reset = False
                 self._evaluated_corners_this_lap.clear()
                 self._lap_start_fuel = state.fuel.level_l
+                self._current_lap_neutralized = False
                 self._lap_wall_start = now_mono
                 self._last_lap_time_sample = cur_lt
                 if prev_peak > 10.0 and dist < 0.15 and cur_lt >= prev_peak - 2.0:
@@ -338,7 +352,8 @@ class LapCornerAnalyzer:
                 self._awaiting_lap_time_reset = False
                 self._prev_lap_peak_lt = 0.0
                 self._evaluated_corners_this_lap.clear()
-                self._lap_start_fuel = state.fuel.level_l
+                self._lap_start_fuel = _lap_start_fuel(state)
+                self._current_lap_neutralized = False
                 self._lap_wall_start = now_mono
                 self._last_lap_time_sample = cur_lt
             else:
@@ -367,6 +382,8 @@ class LapCornerAnalyzer:
 
             if in_pit:
                 self._current_lap_had_pit = True
+            if _is_neutralized(state):
+                self._current_lap_neutralized = True
             if state.incidents.track_surface == TrackSurface.OFF_TRACK:
                 self._current_lap_had_offtrack = True
 
@@ -426,7 +443,8 @@ class LapCornerAnalyzer:
         self._awaiting_lap_time_reset = False
         self._prev_lap_peak_lt = 0.0
         self._evaluated_corners_this_lap.clear()
-        self._lap_start_fuel = state.fuel.level_l
+        self._lap_start_fuel = _lap_start_fuel(state)
+        self._current_lap_neutralized = False
         self._lap_wall_start = time.monotonic()
 
     def _record_after_checkered_unlocked(self, state: RaceState) -> None:
@@ -460,6 +478,8 @@ class LapCornerAnalyzer:
                 surface = state.incidents.track_surface
                 if in_pit:
                     self._current_lap_had_pit = True
+                if _is_neutralized(state):
+                    self._current_lap_neutralized = True
                 if surface == TrackSurface.OFF_TRACK:
                     self._current_lap_had_offtrack = True
                 # O cronometro pode zerar 1-2 ticks antes da linha: esses ticks nao entram na volta
@@ -531,7 +551,8 @@ class LapCornerAnalyzer:
             return
 
         fuel_used = None
-        if self._lap_start_fuel is not None and not self._current_lap_had_pit and full_lap:
+        countable = full_lap and not self._current_lap_had_pit and not self._current_lap_neutralized
+        if self._lap_start_fuel is not None and countable:
             diff = self._lap_start_fuel - next_state.fuel.level_l
             if 0.05 < diff < 25.0:
                 fuel_used = round(diff, 3)

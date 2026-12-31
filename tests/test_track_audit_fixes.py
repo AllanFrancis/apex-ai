@@ -188,7 +188,7 @@ def test_iracing_client_updates_session_type_on_session_num_change_and_counts_la
     assert client._session_type == "Race"
 
     # Mesmo com Lap travado em 0, cruzar linha de chegada (0.95 -> 0.02) conta stint_laps e consumo
-    client._update_lap_and_fuel_metrics(0, 44.0, None, False, False, lap_dist_pct=0.10)
+    client._update_lap_and_fuel_metrics(0, 44.0, None, False, False, lap_dist_pct=0.01)
     client._update_lap_and_fuel_metrics(0, 43.2, None, False, False, lap_dist_pct=0.95)
     client._update_lap_and_fuel_metrics(0, 43.1, None, False, False, lap_dist_pct=0.02)
     assert client._stint_laps == 1

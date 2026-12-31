@@ -446,7 +446,7 @@ def test_fn1_fn2_fuel_calculation_leader_rule_dirty_laps_and_sprint_query() -> N
         "FuelLevel": 30.0,
         "FuelUsePerHour": 999.0,  # kg/h instant value must NOT contaminate avg_per_lap_l
         "Lap": 1,
-        "LapDistPct": 0.1,
+        "LapDistPct": 0.0,  # visto desde a linha: telemetria/consumo-volta-valida
         "LapLastLapTime": 90.0,
         "LapBestLapTime": 90.0,
     }

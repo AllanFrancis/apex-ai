@@ -27,3 +27,4 @@ apex_ai.instance.json
 models/
 frontend/node_modules/
 frontend/dist/
+cache/*

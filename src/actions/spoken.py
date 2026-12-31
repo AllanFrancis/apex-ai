@@ -6,6 +6,7 @@ from src.telemetry.state import RaceState
 
 # Abertura da confirmacao: a chave do catalogo de falas, sorteada sem repetir a ultima.
 CONFIRM_KEY = "confirm_open"
+AI_OFFLINE_KEY = "ai_offline"
 
 _WHEEL_NAMES = {
     "lf": "dianteiro esquerdo",
@@ -132,6 +133,30 @@ def reply(done: list[str], problems: list[str], rest_cleared: bool = False) -> s
     """No maximo duas frases: o que foi feito e, juntos, os problemas."""
     parts = [confirmation(done, rest_cleared)] if done else []
     return " ".join(p for p in (*parts, one_sentence(problems)) if p)
+
+
+def request_error(done: list[str]) -> str:
+    """Erro no meio de um pedido, numa frase so: o que ficou feito antes dele, ou que nada foi feito."""
+    if done:
+        return f"Deu erro no meio do pedido e parei: ficou só {join_and(done)}."
+    return "Deu erro no pedido e não fiz nada dele."
+
+
+def catalog_phrase(key: str, **fields: str) -> str:
+    """Versao sorteada de uma fala do catalogo, ja marcada como dita (para texto que vira resposta)."""
+    book = alerts.PHRASE_BOOK
+    version = book.pick(key)
+    book.mark(key, version)
+    return version.format(**fields)
+
+
+def ai_offline() -> str:
+    """Sem IA: diz isso e o que continua funcionando, sem mandar o piloto a tela nenhuma."""
+    return catalog_phrase(AI_OFFLINE_KEY)
+
+
+def is_ai_offline(text: str) -> bool:
+    return any(text in alerts.phrase_versions(AI_OFFLINE_KEY, style) for style in alerts.ENGINEER_STYLE_LABELS)
 
 
 def pit_plan_items(state: RaceState) -> list[str]:

@@ -84,6 +84,11 @@ _T = TypeVar("_T")
 
 _READ_RETRY_SEC = 1.0
 _READ_FAILURES_TO_DISCONNECT = 3
+# Retornos ao piloto quando ele fala e nada acontece: chave na fila e intervalo minimo de cada um.
+FEEDBACK_KEY_PREFIX = "feedback_"
+WAKE_ACK_COOLDOWN_SEC = 5.0
+NOT_UNDERSTOOD_COOLDOWN_SEC = 4.0
+PTT_NO_SIM_COOLDOWN_SEC = 30.0
 _SAME_ERROR_QUIET_SEC = 300.0
 
 
@@ -498,6 +503,7 @@ class RaceEngineerApp:
             should_listen=lambda: self.latest_state.connected,
             should_pause_wake=lambda: self.audio.is_speaking,
             on_barge_in=self._on_voice_barge_in,
+            on_feedback=self._on_voice_feedback,
             get_spoken_text=lambda: self.audio.current_text,
         )
         self.ptt = PushToTalkMonitor(
@@ -607,6 +613,14 @@ class RaceEngineerApp:
             }
 
     def _apply_volume_action(self, mode: str, value: int) -> int:
+        before_pct = self.audio.volume_pct
+        new_pct = self._change_volume(mode, value)
+        if new_pct == 0 and before_pct > 0:
+            # voz/volume-e-mudo: a confirmacao do pedido ainda toca, no volume de antes
+            self.audio.allow_farewell(before_pct / 100.0)
+        return new_pct
+
+    def _change_volume(self, mode: str, value: int) -> int:
         if mode == "set":
             if value < 0:
                 if self.audio.volume_pct == 0:
@@ -837,7 +851,7 @@ class RaceEngineerApp:
         # alertas/nome-fora-do-disco: no app instalado a saida padrao e um arquivo de log
         print(f"\n[RADIO] ({key}) {scrub_driver_name(text)}", flush=True)
         self._add_feed("radio", f"RÁDIO · {key}", text)
-        if key and not key.startswith("ai_reply_") and not key.startswith("voice_sample_"):
+        if key and not key.startswith(("ai_reply_", "voice_sample_", FEEDBACK_KEY_PREFIX)):
             self.strategist.record_radio_callout(self.latest_state, key, text)
 
     def _on_voice_barge_in(self) -> None:
@@ -1001,6 +1015,32 @@ class RaceEngineerApp:
             return False, spoken.NOTHING_TO_UNDO
         return True, f"Desfeito: {spoken.join_and(restored_parts)}."
 
+    def _say_feedback(self, phrase_key: str, cooldown_sec: float, **fields: str) -> str | None:
+        """Retorno curto ao piloto, com limite de repeticao por chave. Devolve o texto aceito pela fila."""
+        version = PHRASE_BOOK.pick(phrase_key)
+        text = version.format(**fields)
+        accepted = self.audio.enqueue_tts(
+            text=text,
+            key=f"{FEEDBACK_KEY_PREFIX}{phrase_key}",
+            priority=AlertPriority.NORMAL,
+            cooldown_sec=cooldown_sec,
+            category="ai",  # resposta ao piloto: nao espera o cooldown global, so o da propria chave
+        )
+        if not accepted:
+            return None
+        PHRASE_BOOK.mark(phrase_key, version)
+        return text
+
+    def _on_voice_feedback(self, reason: str, heard: str) -> str | None:
+        """A escuta avisa que o piloto falou e nada vai acontecer; devolve o que o engenheiro respondeu."""
+        if not self.latest_state.connected:
+            return None
+        if reason == "wake_only":
+            return self._say_feedback("wake_ack", WAKE_ACK_COOLDOWN_SEC, piloto=PHRASE_BOOK.driver_call)
+        if reason == "not_understood":
+            return self._say_feedback("not_understood", NOT_UNDERSTOOD_COOLDOWN_SEC)
+        return None
+
     def _on_voice_command(self, command: str) -> None:
         if not self.latest_state.connected:
             return
@@ -1011,6 +1051,9 @@ class RaceEngineerApp:
 
     def _on_ptt_press(self) -> None:
         if not self.latest_state.connected:
+            # voz/surdo-sem-simulador: nada e gravado, mas o aperto do botao ganha um aviso
+            if self.voice is not None and self.voice.is_running:
+                self._say_feedback("ptt_no_sim", PTT_NO_SIM_COOLDOWN_SEC)
             return
         if self.voice is not None and self.voice.is_running:
             self.voice.begin_ptt()

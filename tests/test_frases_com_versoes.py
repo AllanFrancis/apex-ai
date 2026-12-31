@@ -27,7 +27,10 @@ from src.telemetry import lap_analyzer as lap_mod
 from src.telemetry.state import RaceState, TrackSurface
 
 ALL_KEYS = sorted(set(FIXED_ALERTS) | set(PHRASES))
-FIELDS = {"voltas": "duas voltas", "chegada": "em 2.3 segundos", "ganho": "0.4", "saida": "142", "perda": "0.6"}
+FIELDS = {
+    "voltas": "duas voltas", "chegada": "em 2.3 segundos", "ganho": "0.4", "saida": "142", "perda": "0.6",
+    "litros": "42 litros", "piloto": "piloto",
+}
 APPROVED = {
     "fuel_critical": ["Tanque no osso! Box nesta volta."],
     "rival_ahead_pit": ["O da frente foi pro box. Pista limpa, senta a bota!"],
@@ -257,8 +260,9 @@ def test_partner_is_the_factory_style_and_keeps_the_approved_examples() -> None:
 def test_serious_style_keeps_the_old_single_phrase() -> None:
     """alertas/estilo-parceiro-de-fabrica: "serio" e a frase unica de antes."""
     for key, alert in FIXED_ALERTS.items():
-        if key != "fuel_low":
+        if key not in ("fuel_low", "auto_fuel_set"):  # as duas levam o dado na frase: voltas e litros
             assert phrase_versions(key, "serio") == (alert.text,), key
+    assert _spoken("auto_fuel_set", "serio") == ["Combustível automático no box: 42 litros."]
     assert _spoken("fuel_low", "serio") == ["Atenção, combustível baixo. Menos de duas voltas."]
     assert _spoken("rejoin_clear", "serio") == ["Pista livre, pode retornar com segurança."]
     assert _spoken("coach_loss", "serio") == ["Nessa última curva saiu do seu padrão, perdeu 0.6 segundos."]

@@ -43,7 +43,10 @@ from src.telemetry.state import FuelState, RaceState, RivalInfo, TimingState
 
 ROOT = Path(__file__).resolve().parents[1]
 ALL_KEYS = sorted(set(FIXED_ALERTS) | set(PHRASES))
-FIELDS = {"voltas": "duas voltas", "chegada": "em 2.3 segundos", "ganho": "0.4", "saida": "142", "perda": "0.6"}
+FIELDS = {
+    "voltas": "duas voltas", "chegada": "em 2.3 segundos", "ganho": "0.4", "saida": "142", "perda": "0.6",
+    "litros": "42 litros", "piloto": "piloto",
+}
 NON_CRITICAL = [k for k in ALL_KEYS if not is_critical_phrase(k)]
 
 

@@ -214,5 +214,5 @@ class AutoFuelController:
             self._last_continuous_lap = state.timing.current_lap
             quiet = cfg.trigger_mode == "continuous" and not entered_pit
 
-        self._pit.set_fuel(float(target_int), announce=not quiet)
+        self._pit.set_fuel(float(target_int), announce=not quiet, say_liters=True)
         return float(target_int)

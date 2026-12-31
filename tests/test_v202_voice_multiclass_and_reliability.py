@@ -349,12 +349,13 @@ def test_local_fallback_is_honest_and_separates_ahead_behind_multiclass() -> Non
 
     # Pergunta desconexa nao deve despejar telemetria aleatoria
     unrelated = RaceStrategist._local_fallback("o que significa stint?", st)
-    assert "não consegui conectar" in unrelated.lower()
+    # ia/sem-ia-avisa-e-segue: diz que esta sem IA e o que segue funcionando
+    assert " ia " in f" {unrelated.lower()} " and "box e combustível" in unrelated.lower()
     assert "litros" not in unrelated.lower()
 
     # Pergunta de comando nao deve responder combustivel/clima
     cmd_fb = RaceStrategist._local_fallback("Desmarquei tudo no box", st)
-    assert "não consegui conectar" in cmd_fb.lower()
+    assert "box e combustível" in cmd_fb.lower() and "litros" not in cmd_fb.lower()
 
     # Frente vs tras separados em multiclasse
     ahead_fb = RaceStrategist._local_fallback("como está o carro à frente?", st)

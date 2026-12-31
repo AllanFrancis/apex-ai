@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -301,9 +302,41 @@ def test_erro_na_acao_nao_repete_nem_culpa_o_provedor(monkeypatch) -> None:
 
     assert radio.calls == 1 and tries == [40.0]
     assert resp.source == "groq"
-    assert resp.text == "Confirmado: reparo rápido. Deu erro no pedido e parei nele. Confira o que ficou marcado."
+    # ia/erro-no-pedido-diz-o-que-ficou: o que ficou feito vai na propria frase do erro
+    assert resp.text == "Deu erro no meio do pedido e parei: ficou só reparo rápido."
     assert resp.executed_actions == ["reparo rápido"]
     assert saved == [["reparo rápido"]]
+
+
+def _sentences(text: str) -> int:
+    return len([part for part in re.split(r"(?<=[.!?])\s+", text.strip()) if part])
+
+
+def test_erro_no_meio_diz_tudo_o_que_ficou_feito_em_ate_duas_frases(monkeypatch) -> None:
+    """ia/erro-no-pedido-diz-o-que-ficou e box/resposta-em-duas-frases: dois feitos, uma recusa e o erro."""
+    radio = _Radio(
+        monkeypatch,
+        [_act("fast_repair"), _act("set_fuel", liters=40), _act("set_fuel", liters=999), _act("tearoff_windshield")],
+    )
+    monkeypatch.setattr(radio.pit, "tearoff_windshield", lambda: (_ for _ in ()).throw(RuntimeError("falhou")))
+    resp = radio.ask()
+
+    assert resp.text.startswith("Deu erro no meio do pedido e parei: ficou só reparo rápido e 40 litros")
+    assert "Confira o que ficou marcado" not in resp.text
+    assert _sentences(resp.text) <= 2, resp.text
+    assert resp.executed_actions == ["reparo rápido", "40 litros"]
+    assert resp.pauses_auto_fuel is True  # o sinal da pausa nao depende do texto
+
+
+def test_erro_na_primeira_acao_diz_que_nada_foi_feito(monkeypatch) -> None:
+    """ia/erro-no-pedido-diz-o-que-ficou: sem nada feito antes do erro, a fala diz isso."""
+    radio = _Radio(monkeypatch, [_act("fast_repair"), _act("set_fuel", liters=40)])
+    monkeypatch.setattr(radio.pit, "fast_repair", lambda: (_ for _ in ()).throw(RuntimeError("falhou")))
+    resp = radio.ask()
+
+    assert resp.text == "Deu erro no pedido e não fiz nada dele."
+    assert resp.executed_actions == [] and radio.sent() == []
+    assert resp.pauses_auto_fuel is False
     groq = next(p for p in radio.strat.get_providers_public_state()["providers"] if p["id"] == "groq")
     assert groq["status"] not in ("cooldown", "error") and groq["error"] is None
 

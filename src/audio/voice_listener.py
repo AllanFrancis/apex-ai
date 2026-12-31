@@ -43,6 +43,22 @@ _PTT_GREETING = r"(?:(?:ei|oi|ola|ok|fala)\W+)?"
 _APEX_OF_CORNER = r"(?!\s+d[aeo]s?\s+(?:curva|chicane|hairpin|grampo|primeira|segunda|terceira|ultima|proxima)\b)"
 
 
+# Janela aberta pela palavra de chamada dita sozinha, e a folga depois do "Fala, piloto" em que o
+# comando dito por cima dele ainda vale.
+ARMED_WINDOW_SEC = 8.5
+ACK_GRACE_SEC = 6.0
+# Motivos de `last_discard`: o que foi ouvido e nao virou comando.
+DISCARD_NO_WAKE_WORD = "sem_palavra_de_chamada"
+DISCARD_TOO_SHORT = "audio_curto"
+DISCARD_EMPTY = "transcricao_vazia"
+DISCARD_ECHO = "eco"
+DISCARD_REASONS = (DISCARD_NO_WAKE_WORD, DISCARD_TOO_SHORT, DISCARD_EMPTY, DISCARD_ECHO)
+
+
+def _words(text: str) -> list[str]:
+    return re.sub(r"[^\w\s]", " ", _norm(text)).split()
+
+
 def _norm(text: str) -> str:
     nfkd = unicodedata.normalize("NFKD", text.lower())
     clean = "".join(ch for ch in nfkd if not unicodedata.combining(ch))
@@ -71,6 +87,7 @@ class WakeWordVoiceListener:
         should_pause_wake: Callable[[], bool] | None = None,
         on_barge_in: Callable[[], None] | None = None,
         get_spoken_text: Callable[[], str] | None = None,
+        on_feedback: Callable[[str, str], str | None] | None = None,
     ) -> None:
         self.wake_words = [w.strip() for w in (wake_words or ["apex", "engenheiro"]) if w.strip()] or ["apex", "engenheiro"]
         self.on_command = on_command
@@ -90,12 +107,19 @@ class WakeWordVoiceListener:
         self.should_pause_wake = should_pause_wake
         self.on_barge_in = on_barge_in
         self.get_spoken_text = get_spoken_text
+        # (motivo, texto ouvido) -> o que o engenheiro respondeu, ou None se ficou calado.
+        # Motivos: "wake_only" (so a palavra de chamada) e "not_understood" (transcricao vazia ou falha).
+        self.on_feedback = on_feedback
 
         self._stop_event = threading.Event()
         self._capture_thread: threading.Thread | None = None
         self._stt_thread: threading.Thread | None = None
         self._audio_queue: queue.Queue[tuple[bytes, bool, float, int, bool] | None] = queue.Queue(maxsize=6)
         self._armed_until: float = 0.0
+        self._retry_used = False  # "nao peguei" ja dito nesta chamada: so uma vez, para nao responder a ruido
+        self._ack_words: set[str] = set()
+        self._ack_until: float = 0.0
+        self._last_discard: dict[str, object] | None = None
         self._last_rms: float = 0.0
         self._status: str = "disabled"
         self._last_heard: str = ""
@@ -194,6 +218,51 @@ class WakeWordVoiceListener:
     def last_heard(self) -> str:
         return self._last_heard
 
+    @property
+    def last_discard(self) -> dict[str, object] | None:
+        """O ultimo audio ouvido e descartado: `reason` (um de DISCARD_REASONS), `heard` e `at` (time.time())."""
+        d = self._last_discard
+        return dict(d) if d is not None else None
+
+    def _discard(self, reason: str, heard: str = "") -> None:
+        self._last_discard = {"reason": reason, "heard": heard, "at": time.time()}
+
+    def _feedback(self, reason: str, heard: str = "") -> str | None:
+        if self.on_feedback is None:
+            return None
+        try:
+            return self.on_feedback(reason, heard)
+        except Exception as exc:
+            logger.warning("Erro no retorno de voz (%s): %s", reason, exc)
+            return None
+
+    def _ack_wake(self) -> None:
+        """voz/chamada-sozinha-responde: pede a resposta falada e guarda as palavras dela, para reconhecer o eco."""
+        self._retry_used = False
+        said = self._feedback("wake_only")
+        if said:
+            self._ack_words = set(_words(said))
+            self._ack_until = time.monotonic() + ACK_GRACE_SEC
+
+    def _is_ack_echo(self, transcript: str) -> bool:
+        words = _words(transcript)
+        return bool(words) and time.monotonic() < self._ack_until and set(words) <= self._ack_words
+
+    def _on_no_transcript(self, *, is_ptt: bool, during_speech: bool, speech_end_ts: float) -> None:
+        """voz/retorno-quando-nao-entende: o piloto falou e nada foi reconhecido."""
+        self._discard(DISCARD_EMPTY)
+        if is_ptt:
+            self._feedback("not_understood")
+            return
+        now = time.monotonic()
+        in_window = now < self._armed_until or speech_end_ts < self._armed_until
+        if during_speech or not in_window or self._retry_used:
+            return
+        self._retry_used = True
+        if self._feedback("not_understood"):
+            self._armed_until = now + ARMED_WINDOW_SEC
+            self._set_status("armed", "Aguardando seu comando...")
+
     def consume_last_turn_metrics(self) -> dict[str, object] | None:
         with self._metrics_lock:
             m = self._last_turn_metrics
@@ -253,6 +322,7 @@ class WakeWordVoiceListener:
             except queue.Full:
                 pass
         else:
+            self._discard(DISCARD_TOO_SHORT)
             self._restore_idle_status()
 
     def update_config(
@@ -487,6 +557,7 @@ class WakeWordVoiceListener:
                                 except queue.Full:
                                     pass
                             elif not was_during_speech:
+                                self._discard(DISCARD_TOO_SHORT)
                                 self._restore_idle_status()
             except Exception as exc:
                 if stop_event.is_set():
@@ -591,9 +662,20 @@ class WakeWordVoiceListener:
 
         now = time.monotonic()
         found_wake, command_after = self._extract_after_wake_word(transcript)
+        in_window = now < self._armed_until or speech_end_ts < self._armed_until
         if during_speech:
-            if not found_wake or self._is_self_echo(transcript):
+            echo = self._is_self_echo(transcript) or self._is_ack_echo(transcript)
+            # voz/chamada-durante-a-fala: por cima do "Fala, piloto" o comando vale, sem repetir a chamada
+            over_ack = not found_wake and not echo and in_window and speech_end_ts < self._ack_until
+            if over_ack:
+                self._last_heard = transcript
+                self._trigger_barge_in()
+                self._armed_until = 0.0
+                self._dispatch_command(transcript)
+                return True
+            if not found_wake or echo:
                 logger.debug("STT ignorado durante fala (eco/sem wake word): '%s'", transcript)
+                self._discard(DISCARD_ECHO if echo else DISCARD_NO_WAKE_WORD, transcript)
                 return False
             self._last_heard = transcript
             self._trigger_barge_in()
@@ -601,8 +683,9 @@ class WakeWordVoiceListener:
                 self._armed_until = 0.0
                 self._dispatch_command(command_after)
             elif not self._voice_turned_off(stop_event):
-                self._armed_until = max(now, speech_end_ts) + 8.5
+                self._armed_until = max(now, speech_end_ts) + ARMED_WINDOW_SEC
                 self._set_status("armed", "Sim, piloto? Pode falar o comando...")
+                self._ack_wake()
             return True
 
         self._last_heard = transcript
@@ -613,16 +696,21 @@ class WakeWordVoiceListener:
                 self._armed_until = 0.0
                 self._dispatch_command(command_after)
             elif not self._voice_turned_off(stop_event):
-                self._armed_until = max(now, speech_end_ts) + 8.5
+                self._armed_until = max(now, speech_end_ts) + ARMED_WINDOW_SEC
                 self._set_status("armed", "Sim, piloto? Pode falar o comando...")
+                self._ack_wake()
             return True
-        elif now < self._armed_until or speech_end_ts < self._armed_until:
+        elif in_window:
+            if self._is_ack_echo(transcript):
+                self._discard(DISCARD_ECHO, transcript)
+                return False
             if self.should_pause_wake is not None and self.should_pause_wake():
                 self._trigger_barge_in()
             self._armed_until = 0.0
             self._dispatch_command(transcript)
             return True
         logger.debug("STT ignorado (sem wake word): '%s'", transcript)
+        self._discard(DISCARD_NO_WAKE_WORD, transcript)
         return False
 
     def _voice_turned_off(self, stop_event: threading.Event | None) -> bool:
@@ -651,6 +739,7 @@ class WakeWordVoiceListener:
             utterance, is_ptt, speech_end_ts, vad_wait_ms = item[0], item[1], item[2], item[3]
             during_speech = bool(item[4]) if len(item) >= 5 else False
             handled_barge = False
+            transcribed = False
 
             try:
                 if is_ptt or not during_speech:
@@ -695,7 +784,9 @@ class WakeWordVoiceListener:
                     used_engine = "google"
                 stt_ms = int(round((time.monotonic() - t_stt0) * 1000))
                 transcript = transcript.strip()
+                transcribed = True
                 if not transcript:
+                    self._on_no_transcript(is_ptt=is_ptt, during_speech=during_speech, speech_end_ts=speech_end_ts)
                     if not during_speech or is_ptt:
                         self._restore_idle_status()
                     continue
@@ -724,6 +815,8 @@ class WakeWordVoiceListener:
                 else:
                     # Inclui o prazo estourado do Google: a fala e descartada e a escuta segue.
                     logger.warning("Erro STT: %s", exc)
+                if not transcribed:
+                    self._on_no_transcript(is_ptt=is_ptt, during_speech=during_speech, speech_end_ts=speech_end_ts)
             finally:
                 if time.monotonic() >= self._armed_until and (not during_speech or is_ptt or handled_barge):
                     self._restore_idle_status()

@@ -37,6 +37,10 @@ HELD_ALERT_DELAY_SEC = 6.0  # tempo para o piloto falar antes de os avisos adiad
 PORTAUDIO_LOCK = threading.Lock()
 
 
+# Depois de silenciar, por quanto tempo a confirmacao do pedido ainda pode tocar no volume anterior.
+FAREWELL_WINDOW_SEC = 10.0
+
+
 class _OutputDeviceUnavailable(RuntimeError):
     """O dispositivo de saida escolhido nao abriu (sumiu, foi desligado ou mudou de indice)."""
 
@@ -90,6 +94,9 @@ class AudioPlayer:
         clamped_vol = max(0.0, min(1.0, float(volume)))
         self._volume: float = clamped_vol
         self._last_nonzero_volume: float = clamped_vol if clamped_vol > 0.01 else 0.85
+        self._farewell_volume: float = 0.0
+        self._farewell_until: float = 0.0
+        self._farewell_active = False
         self._output_rms: float = 0.0
 
         self._queue: queue.PriorityQueue[_QueuedAudio | None] = queue.PriorityQueue()
@@ -154,9 +161,23 @@ class AudioPlayer:
         self._volume = clamped / 100.0
         if clamped > 0:
             self._last_nonzero_volume = self._volume
+            self._farewell_until = 0.0
         else:
             self._output_rms = 0.0
         return clamped
+
+    def allow_farewell(self, volume: float | None = None) -> None:
+        """voz/volume-e-mudo: a proxima resposta ao piloto (categoria `ai`) toca no volume de antes do mudo.
+
+        Vale por FAREWELL_WINDOW_SEC; alerta que tocar no meio sai mudo, como qualquer fala com volume zero.
+        """
+        vol = self._last_nonzero_volume if volume is None else float(volume)
+        self._farewell_volume = max(0.0, min(1.0, vol))
+        self._farewell_until = time.monotonic() + FAREWELL_WINDOW_SEC
+
+    def _playback_volume(self) -> float:
+        """Volume do que esta tocando: o salvo, ou o de antes do mudo na fala de despedida."""
+        return self._farewell_volume if self._farewell_active else self._volume
 
     def toggle_mute(self) -> int:
         if self._volume > 0.001:
@@ -166,6 +187,7 @@ class AudioPlayer:
             return 0
         restored = max(0.1, min(1.0, self._last_nonzero_volume))
         self._volume = restored
+        self._farewell_until = 0.0
         return int(round(restored * 100))
 
     @property
@@ -569,6 +591,9 @@ class AudioPlayer:
                 self._is_speaking = True
 
             try:
+                if item.category == "ai" and time.monotonic() < self._farewell_until:
+                    self._farewell_until = 0.0
+                    self._farewell_active = True
                 self._play_item(item, cancel_ev)
                 now = time.monotonic()
                 with self._lock:
@@ -584,6 +609,7 @@ class AudioPlayer:
                     self._current_text = ""
                     self._is_speaking = False
                     self._pending_keys.discard(item.key)
+                self._farewell_active = False
                 self._output_rms = 0.0
                 self._queue.task_done()
 
@@ -724,7 +750,7 @@ class AudioPlayer:
         return min(1.0, rms * 3.2)
 
     def _apply_volume(self, audio: np.ndarray) -> np.ndarray:
-        vol = self._volume
+        vol = self._playback_volume()
         if vol >= 0.999:
             return audio
         if vol <= 0.001:
@@ -884,7 +910,7 @@ class AudioPlayer:
     ) -> None:
         if audio.size == 0 or self._is_aborted(cancel_ev):
             return
-        if self._volume <= 0.001:
+        if self._playback_volume() <= 0.001:
             self._output_rms = 0.0
             return
         scaled = self._apply_volume(audio)
@@ -1068,7 +1094,7 @@ class AudioPlayer:
                     pcm = np.frombuffer(buf[:even_len], dtype=np.int16)
                     if self.radio_filter:
                         pcm = apply_radio_filter(pcm, sample_rate=sample_rate, add_squelch=False)
-                    if self._volume <= 0.001:
+                    if self._playback_volume() <= 0.001:
                         self._output_rms = 0.0
                         remainder = buf[even_len:]
                         continue
@@ -1079,7 +1105,7 @@ class AudioPlayer:
                     stream.write(pcm.tobytes())
                 remainder = buf[even_len:]
 
-            if self.radio_filter and not self._is_aborted(cancel_ev) and self._volume > 0.001:
+            if self.radio_filter and not self._is_aborted(cancel_ev) and self._playback_volume() > 0.001:
                 click_out = self._apply_volume(make_squelch_click(sample_rate, opening=False))
                 stream.write(self._resample_int16(click_out, sample_rate, out_rate).tobytes())
             self._output_rms = 0.0

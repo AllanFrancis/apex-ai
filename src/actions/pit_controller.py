@@ -10,6 +10,7 @@ import threading
 import time
 from typing import Any
 
+from src.actions import spoken
 from src.audio.player import AudioPlayer
 from src.telemetry.base import TelemetryClient
 from src.telemetry.iracing_client import IRacingClient
@@ -198,10 +199,10 @@ class PitController:
             self._history.append(rec)
             return rec
 
-    def _announce(self, alert_id: str, announce: bool | None = None) -> None:
+    def _announce(self, alert_id: str, announce: bool | None = None, fields: dict[str, str] | None = None) -> None:
         should = self._announce_confirmations if announce is None else bool(announce)
         if should and self._audio is not None:
-            self._audio.enqueue_alert(alert_id)
+            self._audio.enqueue_alert(alert_id, fields=fields)
 
     def clear_all(self, *, announce: bool | None = None) -> PitCommandRecord:
         """Limpa todas as selecoes de servico de box (combustivel, pneus, WS, FR)."""
@@ -217,8 +218,10 @@ class PitController:
         """Desmarca o reabastecimento."""
         return self._send_pit_command("clear_fuel", 0)
 
-    def set_fuel(self, liters: float, *, announce: bool | None = None) -> PitCommandRecord:
+    def set_fuel(self, liters: float, *, announce: bool | None = None, say_liters: bool = False) -> PitCommandRecord:
         """Define a quantidade de combustivel a abastecer em litros (inteiro).
+
+        Com `say_liters` (Auto-Fuel), o aviso diz os litros marcados, ou que nao precisa abastecer.
 
         Valor que nao e numero finito (NaN, infinito, texto) e recusado: nada e enviado e o registro volta
         com `command_type="refused"`, fora do historico.
@@ -231,7 +234,12 @@ class PitController:
             rec = self.clear_fuel()
         else:
             rec = self._send_pit_command("fuel", clamped)
-        self._announce("pit_confirmed", announce=announce)
+        if not say_liters:
+            self._announce("pit_confirmed", announce=announce)
+        elif clamped == 0:
+            self._announce("auto_fuel_none", announce=announce)
+        else:
+            self._announce("auto_fuel_set", announce=announce, fields={"litros": spoken.qty(clamped, "litro", "litros")})
         return rec
 
     def calculate_fuel_to_finish(

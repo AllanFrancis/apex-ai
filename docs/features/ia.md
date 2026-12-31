@@ -37,6 +37,8 @@
 - **resposta-de-sessao-anterior** — Pergunta que começou antes da troca de sessão não grava turno no histórico nem lote no desfazer da sessão nova. (SPEC-20261231-1522)
 - **estilo-e-nome-no-prompt** — O prompt de sistema enviado a todo provedor leva o estilo escolhido e o primeiro nome do piloto (ou a ordem de dizer "piloto", sem inventar nome), pede o nome só em parte das respostas e proíbe palavrão, ofensa e deboche; o limite de 2 frases curtas e 35 palavras e o formato JSON continuam os mesmos nos três estilos (SPEC-20261231-1741)
 - **sem-ia-fala-como-gente** — Sem IA, o tempo de volta é falado por extenso ("1 minuto e 30 ponto 5") e "ainda não registrada" quando não há volta, o desgaste sai como "perto de 65 por cento", e nenhuma resposta leva parêntese, til, símbolo de por cento ou "SDK" (SPEC-20261231-1810)
+- **sem-ia-avisa-e-segue** — Quando nenhum provedor atende e não há resposta local para a pergunta, o piloto ouve que está sem IA e que box e combustível seguem funcionando ("Tô sem IA agora, mas box e combustível seguem comigo."), sem mandar abrir Configurações, tenha ou não chave cadastrada. Quando os provedores falham e há resposta local, o mesmo aviso sai antes dela, no máximo uma vez a cada 5 minutos (SPEC-20261231-1846)
+- **erro-no-pedido-diz-o-que-ficou** — Se a execução de um pedido da IA quebra no meio, a fala diz numa frase só o que ficou feito antes do erro ("Deu erro no meio do pedido e parei: ficou só 40 litros.") ou que nada foi feito, e com as recusas continua em no máximo 2 frases. (SPEC-20261231-1846)
 
 ## Decisões arquiteturais ativas
 
@@ -49,6 +51,7 @@
 - **fala-factual-no-lugar-da-ia** — Se algo saiu diferente do pedido, a fala da IA inteira é trocada pelos fatos, mesmo que trouxesse informação útil junto; misturar as duas deixaria confirmação e recusa na mesma resposta. (SPEC-20261231-1331)
 - **chave-ruim-recusa-o-pedido** — uma chave com espaço ou quebra de linha recusa o salvamento inteiro, inclusive as outras chaves válidas do mesmo pedido; e se o `.env` não grava, a chave também não vale em memória. (SPEC-20261231-1522)
 - **prompt-montado-a-cada-pedido** — `engineer_system_prompt()` acrescenta estilo e nome ao fim de `ENGINEER_SYSTEM_PROMPT`, que fica intacto (os testes antigos o leem); os dois caminhos, OpenAI-compatível e Gemini, chamam a função a cada pedido. Respostas locais do roteador e o debriefing não levam estilo nem nome. (SPEC-20261231-1741)
+- **aviso-sem-ia-separado-da-resposta** — quando os provedores falham e há resposta local, o aviso de "sem IA" é uma fala à parte, antes da resposta, no máximo a cada 5 minutos; quando não há resposta local, o aviso é a própria resposta e não sai duas vezes. Com os provedores em espera e nenhum tentado, não há aviso novo. (SPEC-20261231-1846)
 
 ## Gotchas
 
@@ -63,6 +66,7 @@
 - **tempo-e-clima-ou-volta** — "tempo" é volta, clima ou duração; a ordem no `_local_fallback` é temperatura, meu tempo, clima e só então volta, e mudar a ordem quebra frases de um dos lados. (SPEC-20261231-1331)
 - **acao-de-sessao-antiga-ainda-executa** — pergunta que atravessa a troca de sessão não grava turno nem lote de desfazer, mas as ações dela ainda são executadas. (SPEC-20261231-1522)
 - **posicao-p-e-gatilho** — `_local_fallback_with_history` reconhece a resposta genérica por começar com "Posição P" ou "Não consegui conectar"; mudar o começo dessas frases desliga o uso do histórico sem erro (SPEC-20261231-1810)
+- **sem-ia-reconhecido-pelo-texto** — `_local_fallback_with_history` e `ask` sabem que a resposta é o aviso de "sem IA" comparando com as versões do catálogo (`spoken.is_ai_offline`); versão nova fora de `PHRASES["ai_offline"]` deixa de ser reconhecida. (SPEC-20261231-1846)
 
 ## Alternativas consideradas e rejeitadas
 

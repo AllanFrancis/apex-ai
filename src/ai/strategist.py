@@ -91,6 +91,10 @@ def _load_gemini_sdk() -> tuple[Any, Any]:
 
 logger = logging.getLogger(__name__)
 
+# Aviso de "sem IA" antes de uma resposta local: chave da fila e intervalo minimo entre dois avisos.
+AI_OFFLINE_NOTICE_KEY = "feedback_ai_offline"
+AI_OFFLINE_NOTICE_COOLDOWN_SEC = 300.0
+
 
 def _classify_fatal_api_error(exc: Exception) -> str | None:
     """Classifica erros permanentes de autenticacao/cota da API Gemini (ignora falhas transitorias)."""
@@ -1075,6 +1079,8 @@ class RaceStrategist:
                         self._last_api_error = fatal_errors[0]
                 text = self._local_fallback_with_history(question, state)
                 source = "local_fallback"
+                if failed is not None and speak and not spoken.is_ai_offline(text):
+                    self._announce_ai_offline()
         else:
             text = self._local_fallback_with_history(question, state)
             source = "local_fallback"
@@ -1127,13 +1133,32 @@ class RaceStrategist:
             )
         except Exception:
             logger.exception("Erro ao executar a acao pedida pela IA")
-            errors.append("Deu erro no pedido e parei nele. Confira o que ficou marcado.")
+            # ia/erro-no-pedido-diz-o-que-ficou: o que ja foi feito entra na propria frase do erro
+            crash = spoken.request_error([d for d in executed if d not in errors])
+            not_done = [m for m in changed if m not in executed] + errors + refused
+            return spoken.reply([], [crash, *not_done]), executed, bool(signals & PAUSE_AUTO_FUEL_SIGNALS)
         pauses = bool(signals & PAUSE_AUTO_FUEL_SIGNALS)
         if not (refused or errors or changed):
             return text, executed, pauses
         done = [d for d in executed if d not in errors]
         not_done = [m for m in changed if m not in executed] + errors + refused
         return spoken.reply(done, not_done), executed, pauses
+
+    def _announce_ai_offline(self) -> None:
+        """ia/sem-ia-avisa-e-segue: os provedores falharam e a resposta e local; avisa antes dela, sem repetir."""
+        if self._audio is None:
+            return
+        book = PHRASE_BOOK
+        version = book.pick(spoken.AI_OFFLINE_KEY)
+        accepted = self._audio.enqueue_tts(
+            text=version,
+            key=AI_OFFLINE_NOTICE_KEY,
+            priority=AlertPriority.NORMAL,
+            cooldown_sec=AI_OFFLINE_NOTICE_COOLDOWN_SEC,
+            category="ai",
+        )
+        if accepted:
+            book.mark(spoken.AI_OFFLINE_KEY, version)
 
     def _speak_if_needed(
         self,
@@ -1341,7 +1366,7 @@ class RaceStrategist:
                 return f"Repetindo: {last_eng}"
         direct = self._local_fallback(question, state)
         q = question.lower().strip()
-        is_generic = direct.startswith("Posição P") or direct.startswith("Não consegui conectar")
+        is_generic = direct.startswith("Posição P") or spoken.is_ai_offline(direct)
         if is_generic and len(q.split()) <= 7:
             recent = self.get_recent_history()
             if recent:
@@ -1506,7 +1531,7 @@ class RaceStrategist:
                 f"{fuel_txt} e {spoken.qty(state.incidents.my_incident_count, 'incidente', 'incidentes')}.{mb}"
             )
 
-        return "Não consegui conectar à IA agora para responder isso. Repita o comando ou verifique suas chaves de IA em Configurações."
+        return spoken.ai_offline()
 
     def generate_post_race_debrief(
         self,

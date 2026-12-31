@@ -108,6 +108,21 @@ FIXED_ALERTS: dict[str, FixedAlert] = {
         cooldown_sec=5.0,
         category="pit",
     ),
+    # Auto-Fuel: o "serio" com os litros esta em PHRASES; este texto vale sem o dado da lacuna.
+    "auto_fuel_set": FixedAlert(
+        alert_id="auto_fuel_set",
+        text="Combustível automático marcado no box.",
+        priority=AlertPriority.HIGH,
+        cooldown_sec=5.0,
+        category="pit",
+    ),
+    "auto_fuel_none": FixedAlert(
+        alert_id="auto_fuel_none",
+        text="Combustível suficiente até o fim. Abastecimento desmarcado.",
+        priority=AlertPriority.HIGH,
+        cooldown_sec=5.0,
+        category="pit",
+    ),
     "pit_cleared": FixedAlert(
         alert_id="pit_cleared",
         text="Serviços de box limpos.",
@@ -189,7 +204,8 @@ CRITICAL_KEYWORDS: dict[str, tuple[str, ...]] = {
 CRITICAL_MAX_WORDS = 8
 
 # fala -> estilo -> versoes. Nos alertas de FIXED_ALERTS o estilo "serio" e o `text` do catalogo;
-# aqui ele so aparece nas falas com lacuna ({voltas}, {chegada}, {ganho}, {saida}, {perda}).
+# aqui ele so aparece nas falas com lacuna ({voltas}, {chegada}, {ganho}, {saida}, {perda}, {litros})
+# e nas que nao sao alerta (retornos ao piloto, abertura da confirmacao).
 # Estilo novo entra como mais uma chave em cada fala, sem mexer em quem sorteia.
 PHRASES: dict[str, dict[str, tuple[str, ...]]] = {
     "fuel_low": {
@@ -283,6 +299,54 @@ PHRASES: dict[str, dict[str, tuple[str, ...]]] = {
             "Box limpo, nada marcado.",
             "Limpei os serviços do box.",
             "Pronto, box zerado.",
+        ),
+    },
+    "auto_fuel_set": {
+        STYLE_SERIOUS: ("Combustível automático no box: {litros}.",),
+        STYLE_PARTNER: (
+            "Marquei {litros} pro box.",
+            "Box com {litros} de combustível.",
+            "Vai entrar {litros} nessa parada.",
+        ),
+    },
+    "auto_fuel_none": {
+        STYLE_PARTNER: (
+            "Combustível dá até o fim, tirei o abastecimento.",
+            "Não precisa abastecer, o tanque fecha a corrida.",
+            "Tanque dá até a bandeirada, sem abastecer.",
+        ),
+    },
+    # Retornos ao piloto quando ele fala e nada acontece (chaves `feedback_*` na fila).
+    "not_understood": {
+        STYLE_SERIOUS: ("Não entendi. Repita, por favor.",),
+        STYLE_PARTNER: (
+            "Não peguei, repete?",
+            "Não entendi, pode repetir?",
+            "Cortou aqui, repete?",
+        ),
+    },
+    "wake_ack": {
+        STYLE_SERIOUS: ("Pode falar.",),
+        STYLE_PARTNER: (
+            "Fala, {piloto}.",
+            "Na escuta, {piloto}.",
+            "Tô ouvindo, {piloto}.",
+        ),
+    },
+    "ptt_no_sim": {
+        STYLE_SERIOUS: ("Simulador desconectado. Entre em uma sessão para falar comigo.",),
+        STYLE_PARTNER: (
+            "Tô sem o simulador. Entra numa sessão que eu te escuto.",
+            "Sem simulador por aqui. Abre uma sessão e me chama.",
+            "Ainda não vi o simulador. Entra na pista e fala comigo.",
+        ),
+    },
+    "ai_offline": {
+        STYLE_SERIOUS: ("Estou sem IA no momento. Box e combustível continuam funcionando.",),
+        STYLE_PARTNER: (
+            "Tô sem IA agora, mas box e combustível seguem comigo.",
+            "A IA caiu aqui, mas box e combustível continuam na minha mão.",
+            "Fiquei sem IA por enquanto. Box e combustível seguem funcionando.",
         ),
     },
     "abs_heavy": {
@@ -405,6 +469,36 @@ PHRASES: dict[str, dict[str, tuple[str, ...]]] = {
 # Estilo "resenha": o mais solto. Brinca com a corrida, nunca com o piloto.
 _BANTER_PHRASES: dict[str, tuple[str, ...]] = {
     "confirm_open": ("Tá feito", "Deixa comigo", "Mandei ver", "Tá no esquema"),
+    "auto_fuel_set": (
+        "Já deixei {litros} no esquema pro box.",
+        "Box no jeito: {litros} de gasolina.",
+        "Separei {litros} pra essa parada.",
+    ),
+    "auto_fuel_none": (
+        "Tanque sobrando, nem precisa de gasolina.",
+        "Dá pra ir até o fim sem abastecer, relaxa.",
+        "Sem gasolina nessa parada, o tanque aguenta.",
+    ),
+    "not_understood": (
+        "Deu chiado aqui, manda outra vez?",
+        "Passou batido, repete aí?",
+        "Não captei, fala outra vez?",
+    ),
+    "wake_ack": (
+        "Diga lá, {piloto}.",
+        "Manda ver, {piloto}.",
+        "Solta a voz, {piloto}.",
+    ),
+    "ptt_no_sim": (
+        "Cadê o simulador? Entra numa sessão que a gente conversa.",
+        "Tô no escuro sem o simulador. Abre uma sessão aí.",
+        "Sem simulador, sem rádio. Entra na pista e me chama.",
+    ),
+    "ai_offline": (
+        "A IA foi dar uma volta, mas box e combustível seguem comigo aqui.",
+        "A IA tirou uma folga. Box e combustível eu seguro daqui.",
+        "A IA saiu do ar. Box e combustível seguem no esquema.",
+    ),
     "fuel_low": (
         "Ó o tanque baixando: menos de {voltas}.",
         "Gasolina tá indo embora. Dá pra menos de {voltas}.",

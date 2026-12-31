@@ -10,7 +10,7 @@
 - **build-local-sem-assinatura** — `--local` dispensa a chave e gera só `ApexAI-Setup-<versão>-local.exe`, sem ZIP, manifesto nem `build_integrity.json`; o app instalado por ele se declara "Build não oficial".
 - **pacote-sem-preferencias-do-dev** — O pacote leva só `config/settings.default.yaml`; sem ele a build falha antes de empacotar, e o `settings.yaml` da máquina não entra no pacote nem como reserva (SPEC-20261231-1653)
 - **frontend-compilado-antes** — A build falha sem `frontend/dist/index.html`; ela não compila a interface nem confere se está em dia com `frontend/src`.
-- **modelos-embutidos** — O instalador leva só a voz Piper `pt_BR-faber-medium` e o Whisper `base`; se faltar um dos dois modelos, a build os baixa antes, e download menor que o mínimo (50 MB no `.onnx` da voz, 100 MB no `model.bin`) é recusado.
+- **modelos-embutidos** — O instalador leva só a voz Piper `pt_BR-faber-medium` e o Whisper `base`, baixados de um commit fixo de cada repositório do Hugging Face (`revision`), nunca de `main`; a build confere o SHA-256 dos seis arquivos de modelo mesmo quando já estão em `models/`, baixa de novo o que falta ou difere e para com erro, sem empacotar, se algum arquivo não tiver o hash esperado. (SPEC-20261231-1803)
 - **download-so-do-github-oficial** — O atualizador só baixa por HTTPS de `github.com/<repositório de src/version.py>/releases/` ou dos três domínios de arquivos do GitHub listados em `integrity.py`; outra URL é recusada antes da conexão.
 - **instalador-verificado-antes-de-abrir** — O instalador baixado só é liberado se o manifesto tiver assinatura Ed25519 válida, a mesma versão da release e o SHA-256 do arquivo; release sem manifesto é bloqueada, e instalador com hash errado é apagado.
 - **comparacao-de-versao** — Só os três números da versão contam: sufixo como `-beta` é ignorado, e release com os mesmos números não é oferecida; resposta 404 do GitHub vale como "sem atualização", sem erro.
@@ -37,6 +37,8 @@
 - **settings-invalido-nao-trava** — `settings.yaml` ilegível ou que não é um mapa é guardado como `settings.yaml.corrompido`, o app abre com os padrões e avisa. (SPEC-20261231-1522)
 - **settings-fora-do-git** — `config/settings.yaml` não é versionado e está no `.gitignore`; o repositório traz só `config/settings.default.yaml`, e nenhum teste lê o `settings.yaml` da máquina. (SPEC-20261231-1653)
 - **settings-nasce-do-padrao** — Faltando o arquivo de configuração, ele nasce como cópia de `config/settings.default.yaml` antes de o app abrir, em código-fonte e empacotado: pelo `abrir_engenheiro.bat` (menos com `--check-only`, que não cria nada), por `python -m src.main` e pelos utilitários `src.telemetry.monitor` e `src.audio.tts_client`; arquivo que já existe nunca é substituído, e o `.bat` trata a falta de `settings.default.yaml` como projeto incompleto. (SPEC-20261231-1653)
+- **dependencias-com-teto** — Toda linha de `requirements.txt` e de `requirements-build.txt` tem versão mínima e teto abaixo da próxima versão maior (`>=X,<N`), e o teto nunca exclui a versão instalada e testada na `.venv`; o que só a build usa (PyInstaller, Pillow e huggingface_hub) é declarado em `requirements-build.txt`, que inclui o `requirements.txt` (SPEC-20261231-1803)
+- **desinstalar-com-app-aberto** — Todo processo do app empacotado mantém o mutex `ApexAI_Running` enquanto vive, e o desinstalador não começa com ele presente: pede para fechar o app (inclusive na bandeja) e repetir, ou cancelar; em modo silencioso espera até 10 s e desiste sem apagar nada (SPEC-20261231-1803)
 
 ## Decisões arquiteturais ativas
 
@@ -50,6 +52,9 @@
 - **limpeza-so-na-pasta-padrao** — instaladores de outras versões só são apagados em `%TEMP%\ApexAI_Update`, e só subpastas diretas; sem `Content-Length` não há conferência de tamanho, quem decide é o hash. (SPEC-20261231-1522)
 - **uma-funcao-cria-o-settings** — `ensure_settings_file` em `src/telemetry/monitor.py` atende o `src.main` (fonte e empacotado) e os dois utilitários de terminal; o `.bat` repete a cópia com `copy` só para o caso de o Python ainda não ter rodado, e os dois nunca trocam arquivo existente. (SPEC-20261231-1653)
 - **build-falha-sem-o-padrao** — sem `settings.default.yaml` a build para com erro em vez de procurar reserva; perde-se a build a partir de uma árvore sem o arquivo padrão, que não é um estado válido do repositório. (SPEC-20261231-1653)
+- **teto-em-vez-de-lockfile** — as dependências ganharam teto abaixo da próxima versão maior em vez de lockfile; versões menores novas ainda entram numa instalação nova, e o que foi testado continua sendo só o que está na `.venv`. (SPEC-20261231-1803)
+- **hash-substitui-tamanho-minimo** — o tamanho mínimo dos modelos saiu; quem decide é o SHA-256 da tabela `MODEL_SHA256` em `scripts/fetch_models.py`, conferido antes do download, depois dele e de novo na cópia para o pacote. (SPEC-20261231-1803)
+- **mutex-so-no-empacotado** — `ApexAI_Running` é criado só pelo `.exe`, logo no início de `main()` e antes do desvio do host de overlays; rodar pelo código-fonte não bloqueia a desinstalação da cópia instalada. (SPEC-20261231-1803)
 
 ## Gotchas
 
@@ -61,9 +66,14 @@
 - **sem-console-no-empacotado** — O `.exe` não tem stdout nem stderr. O que seria impresso vai para `user_data\logs\apex_ai_runtime.log`, e falha nativa (access violation) para `apex_ai_native_crash.log`, que não passa pela máscara de chaves e usuário.
 - **pull-apaga-o-settings** — o commit que tira `config/settings.yaml` do índice faz o git apagar o arquivo do disco de quem atravessa esse commit com `pull`, `merge` ou `checkout` (para o git ele foi removido); o app recria do padrão, mas as preferências antigas só voltam de cópia guardada antes. (SPEC-20261231-1653)
 - **settings-relativo-a-pasta-atual** — em código-fonte o caminho padrão `config/settings.yaml` é relativo à pasta de onde o Python foi chamado, e o padrão vem da raiz do repositório; rodar `python -m src.main` de outra pasta cria ali um `config/settings.yaml` novo. (SPEC-20261231-1653)
+- **trocar-revisao-do-modelo** — mudar `PIPER_REVISION` ou `WHISPER_REVISION` sem trocar os seis hashes faz a build parar; os valores vêm de `https://huggingface.co/api/models/<repo>/tree/<commit>` (`lfs.oid` nos arquivos grandes) ou do `sha256sum` do arquivo baixado, e os JSON pequenos não têm SHA-256 na API. (SPEC-20261231-1803)
+- **versao-antiga-sem-mutex** — desinstalador de versão anterior a esta não confere nada, e o app antigo não cria o mutex; a proteção só vale a partir da primeira versão instalada com os dois lados. (SPEC-20261231-1803)
+- **vozes-extras-sem-hash** — as vozes que o app baixa pela interface (área voz) continuam sem revisão fixa nem hash; só os dois modelos embutidos no instalador são conferidos. (SPEC-20261231-1803)
 
 ## Alternativas consideradas e rejeitadas
 
 - **instalador-pyinstaller-onefile** — O instalador em PyInstaller `--onefile` com PowerShell causava falso positivo heurístico em antivírus; foi trocado pelo Inno Setup 6.
 - **reserva-do-settings-na-build** — manter `git show HEAD:config/settings.yaml` ou o arquivo do disco como reserva; o primeiro deixa de existir no commit e o segundo empacotaria as preferências pessoais de quem gera a build. (SPEC-20261231-1653)
 - **criar-com-check-only** — fazer o `.bat` criar o arquivo também com `--check-only`; a regra `distribuicao/codigos-do-preflight` diz que esse modo não cria nada. (SPEC-20261231-1653)
+- **appmutex-no-setup** — `AppMutex` no `[Setup]` também valeria na instalação, e na atualização silenciosa (`/SUPPRESSMSGBOXES`) a caixa "app aberto" responde Cancelar: a atualização abortaria se o app ainda estivesse saindo. Ficou `InitializeUninstall` com `CheckForMutexes`, e a instalação segue com `CloseApplications=force`. (SPEC-20261231-1803)
+- **encerrar-o-app-na-desinstalacao** — matar `ApexAI.exe` pelo nome da imagem atingiria também a cópia portátil; o desinstalador pede para fechar e, em silêncio, espera 10 s e desiste. (SPEC-20261231-1803)

@@ -23,6 +23,27 @@ _WAIT_OBJECT_0 = 0x00000000
 _WAIT_ABANDONED = 0x00000080
 _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 _MUTEX_NAME = "Local\\ApexAI_SingleInstance_Handoff"
+# O desinstalador (scripts/apex_ai_installer.iss, AppRunningMutex) procura este nome para saber se o app esta aberto.
+APP_RUNNING_MUTEX = "ApexAI_Running"
+_app_running_handle: int | None = None
+
+
+def hold_app_running_mutex() -> bool:
+    """Cria o mutex que marca "ha um processo do app vivo" e o segura ate o processo acabar.
+
+    O Windows o solta sozinho quando o processo termina, inclusive em queda; por isso nao ha liberacao.
+    """
+    global _app_running_handle
+    if sys.platform != "win32":
+        return False
+    if _app_running_handle is None:
+        # Biblioteca propria: os tipos abaixo nao mudam as chamadas de `ctypes.windll.kernel32` do resto do modulo.
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.CreateMutexW.restype = wintypes.HANDLE
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+        handle = kernel32.CreateMutexW(None, False, APP_RUNNING_MUTEX)
+        _app_running_handle = int(handle) if handle else None
+    return _app_running_handle is not None
 
 
 class _PROCESSENTRY32W(ctypes.Structure):

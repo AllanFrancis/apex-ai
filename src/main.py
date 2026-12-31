@@ -63,7 +63,7 @@ from src.audio.tts_client import (
 )
 from src.audio.voice_listener import WakeWordVoiceListener
 from src.diagnostics.crash_reporter import GlobalCrashManager
-from src.diagnostics.single_instance import SingleInstanceGuard
+from src.diagnostics.single_instance import SingleInstanceGuard, hold_app_running_mutex
 from src.input.hotkeys import HotkeyManager
 from src.input.ptt import PushToTalkMonitor, format_ptt_binding
 from src.obs.overlay_server import OBSOverlayServer
@@ -2171,6 +2171,10 @@ def main() -> None:
     parser.add_argument("--overlay-host", type=str, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--parent-pid", type=int, default=None, help=argparse.SUPPRESS)
     args = parser.parse_args()
+
+    if is_frozen():
+        # Antes de qualquer modo, inclusive o host de overlays: todo processo do .exe prende arquivos de app\.
+        hold_app_running_mutex()
 
     if args.overlay_host:
         from src.ui.overlay_host import run_overlay_host

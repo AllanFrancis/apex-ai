@@ -25,6 +25,7 @@ from src.updater.integrity import (
     verify_manifest_signature,
 )
 from src.version import __version__
+from scripts import fetch_models
 
 
 def _run(cmd: list[str], cwd: Path = ROOT) -> None:
@@ -154,6 +155,8 @@ def _stage_default_models(models_dir: Path, staged_dir: Path) -> Path:
             raise FileNotFoundError(f"Arquivo Whisper base ausente: {src}")
         shutil.copy2(src, whisper_dst / name)
 
+    # O que vai para o instalador e conferido pelo SHA-256 da revisao fixada, nao pelo tamanho.
+    fetch_models.verify_models(staged_dir)
     return staged_dir
 
 
@@ -248,10 +251,9 @@ def build_release(*, local: bool = False) -> Path:
 
     # Garante modelos offline (Piper pt-BR + faster-whisper base) presentes antes do empacotamento
     models_dir = ROOT / "models"
-    if not (models_dir / "piper" / "pt_BR-faber-medium.onnx").is_file() or not (
-        models_dir / "whisper" / "base" / "model.bin"
-    ).is_file():
-        print("\n>>> Baixando modelos offline obrigatorios para embutir no instalador...", flush=True)
+    stale = fetch_models.stale_models(models_dir)
+    if stale:
+        print(f"\n>>> Baixando modelos da revisao fixada (ausentes ou diferentes: {', '.join(stale)})...", flush=True)
         _run([py, str(ROOT / "scripts" / "fetch_models.py")])
 
     staged_models = _stage_default_models(models_dir, work_dir / "models")

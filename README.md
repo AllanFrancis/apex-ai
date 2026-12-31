@@ -143,6 +143,7 @@ Os 11 overlays flutuam diretamente sobre o iRacing (*Borderless Windowed*), fica
    python -m venv .venv
    .\.venv\Scripts\activate
    pip install -r requirements.txt
+   # so para gerar o instalador: pip install -r requirements-build.txt
    cd frontend
    npm install
    npm run build

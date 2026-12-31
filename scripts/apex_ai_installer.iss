@@ -19,6 +19,8 @@
 #ifndef IconHash
   #define IconHash "00000000"
 #endif
+; Mesmo nome de APP_RUNNING_MUTEX em src/diagnostics/single_instance.py: o app o segura enquanto esta aberto.
+#define AppRunningMutex "ApexAI_Running"
 
 [Setup]
 AppId={{4F8A9C2E-7B3D-4A1E-9C6F-2B8D5E1A4700}
@@ -131,6 +133,36 @@ begin
       Params := Params + ' /RELAUNCH';
     Exec(ExpandConstant('{srcexe}'), Params, '', SW_SHOW, ewNoWait, ResultCode);
     Result := False;
+  end;
+end;
+
+{ Com o app aberto (inclusive so na bandeja) os arquivos de app\ ficam presos e a pasta seria apagada pela metade. }
+function InitializeUninstall(): Boolean;
+var
+  Waited: Integer;
+begin
+  Result := True;
+  Waited := 0;
+  while CheckForMutexes('{#AppRunningMutex}') do
+  begin
+    if UninstallSilent then
+    begin
+      { Sem ninguem para responder: espera ate 10 s o app sair e desiste sem apagar nada }
+      if Waited >= 10000 then
+      begin
+        Result := False;
+        Exit;
+      end;
+      Sleep(500);
+      Waited := Waited + 500;
+    end
+    else if MsgBox('O Apex AI está aberto (ele pode estar só na bandeja, ao lado do relógio).' + #13#10 + #13#10 +
+      'Feche o Apex AI e clique em Repetir para desinstalar, ou em Cancelar para desistir.',
+      mbError, MB_RETRYCANCEL) <> IDRETRY then
+    begin
+      Result := False;
+      Exit;
+    end;
   end;
 end;
 

@@ -1,0 +1,6 @@
+# Tudo o que a build do instalador usa: as dependencias do app e as ferramentas so da build.
+# Instale com: pip install -r requirements-build.txt
+-r requirements.txt
+pyinstaller>=6.0,<7
+Pillow>=10.0,<14
+huggingface_hub>=0.23,<3

@@ -15,7 +15,7 @@
 
 ## Decisões arquiteturais ativas
 
-- **fluxo-comando** — voz → ia → box → voz. A frase transcrita entra em `handle_command`, passa por `strategist.ask`, que tenta o roteador local antes dos provedores, vira comando da SDK e volta como fala. O texto que descreve a ação executada também decide se o Auto-Fuel pausa: mudar essa frase quebra a pausa sem erro.
+- **fluxo-comando** — voz → ia → box → voz. A frase transcrita entra em `handle_command`, passa por `strategist.ask`, que tenta o roteador local antes dos provedores, vira comando da SDK e volta como fala. A execução devolve junto um sinal (`pauses_auto_fuel`) e é ele que pausa o Auto-Fuel; o texto falado só é falado (SPEC-20261231-1810)
 - **fluxo-ciclo-da-telemetria** — telemetria → box → voz → alertas. A cada leitura, nesta ordem: mapa e estado, troca de sessão, Auto-Fuel, coach de curvas e, 2 vezes por segundo, as regras de alerta. Cada etapa é isolada: erro numa delas é avisado e não para as outras nem a leitura. (SPEC-20261231-1436)
 - **fluxo-alerta** — telemetria → alertas → voz → ia. A regra põe a fala na fila do player; ao tocar, ela entra no feed da interface e no contexto da IA, para o piloto poder perguntar sobre o que ouviu. Alerta recusado na fila não chega a nenhum dos dois.
 - **fluxo-troca-de-sessao** — telemetria → alertas, box, ia. Conectar, desconectar ou mudar carro, pista, tipo de sessão ou subsessão zera regras, Auto-Fuel, gravação do mapa, histórico da conversa e pilha de desfazer. Estado novo que valha por sessão precisa entrar nesses três pontos do `_telemetry_loop`.

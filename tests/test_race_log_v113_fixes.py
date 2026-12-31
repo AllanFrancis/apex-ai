@@ -280,7 +280,7 @@ def test_command_router_fuel_only_without_liters_and_nao_trocar_os_pneus() -> No
     assert res2.handled is True
     assert pit_race.history[0].action == "clear"
     assert any(h.action == "fuel" and h.value >= 20 for h in pit_race.history)
-    assert "calculados até o fim" in res2.reply
+    assert "litros até o fim" in res2.reply
 
     # 3) "eu quero entrar no box e nao trocar os pneus em apenas abastecer" -> no duplicate clear_tires
     parsed3 = router.parse_local_actions("eu quero entrar no box e nao trocar os pneus em apenas abastecer")

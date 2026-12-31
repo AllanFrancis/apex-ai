@@ -11,6 +11,15 @@ from src.telemetry.state import FuelState, PitState, RaceState
 
 LF, RF, LR, RR = 0x01, 0x02, 0x04, 0x08
 TIRES, FUEL, WINDSHIELD, REPAIR = 0x0F, 0x10, 0x20, 0x40
+
+@pytest.fixture(autouse=True)
+def _serious_openers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Abertura fixa ("Confirmado"): estes testes conferem o que foi feito, nao o sorteio do estilo."""
+    from src.audio import alerts as alerts_mod
+
+    monkeypatch.setattr(alerts_mod, "PHRASE_BOOK", alerts_mod.PhraseBook(style="serio"))
+
+
 FULL_BOX = TIRES | FUEL | WINDSHIELD | REPAIR
 
 
@@ -387,7 +396,7 @@ def test_recusar_um_eixo_deixa_os_outros_marcados(text: str, start: int, end: in
 def test_recusa_de_eixo_diz_o_que_ficou() -> None:
     assert _plan("tira os pneus dianteiros") == ["clear_tires lf rf"]
     res, _, _, _ = _run("tira os pneus dianteiros")
-    assert "LR, RR" in res.reply
+    assert "troca mantida só nos pneus traseiros" in res.reply
     res, _, _, _ = _run("tira os pneus")
     assert "troca de pneus desmarcada" in res.reply
 
@@ -495,7 +504,7 @@ def test_set_fuel_recusa_valor_nao_finito(liters: float) -> None:
 
     errors: list[str] = []
     executed = CommandRouter.execute_actions([CommandAction("set_fuel", {"liters": liters})], state, pit, out_errors=errors)
-    assert executed == errors == ["valor de combustível inválido ignorado"]
+    assert executed == errors == ["Não marquei o combustível: não entendi a quantidade, diga algo como 'coloca 30 litros'"]
     assert (client._pit_sv_flags, client._pit_sv_fuel_l) == (FUEL, 40.0)
 
 
@@ -529,7 +538,7 @@ def test_overlay_conhecido_negado_vai_para_a_ia() -> None:
     res, _, _, _ = _run("não tira o overlay de radar")
     assert res.handled is False
     res, _, _, _ = _run("mostra o overlay de xyz")
-    assert res.handled is True and "Não encontrei esse overlay" in res.reply
+    assert res.handled is True and "Não achei esse overlay" in res.reply
 
 
 # Regressoes apontadas pela revisao independente ---------------------------------------------------

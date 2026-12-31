@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 import shutil
 import statistics
 import tempfile
@@ -23,6 +25,13 @@ from src.telemetry.state import (
     TimingState,
 )
 from src.ui.web_bridge import WebUIBridge
+
+@pytest.fixture(autouse=True)
+def _serious_openers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Abertura fixa ("Confirmado"): estes testes conferem o que foi feito, nao o sorteio do estilo."""
+    from src.audio import alerts as alerts_mod
+
+    monkeypatch.setattr(alerts_mod, "PHRASE_BOOK", alerts_mod.PhraseBook(style="serio"))
 
 
 def _make_state(
@@ -66,7 +75,7 @@ def test_box_plan_and_stt_glitches_use_local_factual_without_hallucinating_ws() 
     for phrase in ("O que tá no box?", "optemos no box", "pouco temos no box"):
         res = router.try_handle_factual_query(phrase, state)
         assert res.handled is True, phrase
-        assert "4 pneus" in res.reply.lower(), phrase
+        assert "quatro pneus" in res.reply.lower(), phrase
         assert "para-brisa" not in res.reply.lower(), phrase
 
 
@@ -79,16 +88,16 @@ def test_car_condition_factual_handles_healthy_damaged_and_missing_oil_temp() ->
         res = router.try_handle_factual_query(q, ok_state)
         assert res.handled is True, q
         assert "sem danos" in res.reply.lower()
-        assert "água 72 graus" in res.reply.lower()
+        assert "água a 72 graus" in res.reply.lower()
         assert "óleo" not in res.reply.lower()
-        assert "incidentes: 4/17" in res.reply.lower()
+        assert "4 incidentes de 17" in res.reply.lower()
 
     # Com reparo obrigatorio
     dmg_state = _make_state(repair_req=18.0, water_temp=90.0, oil_temp=101.0)
     res_dmg = router.try_handle_factual_query("qual a condição do carro?", dmg_state)
     assert res_dmg.handled is True
     assert "reparo obrigatório de 18 segundos" in res_dmg.reply.lower()
-    assert "óleo 101 graus" in res_dmg.reply.lower()
+    assert "óleo a 101 graus" in res_dmg.reply.lower()
 
 
 def test_voices_catalog_grid_count_and_compound_query_routing() -> None:
@@ -98,10 +107,11 @@ def test_voices_catalog_grid_count_and_compound_query_routing() -> None:
     res_v = router.try_handle_factual_query("quais vozes você tem?", state)
     assert res_v.handled is True
     assert "8 vozes" in res_v.reply.lower()
-    assert "4 offline" in res_v.reply.lower()
-    assert "4 online" in res_v.reply.lower()
-    assert "antônio" in res_v.reply.lower()
-    assert "raquel" in res_v.reply.lower()
+    # box/resposta-em-duas-frases: conta as vozes e da um exemplo, sem ler a lista inteira
+    assert "4 funcionam sem internet" in res_v.reply.lower()
+    assert "4 são online" in res_v.reply.lower()
+    assert "antônio" not in res_v.reply.lower() and "raquel" not in res_v.reply.lower()
+    assert "'troca a voz para " in res_v.reply
 
     res_c = router.try_handle_factual_query("quantas pessoas tem na corrida", state)
     assert res_c.handled is True
@@ -159,7 +169,7 @@ def test_whisper_typos_unknown_overlay_and_abs_word_boundary() -> None:
     assert res_unknown.handled is True
     assert res_unknown.executed_descriptions == []
     assert nav_calls == []
-    assert "não encontrei esse overlay" in res_unknown.reply.lower()
+    assert "não achei esse overlay" in res_unknown.reply.lower()
 
     # Fallback local: "ababstecer" nunca casa "abs"
     fb = RaceStrategist._local_fallback("não quero ababstecer no boz", state)
@@ -185,7 +195,7 @@ def test_chopped_and_dangling_messages_blocked_locally() -> None:
         res = router.try_handle_local(cut, state, pit)
         assert res.handled is True
         assert res.executed_descriptions == []
-        assert "repetir" in res.reply.lower()
+        assert "repete o pedido" in res.reply.lower()
 
     # Frases curtas validas nao podem ser barradas
     for valid in ("do bem", "tudo bem", "volta limpa", "ar limpo", "pista limpa", "qual o sof"):

@@ -15,6 +15,16 @@ from src.ai.strategist import RaceStrategist
 from src.telemetry.mock_client import MockTelemetryClient
 from src.telemetry.state import FuelState, RaceState, TimingState
 
+@pytest.fixture(autouse=True)
+def _serious_openers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Abertura fixa ("Confirmado"): estes testes conferem o que foi feito, nao o sorteio do estilo."""
+    from src.audio import alerts as alerts_mod
+
+    monkeypatch.setattr(alerts_mod, "PHRASE_BOOK", alerts_mod.PhraseBook(style="serio"))
+
+
+from src.actions.command_router import _REFUSED_ACTION_DEFAULT as REFUSED_DEFAULT, _REFUSED_ACTION_REPLIES as REFUSED
+
 QUESTION = "vale a pena forcar agora?"
 AI_TEXT = "Pronto, marquei tudo como você pediu."
 GROQ = "gsk_FakeGroqKey1234567890abcdef"
@@ -69,29 +79,29 @@ def test_tudo_feito_mantem_o_texto_da_ia(monkeypatch) -> None:
     radio = _Radio(monkeypatch, [_act("set_fuel", liters=40)])
     resp = radio.ask()
     assert resp.text == AI_TEXT
-    assert resp.executed_actions == ["40 litros de combustível"]
+    assert resp.executed_actions == ["40 litros"]
 
 
 @pytest.mark.parametrize(
     ("action", "said"),
     [
-        (_act("set_fuel", liters=200), "Não marquei o combustível: só aceito de 0 a 150 litros."),
-        (_act("set_fuel", litros=40), "Não marquei o combustível: só aceito de 0 a 150 litros."),
-        (_act("set_volume", percent=140), "Não mudei o volume: só vai de 0 a 100 por cento."),
-        (_act("set_volume"), "Não mudei o volume: só vai de 0 a 100 por cento."),
-        (_act("set_volume", percent=float("inf")), "Não mudei o volume: só vai de 0 a 100 por cento."),
-        (_act("send_chat_macro", macro_index=16), "Não enviei a macro: só existem as de 1 a 15."),
-        (_act("send_chat_text", text=" "), "Não enviei o chat: a mensagem veio vazia."),
-        (_act("change_tires"), "Não marquei os pneus: não ficou claro quais."),
-        (_act("set_tire_compound", compound="roxo"), "Não mudei o composto: não reconheci o pneu pedido."),
-        (_act("set_speech_speed"), "Esse pedido eu não consigo executar daqui."),
-        (_act("set_speech_speed", speed=float("nan")), "Esse pedido eu não consigo executar daqui."),
-        (_act("set_volume", percent=-1), "Não mudei o volume: só vai de 0 a 100 por cento."),
-        (_act("liga_o_drs"), "Esse pedido eu não consigo executar daqui."),
+        (_act("set_fuel", liters=200), REFUSED["set_fuel"]),
+        (_act("set_fuel", litros=40), REFUSED["set_fuel"]),
+        (_act("set_volume", percent=140), REFUSED["set_volume"]),
+        (_act("set_volume"), REFUSED["set_volume"]),
+        (_act("set_volume", percent=float("inf")), REFUSED["set_volume"]),
+        (_act("send_chat_macro", macro_index=16), REFUSED["send_chat_macro"]),
+        (_act("send_chat_text", text=" "), REFUSED["send_chat_text"]),
+        (_act("change_tires"), REFUSED["change_tires"]),
+        (_act("set_tire_compound", compound="roxo"), REFUSED["set_tire_compound"]),
+        (_act("set_speech_speed"), REFUSED_DEFAULT),
+        (_act("set_speech_speed", speed=float("nan")), REFUSED_DEFAULT),
+        (_act("set_volume", percent=-1), REFUSED["set_volume"]),
+        (_act("liga_o_drs"), REFUSED_DEFAULT),
         # pedido sem nome continua sendo pedido
-        ({"type": "set_fuel", "liters": 40}, "Esse pedido eu não consigo executar daqui."),
-        ({"set_fuel": {"liters": 40}}, "Esse pedido eu não consigo executar daqui."),
-        ({"params": {"liters": 40}}, "Esse pedido eu não consigo executar daqui."),
+        ({"type": "set_fuel", "liters": 40}, REFUSED_DEFAULT),
+        ({"set_fuel": {"liters": 40}}, REFUSED_DEFAULT),
+        ({"params": {"liters": 40}}, REFUSED_DEFAULT),
     ],
 )
 def test_acao_recusada_nao_e_confirmada(monkeypatch, action: dict, said: str) -> None:
@@ -109,10 +119,10 @@ def test_recusada_nao_derruba_as_outras_e_a_fala_separa(monkeypatch) -> None:
     radio = _Radio(monkeypatch, [_act("set_fuel", liters=200), _act("fast_repair"), _act("x"), _act("y")])
     resp = radio.ask()
     assert resp.text == (
-        "Confirmado: reparo rápido ativado. Não marquei o combustível: só aceito de 0 a 150 litros. "
-        "Esse pedido eu não consigo executar daqui."
+        "Confirmado: reparo rápido. Não marquei o combustível: só aceito de 0 a 150 litros, como 'coloca 30 litros'; "
+        "esse pedido eu não consigo executar daqui: peça de outro jeito, como 'coloca 30 litros'."
     )
-    assert resp.executed_actions == ["reparo rápido ativado"]
+    assert resp.executed_actions == ["reparo rápido"]
 
 
 @pytest.mark.parametrize("name", ["", "none", "None", "no_action"])
@@ -125,7 +135,7 @@ def test_validacao_recusa_item_que_nao_e_objeto() -> None:
     """ia/acoes-da-lista-permitida"""
     refused: list[str] = []
     assert CommandRouter.validate_raw_actions(["clear_all", _act("clear_all")], out_refused=refused)[0].name == "clear_all"
-    assert refused == ["Esse pedido eu não consigo executar daqui."]
+    assert refused == [REFUSED_DEFAULT]
     assert CommandRouter.validate_raw_actions("clear_all", out_refused=refused) == []
 
 
@@ -135,7 +145,7 @@ def test_validacao_recusa_item_que_nao_e_objeto() -> None:
 def test_acima_do_tanque_fala_o_valor_enviado(monkeypatch) -> None:
     """box/limite-de-litros, ia/fala-o-que-foi-feito"""
     resp = _Radio(monkeypatch, [_act("set_fuel", liters=140)]).ask()
-    assert resp.text == "Confirmado: 100 litros (limitado à capacidade máxima do tanque)."
+    assert resp.text == "Confirmado: 100 litros, o máximo que cabe no tanque."
 
 
 @pytest.mark.parametrize("name", ["set_fuel_auto", "set_fuel_only"])
@@ -161,8 +171,7 @@ def test_sem_media_no_automatico_diz_o_que_falta(monkeypatch) -> None:
     """ia/fala-o-que-foi-feito"""
     resp = _Radio(monkeypatch, [_act("set_fuel_auto"), _act("fast_repair")]).ask()
     assert resp.text == (
-        "Confirmado: reparo rápido ativado. "
-        "Ainda não tenho média de consumo para calcular até o fim. Diga a quantidade."
+        "Confirmado: reparo rápido. Ainda não tenho média de consumo: diga a quantidade, como 'coloca 30 litros'."
     )
 
 
@@ -176,9 +185,9 @@ def test_chat_no_intervalo_nao_e_confirmado(monkeypatch) -> None:
     """box/chat-intervalo, ia/fala-o-que-foi-feito"""
     radio = _Radio(monkeypatch, [_act("send_chat_macro", macro_index=2)])
     assert radio.ask().text == AI_TEXT
-    assert radio.ask().text == "Chat em cooldown, aguarde alguns segundos."
+    assert radio.ask().text == "Acabei de mandar uma mensagem no chat: espere uns segundos e peça de novo, como 'manda a macro 3'."
     radio.actions = [_act("send_chat_text", text="oi")]
-    assert radio.ask().text == "Chat em cooldown, aguarde alguns segundos."
+    assert radio.ask().text == "Acabei de mandar uma mensagem no chat: espere uns segundos e peça de novo, como 'manda a macro 3'."
 
 
 def test_chat_sem_foco_nao_e_confirmado(monkeypatch) -> None:
@@ -187,7 +196,7 @@ def test_chat_sem_foco_nao_e_confirmado(monkeypatch) -> None:
     monkeypatch.setattr(radio.pit, "_get_live_sdk", lambda: object())
     monkeypatch.setattr("src.actions.pit_controller._is_iracing_foreground", lambda: False)
     monkeypatch.setattr("src.actions.pit_controller.irsdk", SimpleNamespace())
-    assert radio.ask().text == 'Mensagem "oi" bloqueada (clique na janela do iRacing para enviar chat livre).'
+    assert radio.ask().text == 'Não enviei "oi" no chat: clique na janela do iRacing e peça de novo, como "escreve no chat boa corrida".'
 
 
 @pytest.mark.parametrize(
@@ -206,14 +215,14 @@ def test_chat_sem_foco_nao_e_confirmado(monkeypatch) -> None:
 def test_ajuste_sem_quem_execute_nao_e_confirmado(monkeypatch, action: dict) -> None:
     """ia/fala-o-que-foi-feito"""
     assert CommandRouter.validate_raw_actions([action]), action
-    assert _Radio(monkeypatch, [action]).ask().text == "Não consegui fazer um dos ajustes agora."
+    assert _Radio(monkeypatch, [action]).ask().text == "Não consegui fazer um dos ajustes agora: tente de novo ou ajuste pela tela."
 
 
 def test_box_sem_controlador_nao_e_confirmado(monkeypatch) -> None:
     """ia/fala-o-que-foi-feito"""
     radio = _Radio(monkeypatch, [_act("clear_all")])
     radio.strat._pit = None
-    assert radio.ask().text == "Não consegui fazer um dos ajustes agora."
+    assert radio.ask().text == "Não consegui fazer um dos ajustes agora: tente de novo ou ajuste pela tela."
 
 
 def _race(laps: int, level: float) -> RaceState:
@@ -246,7 +255,7 @@ def test_ate_o_fim_que_nao_cabe_vale_no_comando_local() -> None:
 
 def test_litros_quebrados_falam_o_valor_enviado(monkeypatch) -> None:
     """box/litros-falados, ia/fala-o-que-foi-feito"""
-    assert _Radio(monkeypatch, [_act("set_fuel", liters=37.4)]).ask().text == "Confirmado: 38 litros de combustível."
+    assert _Radio(monkeypatch, [_act("set_fuel", liters=37.4)]).ask().text == "Confirmado: 38 litros."
 
 
 def test_valor_levado_ao_limite_e_ajuste_relativo_falam_o_aplicado(monkeypatch) -> None:
@@ -261,7 +270,7 @@ def test_valor_levado_ao_limite_e_ajuste_relativo_falam_o_aplicado(monkeypatch) 
     radio.actions = [_act("set_speech_speed", speed=1.2), _act("set_volume", percent=50)]
     assert radio.ask().text == AI_TEXT
     radio.actions = [_act("adjust_speech_speed", delta=0.1), _act("adjust_volume", delta=20)]
-    assert radio.ask().text == "Confirmado: velocidade em 0.10x, volume ajustado para 100%."
+    assert radio.ask().text == "Confirmado: velocidade em 0.10x e volume em 100 por cento."
 
 
 def test_chat_cortado_em_80_fala_o_que_foi_enviado(monkeypatch) -> None:
@@ -292,9 +301,9 @@ def test_erro_na_acao_nao_repete_nem_culpa_o_provedor(monkeypatch) -> None:
 
     assert radio.calls == 1 and tries == [40.0]
     assert resp.source == "groq"
-    assert resp.text == "Confirmado: reparo rápido ativado. Deu erro no pedido e parei nele. Confira o que ficou marcado."
-    assert resp.executed_actions == ["reparo rápido ativado"]
-    assert saved == [["reparo rápido ativado"]]
+    assert resp.text == "Confirmado: reparo rápido. Deu erro no pedido e parei nele. Confira o que ficou marcado."
+    assert resp.executed_actions == ["reparo rápido"]
+    assert saved == [["reparo rápido"]]
     groq = next(p for p in radio.strat.get_providers_public_state()["providers"] if p["id"] == "groq")
     assert groq["status"] not in ("cooldown", "error") and groq["error"] is None
 
@@ -402,8 +411,8 @@ def _local(question: str, **timing) -> str:
 def test_tempo_de_volta_responde_a_volta(question: str) -> None:
     """ia/local-por-palavra-inteira"""
     both = _local(question, last_lap_time_sec=91.5, best_lap_time_sec=90.25)
-    assert both == "Última volta 1:31.500, melhor volta 1:30.250."
-    assert _local(question, best_lap_time_sec=90.25) == "Melhor volta 1:30.250."
+    assert both == "Última volta em 1 minuto e 31 ponto 5, melhor volta em 1 minuto e 30 ponto 2."
+    assert _local(question, best_lap_time_sec=90.25) == "Melhor volta em 1 minuto e 30 ponto 2."
     assert _local(question) == "Ainda não tenho volta registrada nesta sessão."
 
 
@@ -433,7 +442,7 @@ def test_sof_e_bar_so_como_palavra_inteira() -> None:
     """ia/local-por-palavra-inteira"""
     assert "SOF" in _local("qual o sof?")
     assert "desgaste" in _local("estou sofrendo com os pneus")
-    assert "composto" in _local("quantos bar tem?")
-    assert "composto" not in _local("que barulho é esse?")
+    assert "pressão fria" in _local("quantos bar tem?")
+    assert "pressão fria" not in _local("que barulho é esse?")
     assert "chuva" not in _local("quanto tempo dura o pneu?")
     assert "chuva" not in _local("quanto tempo vai durar o pneu?")

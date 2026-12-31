@@ -36,6 +36,7 @@
 - **ollama-endereco-preservado** — Atualizar o Ollama sem mandar `base_url` mantém o endereço configurado. (SPEC-20261231-1522)
 - **resposta-de-sessao-anterior** — Pergunta que começou antes da troca de sessão não grava turno no histórico nem lote no desfazer da sessão nova. (SPEC-20261231-1522)
 - **estilo-e-nome-no-prompt** — O prompt de sistema enviado a todo provedor leva o estilo escolhido e o primeiro nome do piloto (ou a ordem de dizer "piloto", sem inventar nome), pede o nome só em parte das respostas e proíbe palavrão, ofensa e deboche; o limite de 2 frases curtas e 35 palavras e o formato JSON continuam os mesmos nos três estilos (SPEC-20261231-1741)
+- **sem-ia-fala-como-gente** — Sem IA, o tempo de volta é falado por extenso ("1 minuto e 30 ponto 5") e "ainda não registrada" quando não há volta, o desgaste sai como "perto de 65 por cento", e nenhuma resposta leva parêntese, til, símbolo de por cento ou "SDK" (SPEC-20261231-1810)
 
 ## Decisões arquiteturais ativas
 
@@ -61,6 +62,7 @@
 - **confirmacao-sem-acao** — Se a IA disser que marcou algo e mandar `actions` vazia, o piloto ainda ouve a confirmação; só pelo texto não dá para distinguir de uma resposta informativa. (SPEC-20261231-1331)
 - **tempo-e-clima-ou-volta** — "tempo" é volta, clima ou duração; a ordem no `_local_fallback` é temperatura, meu tempo, clima e só então volta, e mudar a ordem quebra frases de um dos lados. (SPEC-20261231-1331)
 - **acao-de-sessao-antiga-ainda-executa** — pergunta que atravessa a troca de sessão não grava turno nem lote de desfazer, mas as ações dela ainda são executadas. (SPEC-20261231-1522)
+- **posicao-p-e-gatilho** — `_local_fallback_with_history` reconhece a resposta genérica por começar com "Posição P" ou "Não consegui conectar"; mudar o começo dessas frases desliga o uso do histórico sem erro (SPEC-20261231-1810)
 
 ## Alternativas consideradas e rejeitadas
 

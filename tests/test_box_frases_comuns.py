@@ -10,6 +10,15 @@ from src.telemetry.mock_client import MockTelemetryClient
 from src.telemetry.state import FuelState, PitState, RaceState
 
 FUEL, WINDSHIELD, REPAIR = 0x10, 0x20, 0x40
+
+@pytest.fixture(autouse=True)
+def _serious_openers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Abertura fixa ("Confirmado"): estes testes conferem o que foi feito, nao o sorteio do estilo."""
+    from src.audio import alerts as alerts_mod
+
+    monkeypatch.setattr(alerts_mod, "PHRASE_BOOK", alerts_mod.PhraseBook(style="serio"))
+
+
 FULL_BOX = 0x0F | FUEL | WINDSHIELD | REPAIR
 
 
@@ -302,8 +311,8 @@ def test_apenas_abastece_pro_fim_sem_media_nao_mexe_no_box() -> None:
     assert (flags, fuel_l) == (FULL_BOX, 45.0)
     assert "média de consumo" in res.reply
     assert "Confirmado" not in res.reply
-    # box/auto-fuel-cede-ao-piloto: nada mudou, entao a descricao nao pode pausar o Auto-Fuel
-    assert not any(k in d.lower() for d in res.executed_descriptions for k in ("litro", "abastecimento"))
+    # box/auto-fuel-cede-ao-piloto e box/pausa-do-auto-fuel-por-sinal: nada mudou, entao nao pausa o Auto-Fuel
+    assert res.pauses_auto_fuel is False
 
 
 # box/combustivel-ate-o-fim

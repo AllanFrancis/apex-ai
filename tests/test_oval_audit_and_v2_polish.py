@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -15,6 +17,13 @@ from src.telemetry.monitor import load_settings
 from src.telemetry.state import FuelState, RaceState, TimingState
 from src.ui.desktop.extra_overlays import ApexAIOverlayWidget
 from src.ui.desktop.overlays import DEFAULT_OVERLAY_CONFIG, OverlayManager
+
+@pytest.fixture(autouse=True)
+def _serious_openers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Abertura fixa ("Confirmado"): estes testes conferem o que foi feito, nao o sorteio do estilo."""
+    from src.audio import alerts as alerts_mod
+
+    monkeypatch.setattr(alerts_mod, "PHRASE_BOOK", alerts_mod.PhraseBook(style="serio"))
 
 
 def _make_state(*, connected: bool = True, is_on_track: bool = True) -> RaceState:
@@ -113,21 +122,21 @@ def test_speech_speed_and_voice_switch_commands_no_download_in_race(tmp_path: Pa
     # Velocidade da fala por comando local
     r_fast = app.strategist.ask("fala mais rápido", state, speak=False)
     assert r_fast.source == "local_command"
-    assert "1.33x" in r_fast.text
+    assert "13 por cento mais rápida" in r_fast.text
     assert app.settings["audio"]["piper_speed"] == 1.33
     assert app.settings["audio"]["volume"] == 100  # nao alterou volume!
 
     r_slow = app.strategist.ask("fala mais devagar", state, speak=False)
     assert r_slow.source == "local_command"
-    assert "1.18x" in r_slow.text
+    assert "fala na velocidade normal" in r_slow.text
 
     r_set = app.strategist.ask("velocidade da fala em 1.4", state, speak=False)
     assert r_set.source == "local_command"
-    assert "1.40x" in r_set.text
+    assert "19 por cento mais rápida" in r_set.text
 
     r_norm = app.strategist.ask("velocidade normal da voz", state, speak=False)
     assert r_norm.source == "local_command"
-    assert "1.18x" in r_norm.text
+    assert "fala na velocidade normal" in r_norm.text
 
     # Troca para voz NAO baixada (Cadu) -> NAO baixa durante a corrida e avisa sem "Confirmado:"
     fake_catalog = [
@@ -142,7 +151,7 @@ def test_speech_speed_and_voice_switch_commands_no_download_in_race(tmp_path: Pa
     ):
         r_missing = app.strategist.ask("troca a voz para Cadu", state, speak=False)
         assert mock_dl.call_count == 0
-        assert "ainda não está baixada" in r_missing.text
+        assert "ainda não foi baixada" in r_missing.text
         assert not r_missing.text.startswith("Confirmado:")
         assert "Faber" in r_missing.text
 
@@ -168,7 +177,7 @@ def test_oval_log_fixes_and_conversational_history_for_nao_entendi() -> None:
     # 1) Whisper "ativaram o overlay de delta" e controle do overlay apex_ai
     res_delta = router.try_handle_local("ativaram o overlay de delta", state, pit, overlay_handler=MagicMock())
     assert res_delta.handled is True
-    assert "barra de delta ativado" in res_delta.executed_descriptions
+    assert "barra de delta ativada" in res_delta.executed_descriptions
 
     ov_mock = MagicMock()
     res_apex_on = router.try_handle_local("mostra o overlay do apex", state, pit, overlay_handler=ov_mock)
@@ -183,7 +192,7 @@ def test_oval_log_fixes_and_conversational_history_for_nao_entendi() -> None:
     # 2) "desativa tudo no box" -> clear_all (sem afetar "desativa todos os overlays")
     res_clear = router.try_handle_local("desativa tudo no box", state, pit)
     assert res_clear.handled is True
-    assert "serviços de box limpos" in res_clear.executed_descriptions
+    assert "box limpo" in res_clear.executed_descriptions
 
     res_ov_all = router.try_handle_local("desativa todos os overlays", state, pit, overlay_handler=ov_mock)
     assert res_ov_all.handled is True

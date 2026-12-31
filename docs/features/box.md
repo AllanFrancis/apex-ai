@@ -38,6 +38,12 @@
 - **rodas-por-trecho** — Quando a frase junta eixo e roda avulsa ("os traseiros e o dianteiro esquerdo"), cada trecho é lido sozinho e as rodas se somam. Recusar um eixo com os quatro marcados ("tira os pneus dianteiros") deixa os outros marcados. (SPEC-20261231-1522)
 - **volume-relativo** — "Aumenta o volume em 20" e "abaixa o volume em 10 por cento" somam ou tiram esse tanto do volume atual; com verbo de ajuste na frase, "alto" e "baixo" não viram alvo; reclamação sem verbo ("o volume tá muito alto") abaixa o volume um passo em vez de pôr 90% (suposto). (SPEC-20261231-1522)
 - **litros-por-extenso** — Litros ditos por extenso, de um a cento e cinquenta, são lidos pelo roteador local, inclusive com outro serviço na mesma frase. (SPEC-20261231-1522)
+- **pausa-do-auto-fuel-por-sinal** — O Auto-Fuel pausa quando o comando do piloto, pelo roteador ou pela IA, marcou, manteve ou desmarcou combustível ou limpou o box; quem diz isso é um sinal que a execução devolve junto do resultado (`pauses_auto_fuel`), e o texto falado não decide nada. Pedido de combustível que não marcou nada (sem média, valor inválido) não pausa (SPEC-20261231-1810)
+- **confirmacao-curta** — A confirmação do que foi feito, no roteador e na fala factual da IA, é uma frase só: abertura sorteada no `PHRASE_BOOK` sem repetir a última ("Fechado", "Tá na mão" e outras no parceiro, as próprias do resenha, "Confirmado" no sério), dois-pontos e os itens curtos ligados por vírgula e "e", como "Fechado: 40 litros e quatro pneus."; só a abertura muda com o estilo, o resto vale igual nos três (SPEC-20261231-1810)
+- **fala-de-piloto** — Resposta local não leva sigla, parêntese, código interno nem fração com barra: rodas por extenso ("pneu dianteiro direito"), "pneu de chuva" e "pneu de pista seca", alerta de motor pelo nome ("temperatura da água alta"), "4 incidentes de 17", velocidade da fala em por cento mais rápida ou mais lenta e volume em por cento; singular e gênero certos ("1 incidente", "falta 1 volta", "resta 1 minuto", "barra de delta ativada"); combustível, voltas e segundos sem casa decimal acima de 10 e com vírgula até 10 (SPEC-20261231-1810)
+- **resposta-em-duas-frases** — Resposta local do roteador, das perguntas factuais, da troca de voz e do modo sem IA tem no máximo 2 frases: a confirmação é uma e os problemas, quando há, cabem juntos na outra; listas de vozes e de overlays não são lidas inteiras e o estado do carro sai resumido (SPEC-20261231-1810)
+- **erro-diz-o-que-fazer** — Recusa ou erro falado pelo roteador ou pela troca de voz diz o que o piloto pode fazer e traz um exemplo do pedido certo: sem média de consumo, valor de combustível inválido, pneus ou composto não reconhecidos, overlay ou voz desconhecidos, voz não baixada, chat em intervalo ou sem foco, nada para desfazer, rádio ininteligível (SPEC-20261231-1810)
+- **mesma-situacao-mesmo-texto** — A mesma situação tem um texto só: sem média de consumo, a recusa é a mesma em "até o fim" e em "só abastece"; o plano do box, os incidentes e o gap saem da mesma função no roteador e no modo sem IA (SPEC-20261231-1810)
 
 ## Decisões arquiteturais ativas
 
@@ -51,12 +57,14 @@
 - **relato-pelo-verbo-colado** — relato de combustível só vale com o verbo colado ao número (entre eles cabem "só", "uns", "de"), conferido no texto ainda com pontuação; relato com outra oração no meio volta a ser pedido, e alguma frase de relato mais solta ainda pode marcar litros. (SPEC-20261231-1522)
 - **relativo-manda-a-frase-inteira-a-ia** — "mais N litros" junto de outro serviço faz o roteador local não agir em nada da frase, para a IA somar; "tira 10 litros e troca os pneus" ficou como era (só os pneus) para não mudar resultado antigo. (SPEC-20261231-1522)
 - **recusa-de-eixo-usa-o-plano** — "tira os pneus dianteiros" emite `clear_tires` com `only`, e a execução remarca as rodas que sobram a partir de `pit_sv_flags`; o prompt da IA não conhece esse parâmetro. (SPEC-20261231-1522)
+- **pausa-por-sinal** — `execute_actions` devolve em `out_signals` o que o lote mudou (combustível, box limpo) e `handle_command` pausa o Auto-Fuel por `pauses_auto_fuel`; pedido de combustível que não marcou nada deixou de pausar, o que antes acontecia por acaso quando a recusa tinha a palavra "litros" (SPEC-20261231-1810)
+- **textos-em-spoken** — os textos falados que não dependem do roteador ficam em `src/actions/spoken.py` (quantidade, rodas, composto, confirmação, plano do box, incidentes, gap, pressão), e o modo sem IA e o `main.py` chamam as mesmas funções; perde-se ter a frase ao lado da ação que a gera (SPEC-20261231-1810)
+- **problemas-numa-frase** — depois da confirmação, todos os problemas vão juntos numa frase separada por ponto e vírgula, para caber em duas frases sem esconder recusa; por isso cada recusa é escrita como uma frase só, com dois-pontos no lugar do ponto (SPEC-20261231-1810)
 
 ## Gotchas
 
 - **unidade-e-litro** — O roteador, a SDK e o Auto-Fuel trabalham só em litros; a conversão de galões acontece apenas na leitura da fala, em `read_liters`. (SPEC-20261231-1241)
 - **ordem-das-acoes-importa** — `clear_all` precisa ser a primeira ação do lote. A correção de erros do STT roda antes de tudo, então regra nova deve ser testada com o texto já normalizado, sem acento nem pontuação.
-- **aviso-ao-auto-fuel-por-texto** — `handle_command` decide pausar o Auto-Fuel procurando "litro", "abastecimento" ou "serviços de box limpos" na descrição das ações. Mudar essas frases em `execute_actions` quebra a pausa sem erro.
 - **enviado-nao-e-aplicado** — `sent_to_sim` só diz que a mensagem saiu com o simulador conectado. A SDK não confirma, e o `PitCommand` só vale com o piloto no carro; o resultado real está em `pit_sv_flags` e `pit_sv_fuel_l`.
 - **desfazer-usa-telemetria** — A fotografia do box vem do estado recebido pelo comando, não de um registro próprio. Teste com mock precisa atualizar `_latest_state` entre comandos.
 - **composto-medium-igual-a-wet** — Na SDK o composto é um índice: "medium" e "wet" viram 1; "soft" e "dry", 0.
@@ -68,8 +76,12 @@
 - **automatico-do-jogo-nao-visto** — o nome `dpFuelAutoFillActive` veio da lista de variáveis da SDK e não foi conferido no simulador; se vier vazio, o app se comporta como se o automático do jogo estivesse desligado. (SPEC-20261231-1418)
 - **interrogacao-manda-overlay-a-ia** — "pode tirar o radar?" não age mais localmente e depende da IA; "tira o radar, tá?" segue agindo. (SPEC-20261231-1522)
 - **recado-do-chat-fora-do-box** — o trecho extraído para o chat é o mesmo que deixa de ser lido como ordem de box; mexer em um sem o outro volta a marcar serviço citado no recado. (SPEC-20261231-1522)
+- **item-com-virgula** — descrição que já tem vírgula ("100 litros, o máximo que cabe no tanque") faz a lista inteira ser ligada por ponto e vírgula em vez de "e"; descrição nova com vírgula muda a pontuação da confirmação toda (SPEC-20261231-1810)
+- **abertura-marca-o-phrase-book** — `spoken.confirmation` chama `PHRASE_BOOK.mark`, que zera o "a última fala levou o nome"; teste que confere texto de confirmação fixa o estilo "serio" por fixture ou aceita qualquer abertura de `phrase_versions("confirm_open", estilo)` (SPEC-20261231-1810)
+- **box-limpo-e-constante** — o "só X, o resto do box desmarcado" depende do sinal de box limpo e de a primeira descrição ser `_BOX_CLEARED_DESC`; trocar o texto é livre, mas pela constante (SPEC-20261231-1810)
 
 ## Alternativas consideradas e rejeitadas
 
 - **macro-automatica-no-box** — "Quero entrar no box" já avisou no chat sozinho; o envio automático foi retirado e um teste impede a volta.
 - **negacao-por-lista-de-frases** — Acrescentar "sem X" e "não X" às listas de frases não resolve: a mesma negação vale para um serviço e não para o seguinte. (SPEC-20261231-1241)
+- **cortar-na-segunda-frase** — cortar a resposta depois de duas frases esconderia recusas, e `ia/fala-o-que-foi-feito` manda dizer o que não foi feito (SPEC-20261231-1810)

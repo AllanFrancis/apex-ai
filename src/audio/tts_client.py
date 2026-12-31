@@ -590,6 +590,21 @@ _PTBR_ACCENT_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Simbolo e sigla que o espeak-ng soletra ou pula: "P5", "4/17", "~65%", "1,3x" e as rodas.
+_PTBR_SPOKEN_SYMBOLS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bP(\d{1,2})\b"), r"pê \1"),
+    # "4/17" e contagem; "50/50" e "1,8/1,9" nao sao "tantos de tantos"
+    (re.compile(r"(?<![\d,/])(\d{1,3})/(?!\1(?!\d))(\d{1,3})(?![\d,/])"), r"\1 de \2"),
+    (re.compile(r"~\s*(?=\d)"), "cerca de "),
+    (re.compile(r"~"), ""),
+    (re.compile(r"(?<=\d)\s*%"), " por cento"),
+    (re.compile(r"(?<=\d)x\b"), " vezes"),
+    (re.compile(r"\bLF\b(?! [A-ZÀ-Ý])"), "dianteiro esquerdo"),
+    (re.compile(r"\bRF\b(?! [A-ZÀ-Ý])"), "dianteiro direito"),
+    (re.compile(r"\bLR\b(?! [A-ZÀ-Ý])"), "traseiro esquerdo"),
+    (re.compile(r"\bRR\b(?! [A-ZÀ-Ý])"), "traseiro direito"),
+)
+
 _PTBR_PHONETIC_TERMS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bi-?rating\b", re.IGNORECASE), "ai rêiting"),
     (re.compile(r"\boff-?tracks?\b", re.IGNORECASE), "óf tréqui"),
@@ -600,7 +615,7 @@ _PTBR_PHONETIC_TERMS: tuple[tuple[re.Pattern[str], str], ...] = (
 
 
 def normalize_ptbr_for_tts(text: str) -> str:
-    """Corrige decimais, acentuacao e termos em ingles para pronuncia natural no espeak-ng/Piper pt-BR."""
+    """Corrige decimais, acentuacao, termos em ingles, simbolos e siglas de roda para a Piper falar em pt-BR."""
     # No pt-BR, o espeak-ng interpreta ponto entre digitos (ex: 22.5) como separador de milhar (225)
     out = re.sub(r"(?<=\d)\.(?=\d)", ",", text or "")
 
@@ -614,7 +629,7 @@ def normalize_ptbr_for_tts(text: str) -> str:
         return fixed
 
     out = _PTBR_ACCENT_RE.sub(_replace_accent, out)
-    for pat, repl in _PTBR_PHONETIC_TERMS:
+    for pat, repl in _PTBR_PHONETIC_TERMS + _PTBR_SPOKEN_SYMBOLS:
         out = pat.sub(repl, out)
     return out
 

@@ -33,6 +33,13 @@ from src.telemetry.state import (
 )
 from src.ui.overlay_host import _deserialize_rival
 
+@pytest.fixture(autouse=True)
+def _serious_openers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Abertura fixa ("Confirmado"): estes testes conferem o que foi feito, nao o sorteio do estilo."""
+    from src.audio import alerts as alerts_mod
+
+    monkeypatch.setattr(alerts_mod, "PHRASE_BOOK", alerts_mod.PhraseBook(style="serio"))
+
 
 class _FakeIR:
     is_initialized = True
@@ -356,7 +363,7 @@ def test_local_fallback_is_honest_and_separates_ahead_behind_multiclass() -> Non
 
     behind_fb = RaceStrategist._local_fallback("quanto está o carro detrás?", st)
     assert "p2 na classe" in behind_fb.lower()
-    assert "1.2" in behind_fb
+    assert "1,2 segundos" in behind_fb
     assert "líder da sua classe" not in behind_fb.lower()
 
     # SOF <= 1 ocultado
@@ -437,7 +444,7 @@ def test_command_router_fixes_real_29dec_transcripts_and_ptpt() -> None:
     res_pos = router.try_handle_factual_query("Qual minha posição na minha classe?", st)
     assert res_pos.handled is True
     assert "p1 de 2 na classe bmw m2" in res_pos.reply.lower()
-    assert "p3 geral" in res_pos.reply.lower()
+    assert "p3 no geral" in res_pos.reply.lower()
 
     # Frente vs tras PT-PT/PT-BR
     res_front = router.try_handle_factual_query("Quanto está o carro à frente?", st)
@@ -445,7 +452,7 @@ def test_command_router_fixes_real_29dec_transcripts_and_ptpt() -> None:
     assert "líder da sua classe" in res_front.reply.lower()
     res_back = router.try_handle_factual_query("Distância para o carro detrás?", st)
     assert res_back.handled is True
-    assert "1.2" in res_back.reply and "líder" not in res_back.reply.lower()
+    assert "1,2" in res_back.reply and "líder" not in res_back.reply.lower()
 
 
 def test_iracing_client_lap0_grid_qualify_gap_and_multiclass_rivals() -> None:

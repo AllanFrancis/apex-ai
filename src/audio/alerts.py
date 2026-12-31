@@ -273,6 +273,11 @@ PHRASES: dict[str, dict[str, tuple[str, ...]]] = {
             "Beleza, box confirmado.",
         ),
     },
+    # Abertura da confirmacao de um pedido: "Fechado: 40 litros e quatro pneus."
+    "confirm_open": {
+        STYLE_SERIOUS: ("Confirmado",),
+        STYLE_PARTNER: ("Fechado", "Tá na mão", "Beleza", "Pronto"),
+    },
     "pit_cleared": {
         STYLE_PARTNER: (
             "Box limpo, nada marcado.",
@@ -399,6 +404,7 @@ PHRASES: dict[str, dict[str, tuple[str, ...]]] = {
 
 # Estilo "resenha": o mais solto. Brinca com a corrida, nunca com o piloto.
 _BANTER_PHRASES: dict[str, tuple[str, ...]] = {
+    "confirm_open": ("Tá feito", "Deixa comigo", "Mandei ver", "Tá no esquema"),
     "fuel_low": (
         "Ó o tanque baixando: menos de {voltas}.",
         "Gasolina tá indo embora. Dá pra menos de {voltas}.",

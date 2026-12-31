@@ -17,7 +17,14 @@ import unicodedata
 
 from dotenv import load_dotenv
 
-from src.actions.command_router import CommandAction, CommandRouter, join_sentences
+from src.actions import spoken
+from src.actions.command_router import (
+    PAUSE_AUTO_FUEL_SIGNALS,
+    CommandAction,
+    CommandRouter,
+    join_sentences,
+    spoken_lap_time,
+)
 from src.actions.pit_controller import PitController
 from src.ai.env_config import (
     api_key_id,
@@ -54,7 +61,7 @@ from src.audio.tts_client import PiperTTSClient
 from src.rules.engine import RulesEngine
 from src.telemetry.lap_analyzer import LapCornerAnalyzer
 from src.telemetry.session_store import SessionStore
-from src.telemetry.state import RaceState, decode_pit_service_plan, format_lap_time
+from src.telemetry.state import RaceState, format_lap_time
 
 genai: Any = None
 types: Any = None
@@ -246,6 +253,8 @@ class StrategyResponse:
     latency_ms: int
     context_bytes: int
     executed_actions: list[str] = field(default_factory=list)
+    # O comando mexeu no combustivel ou limpou o box: o Auto-Fuel le isto, nunca o texto
+    pauses_auto_fuel: bool = False
 
 
 class AISlot(NamedTuple):
@@ -986,6 +995,7 @@ class RaceStrategist:
                 latency_ms=latency_ms,
                 context_bytes=0,
                 executed_actions=routed.executed_descriptions,
+                pauses_auto_fuel=routed.pauses_auto_fuel,
             )
 
         factual = self._router.try_handle_factual_query(question, state)
@@ -1005,6 +1015,7 @@ class RaceStrategist:
         context_json = json.dumps(context, ensure_ascii=False, separators=(",", ":"))
         raw_actions: list[dict[str, Any]] = []
         executed_actions: list[str] = []
+        pauses_auto_fuel = False
 
         candidates = self._get_ready_candidates()
         if candidates:
@@ -1070,7 +1081,7 @@ class RaceStrategist:
 
         if raw_actions:
             # Fora do laco: erro ao executar nao e falha do provedor, e outro provedor repetiria a acao
-            text, executed_actions = self._apply_ai_actions(text, raw_actions, state)
+            text, executed_actions, pauses_auto_fuel = self._apply_ai_actions(text, raw_actions, state)
 
         self._record_turn(state, question, text, executed_actions, session_epoch)
         latency_ms = int((time.monotonic() - t0) * 1000)
@@ -1082,12 +1093,17 @@ class RaceStrategist:
             latency_ms=latency_ms,
             context_bytes=len(context_json.encode("utf-8")),
             executed_actions=executed_actions,
+            pauses_auto_fuel=pauses_auto_fuel,
         )
 
     def _apply_ai_actions(
         self, text: str, raw_actions: list[dict[str, Any]], state: RaceState
-    ) -> tuple[str, list[str]]:
-        """Executa o que a IA pediu e devolve a fala: a dela se tudo saiu como pedido, senao o que foi feito de fato."""
+    ) -> tuple[str, list[str], bool]:
+        """Executa o que a IA pediu e devolve a fala, o que foi feito e se isso pausa o Auto-Fuel.
+
+        A fala e a da IA se tudo saiu como pedido; senao, o que foi feito de fato.
+        """
+        signals: set[str] = set()
         refused: list[str] = []
         errors: list[str] = []
         changed: list[str] = []
@@ -1107,16 +1123,17 @@ class RaceStrategist:
                 action_batch_recorder=self._action_batch_recorder,
                 out_changed=changed,
                 out_executed=executed,
+                out_signals=signals,
             )
         except Exception:
             logger.exception("Erro ao executar a acao pedida pela IA")
             errors.append("Deu erro no pedido e parei nele. Confira o que ficou marcado.")
+        pauses = bool(signals & PAUSE_AUTO_FUEL_SIGNALS)
         if not (refused or errors or changed):
-            return text, executed
+            return text, executed, pauses
         done = [d for d in executed if d not in errors]
         not_done = [m for m in changed if m not in executed] + errors + refused
-        parts = ["Confirmado: " + ", ".join(done)] if done else []
-        return join_sentences(parts + not_done), executed
+        return spoken.reply(done, not_done), executed, pauses
 
     def _speak_if_needed(
         self,
@@ -1354,23 +1371,11 @@ class RaceStrategist:
                 "servicos do box",
             )
         ):
-            plan = decode_pit_service_plan(state.pit.pit_sv_flags, state.pit.pit_sv_fuel_l)
-            if not plan["has_any_service"]:
-                return "Não há nenhum serviço programado no box agora — tudo está desmarcado."
-            items: list[str] = []
-            if plan["fuel_enabled"]:
-                items.append(f"abastecer {plan['fuel_liters']:.0f} litros")
-            if plan["tires"]:
-                items.append(f"trocar {plan['tires_summary']}")
-            if plan["windshield_tearoff"]:
-                items.append("limpar o para-brisa")
-            if plan["fast_repair"]:
-                items.append("reparo rápido")
-            return "Programado para o box: " + ", ".join(items) + "."
+            return spoken.pit_plan_reply(state)
 
         if any(w in q for w in ("o que significa sof", "o que significa soft", "o que e sof", "o que é sof")):
             sof_extra = f" Nesta corrida o SOF está em {state.sof}." if state.sof >= 100 else ""
-            return f"SOF é a força média de iRating da sala (Strength of Field) — quanto maior o SOF, mais pontos a corrida vale.{sof_extra}"
+            return f"SOF é a força média de iRating da sala: quanto maior, mais pontos a corrida vale.{sof_extra}"
 
         if any(w in q for w in ("irating", "i-rating", "i hate", "arreio", "rating", "pontos de ir", "ganho de ir")) or _SOF_RE.search(q_norm):
             parts = []
@@ -1386,47 +1391,19 @@ class RaceStrategist:
         if any(w in q for w in ("frente", "tras", "trás", "gap", "rival", "advers", "atras", "atrás", "detras", "detrás", "distancia", "distância")):
             ask_ahead = any(w in q for w in ("frente", "adiante"))
             ask_behind = any(w in q for w in ("tras", "trás", "atras", "atrás", "detras", "detrás"))
-            if not ask_ahead and not ask_behind:
-                ask_ahead = ask_behind = True
-            p_row = next((e for e in state.standings if e.is_player), None)
-            cls_ids = {e.car_class_id for e in state.standings if e.car_class_id}
-            is_mc = len(cls_ids) > 1
-            parts = []
-            if ask_ahead:
-                if state.rival_ahead and state.rival_ahead.gap_to_player_sec is not None:
-                    pit_txt = " e está nos boxes" if state.rival_ahead.on_pit_road else ""
-                    pos_num = (state.rival_ahead.class_position or state.rival_ahead.position) if is_mc else state.rival_ahead.position
-                    cls_tag = " na classe" if is_mc else ""
-                    parts.append(
-                        f"Carro da frente em P{pos_num}{cls_tag} está a {abs(state.rival_ahead.gap_to_player_sec):.1f} segundos{pit_txt}"
-                    )
-                elif p_row and is_mc and (p_row.class_position or 0) == 1:
-                    parts.append("Você já é o líder da sua classe")
-                elif state.player_position == 1:
-                    parts.append("Você já está liderando a corrida")
-            if ask_behind:
-                if state.rival_behind and state.rival_behind.gap_to_player_sec is not None:
-                    pit_txt = " e entrou nos boxes" if state.rival_behind.on_pit_road else ""
-                    pos_num = (state.rival_behind.class_position or state.rival_behind.position) if is_mc else state.rival_behind.position
-                    cls_tag = " na classe" if is_mc else ""
-                    parts.append(
-                        f"carro de trás em P{pos_num}{cls_tag} a {abs(state.rival_behind.gap_to_player_sec):.1f} segundos{pit_txt}"
-                    )
-                elif ask_behind and not ask_ahead:
-                    parts.append("Sem carro atrás registrado agora")
-            return (". ".join(parts) + ".") if parts else "Sem adversários próximos registrados agora."
+            return spoken.gap_reply(state, ask_ahead, ask_behind)
 
         if any(w in q for w in ("freio", "balanco", "balanço")) or re.search(r"\babs\b", q):
             bias = state.diagnostics.brake_bias_pct
             abs_txt = "ABS atuando nas freadas fortes" if state.incidents.brake_abs_active else "frenagem estável sem excesso de ABS"
             if bias is not None:
-                return f"Balanço de freio em {bias:.1f} por cento, {abs_txt}. Pista a {state.weather.track_temp_c:.0f} graus."
+                return f"Balanço de freio em {spoken.decimal(bias, 1)} por cento, {abs_txt}. Pista a {state.weather.track_temp_c:.0f} graus."
             return f"{abs_txt[0].upper() + abs_txt[1:]}. Pista a {state.weather.track_temp_c:.0f} graus."
 
         if any(w in q for w in ("estrateg", "estratég", "janela")):
             laps = state.fuel.laps_remaining
             if laps is not None:
-                return f"Autonomia para {laps:.1f} voltas, stint na volta {stint.stint_laps} com desgaste {stint.wear_level}. Planeje a parada faltando duas voltas de combustível."
+                return f"Combustível para {spoken.qty(laps, 'volta', 'voltas')}, stint na volta {stint.stint_laps} com desgaste {stint.wear_level}. Planeje a parada faltando duas voltas de combustível."
             return "Ainda coletando consumo por volta para calcular a janela de pit."
 
         if any(w in q for w in ("bandeira", "aderencia", "aderência", "estado da pista")):
@@ -1450,30 +1427,18 @@ class RaceStrategist:
             )
 
         if any(w in q for w in ("incidente", "offtrack", "off-track", "limite", "penalidade", "dano", "fast repair", "condicao do carro", "condição do carro", "estado do carro")):
-            lim = f" de {state.incidents.incident_limit}" if state.incidents.incident_limit else ""
-            rep_req = state.diagnostics.pit_repair_left_sec
-            rep_opt = state.diagnostics.pit_opt_repair_left_sec
-            has_meatball = "repair" in state.active_flags
-            if rep_req > 0:
-                rep_txt = f" Reparo obrigatório de {rep_req:.0f} segundos."
-            elif has_meatball:
-                rep_txt = " Atenção, bandeira de reparo obrigatório ativa! Você precisa entrar nos boxes."
-            elif rep_opt > 0:
-                rep_txt = f" Reparo opcional de {rep_opt:.0f} segundos."
-            else:
-                rep_txt = " Sem reparos pendentes."
-            fr = state.pit.fast_repairs_remaining
-            fr_txt = "Nenhum reparo rápido disponível." if fr == 0 else ("Um reparo rápido disponível." if fr == 1 else f"{fr} reparos rápidos disponíveis.")
-            return f"Você está com {state.incidents.my_incident_count} incidentes{lim}.{rep_txt} {fr_txt}"
+            return spoken.incidents_reply(state)
 
         if any(w in q for w in ("situacao", "situação", "motor", "marcha")):
             pos_txt = f"em P{state.player_position}" if state.player_position > 0 else "em sessão de treino"
             wt = f", água a {state.diagnostics.water_temp_c:.0f} graus" if state.diagnostics.water_temp_c is not None else ""
             ot = f" e óleo a {state.diagnostics.oil_temp_c:.0f} graus" if state.diagnostics.oil_temp_c is not None else ""
-            mb = " Atenção: bandeira de reparo obrigatório ativa!" if "repair" in state.active_flags else ""
+            count = state.incidents.my_incident_count
+            inc = "1 incidente registrado" if count == 1 else f"{count} incidentes registrados"
+            mb = ", e a bandeira de reparo obrigatório está ativa" if "repair" in state.active_flags else ""
             return (
                 f"Carro {pos_txt}, marcha {state.gear} a {int(state.speed_kph)} quilômetros por hora"
-                f"{wt}{ot}. {state.incidents.my_incident_count} incidentes registrados.{mb}"
+                f"{wt}{ot}. {inc[:1].upper()}{inc[1:]}{mb}."
             )
 
         is_def_question = any(
@@ -1489,10 +1454,10 @@ class RaceStrategist:
             laps = state.fuel.laps_remaining
             if laps is not None:
                 return (
-                    f"Você tem {lvl:.1f} litros no tanque, autonomia para {laps:.1f} voltas. "
-                    f"Desgaste estimado do stint está {stint.wear_level} com {stint.stint_laps} voltas."
+                    f"Você tem {spoken.qty(lvl, 'litro', 'litros')} no tanque, dá para {spoken.qty(laps, 'volta', 'voltas')}. "
+                    f"Desgaste estimado do stint está {stint.wear_level} com {spoken.qty(stint.stint_laps, 'volta', 'voltas')}."
                 )
-            return f"Você tem {lvl:.1f} litros no tanque. Ainda calculando a média por volta."
+            return f"Você tem {spoken.qty(lvl, 'litro', 'litros')} no tanque. Ainda estou calculando a média por volta."
 
         about_my_time = bool(_MY_TIME_RE.search(q_norm))
         about_weather = bool(
@@ -1500,7 +1465,7 @@ class RaceStrategist:
         )
         if not is_cmd_like and not about_weather and (about_my_time or _LAP_TIME_RE.search(q_norm)):
             laps = [("última volta", state.timing.last_lap_time_sec), ("melhor volta", state.timing.best_lap_time_sec)]
-            known = [f"{label} {format_lap_time(sec)}" for label, sec in laps if sec and sec > 0]
+            known = [f"{label} em {spoken_lap_time(sec)}" for label, sec in laps if sec and sec > 0]
             return join_sentences([", ".join(known) or "Ainda não tenho volta registrada nesta sessão."])
 
         if not is_cmd_like and (about_weather or any(w in q for w in ("chuva", "clima", "pista", "molhad", "seca"))):
@@ -1510,18 +1475,14 @@ class RaceStrategist:
             )
 
         if (any(w in q for w in ("pressao", "pressão", "composto")) or _BAR_RE.search(q_norm)) and not any(w in q for w in ("troca", "coloca", "muda", "overlay")):
-            comp_pt = "de chuva" if state.tires.compound_label == "W" else "seco"
-            fl = state.tires.fl.cold_pressure_bar
-            rl = state.tires.rl.cold_pressure_bar
-            if fl is not None and rl is not None:
-                return f"Você está com composto {comp_pt}, pressão fria de {fl:.2f} bar na dianteira e {rl:.2f} bar na traseira."
-            return f"Você está com composto {comp_pt}. Pressão fria ainda não reportada pela SDK."
+            return spoken.pressure_reply(state)
 
         if not is_cmd_like and any(w in q for w in ("pneu", "stint", "ritmo", "volta", "desgaste", "tempo")):
-            best = format_lap_time(state.timing.best_lap_time_sec)
+            best = spoken_lap_time(state.timing.best_lap_time_sec)
+            best_txt = f"Melhor volta {best}." if best.startswith("ainda") else f"Melhor volta em {best}."
             return (
-                f"Volta {stint.stint_laps} do stint, desgaste estimado {stint.wear_level} (~{stint.estimated_wear_pct}%). "
-                f"Melhor volta {best}."
+                f"Volta {stint.stint_laps} do stint, desgaste estimado {stint.wear_level}, "
+                f"perto de {spoken.percent(stint.estimated_wear_pct)}. {best_txt}"
             )
 
         if any(
@@ -1531,18 +1492,18 @@ class RaceStrategist:
             p_row = next((e for e in state.standings if e.is_player), None)
             cls_ids = {e.car_class_id for e in state.standings if e.car_class_id}
             if len(cls_ids) > 1 and p_row and (p_row.class_position or 0) > 0:
-                pos_prefix = f"Posição P{p_row.class_position} na classe {p_row.car_class_name} (P{state.player_position} geral), "
+                pos_prefix = f"Posição P{p_row.class_position} na classe {p_row.car_class_name}, P{state.player_position} no geral, "
             else:
                 pos_prefix = f"Posição P{state.player_position}, " if state.player_position > 0 else "Sessão de treino, "
             fuel_txt = (
-                f"combustível para {state.fuel.laps_remaining:.1f} voltas"
+                f"combustível para {spoken.qty(state.fuel.laps_remaining, 'volta', 'voltas')}"
                 if state.fuel.laps_remaining is not None
-                else f"{state.fuel.level_l:.1f} litros no tanque"
+                else f"{spoken.qty(state.fuel.level_l, 'litro', 'litros')} no tanque"
             )
             mb = " Atenção: bandeira de reparo obrigatório ativa." if "repair" in state.active_flags else ""
             return (
                 f"{pos_prefix}volta {state.timing.current_lap}, "
-                f"{fuel_txt} e {state.incidents.my_incident_count} incidentes.{mb}"
+                f"{fuel_txt} e {spoken.qty(state.incidents.my_incident_count, 'incidente', 'incidentes')}.{mb}"
             )
 
         return "Não consegui conectar à IA agora para responder isso. Repita o comando ou verifique suas chaves de IA em Configurações."

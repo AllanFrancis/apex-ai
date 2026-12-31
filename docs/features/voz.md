@@ -38,6 +38,7 @@
 - **audio-religa-limpo** — Parar o player com fala em andamento e ligar de novo deixa o worker vivo; liberar os alertas retidos libera também as chaves pendentes deles; cliente de voz Edge descartado encerra o laço e a thread dele; bloco PCM de tamanho ímpar na voz em streaming guarda o byte que sobra para o bloco seguinte. (SPEC-20261231-1522)
 - **ptt-hid-leitura-que-falha** — No Push-to-Talk por HID, relatório cujos botões não puderam ser lidos não muda o estado do botão; só leitura bem-sucedida aperta ou solta. (SPEC-20261231-1522)
 - **instrucao-de-estilo-gemini** — A instrução de estilo enviada à voz Gemini acompanha o estilo do engenheiro no momento de cada fala: "serio" guarda a de antes (firme, ágil, clara e objetiva), "parceiro" pede tom próximo e descontraído e "resenha" tom solto e bem-humorado, sem gritar; instrução passada explicitamente ao cliente continua valendo no lugar delas (SPEC-20261231-1741)
+- **simbolos-lidos-por-extenso** — Antes de a Piper falar, `normalize_ptbr_for_tts` troca "P5" por "pê 5", "4/17" por "4 de 17", "~" por "cerca de", "%" por "por cento", "1,3x" por "1,3 vezes" e LF, RF, LR e RR pela roda por extenso (SPEC-20261231-1810)
 
 ## Decisões arquiteturais ativas
 
@@ -52,6 +53,7 @@
 - **queda-so-na-abertura** — a fala só cai para o som padrão quando a saída escolhida falha ao abrir; falha no meio da fala não repete do início. (SPEC-20261231-1522)
 - **worker-com-geracao** — o worker do player tem geração; religar com fala em andamento cria um novo e o antigo sai ao terminar a fala. Os avisos retidos são descartados no `stop()`. (SPEC-20261231-1522)
 - **instrucao-lida-na-fala** — `GeminiTTSClient.style_instruction` nasce None e `_format_prompt` lê a instrução do estilo do momento; trocar o estilo não recria o cliente de voz. Edge e Piper não têm instrução de estilo: neles o estilo só muda o texto. (SPEC-20261231-1741)
+- **normal-e-a-velocidade-de-fabrica** — a velocidade da fala é dita em por cento diante da normal de cada voz (Piper 1.18, Edge +40%), não de 1.00; "velocidade normal" volta a ser dita quando o piloto pede o normal (SPEC-20261231-1810)
 
 ## Gotchas
 
@@ -70,6 +72,7 @@
 - **escuta-antiga-ainda-viva** — parar a escuta espera só 2 s; uma transcrição mais longa continua na thread antiga, em paralelo com a nova, por isso nada que as duas usam para parar ou receber áudio pode ser compartilhado. (SPEC-20261231-1414)
 - **edge-close-espera-a-sintese** — `close()` da voz Edge espera a síntese em curso em vez de cancelar, porque `CancelledError` passaria pelo `except Exception` do player e mataria o worker de áudio. (SPEC-20261231-1522)
 - **erro-de-stt-com-escuta-armada** — se a transcrição falha com a escuta "armed", o status fica em "transcribing" até a janela expirar; não foi mexido. (SPEC-20261231-1522)
+- **simbolos-so-na-piper** — `normalize_ptbr_for_tts` só roda na Piper e pega também a fala da IA; a barra só vira "de" entre inteiros diferentes ("50/50" e "1,8/1,9" ficam) e a sigla de roda não é trocada antes de palavra com maiúscula ("RR Racing"); "4x" vira "4 vezes" (SPEC-20261231-1810)
 
 ## Alternativas consideradas e rejeitadas
 

@@ -20,8 +20,9 @@ from src.actions.box_phrases import (
     wheels_by_stretch,
     wheels_of,
 )
+from src.actions import spoken
 from src.actions.pit_controller import PitController
-from src.telemetry.state import RaceState, compute_fuel_strategy, decode_pit_service_plan
+from src.telemetry.state import RaceState, compute_fuel_strategy
 
 
 VALID_OVERLAY_IDS = (
@@ -127,6 +128,8 @@ class RoutedExecution:
     handled: bool
     reply: str
     executed_descriptions: list[str] = field(default_factory=list)
+    # O comando mexeu no combustivel ou limpou o box: e isto, e nao o texto, que pausa o Auto-Fuel
+    pauses_auto_fuel: bool = False
 
 
 def _as_bool(value: Any, default: bool) -> bool:
@@ -569,19 +572,37 @@ def _spoken_lap_time(sec: float | None) -> str:
     return f"{whole} ponto {tenth} segundos"
 
 
+spoken_lap_time = _spoken_lap_time
+# Sinais que `execute_actions` devolve em `out_signals`
+SIGNAL_FUEL = "fuel"
+SIGNAL_BOX_CLEARED = "box_cleared"
+PAUSE_AUTO_FUEL_SIGNALS = frozenset({SIGNAL_FUEL, SIGNAL_BOX_CLEARED})
+_FEMININE_OVERLAYS = frozenset({"delta_bar"})
+_EXAMPLE_FUEL = "como 'coloca 30 litros'"
+_BOX_CLEARED_DESC = "box limpo"
+
+
+def _kept_liters(liters: float) -> str:
+    kept = math.ceil(liters)
+    return f"{kept} litro mantido" if kept == 1 else f"{kept} litros mantidos"
+
+
 # Nomes que a IA usa para dizer "nenhuma acao": nao sao pedido, entao nao ha o que recusar
 NO_ACTION_NAMES = frozenset({"", "none", "null", "noop", "no_action", "nenhuma"})
-_REFUSED_ACTION_DEFAULT = "Esse pedido eu não consigo executar daqui."
+_REFUSED_ACTION_DEFAULT = "Esse pedido eu não consigo executar daqui: peça de outro jeito, como 'coloca 30 litros'."
 _REFUSED_ACTION_REPLIES = {
-    "set_fuel": "Não marquei o combustível: só aceito de 0 a 150 litros.",
-    "change_tires": "Não marquei os pneus: não ficou claro quais.",
-    "set_tire_compound": "Não mudei o composto: não reconheci o pneu pedido.",
-    "send_chat_macro": "Não enviei a macro: só existem as de 1 a 15.",
-    "send_chat_text": "Não enviei o chat: a mensagem veio vazia.",
-    "set_volume": "Não mudei o volume: só vai de 0 a 100 por cento.",
+    "set_fuel": "Não marquei o combustível: só aceito de 0 a 150 litros, como 'coloca 30 litros'.",
+    "change_tires": "Não marquei os pneus: diga quais, como 'troca os dianteiros'.",
+    "set_tire_compound": "Não mudei o pneu: peça 'pneu de chuva' ou 'pneu de pista seca'.",
+    "send_chat_macro": "Não enviei a macro: só existem as de 1 a 15, como 'manda a macro 3'.",
+    "send_chat_text": "Não enviei o chat: diga a mensagem, como 'escreve no chat boa corrida'.",
+    "set_volume": "Não mudei o volume: só vai de 0 a 100 por cento, como 'volume em 80'.",
 }
-_NO_HANDLER_REPLY = "Não consegui fazer um dos ajustes agora."
-_CHAT_COOLDOWN_REPLY = "Chat em cooldown, aguarde alguns segundos"
+_NO_HANDLER_REPLY = "Não consegui fazer um dos ajustes agora: tente de novo ou ajuste pela tela."
+_CHAT_COOLDOWN_REPLY = "Acabei de mandar uma mensagem no chat: espere uns segundos e peça de novo, como 'manda a macro 3'"
+_BAD_FUEL_REPLY = "Não marquei o combustível: não entendi a quantidade, diga algo " + _EXAMPLE_FUEL
+_UNKNOWN_OVERLAY_REPLY = "Não achei esse overlay. Peça pelo nome, como 'mostra o radar' ou 'esconde o mapa'."
+_NOISE_REPLY = "Não entendi pelo rádio. Repete o pedido, como 'coloca 30 litros'."
 
 
 def _limited(was_limited: bool) -> dict[str, bool]:
@@ -609,10 +630,36 @@ def _fuel_to_finish_outcome(liters: float, state: RaceState) -> tuple[str, bool]
     if falls_short and liters <= 0.0:
         return "tanque já cheio, mas não chega até o fim — abastecimento desmarcado", True
     if falls_short:
-        return f"{math.ceil(liters)} litros, o que cabe no tanque, mas não chega até o fim", True
+        return f"{spoken.qty(math.ceil(liters), 'litro', 'litros')}, o que cabe no tanque, mas não chega até o fim", True
     if liters <= 0.0:
         return "tanque já suficiente até o fim — abastecimento desmarcado", True
-    return f"{math.ceil(liters)} litros calculados até o fim", False
+    return f"{spoken.qty(math.ceil(liters), 'litro', 'litros')} até o fim", False
+
+
+def _car_condition_reply(state: RaceState) -> str:
+    """Estado do carro em duas frases: dano e alerta de motor; temperaturas, incidentes e tanque."""
+    diag = state.diagnostics
+    if diag.pit_repair_left_sec > 0:
+        damage = f"Carro com reparo obrigatório de {spoken.qty(diag.pit_repair_left_sec, 'segundo', 'segundos')}"
+    elif "repair" in state.active_flags:
+        damage = "Carro com bandeira de reparo obrigatório"
+    elif diag.pit_opt_repair_left_sec > 0:
+        damage = f"Carro com reparo opcional de {spoken.qty(diag.pit_opt_repair_left_sec, 'segundo', 'segundos')}"
+    else:
+        damage = "Carro sem danos e sem reparos pendentes"
+    if diag.engine_warning_labels:
+        damage += f", com alerta de {spoken.engine_warnings(diag.engine_warning_labels)}"
+    facts: list[str] = []
+    if diag.water_temp_c is not None:
+        facts.append(f"água a {diag.water_temp_c:.0f} graus")
+    if diag.oil_temp_c is not None:
+        facts.append(f"óleo a {diag.oil_temp_c:.0f} graus")
+    count = spoken.qty(state.incidents.my_incident_count, "incidente", "incidentes")
+    limit = f" de {state.incidents.incident_limit}" if state.incidents.incident_limit else ""
+    facts.append(count + limit)
+    facts.append(f"{spoken.qty(state.fuel.level_l, 'litro', 'litros')} no tanque")
+    second = spoken.join_and(facts)
+    return f"{damage}. {second[:1].upper()}{second[1:]}."
 
 
 def join_sentences(messages: list[str]) -> str:
@@ -1533,12 +1580,16 @@ class CommandRouter:
         action_batch_recorder: Callable[[list[CommandAction], RaceState], Callable[[list[str]], None] | None] | None = None,
         out_changed: list[str] | None = None,
         out_executed: list[str] | None = None,
+        out_signals: set[str] | None = None,
     ) -> list[str]:
         """Executa apenas acoes ja validadas no PitController, OverlayManager, UI ou Audio.
 
         `out_changed` recebe o que saiu diferente do pedido ou nao tinha quem executasse. `out_executed` vai
         sendo preenchida durante a execucao, para quem chama saber o que ja foi feito se uma acao der erro.
+        `out_signals` recebe o que o lote mudou de fato (`SIGNAL_FUEL`, `SIGNAL_BOX_CLEARED`): e por ele, e
+        nunca pelo texto das descricoes, que alguem decide algo.
         """
+        signals: set[str] = out_signals if out_signals is not None else set()
         executed: list[str] = out_executed if out_executed is not None else []
         errors = out_errors if out_errors is not None else []
         changed = out_changed if out_changed is not None else []
@@ -1565,7 +1616,7 @@ class CommandRouter:
             for act in actions:
                 if act.name == "revert_last_action":
                     if revert_handler is None:
-                        ok, msg = False, "Não há ajustes recentes para reverter."
+                        ok, msg = False, spoken.NOTHING_TO_UNDO
                     else:
                         ok, msg = revert_handler()
                     executed.append(msg)
@@ -1581,7 +1632,7 @@ class CommandRouter:
                     if tab in VALID_UI_TABS:
                         ui_nav_handler(tab, str(sub) if sub else None)
                         lbl = UI_TAB_LABELS.get(tab, tab)
-                        desc = f"tela {lbl} aberta no programa"
+                        desc = f"tela {lbl} aberta"
                         executed.append(desc)
                         reversible_succeeded.append(desc)
                     continue
@@ -1591,7 +1642,7 @@ class CommandRouter:
                         continue
                     pct = int(act.params.get("percent", 100))
                     new_pct = volume_handler("set", pct)
-                    desc = "áudio silenciado" if new_pct == 0 else f"volume ajustado para {new_pct}%"
+                    desc = "áudio silenciado" if new_pct == 0 else f"volume em {spoken.percent(new_pct)}"
                     executed.append(desc)
                     reversible_succeeded.append(desc)
                     continue
@@ -1601,7 +1652,7 @@ class CommandRouter:
                         continue
                     delta = int(act.params.get("delta", 0))
                     new_pct = volume_handler("adjust", delta)
-                    desc = "áudio silenciado" if new_pct == 0 else f"volume ajustado para {new_pct}%"
+                    desc = "áudio silenciado" if new_pct == 0 else f"volume em {spoken.percent(new_pct)}"
                     changed.append(desc)
                     executed.append(desc)
                     reversible_succeeded.append(desc)
@@ -1652,10 +1703,9 @@ class CommandRouter:
                         patch = {target: {"enabled": enabled}}
                     overlay_handler(patch)
                     lbl = OVERLAY_LABELS.get(target, target)
-                    verb = "ativado" if enabled else "ocultado"
-                    if target == "all":
-                        verb = "ativados" if enabled else "ocultados"
-                    desc = f"{lbl} {verb}"
+                    verb = "ativad" if enabled else "ocultad"
+                    ending = "os" if target == "all" else ("a" if target in _FEMININE_OVERLAYS else "o")
+                    desc = f"{lbl} {verb}{ending}"
                     executed.append(desc)
                     reversible_succeeded.append(desc)
                     continue
@@ -1674,35 +1724,34 @@ class CommandRouter:
                     continue
                 if act.name == "clear_all":
                     pit.clear_all()
-                    desc = "serviços de box limpos"
+                    signals.add(SIGNAL_BOX_CLEARED)
+                    desc = _BOX_CLEARED_DESC
                     executed.append(desc)
                     reversible_succeeded.append(desc)
                 elif act.name == "clear_fuel":
                     pit.clear_fuel()
+                    signals.add(SIGNAL_FUEL)
                     desc = "abastecimento desmarcado"
                     executed.append(desc)
                     reversible_succeeded.append(desc)
                 elif act.name == "set_fuel":
                     liters = float(act.params["liters"])
                     max_cap = min(150.0, float(state.fuel.max_capacity_l)) if state.fuel.max_capacity_l else 150.0
-                    if not math.isfinite(liters):
-                        msg = "valor de combustível inválido ignorado"
-                        executed.append(msg)
-                        errors.append(msg)
+                    if not math.isfinite(liters) or liters < 0.0:
+                        executed.append(_BAD_FUEL_REPLY)
+                        errors.append(_BAD_FUEL_REPLY)
                     elif liters > max_cap:
                         liters = max_cap
                         pit.set_fuel(liters)
-                        desc = f"{math.ceil(liters)} litros (limitado à capacidade máxima do tanque)"
+                        signals.add(SIGNAL_FUEL)
+                        desc = f"{spoken.qty(math.ceil(liters), 'litro', 'litros')}, o máximo que cabe no tanque"
                         changed.append(desc)
                         executed.append(desc)
                         reversible_succeeded.append(desc)
-                    elif liters < 0.0:
-                        msg = "valor de combustível inválido ignorado"
-                        executed.append(msg)
-                        errors.append(msg)
                     else:
                         pit.set_fuel(liters)
-                        desc = f"{math.ceil(liters)} litros de combustível"
+                        signals.add(SIGNAL_FUEL)
+                        desc = spoken.qty(math.ceil(liters), "litro", "litros")
                         if liters != math.ceil(liters):
                             changed.append(desc)
                         executed.append(desc)
@@ -1710,6 +1759,7 @@ class CommandRouter:
                 elif act.name == "set_fuel_auto":
                     liters = pit.set_fuel_to_finish(state)
                     if liters is not None:
+                        signals.add(SIGNAL_FUEL)
                         desc, differs = _fuel_to_finish_outcome(liters, state)
                         if differs:
                             changed.append(desc)
@@ -1718,15 +1768,16 @@ class CommandRouter:
                     else:
                         if prev_fuel_l > 0.5 and not clear_requested and "clear_all" in names and len(names & _BOX_ACTIONS) > 2:
                             pit.set_fuel(prev_fuel_l)
-                            desc = f"{math.ceil(prev_fuel_l)} litros mantidos"
+                            signals.add(SIGNAL_FUEL)
+                            desc = _kept_liters(prev_fuel_l)
                             executed.append(desc)
                             reversible_succeeded.append(desc)
-                        msg = "Ainda não tenho média de consumo para calcular até o fim. Diga a quantidade."
-                        executed.append(msg)
-                        errors.append(msg)
+                        executed.append(spoken.NO_FUEL_AVERAGE)
+                        errors.append(spoken.NO_FUEL_AVERAGE)
                 elif act.name == "set_fuel_only":
                     liters = pit.set_fuel_to_finish(state)
                     if liters is not None:
+                        signals.add(SIGNAL_FUEL)
                         desc, differs = _fuel_to_finish_outcome(liters, state)
                         if differs:
                             changed.append(desc)
@@ -1734,26 +1785,26 @@ class CommandRouter:
                         reversible_succeeded.append(desc)
                     elif prev_fuel_l > 0.5:
                         pit.set_fuel(prev_fuel_l)
-                        desc = f"{math.ceil(prev_fuel_l)} litros mantidos"
+                        signals.add(SIGNAL_FUEL)
+                        desc = _kept_liters(prev_fuel_l)
                         changed.append(desc)
                         executed.append(desc)
                         reversible_succeeded.append(desc)
                     elif state.fuel.max_capacity_l and state.fuel.max_capacity_l > state.fuel.level_l + 0.5:
                         fill_l = min(150.0, max(1.0, state.fuel.max_capacity_l - state.fuel.level_l))
                         pit.set_fuel(fill_l)
-                        desc = f"{math.ceil(fill_l)} litros para completar o tanque"
+                        signals.add(SIGNAL_FUEL)
+                        desc = f"{spoken.qty(math.ceil(fill_l), 'litro', 'litros')} para completar o tanque"
                         changed.append(desc)
                         executed.append(desc)
                         reversible_succeeded.append(desc)
                     else:
-                        msg = "combustível sem média — informe a quantidade de litros"
-                        executed.append(msg)
-                        errors.append(msg)
+                        executed.append(spoken.NO_FUEL_AVERAGE)
+                        errors.append(spoken.NO_FUEL_AVERAGE)
                 elif act.name == "set_tire_compound":
                     comp = str(act.params.get("compound", "dry")).lower()
                     pit.set_tire_compound(comp)
-                    comp_lbl = "pneu de pista seca (Dry)" if comp == "dry" else ("pneu de chuva (Wet)" if comp == "wet" else f"composto {comp}")
-                    desc = f"composto selecionado: {comp_lbl}"
+                    desc = spoken.compound(comp)
                     executed.append(desc)
                     reversible_succeeded.append(desc)
                 elif act.name == "clear_tires":
@@ -1763,7 +1814,7 @@ class CommandRouter:
                     left = [w for w in ("lf", "rf", "lr", "rr") if w in marked - only]
                     if only and left:
                         pit.change_tires(**{w: True for w in left})
-                        desc = "troca de pneus mantida só em " + ", ".join(w.upper() for w in left)
+                        desc = "troca mantida só " + ("no " if len(left) == 1 else "nos ") + spoken.wheels(left)
                     else:
                         pit.clear_tires()
                         desc = "troca de pneus desmarcada"
@@ -1775,21 +1826,10 @@ class CommandRouter:
                     lr = bool(act.params.get("lr"))
                     rr = bool(act.params.get("rr"))
                     pit.change_tires(lf=lf, rf=rf, lr=lr, rr=rr)
-                    if lf and rf and lr and rr:
-                        desc = "troca dos quatro pneus"
-                    elif lf and rf and not lr and not rr:
-                        desc = "troca dos pneus dianteiros"
-                    elif lr and rr and not lf and not rf:
-                        desc = "troca dos pneus traseiros"
-                    elif lf and lr and not rf and not rr:
-                        desc = "troca dos pneus esquerdos"
-                    elif rf and rr and not lf and not lr:
-                        desc = "troca dos pneus direitos"
-                    else:
-                        wheels = [w for w, on in (("LF", lf), ("RF", rf), ("LR", lr), ("RR", rr)) if on]
-                        desc = f"troca de pneus {', '.join(wheels)}" if wheels else "pneus desmarcados"
-                        if not wheels:
-                            changed.append(desc)
+                    wheels = [w for w, on in (("lf", lf), ("rf", rf), ("lr", lr), ("rr", rr)) if on]
+                    desc = spoken.wheels(wheels) if wheels else "pneus desmarcados"
+                    if not wheels:
+                        changed.append(desc)
                     executed.append(desc)
                     reversible_succeeded.append(desc)
                 elif act.name == "tearoff_windshield":
@@ -1804,7 +1844,7 @@ class CommandRouter:
                     reversible_succeeded.append(desc)
                 elif act.name == "fast_repair":
                     pit.fast_repair()
-                    desc = "reparo rápido ativado"
+                    desc = "reparo rápido"
                     executed.append(desc)
                     reversible_succeeded.append(desc)
                 elif act.name == "clear_fast_repair":
@@ -1828,7 +1868,7 @@ class CommandRouter:
                             executed.append(_CHAT_COOLDOWN_REPLY)
                             errors.append(_CHAT_COOLDOWN_REPLY)
                         elif pit._get_live_sdk() is not None and not rec.sent_to_sim:
-                            msg = f'mensagem "{rec.action}" bloqueada (clique na janela do iRacing para enviar chat livre)'
+                            msg = f'Não enviei "{rec.action}" no chat: clique na janela do iRacing e peça de novo, como "escreve no chat boa corrida"'
                             executed.append(msg)
                             errors.append(msg)
                         else:
@@ -1861,7 +1901,7 @@ class CommandRouter:
         if self.is_corrupted_or_noise(text):
             return RoutedExecution(
                 handled=True,
-                reply="Não entendi o comando pelo rádio. Pode repetir?",
+                reply=_NOISE_REPLY,
                 executed_descriptions=[],
             )
         clean_norm = _strip_inner_punct(_fix_stt_typos(_normalize(_strip_wake_prefix(text))))
@@ -1889,27 +1929,9 @@ class CommandRouter:
                     "entrando nos boxes",
                 )
             ):
-                plan = decode_pit_service_plan(
-                    state.pit.pit_sv_flags,
-                    state.pit.pit_sv_fuel_l,
-                    state.pit.pit_sv_tire_compound,
-                )
-                parts: list[str] = []
-                if plan["fuel_enabled"]:
-                    parts.append(f"{plan['fuel_liters']:.0f} litros")
-                if plan["tires"]:
-                    t_txt = plan["tires_summary"]
-                    if plan.get("tire_compound"):
-                        t_txt += f" ({plan['tire_compound']})"
-                    parts.append(t_txt)
-                if plan["windshield_tearoff"]:
-                    parts.append("para-brisa")
-                if plan["fast_repair"]:
-                    parts.append("reparo rápido")
-                svc_txt = ", ".join(parts) if parts else "sem serviços marcados"
                 return RoutedExecution(
                     handled=True,
-                    reply=f"Entendido, box confirmado. Programado no pit: {svc_txt}.",
+                    reply=f"Entendido, box nesta volta. {spoken.pit_plan_reply(state)}",
                     executed_descriptions=[],
                 )
             if (
@@ -1919,12 +1941,13 @@ class CommandRouter:
             ):
                 return RoutedExecution(
                     handled=True,
-                    reply="Não encontrei esse overlay. Os disponíveis são grid, relative, radar, inputs, spotter, pit lane, barra de delta, combustível, mapa e Apex AI.",
+                    reply=_UNKNOWN_OVERLAY_REPLY,
                     executed_descriptions=[],
                 )
             return RoutedExecution(handled=False, reply="")
 
         exec_errors: list[str] = []
+        signals: set[str] = set()
         executed = self.execute_actions(
             actions,
             state,
@@ -1937,42 +1960,24 @@ class CommandRouter:
             out_errors=exec_errors,
             revert_handler=revert_handler,
             action_batch_recorder=action_batch_recorder,
+            out_signals=signals,
         )
         if not executed:
             return RoutedExecution(handled=False, reply="")
 
+        pauses = bool(signals & PAUSE_AUTO_FUEL_SIGNALS)
         done = [d for d in executed if d not in exec_errors]
         if not done:
-            return RoutedExecution(handled=True, reply=join_sentences(exec_errors[:1]), executed_descriptions=executed)
-        if len(actions) == 1 and actions[0].name == "revert_last_action":
+            reply = spoken.one_sentence(exec_errors[:1])
+        elif len(actions) == 1 and actions[0].name == "revert_last_action":
             reply = executed[0]
-        elif done[0] == "serviços de box limpos" and len(done) > 1:
-            reply = "Confirmado: demais serviços de box desmarcados, apenas " + ", ".join(done[1:]) + "."
         elif len(actions) == 1 and actions[0].name == "send_chat_macro" and actions[0].params.get("macro_index") == 1:
-            plan = decode_pit_service_plan(
-                state.pit.pit_sv_flags,
-                state.pit.pit_sv_fuel_l,
-                state.pit.pit_sv_tire_compound,
-            )
-            parts: list[str] = []
-            if plan["fuel_enabled"]:
-                parts.append(f"{plan['fuel_liters']:.0f} litros")
-            if plan["tires"]:
-                t_txt = plan["tires_summary"]
-                if plan.get("tire_compound"):
-                    t_txt += f" ({plan['tire_compound']})"
-                parts.append(t_txt)
-            if plan["windshield_tearoff"]:
-                parts.append("para-brisa")
-            if plan["fast_repair"]:
-                parts.append("reparo rápido")
-            svc_txt = ", ".join(parts) if parts else "sem serviços extras marcados"
-            reply = f"Box nesta volta confirmado e avisado no chat. Programado: {svc_txt}."
+            reply = f"Box nesta volta, avisei no chat. {spoken.pit_plan_reply(state)}"
+        elif SIGNAL_BOX_CLEARED in signals and done[0] == _BOX_CLEARED_DESC and len(done) > 1:
+            reply = spoken.reply(done[1:], exec_errors, rest_cleared=True)
         else:
-            reply = "Confirmado: " + ", ".join(done) + "."
-        if exec_errors:
-            reply += " " + join_sentences(exec_errors)
-        return RoutedExecution(handled=True, reply=reply, executed_descriptions=executed)
+            reply = spoken.reply(done, exec_errors)
+        return RoutedExecution(handled=True, reply=reply, executed_descriptions=executed, pauses_auto_fuel=pauses)
 
     @staticmethod
     def _count_factual_domains(norm: str) -> int:
@@ -2185,29 +2190,7 @@ class CommandRouter:
                 "configuracao do pit",
             )
         ):
-            plan = decode_pit_service_plan(
-                state.pit.pit_sv_flags,
-                state.pit.pit_sv_fuel_l,
-                state.pit.pit_sv_tire_compound,
-            )
-            if not plan["has_any_service"]:
-                return RoutedExecution(
-                    handled=True,
-                    reply="Não há nenhum serviço programado no box agora — tudo está desmarcado.",
-                )
-            items: list[str] = []
-            if plan["fuel_enabled"]:
-                items.append(f"abastecer {plan['fuel_liters']:.0f} litros")
-            if plan["tires"]:
-                t_txt = f"trocar {plan['tires_summary']}"
-                if plan.get("tire_compound"):
-                    t_txt += f" ({plan['tire_compound']})"
-                items.append(t_txt)
-            if plan["windshield_tearoff"]:
-                items.append("limpar o para-brisa")
-            if plan["fast_repair"]:
-                items.append("reparo rápido")
-            return RoutedExecution(handled=True, reply="Programado para o box: " + ", ".join(items) + ".")
+            return RoutedExecution(handled=True, reply=spoken.pit_plan_reply(state))
 
         if any(
             p in norm
@@ -2224,21 +2207,14 @@ class CommandRouter:
         ):
             from src.audio.tts_client import VOICE_CATALOG
 
-            off_names = [str(v["label"]).split("(")[0].strip() for v in VOICE_CATALOG if v.get("mode") == "offline"]
-            on_names = [str(v["label"]).split("(")[0].strip() for v in VOICE_CATALOG if v.get("mode") == "online"]
-            total = len(VOICE_CATALOG)
-
-            def _join_pt(items: list[str]) -> str:
-                if len(items) <= 1:
-                    return "".join(items)
-                return ", ".join(items[:-1]) + " e " + items[-1]
-
+            offline = [str(v["label"]).split("(")[0].strip() for v in VOICE_CATALOG if v.get("mode") == "offline"]
+            online = len(VOICE_CATALOG) - len(offline)
+            example = offline[0] if offline else str(VOICE_CATALOG[0]["label"]).split("(")[0].strip()
             return RoutedExecution(
                 handled=True,
                 reply=(
-                    f"Temos {total} vozes disponíveis: {len(off_names)} offline ({_join_pt(off_names)}) "
-                    f"e {len(on_names)} online ({_join_pt(on_names)}). "
-                    "Você pode trocar pelo seletor na barra inferior ou em Configurações."
+                    f"Temos {len(VOICE_CATALOG)} vozes: {len(offline)} funcionam sem internet e {online} são online. "
+                    f"Peça pelo nome, como 'troca a voz para {example}', ou escolha em Configurações."
                 ),
             )
 
@@ -2279,39 +2255,13 @@ class CommandRouter:
                 "como esta a mecanica",
             )
         ):
-            parts: list[str] = []
-            rep_req = state.diagnostics.pit_repair_left_sec
-            rep_opt = state.diagnostics.pit_opt_repair_left_sec
-            if rep_req > 0:
-                parts.append(f"Reparo obrigatório de {rep_req:.0f} segundos.")
-            elif "repair" in state.active_flags:
-                parts.append("Bandeira de reparo obrigatório ativa!")
-            elif rep_opt > 0:
-                parts.append(f"Reparo opcional de {rep_opt:.0f} segundos.")
-            else:
-                parts.append("Carro sem danos e sem reparos pendentes.")
-            if state.diagnostics.engine_warning_labels:
-                parts.append("Alertas de motor: " + ", ".join(state.diagnostics.engine_warning_labels) + ".")
-            temps: list[str] = []
-            if state.diagnostics.water_temp_c is not None:
-                temps.append(f"água {state.diagnostics.water_temp_c:.0f} graus")
-            if state.diagnostics.oil_temp_c is not None:
-                temps.append(f"óleo {state.diagnostics.oil_temp_c:.0f} graus")
-            if temps:
-                parts.append("Temperaturas: " + " e ".join(temps) + ".")
-            lim = f"/{state.incidents.incident_limit}" if state.incidents.incident_limit else ""
-            if state.fuel.laps_remaining is not None:
-                fuel_txt = f"{state.fuel.level_l:.1f} litros ({state.fuel.laps_remaining:.1f} voltas)"
-            else:
-                fuel_txt = f"{state.fuel.level_l:.1f} litros"
-            parts.append(f"Incidentes: {state.incidents.my_incident_count}{lim}. Combustível: {fuel_txt}.")
-            return RoutedExecution(handled=True, reply=" ".join(parts))
+            return RoutedExecution(handled=True, reply=_car_condition_reply(state))
 
         if any(p in norm for p in ("o que significa sof", "o que significa soft", "o que e sof")):
             sof_extra = f" Nesta corrida o SOF está em {state.sof}." if state.sof >= 100 else ""
             return RoutedExecution(
                 handled=True,
-                reply=f"SOF é a força média de iRating da sala — quanto maior o SOF, mais pontos a corrida vale.{sof_extra}",
+                reply=f"SOF é a força média de iRating da sala: quanto maior, mais pontos a corrida vale.{sof_extra}",
             )
         if any(
             p in norm
@@ -2351,16 +2301,16 @@ class CommandRouter:
             if can_fin is True and margin is not None:
                 return RoutedExecution(
                     handled=True,
-                    reply=f"Sim, dá até o fim sem precisar abastecer — sobram cerca de {max(0.0, margin):.1f} voltas de margem.",
+                    reply=f"Sim, dá até o fim sem abastecer, com cerca de {spoken.qty(max(0.0, margin), 'volta', 'voltas')} de margem.",
                 )
             if can_fin is False and to_add is not None:
                 return RoutedExecution(
                     handled=True,
-                    reply=f"Não dá até o fim sem parar. Você precisa abastecer cerca de {to_add:.0f} litros com margem de segurança.",
+                    reply=f"Não dá até o fim sem parar. Você precisa abastecer cerca de {spoken.qty(math.ceil(to_add), 'litro', 'litros')}, já com margem.",
                 )
             return RoutedExecution(
                 handled=True,
-                reply=f"Você tem {state.fuel.level_l:.1f} litros no tanque. Ainda coletando dados suficientes para confirmar até o fim.",
+                reply=f"Você tem {spoken.qty(state.fuel.level_l, 'litro', 'litros')} no tanque. Ainda estou juntando dados para dizer se dá até o fim.",
             )
 
         if (
@@ -2387,11 +2337,11 @@ class CommandRouter:
             if laps is not None:
                 return RoutedExecution(
                     handled=True,
-                    reply=f"Você tem {lvl:.1f} litros no tanque, autonomia para {laps:.1f} voltas.",
+                    reply=f"Você tem {spoken.qty(lvl, 'litro', 'litros')} no tanque, dá para {spoken.qty(laps, 'volta', 'voltas')}.",
                 )
             return RoutedExecution(
                 handled=True,
-                reply=f"Você tem {lvl:.1f} litros no tanque. Ainda calculando a média por volta.",
+                reply=f"Você tem {spoken.qty(lvl, 'litro', 'litros')} no tanque. Ainda estou calculando a média por volta.",
             )
 
         if any(
@@ -2426,7 +2376,7 @@ class CommandRouter:
                 cls_rows = [e for e in state.standings if e.car_class_id == p_row.car_class_id]
                 cls_tot = len(cls_rows)
                 cls_name = f" {p_row.car_class_name}" if p_row.car_class_name else ""
-                overall_txt = f" (P{state.player_position} geral)" if state.player_position > 0 else ""
+                overall_txt = f", P{state.player_position} no geral" if state.player_position > 0 else ""
                 bits.append(f"Você está em P{p_row.class_position} de {cls_tot} na classe{cls_name}{overall_txt}")
             elif state.player_position > 0:
                 tot = f" de {state.total_cars}" if state.total_cars > 0 else ""
@@ -2434,14 +2384,16 @@ class CommandRouter:
             if state.timing.current_lap > 0:
                 bits.append(f"volta {state.timing.current_lap}")
             if state.session_laps_remain is not None and 0 <= state.session_laps_remain < 500:
-                bits.append(f"faltam {state.session_laps_remain} voltas")
+                left = int(state.session_laps_remain)
+                bits.append("falta 1 volta" if left == 1 else f"faltam {left} voltas")
             elif state.session_time_remain_sec is not None and state.session_time_remain_sec > 0:
                 mins = int(state.session_time_remain_sec // 60)
                 secs = int(state.session_time_remain_sec % 60)
-                if mins > 0:
-                    bits.append(f"restam {mins} minutos e {secs} segundos")
-                else:
-                    bits.append(f"restam {secs} segundos")
+                clock = [spoken.qty(mins, "minuto", "minutos")] if mins > 0 else []
+                if secs > 0 or not clock:
+                    clock.append(spoken.qty(secs, "segundo", "segundos"))
+                verb = "resta" if (mins, secs) in ((1, 0), (0, 1)) else "restam"
+                bits.append(f"{verb} {' e '.join(clock)}")
             elif (
                 state.session_time_remain_sec is not None
                 and state.session_time_remain_sec <= 0
@@ -2450,7 +2402,8 @@ class CommandRouter:
             ):
                 bits.append("o tempo acabou, estamos na volta final")
             if bits:
-                return RoutedExecution(handled=True, reply=", ".join(bits) + ".")
+                said = ", ".join(bits)
+                return RoutedExecution(handled=True, reply=f"{said[:1].upper()}{said[1:]}.")
             return RoutedExecution(handled=True, reply="Dados de posição e tempo de sessão ainda não disponíveis.")
 
         if any(
@@ -2491,38 +2444,7 @@ class CommandRouter:
         ):
             ask_ahead = any(w in norm for w in ("frente", "adiante"))
             ask_behind = any(w in norm for w in ("tras", "atras"))
-            if not ask_ahead and not ask_behind:
-                ask_ahead = ask_behind = True
-            p_row = next((e for e in state.standings if e.is_player), None)
-            cls_ids = {e.car_class_id for e in state.standings if e.car_class_id}
-            is_mc = len(cls_ids) > 1
-            parts = []
-            if ask_ahead:
-                if state.rival_ahead and state.rival_ahead.gap_to_player_sec is not None:
-                    pit_txt = " e está nos boxes" if state.rival_ahead.on_pit_road else ""
-                    pos_num = (state.rival_ahead.class_position or state.rival_ahead.position) if is_mc else state.rival_ahead.position
-                    cls_tag = " na classe" if is_mc else ""
-                    parts.append(
-                        f"Carro da frente em P{pos_num}{cls_tag} está a {abs(state.rival_ahead.gap_to_player_sec):.1f} segundos{pit_txt}"
-                    )
-                elif p_row and is_mc and (p_row.class_position or 0) == 1:
-                    parts.append("Você já é o líder da sua classe")
-                elif state.player_position == 1:
-                    parts.append("Você já está liderando a corrida")
-            if ask_behind:
-                if state.rival_behind and state.rival_behind.gap_to_player_sec is not None:
-                    pit_txt = " e entrou nos boxes" if state.rival_behind.on_pit_road else ""
-                    pos_num = (state.rival_behind.class_position or state.rival_behind.position) if is_mc else state.rival_behind.position
-                    cls_tag = " na classe" if is_mc else ""
-                    parts.append(
-                        f"carro de trás em P{pos_num}{cls_tag} a {abs(state.rival_behind.gap_to_player_sec):.1f} segundos{pit_txt}"
-                    )
-                elif ask_behind and not ask_ahead:
-                    parts.append("Sem carro atrás registrado agora")
-            return RoutedExecution(
-                handled=True,
-                reply=(". ".join(parts) + ".") if parts else "Sem adversários próximos registrados agora.",
-            )
+            return RoutedExecution(handled=True, reply=spoken.gap_reply(state, ask_ahead, ask_behind))
 
         if any(
             p in norm
@@ -2565,23 +2487,7 @@ class CommandRouter:
                 "tenho reparo rapido",
             )
         ):
-            lim = f" de {state.incidents.incident_limit}" if state.incidents.incident_limit else ""
-            rep_req = state.diagnostics.pit_repair_left_sec
-            rep_opt = state.diagnostics.pit_opt_repair_left_sec
-            if rep_req > 0:
-                rep_txt = f" Reparo obrigatório de {rep_req:.0f} segundos."
-            elif "repair" in state.active_flags:
-                rep_txt = " Bandeira de reparo obrigatório ativa!"
-            elif rep_opt > 0:
-                rep_txt = f" Reparo opcional de {rep_opt:.0f} segundos."
-            else:
-                rep_txt = " Sem reparos pendentes."
-            fr = state.pit.fast_repairs_remaining
-            fr_txt = "Nenhum reparo rápido disponível." if fr == 0 else ("Um reparo rápido disponível." if fr == 1 else f"{fr} reparos rápidos disponíveis.")
-            return RoutedExecution(
-                handled=True,
-                reply=f"Você está com {state.incidents.my_incident_count} incidentes{lim}.{rep_txt} {fr_txt}",
-            )
+            return RoutedExecution(handled=True, reply=spoken.incidents_reply(state))
 
         if any(
             p in norm
@@ -2599,33 +2505,22 @@ class CommandRouter:
 
             stint = RulesEngine.estimate_stint_status(state)
             drop_txt = (
-                f", queda de ritmo estimada de {stint.pace_drop_sec:.1f} segundos"
+                f", queda de ritmo estimada de {spoken.qty(stint.pace_drop_sec, 'segundo', 'segundos')}"
                 if stint.pace_drop_sec is not None and stint.pace_drop_sec > 0.1
                 else ""
             )
             return RoutedExecution(
                 handled=True,
-                reply=f"Desgaste estimado {stint.wear_level}, com {stint.stint_laps} voltas neste stint{drop_txt}.",
+                reply=f"Desgaste estimado {stint.wear_level}, com {spoken.qty(stint.stint_laps, 'volta', 'voltas')} neste stint{drop_txt}.",
             )
 
         if any(p in norm for p in ("pressao dos pneus", "pressao fria", "qual composto", "qual pneu estou", "que pneu estou")):
-            comp_pt = "de chuva" if state.tires.compound_label == "W" else "seco"
-            fl = state.tires.fl.cold_pressure_bar
-            rl = state.tires.rl.cold_pressure_bar
-            if fl is not None and rl is not None:
-                return RoutedExecution(
-                    handled=True,
-                    reply=f"Você está com composto {comp_pt}, pressão fria de {fl:.2f} bar na dianteira e {rl:.2f} bar na traseira.",
-                )
-            return RoutedExecution(
-                handled=True,
-                reply=f"Você está com composto {comp_pt}. Pressão fria ainda não reportada pela SDK.",
-            )
+            return RoutedExecution(handled=True, reply=spoken.pressure_reply(state))
         if any(p in norm for p in ("balanco de freio", "brake bias", "qual meu brake bias", "qual o balanco")):
             bias = state.diagnostics.brake_bias_pct
             if bias is not None:
-                return RoutedExecution(handled=True, reply=f"Balanço de freio em {bias:.1f} por cento.")
-            return RoutedExecution(handled=True, reply="Balanço de freio ainda não reportado pela SDK.")
+                return RoutedExecution(handled=True, reply=f"Balanço de freio em {spoken.decimal(bias, 1)} por cento.")
+            return RoutedExecution(handled=True, reply="Ainda não tenho o balanço de freio.")
 
         if any(
             p in norm

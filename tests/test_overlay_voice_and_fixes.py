@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 import os
 from pathlib import Path
 
@@ -16,6 +18,13 @@ from src.telemetry.monitor import load_settings
 from src.telemetry.session_store import SessionStore
 from src.telemetry.state import RaceState, RivalInfo
 from src.ui.desktop.window import PitWallWindow
+
+@pytest.fixture(autouse=True)
+def _serious_openers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Abertura fixa ("Confirmado"): estes testes conferem o que foi feito, nao o sorteio do estilo."""
+    from src.audio import alerts as alerts_mod
+
+    monkeypatch.setattr(alerts_mod, "PHRASE_BOOK", alerts_mod.PhraseBook(style="serio"))
 
 
 def test_voice_commands_control_overlays_end_to_end(tmp_path: Path) -> None:
@@ -191,7 +200,7 @@ def test_ai_snapshot_formatting_and_sof_fallback() -> None:
     assert "voltas_ja_rodadas_no_stint" in ctx["tire_stint_estimate"]
 
     ans_sof = strat._local_fallback("o que significa soft", st)
-    assert "Strength of Field" in ans_sof and "1850" in ans_sof
+    assert "força média de iRating" in ans_sof and "1850" in ans_sof
 
 
 def test_strategist_conversation_memory_window_and_followup() -> None:

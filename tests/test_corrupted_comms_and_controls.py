@@ -96,7 +96,7 @@ def test_free_chat_vs_macros_and_safety() -> None:
 
     res_blocked = router.try_handle_local("manda boa noite no chat", state, _FakeBlockedPit())  # type: ignore[arg-type]
     assert res_blocked.handled is True
-    assert "bloqueada" in res_blocked.reply.lower()
+    assert "não enviei" in res_blocked.reply.lower()
     assert "iracing" in res_blocked.reply.lower()
     assert "enviada" not in res_blocked.reply.lower()
 
@@ -109,7 +109,7 @@ def test_free_chat_vs_macros_and_safety() -> None:
     res_trunc = router.try_handle_local("manda no chat", state, pit)
     assert res_trunc.handled is True
     assert res_trunc.executed_descriptions == []
-    assert "repetir" in res_trunc.reply.lower()
+    assert "repete o pedido" in res_trunc.reply.lower()
     assert len(pit.history) == before
 
 
@@ -123,7 +123,7 @@ def test_corrupted_comms_and_noise_never_trigger_actions() -> None:
         res = router.try_handle_local(noisy, state, pit)
         assert res.handled is True
         assert res.executed_descriptions == []
-        assert "repetir" in res.reply.lower()
+        assert "repete o pedido" in res.reply.lower()
 
     for benign in ("volta limpa", "ar limpo", "pista limpa"):
         assert CommandRouter.parse_local_actions(benign) == [], benign
@@ -298,7 +298,7 @@ def test_box_phrase_never_sends_chat_macro_and_stt_tuning() -> None:
     assert res.handled is True
     assert res.executed_descriptions == []
     assert not any(h.command_type == "chat_macro" for h in pit.history)
-    assert "box confirmado" in res.reply.lower()
+    assert "box nesta volta" in res.reply.lower()
 
     # silence_timeout_sec configuravel e com limites seguros
     listener = WakeWordVoiceListener(silence_timeout_sec=1.35)

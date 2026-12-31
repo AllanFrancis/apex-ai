@@ -15,6 +15,13 @@ from src.audio.voice_listener import WakeWordVoiceListener
 from src.main import RaceEngineerApp
 from src.telemetry.mock_client import MockTelemetryClient
 
+@pytest.fixture(autouse=True)
+def _serious_openers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Abertura fixa ("Confirmado"): estes testes conferem o que foi feito, nao o sorteio do estilo."""
+    from src.audio import alerts as alerts_mod
+
+    monkeypatch.setattr(alerts_mod, "PHRASE_BOOK", alerts_mod.PhraseBook(style="serio"))
+
 
 def _make_app(tmp_path: Path) -> RaceEngineerApp:
     settings = {
@@ -315,7 +322,7 @@ def test_app_revert_overlay_pit_nav_volume_speed_and_multistep(tmp_path: Path) -
     # Third revert reports empty stack cleanly
     ok, msg = app._apply_revert_last_action()
     assert ok is False
-    assert "Não há ajustes recentes para reverter." in msg
+    assert "Não tenho nada para desfazer" in msg
 
 
 def test_app_revert_ai_multi_domain_batch_and_failed_action_not_stacked(tmp_path: Path) -> None:

@@ -274,10 +274,10 @@ def test_point5_local_routing_coverage_and_gemini_failover_timeout() -> None:
     for q, must_contain in (
         ("quantas pessoas estao na corrida", "12 carros"),
         ("quantas voltas restam", "volta final"),
-        ("qual a configuracao do box", "nenhum serviço"),
+        ("qual a configuracao do box", "nada marcado no box"),
         ("como está o desgaste dos pneus", "Desgaste estimado"),
         ("como ta os pneus", "Desgaste estimado"),
-        ("Paul Gap do carro de trás", "9.2 segundos"),
+        ("Paul Gap do carro de trás", "9,2 segundos"),
         ("call dano no carro", "Sem reparos"),
     ):
         res = CommandRouter.try_handle_factual_query(q, state)

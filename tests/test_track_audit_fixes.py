@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 import json
 import math
 from pathlib import Path
@@ -21,6 +23,13 @@ from src.telemetry.state import (
     TimingState,
     TrackSurface,
 )
+
+@pytest.fixture(autouse=True)
+def _serious_openers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Abertura fixa ("Confirmado"): estes testes conferem o que foi feito, nao o sorteio do estilo."""
+    from src.audio import alerts as alerts_mod
+
+    monkeypatch.setattr(alerts_mod, "PHRASE_BOOK", alerts_mod.PhraseBook(style="serio"))
 
 
 def _make_frame(
@@ -237,8 +246,8 @@ def test_tire_compound_dry_wet_and_box_this_lap_actions() -> None:
     res_box = router.try_handle_local("box nessa volta", state_planned, pit)
     assert res_box.handled is True
     assert not any(h.command_type == "chat_macro" for h in pit.history)
-    assert "box confirmado" in res_box.reply.lower()
-    assert "Programado no pit:" in res_box.reply
+    assert "box nesta volta" in res_box.reply.lower()
+    assert "Marcado no box:" in res_box.reply
 
 
 def test_high_speed_steering_corners_detected_and_prompt_honesty(tmp_path: Path) -> None:

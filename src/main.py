@@ -25,6 +25,7 @@ import yaml
 
 from src.actions.auto_fuel import AutoFuelConfig, AutoFuelController
 from src.actions.command_router import CommandAction, REVERSIBLE_ACTION_DOMAINS, UI_TAB_LABELS
+from src.actions import spoken
 from src.actions.pit_controller import PitCommandRecord, PitController, plan_after_commands
 from src.ai.env_config import (
     MALFORMED_API_KEY_MESSAGE,
@@ -622,12 +623,14 @@ class RaceEngineerApp:
         return new_pct
 
     def _apply_speech_speed_action(self, mode: str, value: float) -> str:
+        # "normal" e a velocidade de fabrica de cada voz (Piper 1.18, Edge +40%), nao 1.00
+        _NORMAL_PIPER_SPEED, _NORMAL_EDGE_SPEED = 1.18, 1.40
         if isinstance(self.tts, PiperTTSClient):
             base_spd = float(self.tts.speed)
             raw_new = value if mode == "set" else (base_spd + value)
             new_spd = round(max(0.75, min(1.65, raw_new)), 2)
             self.apply_settings_update({"audio": {"piper_speed": new_spd}, "_silent": True})
-            return f"velocidade de fala ajustada para {new_spd:.2f}x"
+            return spoken.speech_rate_vs_normal(new_spd, _NORMAL_PIPER_SPEED)
         if isinstance(self.tts, EdgeTTSClient):
             cur_raw = str(self.tts.rate or "+40%").strip().replace("%", "")
             try:
@@ -641,11 +644,11 @@ class RaceEngineerApp:
             new_pct = max(-25, min(65, new_pct))
             rate_str = f"{new_pct:+d}%"
             self.apply_settings_update({"audio": {"edge_rate": rate_str}, "_silent": True})
-            return f"velocidade de fala ajustada para {rate_str}"
+            return spoken.speech_rate_vs_normal(1.0 + new_pct / 100.0, _NORMAL_EDGE_SPEED)
         raw_cur = float((self.settings.get("audio") or {}).get("piper_speed", 1.18))
         new_spd = round(max(0.75, min(1.65, value if mode == "set" else (raw_cur + value))), 2)
         self.apply_settings_update({"audio": {"piper_speed": new_spd}, "_silent": True})
-        return f"velocidade de fala ajustada para {new_spd:.2f}x"
+        return spoken.speech_rate_vs_normal(new_spd, _NORMAL_PIPER_SPEED)
 
     def _apply_voice_switch_action(self, requested: str) -> tuple[bool, str]:
         import unicodedata
@@ -660,8 +663,12 @@ class RaceEngineerApp:
         req = _norm(requested)
         catalog = list_voice_catalog()
         available = [e for e in catalog if e.get("installed")]
-        avail_names = [_short(e) for e in available]
-        avail_str = ", ".join(avail_names) if avail_names else "nenhuma instalada"
+        # Erro diz o que fazer, com exemplo, em vez de ler a lista inteira de vozes
+        hint = (
+            f"peça outra, como 'troca a voz para {_short(available[0])}'"
+            if available
+            else "escolha uma em Configurações"
+        )
 
         target: dict[str, Any] | None = None
         if req in ("feminina", "mulher", "voz feminina", "voz de mulher"):
@@ -690,17 +697,17 @@ class RaceEngineerApp:
                     break
 
         if target is None:
-            return False, f"Não encontrei essa voz. As disponíveis agora são: {avail_str}."
+            return False, f"Não achei essa voz: {hint}."
 
         short_target = _short(target)
         if not target.get("installed"):
             if target.get("provider") == "piper":
                 return (
                     False,
-                    f"A voz {short_target} ainda não está baixada e não vou fazer download durante a corrida. "
-                    f"Disponíveis agora: {avail_str}. Você pode baixar nas Configurações quando sair da pista.",
+                    f"A voz {short_target} ainda não foi baixada, e na pista eu não baixo: "
+                    f"baixe em Configurações ou {hint}.",
                 )
-            return False, f"A voz {short_target} não está disponível agora. Disponíveis: {avail_str}."
+            return False, f"A voz {short_target} não está disponível agora: {hint}."
 
         self.select_voice(str(target["id"]), download_if_missing=False, speak_sample=False)
         return True, f"voz alterada para {short_target}"
@@ -930,7 +937,7 @@ class RaceEngineerApp:
     def _apply_revert_last_action(self) -> tuple[bool, str]:
         with self._undo_lock:
             if not self._undo_stack:
-                return False, "Não há ajustes recentes para reverter."
+                return False, spoken.NOTHING_TO_UNDO
             entry = self._undo_stack.pop()
 
         domains: dict[str, Any] = entry.get("domains") or {}
@@ -966,7 +973,7 @@ class RaceEngineerApp:
         if "volume" in domains:
             prev_vol = int(domains["volume"])
             new_vol = self._apply_volume_action("set", prev_vol)
-            restored_parts.append(f"volume restaurado para {new_vol}%")
+            restored_parts.append(f"volume de volta em {spoken.percent(new_vol)}")
 
         if "speech_speed" in domains:
             spd = domains["speech_speed"]
@@ -991,8 +998,8 @@ class RaceEngineerApp:
                     restored_parts.append("voz anterior indisponível para restaurar")
 
         if not restored_parts:
-            return False, "Não há ajustes recentes para reverter."
-        return True, f"Revertido: {', '.join(restored_parts)}."
+            return False, spoken.NOTHING_TO_UNDO
+        return True, f"Desfeito: {spoken.join_and(restored_parts)}."
 
     def _on_voice_command(self, command: str) -> None:
         if not self.latest_state.connected:
@@ -2005,14 +2012,11 @@ class RaceEngineerApp:
             _write_audit(None)
         elif ready_ready.is_set() and deferred_tts_ms:
             _write_audit(deferred_tts_ms[0])
+        # O sinal vem da execucao; o texto das acoes muda com o estilo e nao decide a pausa
+        if resp.pauses_auto_fuel:
+            self.auto_fuel.notify_manual_override()
         if resp.executed_actions:
             summary = ", ".join(resp.executed_actions)
-            s_low = summary.lower()
-            if "ainda sem média" not in s_low and any(
-                k in s_low
-                for k in ("litro", "abastecimento", "serviços de box limpos")
-            ):
-                self.auto_fuel.notify_manual_override()
             self._add_feed("pit", f"PIT ({resp.source.upper()})", summary)
             self.add_race_control_event(f"PIT: {summary}")
         return True

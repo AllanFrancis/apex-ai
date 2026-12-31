@@ -29,4 +29,5 @@ models/
 frontend/node_modules/
 frontend/dist/
 cache/*
+config/settings.yaml
 config/settings.yaml.corrompido

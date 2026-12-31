@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApexState, FastTelemetry } from '../types/telemetry';
+import { NO_ANSWER_ERROR, nextSaveFailure, patchOutcome, type SaveFailure } from '../config/uiGuards';
 
 export type FastSubscriber = (frame: FastTelemetry) => void;
 
@@ -130,14 +131,34 @@ export function useApexBridge() {
     return { ...data, status: res.status };
   }, []);
 
-  const patchSettings = useCallback(async (patch: Record<string, unknown>) => {
-    const res = await fetch('/api/settings', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(patch),
-    });
-    return res.json();
+  const [saveFailure, setSaveFailure] = useState<SaveFailure | null>(null);
+
+  /**
+   * Nunca rejeita: recusa do app e falha de rede voltam como `{ ok: false, error }`. Sem `quiet`,
+   * a falha também vira o aviso do topo (`saveFailure`), para a tela que não confere a resposta.
+   */
+  const patchSettings = useCallback(async (patch: Record<string, unknown>, quiet = false) => {
+    let outcome: Record<string, any>;
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      outcome = patchOutcome(res.ok, await res.json().catch(() => null));
+    } catch {
+      outcome = { ok: false, error: NO_ANSWER_ERROR };
+    }
+    // Gravação quieta que deu certo também apaga o aviso do que ela regravou; a que falhou avisa na própria tela
+    if (!quiet || outcome.ok !== false) setSaveFailure((current) => nextSaveFailure(current, patch, outcome));
+    return outcome;
   }, []);
+
+  const retrySave = useCallback(() => {
+    if (saveFailure) void patchSettings(saveFailure.patch);
+  }, [saveFailure, patchSettings]);
+
+  const dismissSaveFailure = useCallback(() => setSaveFailure(null), []);
 
   return {
     state,
@@ -148,5 +169,8 @@ export function useApexBridge() {
     sendPitAction,
     toggleMic,
     patchSettings,
+    saveFailure,
+    retrySave,
+    dismissSaveFailure,
   };
 }

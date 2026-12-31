@@ -79,6 +79,57 @@ export function readSaveResult(res: unknown): LoadResult<Dict> {
   return { kind: 'error', message: errorText(res, 'Não foi possível salvar: o app não confirmou as configurações.') };
 }
 
+// --- Gravação feita por qualquer tela
+
+export const NO_ANSWER_ERROR = 'Sem resposta do app.';
+
+/**
+ * Resposta de `PATCH /api/settings` como as telas a leem: recusa (HTTP de erro, corpo que não é
+ * objeto ou `ok: false`) vira sempre `{ ok: false, error }`, com o motivo dado pelo app quando há.
+ */
+export function patchOutcome(httpOk: boolean, body: unknown): Dict {
+  if (httpOk && isDict(body) && body.ok !== false) return body;
+  return { ...(isDict(body) ? body : {}), ok: false, error: errorText(body, 'O app recusou a mudança.') };
+}
+
+export interface SaveFailure {
+  message: string;
+  patch: Dict;
+}
+
+/** `done` gravou todos os campos de `failed` (os mesmos caminhos, com qualquer valor). */
+function covers(done: Dict, failed: Dict): boolean {
+  return Object.entries(failed).every(([key, value]) => {
+    if (key.startsWith('_')) return true;
+    if (!(key in done)) return false;
+    return isDict(value) ? isDict(done[key]) && covers(done[key], value) : true;
+  });
+}
+
+function mergePatches(older: Dict, newer: Dict): Dict {
+  const out: Dict = { ...older };
+  for (const [key, value] of Object.entries(newer)) {
+    out[key] = isDict(value) && isDict(out[key]) ? mergePatches(out[key], value) : value;
+  }
+  return out;
+}
+
+/**
+ * Aviso de gravação que falhou fora da tela de Configurações. Falha nova se soma à anterior, para o
+ * "Tentar de novo" reenviar tudo o que não foi gravado; sucesso só apaga o aviso se gravou os mesmos
+ * campos (tema que falhou não some porque a fonte gravou).
+ */
+export function nextSaveFailure(current: SaveFailure | null, patch: Dict, outcome: Dict): SaveFailure | null {
+  if (outcome.ok === false) {
+    return {
+      message: errorText(outcome, 'O app recusou a mudança.'),
+      patch: current ? mergePatches(current.patch, patch) : patch,
+    };
+  }
+  if (!current) return null;
+  return covers(patch, current.patch) ? null : current;
+}
+
 // --- Telemetria
 
 export type SessionResult<T> = LoadResult<T> | { kind: 'stale' };

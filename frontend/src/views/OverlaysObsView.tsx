@@ -17,6 +17,8 @@ const OVERLAY_LIST: Array<{ id: string; title: string; desc: string }> = [
   { id: 'apex_ai', title: 'Apex AI Ao Vivo', desc: 'Orbe animada da IA, transcrição e ações no Monitor 1' },
 ];
 
+const RETRY_RESET = 'Clique em Resetar Posições para tentar de novo.';
+
 export const OverlaysObsView: React.FC<{
   state: ApexState | null;
   onPatchSettings: (patch: Record<string, unknown>) => Promise<unknown>;
@@ -42,7 +44,9 @@ export const OverlaysObsView: React.FC<{
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
-  const [resetMsg, setResetMsg] = useState('');
+  const [resetMsg, setResetMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [previewError, setPreviewError] = useState('');
+  const [copyError, setCopyError] = useState('');
 
   const toggleOverlay = (id: string, enabled: boolean) => {
     onPatchSettings({ overlays: { [id]: { enabled } }, _silent: true });
@@ -51,18 +55,19 @@ export const OverlaysObsView: React.FC<{
   const resetPositions = async () => {
     if (resetBusy) return;
     setResetBusy(true);
-    setResetMsg('');
+    setResetMsg(null);
+    // A falha fica na tela até a próxima tentativa; só a confirmação some sozinha
     try {
       const res = await fetch('/api/overlays/reset', { method: 'POST' });
-      if (res.ok) {
-        setResetMsg('Posições resetadas para o monitor principal');
+      const body = await res.json().catch(() => null);
+      if (res.ok && body?.ok !== false) {
+        setResetMsg({ ok: true, text: 'Posições resetadas para o monitor principal' });
+        window.setTimeout(() => setResetMsg((cur) => (cur?.ok ? null : cur)), 3000);
       } else {
-        setResetMsg('Não foi possível resetar agora.');
+        setResetMsg({ ok: false, text: `Não foi possível resetar agora. ${RETRY_RESET}` });
       }
-      window.setTimeout(() => setResetMsg(''), 3000);
     } catch {
-      setResetMsg('Erro ao contatar o servidor local.');
-      window.setTimeout(() => setResetMsg(''), 3000);
+      setResetMsg({ ok: false, text: `Sem resposta do app. ${RETRY_RESET}` });
     } finally {
       setResetBusy(false);
     }
@@ -71,19 +76,32 @@ export const OverlaysObsView: React.FC<{
   const togglePreview = async () => {
     if (previewBusy) return;
     setPreviewBusy(true);
+    setPreviewError('');
     try {
-      await fetch('/api/obs/preview', {
+      const res = await fetch('/api/obs/preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: !obsPreview }),
       });
+      const body = await res.json().catch(() => null);
+      if (!res.ok || body?.ok === false) {
+        setPreviewError(`${body?.error || 'Não foi possível mudar a prévia.'} Clique de novo para tentar.`);
+      }
+    } catch {
+      setPreviewError('Sem resposta do app. Clique de novo para tentar.');
     } finally {
       setPreviewBusy(false);
     }
   };
 
   const copyText = async (id: string, val: string) => {
-    await navigator.clipboard.writeText(val);
+    setCopyError('');
+    try {
+      await navigator.clipboard.writeText(val);
+    } catch {
+      setCopyError('Não foi possível copiar. Selecione o texto e use Ctrl+C.');
+      return;
+    }
     setCopiedId(id);
     window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1400);
   };
@@ -133,8 +151,16 @@ export const OverlaysObsView: React.FC<{
           </div>
         </div>
         {resetMsg && (
-          <div className="text-[11.5px] font-semibold" style={{ color: 'var(--accent-good)' }}>
-            {resetMsg}
+          <div
+            className="text-[11.5px] font-semibold"
+            style={{ color: resetMsg.ok ? 'var(--accent-good)' : 'var(--accent-bad)' }}
+          >
+            {resetMsg.text}
+          </div>
+        )}
+        {(previewError || copyError) && (
+          <div role="alert" className="text-[11.5px] font-semibold" style={{ color: 'var(--accent-bad)' }}>
+            {previewError || copyError}
           </div>
         )}
         {locked && (

@@ -121,12 +121,13 @@ def test_settings_screen_shows_error_and_keeps_the_typed_keys() -> None:
     assert load.index("setLoadError(result.message)") < load.index("replaceCfg(settings)")
     assert "if (!cfg && loadError)" in view and "setLoadSeq((n) => n + 1)" in view and "Tentar de novo" in view
 
-    save = view[view.index("const handleSave"):view.index("return (\n    <div className=\"h-full overflow-auto")]
+    save = view[view.index("const saveNow = async"):view.index("const saveNowRef")]
     refused = save.index("if (result.kind === 'error')")
     assert save.index("readSaveResult(rawSave)") < refused
-    for confirmed_only in ("setAiNewKeys({})", "setAiRemovedKeyIds({})", "Configurações salvas e aplicadas ao vivo."):
+    for confirmed_only in ("withoutSentKeys(prev, sent.newKeys)", "withoutSentKeys(prev, sent.removed)", "setSavedMsg('Salvo')"):
         assert save.count(confirmed_only) == 1 and save.index(confirmed_only) > refused
-    assert "catch {" in save and save.count("showSaveError(") == 3  # recusa, aviso de salvamento parcial e falha de rede
+    # Recusa (a falha de rede chega da ponte como `ok: false`) e aviso de salvamento parcial
+    assert save.count("showSaveError(") == 2
 
     eco = view[view.index("const toggleEconomyMode"):view.index("const showSaveError")]
     assert "mergeCfg(result.data)" in eco and "replaceCfg" not in eco  # edicoes nao salvas ficam

@@ -105,7 +105,7 @@ export const VoiceOrbDock: React.FC<{
   theme: ThemeMode;
   subscribeFast: (cb: FastSubscriber) => () => void;
   onToggleMic: () => void;
-  onSelectVoice: (voiceId: string) => Promise<void>;
+  onSelectVoice: (voiceId: string) => Promise<unknown>;
   onVolumeChange: (pct: number) => Promise<unknown> | void;
   onOpenPitWall: () => void;
   voices: VoiceOption[];

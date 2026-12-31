@@ -24,13 +24,15 @@
 - **fechar-encerra-o-app** — O X encerra o app, exceto quando `minimize_to_tray` está ligado (o padrão é desligado) e o ícone da bandeja existe: aí a janela só se esconde. "Sair do Apex AI" na bandeja e o pedido de uma nova instância encerram sempre.
 - **boas-vindas-em-ordem** — Na abertura aparece um único modal: vídeo da versão se não foi visto, senão o tour se não foi concluído, senão o convite do Discord. Fechar um chama o próximo pendente, e o Discord só para de aparecer com "não mostrar de novo". As rotas `/dash`, `/focus` e `/allinone` não mostram nenhum.
 - **tema-all-in-one-separado** — O painel All-in-One tem tema, fonte, densidade e cores próprios em `ui.all_in_one`, sem mexer no tema principal. Cor só em `#rrggbb` e nas chaves conhecidas; o resto é descartado, e `colors: {}` limpa as personalizadas.
-- **salvar-so-o-que-mudou** — "Salvar e Aplicar" envia só o que foi mudado naquela tela, então volume, voz ou microfone trocados fora dela continuam como estão; o que não foi editado ali acompanha o valor atual do app a cada 5 s. (SPEC-20261231-1427)
+- **salvar-so-o-que-mudou** — A tela de Configurações não tem botão de salvar: tudo grava sozinho. Caixa, seletor, slider e botão gravam 0,6 s depois da última mudança; campo de texto ou número (inclusive chave de IA) grava ao sair do campo ou no Enter, nunca a cada tecla; sair da tela com mudança pendente envia antes de fechar. Vai só o que foi mudado ali, então o que mudou fora continua como está, e o que não foi editado acompanha o valor do app a cada 5 s. (SPEC-20261231-1717)
 - **fechar-principal-fecha-tudo** — Fechar a janela principal, quando ela não vai para a bandeja, fecha também a All-in-One e encerra o app. (SPEC-20261231-1427)
 - **aviso-de-erro-inesperado** — Erro inesperado aparece como aviso no painel principal, com o resumo, o botão de abrir a issue preenchida no GitHub e o de fechar; os detalhes só são servidos ao próprio PC. (SPEC-20261231-1436)
 - **falha-de-carga-aparece** — Em Configurações e Telemetria, resposta de erro ou falha de rede mostra mensagem com opção de tentar de novo em vez de travar em "Carregando" ou deixar a tela em branco; "salvas" só aparece quando o app confirmou, e as chaves digitadas só são limpas nesse caso. Na Telemetria, detalhe e debriefing que chegam de uma sessão que não é mais a selecionada são descartados. (SPEC-20261231-1522)
 - **entrada-com-tipo-errado** — Corpo ou seção com tipo errado em qualquer rota (`alerts: null`, volume infinito, porta do OBS nula ou fora de 1 a 65535, overlay que não é objeto, corpo que não é objeto) responde 400 e não aplica nada; as páginas locais do OBS só são regravadas depois de o servidor abrir a porta. (SPEC-20261231-1522)
 - **gravacoes-em-ordem** — Dois salvamentos quase juntos deixam no `settings.yaml` o estado mais novo; a gravação segue a ordem em que as mudanças foram aplicadas. (SPEC-20261231-1522)
 - **bandeja-que-falha-mostra-a-janela** — Com "iniciar minimizado" ligado, se o ícone da bandeja não pôde ser criado a janela aparece. (SPEC-20261231-1522)
+- **estado-do-salvamento** — O cabeçalho de Configurações mostra "Alterações pendentes", "Salvando..." e "Salvo", este só com a confirmação do app. Recusa ou falha de rede mostra o motivo com "Tentar de novo", mantém o que foi digitado (chaves de IA também) e não reenvia sozinha a mesma mudança; valor que o app ajustou ao limite aparece ajustado depois de salvo. (SPEC-20261231-1717)
+- **falha-de-chamada-aparece** — Chamada ao app que falha fora do salvamento de Configurações mostra mensagem em cor de erro e como tentar de novo: gravação feita por outra tela (tema, fonte, volume, overlays, OBS, boas-vindas) vira aviso no topo com o motivo e "Tentar de novo", que reenvia o mesmo pedido; áudio da Ajuda, botão "Colar" da chave, lista de controles, atalho Push-to-Talk, novo PIN, troca de voz, prévia do OBS, cópia de link e reset de overlays avisam no próprio lugar. (SPEC-20261231-1717)
 
 ## Decisões arquiteturais ativas
 
@@ -41,6 +43,9 @@
 - **um-envio-por-cliente** — cada cliente do WebSocket tem a sua tarefa de envio com prazo de 1 s; quem ainda não terminou o envio anterior perde o quadro, quem estoura é abortado. (SPEC-20261231-1522)
 - **validar-antes-de-aplicar** — `apply_settings_update` confere o pedido inteiro e levanta `ValueError` sem aplicar nada; valor não numérico em campo numérico e seção `null`, antes ignorados em silêncio, são recusados. Quem chama trata o erro (a ponte responde 400, o diálogo antigo mostra a mensagem). (SPEC-20261231-1522)
 - **aviso-de-salvamento-parcial** — quando o `.env` não grava, a resposta do PATCH traz `warning` e a tela mantém as chaves digitadas; o aviso fica em `app.last_settings_warning`, que é do último salvamento e pode se misturar em dois salvamentos simultâneos. (SPEC-20261231-1522)
+- **tudo-salva-na-hora** — Configurações não tem botão; o pedido é sempre a diferença entre a tela e o último valor do app, gravada 0,6 s depois da mudança ou ao sair do campo de texto. Perde-se o "desistir sem salvar": remover uma chave de IA ou trocar a porta vale na hora, sem confirmação. (SPEC-20261231-1717)
+- **ponte-nunca-rejeita** — `patchSettings` devolve sempre uma resposta, e recusa ou falha de rede vira `{ ok: false, error }`. Sem `quiet`, a falha vai para o aviso do topo, que guarda o pedido para o "Tentar de novo"; a tela de Configurações usa `quiet` e mostra a sua no cabeçalho. (SPEC-20261231-1717)
+- **recusa-bloqueia-o-reenvio** — a mudança que o app recusou (ou que voltou com aviso de salvamento parcial) fica na tela e não é reenviada sozinha; só nova edição ou "Tentar de novo" destrava. Sem isso o mesmo erro voltaria a cada 0,6 s. (SPEC-20261231-1717)
 
 ## Gotchas
 
@@ -56,5 +61,11 @@
 - **companion-na-porta-local** — com a porta do Companion igual à porta local (modo dev), desligá-lo não derruba conexão nenhuma, porque não há como distingui-las. (SPEC-20261231-1522)
 - **prova-do-frontend-le-o-fonte** — os componentes React não têm teste de renderização; a prova são funções puras em `frontend/src/config/uiGuards.ts` e testes pytest que conferem trechos do `.tsx`, e esses quebram ao renomear o trecho. (SPEC-20261231-1522)
 - **crlf-esconde-a-prova** — arquivo de teste gravado com CRLF não é lido pelo `specctl` como prova das regras; os testes do projeto são LF. (SPEC-20261231-1522)
+- **rascunho-contra-o-que-foi-enviado** — depois de salvar, a tela adota o valor do app comparando com o que foi ENVIADO, não com a base antiga; comparar com a base deixaria o valor ajustado ao limite (margem 9 que vira 5) pendente para sempre, em laço de gravação. (SPEC-20261231-1717)
+- **campo-novo-de-texto-segura-a-gravacao** — quem decide se um campo espera o foco sair é `isTypedField` (pelo tipo do input) e o atributo `data-hold-save` (linha inteira, como a da chave nova); campo de texto fora desses dois grava a cada tecla depois de 0,6 s. (SPEC-20261231-1717)
+- **configuracoes-grava-em-silencio** — o salvamento automático vai com `_silent: true` e não deixa mais a linha "CONFIG" no feed nem no Race Control; antes havia uma por clique em "Salvar e Aplicar". (SPEC-20261231-1717)
 
 ## Alternativas consideradas e rejeitadas
+
+- **botao-com-marca-de-pendente** — manter o botão, marcar o que está pendente e avisar ao sair da tela foi descartado por ser a opção mais cara das duas que a demanda deixou, e metade da tela (tema, fonte, economia, Companion, atalho) já gravava na hora. (SPEC-20261231-1717)
+- **debounce-em-campo-de-texto** — gravar texto e número com espera, como os sliders, foi descartado porque o app ajusta ao limite um número digitado pela metade (porta "47" vira 1024) e troca o campo debaixo do cursor. (SPEC-20261231-1717)

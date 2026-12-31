@@ -85,12 +85,22 @@ export const HelpView: React.FC<{
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [demosError, setDemosError] = useState('');
+  const [audioErrorId, setAudioErrorId] = useState<string | null>(null);
+
+  const loadDemos = () => {
+    setDemosError('');
+    fetch('/api/help/demos')
+      .then(async (r) => ({ ok: r.ok, body: await r.json().catch(() => null) }))
+      .catch(() => ({ ok: false, body: null }))
+      .then(({ ok, body }) => {
+        if (ok && Array.isArray(body?.demos)) setDemos(body.demos);
+        else setDemosError('Não foi possível carregar os exemplos de áudio.');
+      });
+  };
 
   useEffect(() => {
-    fetch('/api/help/demos')
-      .then((r) => r.json())
-      .then((d) => setDemos(d.demos ?? []))
-      .catch(() => setDemos([]));
+    loadDemos();
     return () => {
       audioRef.current?.pause();
     };
@@ -100,12 +110,23 @@ export const HelpView: React.FC<{
     const demo = demos.find((d) => d.id === id);
     if (!demo || !demo.available) return;
     if (playingId === id || loadingId === id) {
-      audioRef.current?.pause();
+      const current = audioRef.current;
+      audioRef.current = null;
+      current?.pause();
+      setAudioErrorId(null);
       setPlayingId(null);
       setLoadingId(null);
       return;
     }
     audioRef.current?.pause();
+    setAudioErrorId(null);
+    // Só o áudio que ainda é o da vez pode avisar: parar ou trocar de exemplo não é falha
+    const failed = (el: HTMLAudioElement) => {
+      if (audioRef.current !== el) return;
+      setLoadingId(null);
+      setPlayingId(null);
+      setAudioErrorId(id);
+    };
     const activeVoiceId = state?.voice.active_voice_id || 'piper:pt_BR-faber-medium';
     const audioUrl = `/api/help/demos/${encodeURIComponent(id)}/audio?v=${encodeURIComponent(activeVoiceId)}`;
     const audio = new Audio(audioUrl);
@@ -119,20 +140,27 @@ export const HelpView: React.FC<{
       setLoadingId(null);
       setPlayingId(null);
     };
-    audio.onerror = () => {
-      setLoadingId(null);
-      setPlayingId(null);
-    };
+    audio.onerror = () => failed(audio);
     setLoadingId(id);
     setPlayingId(null);
-    audio.play().catch(() => {
-      setLoadingId(null);
-      setPlayingId(null);
-    });
+    audio.play().catch(() => failed(audio));
   };
 
   const renderDemoCards = (category: 'offline' | 'ai') => {
     const list = demos.filter((d) => d.category === category);
+    if (demosError) {
+      return (
+        <div role="alert" className="panel-card p-4 flex flex-wrap items-center justify-between gap-2.5 text-[12px]">
+          <span style={{ color: 'var(--accent-bad)' }}>{demosError}</span>
+          <button
+            onClick={loadDemos}
+            className="h-8 px-3 rounded-lg action-tile text-[11.5px] font-semibold text-app-primary"
+          >
+            Tentar de novo
+          </button>
+        </div>
+      );
+    }
     return (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {list.map((d) => {
@@ -163,6 +191,11 @@ export const HelpView: React.FC<{
                   {active ? 'Parar' : loadingId === d.id ? 'Gerando...' : 'Ouvir'}
                 </button>
               </div>
+              {audioErrorId === d.id && (
+                <div role="alert" className="text-[11px] font-medium" style={{ color: 'var(--accent-bad)' }}>
+                  Não foi possível tocar este exemplo. Clique em Ouvir para tentar de novo.
+                </div>
+              )}
               {meta && (
                 <div className="panel-inset p-2.5 text-[11.5px] space-y-1">
                   <div className="font-medium text-app-primary">“{meta.engineer}”</div>

@@ -186,12 +186,17 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
     setExpandedIds((prev) => ({ ...prev, [pid]: !prev[pid] }));
   };
 
-  const pasteKey = async (apply: (value: string) => void) => {
+  const [pasteErrors, setPasteErrors] = useState<Record<string, string>>({});
+
+  const pasteKey = async (rowId: string, apply: (value: string) => void) => {
+    const fail = (text: string) => setPasteErrors((prev) => ({ ...prev, [rowId]: text }));
+    setPasteErrors((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== rowId)));
     try {
-      const txt = await navigator.clipboard.readText();
-      if (txt.trim()) apply(txt.trim());
+      const txt = (await navigator.clipboard.readText()).trim();
+      if (txt) apply(txt);
+      else fail('A área de transferência está vazia. Copie a chave e clique em Colar de novo.');
     } catch {
-      // Clipboard bloqueado pelo SO
+      fail('Não foi possível ler a área de transferência. Clique no campo e use Ctrl+V.');
     }
   };
 
@@ -559,7 +564,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                               </span>
                               {removed ? (
                                 <span className="text-[10.5px] font-semibold" style={{ color: 'var(--accent-warn)' }}>
-                                  Será removida ao salvar
+                                  Removendo...
                                 </span>
                               ) : (
                                 <span
@@ -609,7 +614,8 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                       {draftKeys.map((value, i) => {
                         const rowId = `${p.id}:new-${i}`;
                         return (
-                          <div key={rowId} className="space-y-1.5">
+                          // `data-hold-save`: mostrar, colar e testar não gravam a chave; só sair da linha grava
+                          <div key={rowId} data-hold-save className="space-y-1.5">
                             <div className="flex flex-wrap sm:flex-nowrap gap-2">
                               <input
                                 type={showKeyIds[p.id] ? 'text' : 'password'}
@@ -630,7 +636,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => pasteKey((txt) => setDraft(i, txt))}
+                                onClick={() => pasteKey(rowId, (txt) => setDraft(i, txt))}
                                 className="h-9 px-2.5 rounded-lg action-tile text-[11.5px] font-medium flex items-center gap-1"
                               >
                                 <ClipboardPaste className="w-3.5 h-3.5" /> Colar
@@ -649,6 +655,11 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                                 <Trash2 className="w-3.5 h-3.5" /> Remover
                               </button>
                             </div>
+                            {pasteErrors[rowId] && (
+                              <div role="alert" className="text-[11px] font-medium" style={{ color: 'var(--accent-bad)' }}>
+                                {pasteErrors[rowId]}
+                              </div>
+                            )}
                             {renderTestResult(rowId)}
                           </div>
                         );
@@ -701,7 +712,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-app-muted pt-1">
-        <span>Clique em <strong>Salvar e Aplicar</strong> no topo após colar chaves ou alterar a prioridade.</span>
+        <span>Chaves, modelos e prioridade são salvos sozinhos; o topo da tela mostra quando foi salvo ou recusado.</span>
         {!isDefaultOrder && (
           <button
             type="button"

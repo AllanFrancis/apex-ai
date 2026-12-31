@@ -200,9 +200,9 @@ def test_tela_de_configuracoes_trata_o_aviso_de_salvamento_parcial() -> None:
     # interface/falha-de-carga-aparece: com aviso, as chaves digitadas ficam e "salvas" nao aparece
     source = (ROOT / "frontend/src/views/SettingsView.tsx").read_text(encoding="utf-8")
     guard = source.index("if (!saveWarning) {")
-    clear = source.index("setAiNewKeys({});", guard)
+    clear = source.index("setAiNewKeys((prev) => withoutSentKeys(prev, sent.newKeys));", guard)
     assert clear - guard < 60
-    assert source.index("showSaveError(saveWarning);") < source.index("'Configurações salvas e aplicadas ao vivo.'")
+    assert source.index("showSaveError(saveWarning);") < source.index("setSavedMsg('Salvo')")
 
 
 def test_temporario_do_env_fica_fora_do_git() -> None:

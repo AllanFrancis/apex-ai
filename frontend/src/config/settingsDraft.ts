@@ -31,3 +31,112 @@ export function onlyChanges(payload: Dict, base: Dict): Dict {
   }
   return changes;
 }
+
+// --- Salvamento automático
+
+/** Espera depois da última mudança em caixa, seletor, slider ou botão antes de gravar. */
+export const AUTOSAVE_DELAY_MS = 600;
+
+export const DEFAULT_AI_PRIORITY = ['groq', 'gemini', 'openrouter', 'xai', 'openai', 'ollama'];
+
+/** Campo em que se digita: grava ao sair dele ou no Enter, nunca a cada tecla. */
+export function isTypedField(tagName: string, type: string | null | undefined): boolean {
+  const tag = tagName.toUpperCase();
+  if (tag === 'TEXTAREA') return true;
+  if (tag !== 'INPUT') return false;
+  return ['', 'text', 'number', 'password', 'url', 'search', 'email', 'tel'].includes((type ?? '').toLowerCase());
+}
+
+export type AutosaveStep = 'idle' | 'wait' | 'schedule';
+
+/**
+ * O que fazer com as mudanças pendentes: nada, esperar (digitando, salvando ou recusa ainda não
+ * respondida pelo usuário) ou agendar a gravação. `blockedKey` é a mudança que o app recusou por último.
+ */
+export function autosaveStep(changesKey: string, typing: boolean, saving: boolean, blockedKey: string | null): AutosaveStep {
+  if (!changesKey) return 'idle';
+  if (typing || saving || changesKey === blockedKey) return 'wait';
+  return 'schedule';
+}
+
+export type SaveStatus = 'idle' | 'pending' | 'saving' | 'saved' | 'error';
+
+/** O que o cabeçalho mostra; "saved" só existe com a confirmação do app (`confirmed`). */
+export function saveStatusOf(changesKey: string, saving: boolean, error: string, confirmed: boolean): SaveStatus {
+  if (saving) return 'saving';
+  if (error) return 'error';
+  if (changesKey) return 'pending';
+  return confirmed ? 'saved' : 'idle';
+}
+
+export interface AiDraft {
+  priority: string[];
+  models: Record<string, string>;
+  enabled: Record<string, boolean>;
+  urls: Record<string, string>;
+}
+
+/** Rascunho do cartão de IA a partir do que o app devolve em `ai`. */
+export function aiDraftOf(ai: any): AiDraft {
+  const providers: any[] = Array.isArray(ai?.providers) ? ai.providers : [];
+  const draft: AiDraft = {
+    priority:
+      Array.isArray(ai?.provider_priority) && ai.provider_priority.length > 0 ? ai.provider_priority : DEFAULT_AI_PRIORITY,
+    models: {},
+    enabled: {},
+    urls: {},
+  };
+  for (const p of providers) {
+    draft.models[p.id] = p.model;
+    draft.enabled[p.id] = Boolean(p.enabled);
+    draft.urls[p.id] = p.base_url || '';
+  }
+  return draft;
+}
+
+const typedKeys = (keys: string[] | undefined): string[] => (keys ?? []).map((k) => k.trim()).filter(Boolean);
+
+/**
+ * Seção `ai` do pedido: `null` se nada do cartão de IA mudou (salvar outra coisa não mexe nas
+ * esperas dos provedores); mudou, vão todos os provedores, como o app espera.
+ */
+export function buildAiPatch(
+  providers: any[],
+  draft: AiDraft,
+  base: AiDraft,
+  newKeys: Record<string, string[]>,
+  removedKeyIds: Record<string, string[]>
+): Dict | null {
+  const keysTouched = providers.some(
+    (p) => typedKeys(newKeys[p.id]).length > 0 || (removedKeyIds[p.id] ?? []).length > 0
+  );
+  if (same(draft, base) && !keysTouched) return null;
+  const out: Dict = {};
+  for (const p of providers) {
+    const entry: Dict = {
+      enabled: draft.enabled[p.id] ?? p.enabled,
+      model: String(draft.models[p.id] ?? p.model).trim() || p.model,
+    };
+    if (p.id === 'ollama') entry.base_url = String(draft.urls[p.id] ?? p.base_url ?? '').trim();
+    const addKeys = typedKeys(newKeys[p.id]);
+    const removeIds = removedKeyIds[p.id] ?? [];
+    if (addKeys.length > 0) entry.add_keys = addKeys;
+    if (removeIds.length > 0) entry.remove_key_ids = removeIds;
+    out[p.id] = entry;
+  }
+  return { provider_priority: draft.priority, providers: out };
+}
+
+/** Depois de gravadas, saem do rascunho só as chaves que foram enviadas; a digitada durante o envio fica. */
+export function withoutSentKeys(
+  current: Record<string, string[]>,
+  sent: Record<string, string[]>
+): Record<string, string[]> {
+  const next: Record<string, string[]> = {};
+  for (const [pid, keys] of Object.entries(current)) {
+    const gone = new Set(typedKeys(sent[pid]));
+    const left = keys.filter((k) => k.trim() && !gone.has(k.trim()));
+    if (left.length > 0) next[pid] = left;
+  }
+  return next;
+}

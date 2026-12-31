@@ -8,7 +8,13 @@ import { UpdateModal } from './components/UpdateModal';
 import { VoiceOrbDock } from './components/VoiceOrbDock';
 import { WhatsNewTourModal } from './components/WhatsNewTourModal';
 import { useApexBridge } from './hooks/useApexBridge';
-import { appOwnsRootFontScale, escapeWelcomeAction, nextWelcomeStep } from './config/uiGuards';
+import {
+  NO_ANSWER_ERROR,
+  appOwnsRootFontScale,
+  escapeWelcomeAction,
+  nextWelcomeStep,
+  patchOutcome,
+} from './config/uiGuards';
 import type { TabId, ThemeMode, VoiceOption } from './types/telemetry';
 import { AllInOneDashboardView } from './views/AllInOneDashboardView';
 import { CompanionDashView } from './views/CompanionDashView';
@@ -20,6 +26,7 @@ import { HelpView } from './views/HelpView';
 import { OverlaysObsView } from './views/OverlaysObsView';
 import { PitWallView } from './views/PitWallView';
 import { SettingsView } from './views/SettingsView';
+import { SaveFailureBanner } from './components/SaveFailureBanner';
 import { TelemetryView } from './views/TelemetryView';
 
 function detectStandaloneRoute(): 'app' | 'dash' | 'focus' | 'allinone' {
@@ -53,7 +60,18 @@ export function App() {
   const [selectingVoiceId, setSelectingVoiceId] = useState<string | null>(null);
   const [voiceError, setVoiceError] = useState('');
 
-  const { state, wsConnected, subscribeFast, sendCommand, sendPitAction, toggleMic, patchSettings } =
+  const {
+    state,
+    wsConnected,
+    subscribeFast,
+    sendCommand,
+    sendPitAction,
+    toggleMic,
+    patchSettings,
+    saveFailure,
+    retrySave,
+    dismissSaveFailure,
+  } =
     useApexBridge();
 
   useEffect(() => {
@@ -175,12 +193,22 @@ export function App() {
     handleSetTheme(theme === 'dark' ? 'light' : 'dark');
   }, [theme, handleSetTheme]);
 
+  // Link que o app não abriu: o aviso guarda o endereço para tentar de novo
+  const [linkFailure, setLinkFailure] = useState<{ message: string; url: string } | null>(null);
+
   const handleOpenUrl = useCallback(async (url: string) => {
-    await fetch('/api/open-url', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url }),
-    }).catch(() => {});
+    let outcome: Record<string, any>;
+    try {
+      const res = await fetch('/api/open-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url }),
+      });
+      outcome = patchOutcome(res.ok, await res.json().catch(() => null));
+    } catch {
+      outcome = { ok: false, error: NO_ANSWER_ERROR };
+    }
+    setLinkFailure(outcome.ok === false ? { message: String(outcome.error), url } : null);
   }, []);
 
   const handleVideoWatched = useCallback(() => {
@@ -225,7 +253,8 @@ export function App() {
     [patchSettings]
   );
 
-  const handleSelectVoice = useCallback(async (voiceId: string) => {
+  /** `true` só quando o app confirmou a troca; a tela que pediu decide o que mostrar na recusa. */
+  const handleSelectVoice = useCallback(async (voiceId: string): Promise<boolean> => {
     setVoiceError('');
     setSelectingVoiceId(voiceId);
     try {
@@ -234,18 +263,20 @@ export function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ voice_id: voiceId, preview: true }),
       });
-      const data = await res.json();
-      if (!res.ok || data?.ok === false) {
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || data.ok === false) {
         setVoiceError(data?.error || 'Falha ao trocar voz.');
         window.setTimeout(() => setVoiceError(''), 4000);
-        return;
+        return false;
       }
       if (Array.isArray(data.voices)) {
         setVoices(data.voices);
       }
+      return true;
     } catch {
       setVoiceError('Falha ao baixar/selecionar voz.');
       window.setTimeout(() => setVoiceError(''), 4000);
+      return false;
     } finally {
       setSelectingVoiceId(null);
     }
@@ -278,25 +309,34 @@ export function App() {
     );
   }
 
+  // Gravação que falhou em qualquer tela (tema, fonte, volume, overlays, OBS, All-in-One)
+  const saveBanner = <SaveFailureBanner failure={saveFailure} onRetry={retrySave} onDismiss={dismissSaveFailure} />;
+
   if (route === 'allinone') {
     return (
-      <AllInOneDashboardView
-        state={state}
-        isStandalone
-        subscribeFast={subscribeFast}
-        onPatchSettings={patchSettings}
-      />
+      <>
+        {saveBanner}
+        <AllInOneDashboardView
+          state={state}
+          isStandalone
+          subscribeFast={subscribeFast}
+          onPatchSettings={patchSettings}
+        />
+      </>
     );
   }
 
   if (allInOneDesktop) {
     return (
-      <AllInOneDashboardView
-        state={state}
-        subscribeFast={subscribeFast}
-        onPatchSettings={patchSettings}
-        onExit={() => setAllInOneDesktop(false)}
-      />
+      <>
+        {saveBanner}
+        <AllInOneDashboardView
+          state={state}
+          subscribeFast={subscribeFast}
+          onPatchSettings={patchSettings}
+          onExit={() => setAllInOneDesktop(false)}
+        />
+      </>
     );
   }
 
@@ -411,6 +451,14 @@ export function App() {
       />
       <WhatsNewTourModal open={tourOpen} onFinish={handleFinishTour} />
       <CrashNotice seq={state?.crash_seq ?? 0} onOpenUrl={handleOpenUrl} />
+      {saveBanner}
+      <SaveFailureBanner
+        failure={linkFailure}
+        title="O link não abriu"
+        second
+        onRetry={() => linkFailure && void handleOpenUrl(linkFailure.url)}
+        onDismiss={() => setLinkFailure(null)}
+      />
       <UpdateModal
         open={updateOpen}
         onClose={() => setUpdateOpen(false)}

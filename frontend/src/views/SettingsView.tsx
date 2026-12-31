@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
   Copy,
@@ -11,7 +12,6 @@ import {
   Mic,
   Moon,
   RefreshCw,
-  Save,
   Smartphone,
   Sun,
   Tv,
@@ -20,7 +20,19 @@ import {
 import { AIProvidersCard } from '../components/AIProvidersCard';
 import { QrCodeBox } from '../components/QrCodeBox';
 import type { AIProviderState, ThemeMode, VoiceOption } from '../types/telemetry';
-import { onlyChanges, refreshDraft } from '../config/settingsDraft';
+import {
+  AUTOSAVE_DELAY_MS,
+  DEFAULT_AI_PRIORITY,
+  aiDraftOf,
+  autosaveStep,
+  buildAiPatch,
+  isTypedField,
+  onlyChanges,
+  refreshDraft,
+  saveStatusOf,
+  withoutSentKeys,
+  type AiDraft,
+} from '../config/settingsDraft';
 import { isSettingsPayload, readSaveResult, readSettingsLoad, saveWarningOf } from '../config/uiGuards';
 
 interface CompanionInfo {
@@ -133,10 +145,11 @@ export const SettingsView: React.FC<{
   onSetTheme: (theme: ThemeMode) => void;
   fontScale: number;
   onChangeFontScale: (next: number) => void;
-  onPatchSettings: (patch: Record<string, unknown>) => Promise<any>;
+  /** Nunca rejeita. Com `quiet`, a falha não vira o aviso do topo: esta tela mostra a sua no cabeçalho. */
+  onPatchSettings: (patch: Record<string, unknown>, quiet?: boolean) => Promise<any>;
   onOpenUrl: (url: string) => void;
   voices: VoiceOption[];
-  onSelectVoice: (voiceId: string) => Promise<void>;
+  onSelectVoice: (voiceId: string) => Promise<boolean>;
   selectingVoiceId: string | null;
 }> = ({
   theme,
@@ -153,18 +166,22 @@ export const SettingsView: React.FC<{
   const [inputs, setInputs] = useState<AudioDev[]>([]);
   const [outputs, setOutputs] = useState<AudioDev[]>([]);
   const [controllers, setControllers] = useState<ControllerDev[]>([]);
-  const [pttFormatted, setPttFormatted] = useState('');
-  const [aiPriority, setAiPriority] = useState<string[]>(['groq', 'gemini', 'openrouter', 'xai', 'openai', 'ollama']);
+  // Nome legível do atalho, válido só para o atalho a que se refere (o rascunho pode já ser outro)
+  const [pttFormatted, setPttFormatted] = useState<{ binding: string | null; text: string }>({ binding: null, text: '' });
+  const pttLabelOf = (s: any) => ({ binding: s?.voice?.ptt_binding ?? null, text: s?.voice?.ptt_formatted || '' });
+  const [aiDraft, setAiDraft] = useState<AiDraft>(() => aiDraftOf(null));
   const [aiNewKeys, setAiNewKeys] = useState<Record<string, string[]>>({});
   const [aiRemovedKeyIds, setAiRemovedKeyIds] = useState<Record<string, string[]>>({});
-  const [aiModelDrafts, setAiModelDrafts] = useState<Record<string, string>>({});
-  const [aiEnabledDrafts, setAiEnabledDrafts] = useState<Record<string, boolean>>({});
-  const [aiBaseUrlDrafts, setAiBaseUrlDrafts] = useState<Record<string, string>>({});
   const [wakeText, setWakeText] = useState('apex, engenheiro');
   const [capturingPtt, setCapturingPtt] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
   const [saveError, setSaveError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const [retrySeq, setRetrySeq] = useState(0);
+  // Avisos de chamadas que não são o salvamento: aparecem ao lado do botão que falhou
+  const [inlineErrors, setInlineErrors] = useState<Record<string, string>>({});
+  const setInlineError = (where: string, text: string) => setInlineErrors((prev) => ({ ...prev, [where]: text }));
   const [loadError, setLoadError] = useState('');
   const [loadSeq, setLoadSeq] = useState(0);
   const [aiSaveSeq, setAiSaveSeq] = useState(0);
@@ -173,11 +190,26 @@ export const SettingsView: React.FC<{
   const [qrTab, setQrTab] = useState<'dash' | 'focus'>('dash');
   const [copiedUrl, setCopiedUrl] = useState('');
   const [ecoBusy, setEcoBusy] = useState(false);
-  const [pttMsg, setPttMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pttMsg, setPttMsg] = useState<{ ok: boolean; text: string; failed?: boolean } | null>(null);
   const [refreshingCtrls, setRefreshingCtrls] = useState(false);
 
   // Último valor conhecido do app: a diferença entre ele e `cfg` é o que foi editado aqui
   const serverCfg = useRef<any>(null);
+  // Mudança que o app recusou: não é reenviada sozinha, só com nova edição ou "Tentar de novo"
+  const blockedKey = useRef<string | null>(null);
+  const inFlightKey = useRef('');
+  const mounted = useRef(true);
+  /**
+   * O que segura a gravação enquanto tem o foco: o campo em que se digita, ou a linha inteira marcada
+   * com `data-hold-save` (chave nova com seus botões de mostrar, colar e testar).
+   */
+  const heldBy = (target: EventTarget): Element | null => {
+    if (!(target instanceof Element)) return null;
+    const group = target.closest('[data-hold-save]');
+    return group ?? (isTypedField(target.tagName, target.getAttribute('type')) ? target : null);
+  };
+  // O erro do cabeçalho veio de uma recusa do salvamento (e some se a edição recusada for desfeita)
+  const refusalShown = useRef(false);
 
   const replaceCfg = (s: any) => {
     serverCfg.current = s;
@@ -192,15 +224,30 @@ export const SettingsView: React.FC<{
     setCfg((prev: any) => (prev ? refreshDraft(prev, base, s) : s));
     setWakeText((prev) => (prev === wakeTextOf(base) ? wakeTextOf(s) : prev));
     setSelectedVoiceId((prev) => (prev === voiceIdOf(base) ? voiceIdOf(s) : prev));
+    setAiDraft((prev) => refreshDraft(prev, aiDraftOf(base?.ai), aiDraftOf(s.ai)));
+    setPttFormatted((prev) => (prev.binding === (base?.voice?.ptt_binding ?? null) ? pttLabelOf(s) : prev));
   };
+
+  /** Busca o valor atual do app sem tocar no que está em edição. */
+  const syncFromApp = () =>
+    fetch('/api/settings')
+      .then(async (r) => (r.ok ? r.json() : null))
+      .then((s) => {
+        if (isSettingsPayload(s) && serverCfg.current) mergeCfg(s);
+      })
+      .catch(() => {});
 
   const refreshControllers = async () => {
     if (refreshingCtrls) return;
     setRefreshingCtrls(true);
+    setInlineError('controllers', '');
     try {
       const res = await fetch('/api/devices');
-      const data = await res.json();
-      setControllers(data.controllers ?? []);
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !Array.isArray(data?.controllers)) throw new Error('devices');
+      setControllers(data.controllers);
+    } catch {
+      setInlineError('controllers', 'Não foi possível listar os controles. Clique em Atualizar para tentar de novo.');
     } finally {
       setRefreshingCtrls(false);
     }
@@ -209,11 +256,12 @@ export const SettingsView: React.FC<{
   const toggleEconomyMode = async (next: boolean) => {
     if (ecoBusy) return;
     setEcoBusy(true);
-    setSaveError('');
+    // O motivo de uma recusa ainda pendente fica: sem ele o cabeçalho diria só "pendentes"
+    if (!blockedKey.current) setSaveError('');
     try {
-      const result = readSaveResult(await onPatchSettings({ performance: { economy_mode: next } }));
+      const result = readSaveResult(await onPatchSettings({ performance: { economy_mode: next } }, true));
       if (result.kind === 'error') {
-        showSaveError(result.message);
+        showSaveError(`${result.message} Clique no botão do Modo Economia para tentar de novo.`);
         return;
       }
       // Como nos checkboxes do Companion: o que está em edição nesta tela fica
@@ -225,8 +273,6 @@ export const SettingsView: React.FC<{
           : 'Modo Economia desativado — preferências anteriores restauradas.'
       );
       window.setTimeout(() => setSavedMsg(''), 3200);
-    } catch {
-      showSaveError('Não foi possível falar com o app. Tente de novo.');
     } finally {
       setEcoBusy(false);
     }
@@ -242,24 +288,6 @@ export const SettingsView: React.FC<{
       .then((r) => r.json())
       .then((info) => setCompInfo(info as CompanionInfo))
       .catch(() => {});
-  };
-
-  const hydrateAiDrafts = (aiObj: any) => {
-    const provList: AIProviderState[] = Array.isArray(aiObj?.providers) ? aiObj.providers : [];
-    if (Array.isArray(aiObj?.provider_priority) && aiObj.provider_priority.length > 0) {
-      setAiPriority(aiObj.provider_priority);
-    }
-    const nextModels: Record<string, string> = {};
-    const nextEnabled: Record<string, boolean> = {};
-    const nextUrls: Record<string, string> = {};
-    for (const p of provList) {
-      nextModels[p.id] = p.model;
-      nextEnabled[p.id] = Boolean(p.enabled);
-      nextUrls[p.id] = p.base_url || '';
-    }
-    setAiModelDrafts(nextModels);
-    setAiEnabledDrafts(nextEnabled);
-    setAiBaseUrlDrafts(nextUrls);
   };
 
   useEffect(() => {
@@ -280,11 +308,11 @@ export const SettingsView: React.FC<{
         }
         const { settings, devices } = result.data;
         replaceCfg(settings);
-        hydrateAiDrafts(settings.ai);
+        setAiDraft(aiDraftOf(settings.ai));
         setInputs(devices.inputs ?? []);
         setOutputs(devices.outputs ?? []);
         setControllers(devices.controllers ?? []);
-        setPttFormatted(settings.voice?.ptt_formatted || '');
+        setPttFormatted(pttLabelOf(settings));
         if (c.ok && c.body) setCompInfo(c.body as CompanionInfo);
       }
     );
@@ -295,16 +323,137 @@ export const SettingsView: React.FC<{
 
   // Acompanha o que muda fora desta tela (chaves de IA, volume, voz, microfone) sem tocar no que esta sendo editado
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      fetch('/api/settings')
-        .then(async (r) => (r.ok ? r.json() : null))
-        .then((s) => {
-          if (isSettingsPayload(s) && serverCfg.current) mergeCfg(s);
-        })
-        .catch(() => {});
-    }, 5000);
+    const timer = window.setInterval(syncFromApp, 5000);
     return () => window.clearInterval(timer);
   }, []);
+
+  // --- Salvamento automático: o pedido é sempre a diferença entre a tela e o último valor do app
+  const aiProviders: AIProviderState[] = Array.isArray(cfg?.ai?.providers) ? cfg.ai.providers : [];
+  const buildPatch = (): Record<string, unknown> | null => {
+    if (!cfg || !serverCfg.current) return null;
+    const patch: Record<string, unknown> = onlyChanges(
+      buildSettingsPayload(cfg, parseWakeWords(wakeText)),
+      buildSettingsPayload(serverCfg.current, parseWakeWords(wakeTextOf(serverCfg.current)))
+    );
+    const ai = buildAiPatch(aiProviders, aiDraft, aiDraftOf(serverCfg.current.ai), aiNewKeys, aiRemovedKeyIds);
+    if (ai) patch.ai = ai;
+    return Object.keys(patch).length > 0 ? patch : null;
+  };
+  const pendingPatch = buildPatch();
+  const changesKey = pendingPatch ? JSON.stringify(pendingPatch) : '';
+  const saveNow = async () => {
+    if (!pendingPatch) return;
+    const sent = { cfg, wakeText, aiDraft, newKeys: aiNewKeys, removed: aiRemovedKeyIds, key: changesKey };
+    // `_silent`: a tela grava muitas vezes, e cada linha "CONFIG" tiraria do feed uma mensagem da corrida
+    const request = { ...pendingPatch, _silent: true };
+    inFlightKey.current = changesKey;
+    refusalShown.current = false;
+    setSaveError('');
+    setSavedMsg('');
+    setSaving(true);
+    // Sem a confirmação do app nada é anunciado nem limpo: o que foi digitado fica para a nova tentativa
+    const rawSave = await onPatchSettings(request, true);
+    const result = readSaveResult(rawSave);
+    const saveWarning = saveWarningOf(rawSave);
+    inFlightKey.current = '';
+    if (result.kind === 'error') {
+      // A tela já foi fechada: o motivo não teria onde aparecer, então o pedido vai para o aviso do topo
+      if (!mounted.current) {
+        void onPatchSettings(request);
+        return;
+      }
+      blockedKey.current = sent.key;
+      refusalShown.current = true;
+      showSaveError(result.message);
+      setSaving(false);
+      return;
+    }
+    const saved = result.data;
+    const before = serverCfg.current;
+    serverCfg.current = saved;
+    // O que não mudou durante o envio passa a ser o valor do app (já ajustado ao limite); o resto fica
+    setCfg((prev: any) => refreshDraft(prev, sent.cfg, saved));
+    setWakeText((prev) => (prev === sent.wakeText ? wakeTextOf(saved) : prev));
+    setSelectedVoiceId((prev) => (prev === voiceIdOf(before) ? voiceIdOf(saved) : prev));
+    setAiDraft((prev) => refreshDraft(prev, sent.aiDraft, aiDraftOf(saved.ai)));
+    setPttFormatted(pttLabelOf(saved));
+    if (pendingPatch.ai) {
+      if (!saveWarning) {
+        setAiNewKeys((prev) => withoutSentKeys(prev, sent.newKeys));
+        setAiRemovedKeyIds((prev) => withoutSentKeys(prev, sent.removed));
+      }
+      setAiSaveSeq((n) => n + 1);
+    }
+    refreshCompanionInfo();
+    if (saveWarning) {
+      // As chaves continuam na tela e no pedido pendente: sem bloqueio, o mesmo aviso voltaria a cada 0,6 s
+      blockedKey.current = 'warning';
+      showSaveError(saveWarning);
+    } else {
+      setSavedMsg('Salvo');
+      window.setTimeout(() => setSavedMsg((cur) => (cur === 'Salvo' ? '' : cur)), 2800);
+    }
+    setSaving(false);
+  };
+  const saveNowRef = useRef(saveNow);
+  saveNowRef.current = saveNow;
+
+  // Depois de um aviso de salvamento parcial, o que sobrou pendente é a mudança bloqueada
+  if (blockedKey.current === 'warning' && !saving) blockedKey.current = changesKey || null;
+  if (!changesKey) blockedKey.current = null;
+
+  useEffect(() => {
+    // Campo que sai da tela com o foco não avisa a saída: sem isto a gravação ficaria presa
+    if (typing && !(document.activeElement && heldBy(document.activeElement))) {
+      setTyping(false);
+      return;
+    }
+    if (autosaveStep(changesKey, typing, saving, blockedKey.current) !== 'schedule') return;
+    const timer = window.setTimeout(() => void saveNowRef.current(), AUTOSAVE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [changesKey, typing, saving, retrySeq]);
+
+  // Sair da tela com mudança pendente: envia antes de fechar, e a falha aparece no aviso do topo
+  const leaveRef = useRef<{ patch: Record<string, unknown> | null; key: string }>({ patch: null, key: '' });
+  leaveRef.current = { patch: pendingPatch, key: changesKey };
+  useEffect(() => {
+    // O pedido em voo e a mudança que o app já recusou não são repetidos
+    const sendPending = () => {
+      const { patch, key } = leaveRef.current;
+      if (patch && key !== inFlightKey.current && key !== blockedKey.current) {
+        void onPatchSettings({ ...patch, _silent: true });
+      }
+    };
+    mounted.current = true;
+    window.addEventListener('pagehide', sendPending);
+    return () => {
+      mounted.current = false;
+      window.removeEventListener('pagehide', sendPending);
+      sendPending();
+    };
+  }, []);
+
+  // Desfeita à mão a edição recusada, o motivo dela sai do cabeçalho
+  useEffect(() => {
+    if (!changesKey && refusalShown.current) {
+      refusalShown.current = false;
+      setSaveError('');
+    }
+  }, [changesKey]);
+
+  const retrySave = () => {
+    blockedKey.current = null;
+    setSaveError('');
+    setRetrySeq((n) => n + 1);
+  };
+
+  // Sair de um campo grava na hora, mesmo que o foco vá direto para outro campo de texto
+  const leaveField = () => {
+    setTyping(false);
+    if (autosaveStep(changesKey, false, saving, blockedKey.current) === 'schedule') void saveNowRef.current();
+  };
+
+  const saveStatus = saveStatusOf(changesKey, saving, saveError, savedMsg === 'Salvo');
 
   if (!cfg && loadError) {
     return (
@@ -336,14 +485,13 @@ export const SettingsView: React.FC<{
   };
 
   const moveAiPriority = (pid: string, dir: -1 | 1) => {
-    setAiPriority((prev) => {
-      const idx = prev.indexOf(pid);
-      if (idx < 0) return prev;
+    setAiDraft((prev) => {
+      const idx = prev.priority.indexOf(pid);
       const target = idx + dir;
-      if (target < 0 || target >= prev.length) return prev;
-      const next = [...prev];
-      [next[idx], next[target]] = [next[target], next[idx]];
-      return next;
+      if (idx < 0 || target < 0 || target >= prev.priority.length) return prev;
+      const priority = [...prev.priority];
+      [priority[idx], priority[target]] = [priority[target], priority[idx]];
+      return { ...prev, priority };
     });
   };
 
@@ -361,28 +509,26 @@ export const SettingsView: React.FC<{
     setPttMsg(null);
     try {
       const res = await fetch('/api/ptt/capture', { method: 'POST' });
-      const data = await res.json();
-      if (Array.isArray(data?.controllers)) {
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        setPttMsg({
+          ok: false,
+          failed: true,
+          text: `${data?.error || 'Erro ao gravar atalho Push-to-Talk.'} Clique em Gravar para tentar de novo.`,
+        });
+        return;
+      }
+      if (Array.isArray(data.controllers)) {
         setControllers(data.controllers);
       }
-      if (data?.binding) {
+      if (data.binding) {
         const nextMode = cfg.voice.mode === 'wake_word' ? 'ptt' : cfg.voice.mode;
         const formatted = data.formatted || data.binding;
-        updateSection('voice', {
-          ptt_binding: data.binding,
-          mode: nextMode,
-        });
-        setPttFormatted(formatted);
-        const patchRes = await onPatchSettings({
-          voice: { ptt_binding: data.binding, mode: nextMode },
-          _silent: true,
-        });
-        if (patchRes?.settings) {
-          mergeCfg(patchRes.settings);
-          setPttFormatted(patchRes.settings.voice?.ptt_formatted || formatted);
-        }
+        // Entra no rascunho e é gravado como o resto da tela; "Salvo" no cabeçalho confirma
+        updateSection('voice', { ptt_binding: data.binding, mode: nextMode });
+        setPttFormatted({ binding: data.binding, text: formatted });
         const micNote = cfg.voice.enabled ? '' : ' (ative o microfone para usar)';
-        setPttMsg({ ok: true, text: `Atalho gravado e aplicado: ${formatted}${micNote}` });
+        setPttMsg({ ok: true, text: `Atalho capturado: ${formatted}${micNote}` });
       } else {
         setPttMsg({
           ok: false,
@@ -390,84 +536,73 @@ export const SettingsView: React.FC<{
         });
       }
     } catch {
-      setPttMsg({ ok: false, text: 'Erro ao gravar atalho Push-to-Talk.' });
+      setPttMsg({
+        ok: false,
+        failed: true,
+        text: 'Sem resposta do app ao gravar o atalho. Clique em Gravar para tentar de novo.',
+      });
     } finally {
       setCapturingPtt(false);
     }
   };
 
-  const handleSave = async () => {
-    const changes = onlyChanges(
-      buildSettingsPayload(cfg, parseWakeWords(wakeText)),
-      buildSettingsPayload(serverCfg.current, parseWakeWords(wakeTextOf(serverCfg.current)))
-    );
-    const payload: Record<string, unknown> = {
-      ...changes,
-      ui: { ...(changes.ui ?? {}), theme, font_scale: fontScale },
-    };
-    const aiProvidersPayload: Record<string, Record<string, unknown>> = {};
-    const provList: AIProviderState[] = Array.isArray(cfg.ai?.providers) ? cfg.ai.providers : [];
-    for (const p of provList) {
-      const entry: Record<string, unknown> = {
-        enabled: aiEnabledDrafts[p.id] ?? p.enabled,
-        model: (aiModelDrafts[p.id] ?? p.model).trim() || p.model,
-      };
-      if (p.id === 'ollama') {
-        entry.base_url = (aiBaseUrlDrafts[p.id] ?? p.base_url).trim();
-      }
-      const addKeys = (aiNewKeys[p.id] ?? []).map((k) => k.trim()).filter(Boolean);
-      const removeIds = aiRemovedKeyIds[p.id] ?? [];
-      if (addKeys.length > 0) entry.add_keys = addKeys;
-      if (removeIds.length > 0) entry.remove_key_ids = removeIds;
-      aiProvidersPayload[p.id] = entry;
-    }
-    payload.ai = {
-      provider_priority: aiPriority,
-      providers: aiProvidersPayload,
-    };
-
-    const voicePicked = selectedVoiceId !== voiceIdOf(serverCfg.current);
-    setSaveError('');
-    setSaving(true);
+  const regeneratePin = async () => {
+    setInlineError('pin', '');
     try {
-      // Sem a confirmação do app nada é anunciado nem limpo: as chaves digitadas ficam para a nova tentativa
-      const rawSave = await onPatchSettings(payload);
-      const result = readSaveResult(rawSave);
-      const saveWarning = saveWarningOf(rawSave);
-      if (result.kind === 'error') {
-        showSaveError(result.message);
-        return;
-      }
-      const saved = result.data;
-      serverCfg.current = saved;
-      setCfg(saved);
-      hydrateAiDrafts(saved.ai);
-      setWakeText(wakeTextOf(saved));
-      if (!voicePicked) setSelectedVoiceId(voiceIdOf(saved));
-      if (!saveWarning) {
-        setAiNewKeys({});
-        setAiRemovedKeyIds({});
-      }
-      setAiSaveSeq((n) => n + 1);
-      refreshCompanionInfo();
-      if (selectedVoiceId && voicePicked) {
-        await onSelectVoice(selectedVoiceId);
-      }
-      if (saveWarning) {
-        showSaveError(saveWarning);
-        return;
-      }
-      setSavedMsg('Configurações salvas e aplicadas ao vivo.');
-      window.setTimeout(() => setSavedMsg(''), 2800);
+      const r = await fetch('/api/companion/regenerate-pin', { method: 'POST' });
+      const d = await r.json().catch(() => null);
+      if (!r.ok || !d || typeof d.pin !== 'string') throw new Error('pin');
+      setCompInfo(d as CompanionInfo);
     } catch {
-      showSaveError('Não foi possível salvar: sem resposta do app. Tente de novo.');
-    } finally {
-      setSaving(false);
+      setInlineError('pin', 'Não foi possível gerar o PIN. Clique em Novo PIN para tentar de novo.');
     }
   };
 
+  const pickVoice = async (vid: string) => {
+    setInlineError('voice', '');
+    setSelectedVoiceId(vid);
+    const ok = await onSelectVoice(vid);
+    if (ok) {
+      await syncFromApp();
+      return;
+    }
+    // A troca é feita por inteiro no app (pode baixar a voz): recusada, o seletor volta à voz que vale
+    setSelectedVoiceId(voiceIdOf(serverCfg.current));
+    setInlineError('voice', 'Não foi possível trocar a voz. Escolha de novo para tentar.');
+  };
+
+  const copyUrl = async (id: string, url: string) => {
+    setInlineError('copy', '');
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      setInlineError('copy', 'Não foi possível copiar. Selecione o endereço e use Ctrl+C.');
+      return;
+    }
+    setCopiedUrl(id);
+    window.setTimeout(() => setCopiedUrl(''), 1800);
+  };
+
+  const inlineError = (where: string) =>
+    inlineErrors[where] ? (
+      <span role="alert" className="text-[10.5px] font-medium" style={{ color: 'var(--accent-bad)' }}>
+        {inlineErrors[where]}
+      </span>
+    ) : null;
+
+  const typedTarget = (target: EventTarget): HTMLElement | null =>
+    target instanceof HTMLElement && isTypedField(target.tagName, target.getAttribute('type')) ? target : null;
+
   return (
-    <div className="h-full overflow-auto space-y-3.5 pr-1 pb-6">
+    <div
+      className="h-full overflow-auto space-y-3.5 pr-1 pb-6"
+      onFocus={(e) => heldBy(e.target) && setTyping(true)}
+      onBlur={(e) => {
+        const held = heldBy(e.target);
+        if (held && !(e.relatedTarget instanceof Node && held.contains(e.relatedTarget))) leaveField();
+      }}
+      onKeyDown={(e) => e.key === 'Enter' && typedTarget(e.target)?.blur()}
+    >
       <div
         className="flex flex-wrap items-center justify-between gap-3 sticky top-0 z-20 py-2 border-b border-app"
         style={{ background: 'var(--bg-sticky)' }}
@@ -475,27 +610,38 @@ export const SettingsView: React.FC<{
         <div>
           <h2 className="text-[17px] font-semibold text-app-primary">Configurações</h2>
           <p className="text-[11.5px] text-app-muted">
-            Todas as mudanças são salvas e aplicadas imediatamente sem reiniciar.
+            Tudo é salvo sozinho e vale na hora, sem reiniciar. Campo de texto grava ao sair dele ou no Enter.
           </p>
         </div>
         <div className="flex items-center gap-3">
-          {savedMsg && (
+          {saveStatus === 'pending' && (
+            <span className="text-[11.5px] font-medium" style={{ color: 'var(--accent-warn)' }}>
+              Alterações pendentes
+            </span>
+          )}
+          {saveStatus === 'saving' && <span className="text-[11.5px] font-medium text-app-muted">Salvando...</span>}
+          {savedMsg && saveStatus !== 'pending' && saveStatus !== 'saving' && (
             <span className="text-[11.5px] font-medium flex items-center gap-1" style={{ color: 'var(--accent-good)' }}>
               <CheckCircle2 className="w-3.5 h-3.5" /> {savedMsg}
             </span>
           )}
-          {saveError && (
-            <span className="text-[11.5px] font-medium" style={{ color: 'var(--accent-bad)' }}>
-              {saveError}
+          {saveStatus === 'error' && (
+            <span
+              role="alert"
+              className="text-[11.5px] font-medium flex items-center gap-1"
+              style={{ color: 'var(--accent-bad)' }}
+            >
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> {saveError}
             </span>
           )}
-          <button
-            onClick={handleSave}
-            disabled={saving}
-            className="h-9 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-white font-semibold text-[12px] flex items-center gap-1.5 transition active:scale-95"
-          >
-            <Save className="w-3.5 h-3.5" /> {saveError ? 'Tentar de novo' : 'Salvar e Aplicar'}
-          </button>
+          {saveStatus === 'error' && changesKey && (
+            <button
+              onClick={retrySave}
+              className="h-8 px-3 rounded-lg action-tile text-[11.5px] font-semibold text-app-primary flex items-center gap-1.5"
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> Tentar de novo
+            </button>
+          )}
         </div>
       </div>
 
@@ -699,16 +845,7 @@ export const SettingsView: React.FC<{
                 <input
                   type="checkbox"
                   checked={Boolean(cfg.companion?.enabled ?? false)}
-                  onChange={async (e) => {
-                    const next = e.target.checked;
-                    updateSection('companion', { enabled: next });
-                    const res = await onPatchSettings({
-                      companion: { enabled: next, port: Number(cfg.companion?.port ?? 4780) },
-                      _silent: true,
-                    });
-                    if (res?.settings) mergeCfg(res.settings);
-                    refreshCompanionInfo();
-                  }}
+                  onChange={(e) => updateSection('companion', { enabled: e.target.checked })}
                   className="accent-sky-500 w-4 h-4"
                 />
                 Permitir acesso na rede local (LAN)
@@ -746,16 +883,7 @@ export const SettingsView: React.FC<{
                   <input
                     type="checkbox"
                     checked={Boolean(cfg.companion?.allow_controls ?? false)}
-                    onChange={async (e) => {
-                      const next = e.target.checked;
-                      updateSection('companion', { allow_controls: next });
-                      const res = await onPatchSettings({
-                        companion: { allow_controls: next },
-                        _silent: true,
-                      });
-                      if (res?.settings) mergeCfg(res.settings);
-                      refreshCompanionInfo();
-                    }}
+                    onChange={(e) => updateSection('companion', { allow_controls: e.target.checked })}
                     className="accent-sky-500"
                   />
                   <Lock className="w-3.5 h-3.5 text-app-muted" />
@@ -769,14 +897,7 @@ export const SettingsView: React.FC<{
                       {compInfo?.pin || cfg.companion?.pin || '----'}
                     </span>
                     <button
-                      onClick={async () => {
-                        const r = await fetch('/api/companion/regenerate-pin', { method: 'POST' });
-                        const d = await r.json().catch(() => null);
-                        if (d) {
-                          setCompInfo(d as CompanionInfo);
-                          updateSection('companion', { pin: d.pin });
-                        }
-                      }}
+                      onClick={regeneratePin}
                       className="h-8 px-2.5 rounded-lg action-tile text-[11px] font-semibold flex items-center gap-1"
                       title="Gerar novo PIN de 4 dígitos"
                     >
@@ -785,6 +906,7 @@ export const SettingsView: React.FC<{
                   </div>
                 )}
               </div>
+              {inlineError('pin')}
               <div className="text-[11px] text-app-muted">
                 {Boolean(cfg.companion?.allow_controls)
                   ? 'Configurações, chaves de API e downloads permanecem bloqueados (403) para dispositivos na LAN.'
@@ -823,11 +945,7 @@ export const SettingsView: React.FC<{
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
-                        onClick={() => {
-                          navigator.clipboard?.writeText(displayUrl).catch(() => {});
-                          setCopiedUrl(item.id);
-                          window.setTimeout(() => setCopiedUrl(''), 1800);
-                        }}
+                        onClick={() => copyUrl(item.id, displayUrl)}
                         className="h-7 px-2 rounded-md chip-btn text-[10.5px] font-semibold flex items-center gap-1"
                       >
                         {copiedUrl === item.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
@@ -843,6 +961,7 @@ export const SettingsView: React.FC<{
                   </div>
                 );
               })}
+              {inlineError('copy')}
             </div>
           </div>
 
@@ -894,19 +1013,19 @@ export const SettingsView: React.FC<{
 
       <AIProvidersCard
         providers={Array.isArray(cfg.ai?.providers) ? cfg.ai.providers : []}
-        priority={aiPriority}
+        priority={aiDraft.priority}
         activeLabel={String(cfg.ai?.active_provider_label || '')}
         configuredCount={Number(cfg.ai?.configured_count || 0)}
         newKeys={aiNewKeys}
         removedKeyIds={aiRemovedKeyIds}
-        modelDrafts={aiModelDrafts}
-        enabledDrafts={aiEnabledDrafts}
-        baseUrlDrafts={aiBaseUrlDrafts}
+        modelDrafts={aiDraft.models}
+        enabledDrafts={aiDraft.enabled}
+        baseUrlDrafts={aiDraft.urls}
         onMovePriority={moveAiPriority}
-        onResetPriority={() => setAiPriority(['groq', 'gemini', 'openrouter', 'xai', 'openai', 'ollama'])}
-        onToggleEnabled={(pid, en) => setAiEnabledDrafts((prev) => ({ ...prev, [pid]: en }))}
-        onChangeModel={(pid, model) => setAiModelDrafts((prev) => ({ ...prev, [pid]: model }))}
-        onChangeBaseUrl={(pid, url) => setAiBaseUrlDrafts((prev) => ({ ...prev, [pid]: url }))}
+        onResetPriority={() => setAiDraft((prev) => ({ ...prev, priority: DEFAULT_AI_PRIORITY }))}
+        onToggleEnabled={(pid, en) => setAiDraft((prev) => ({ ...prev, enabled: { ...prev.enabled, [pid]: en } }))}
+        onChangeModel={(pid, model) => setAiDraft((prev) => ({ ...prev, models: { ...prev.models, [pid]: model } }))}
+        onChangeBaseUrl={(pid, url) => setAiDraft((prev) => ({ ...prev, urls: { ...prev.urls, [pid]: url } }))}
         onChangeNewKeys={(pid, keys) => setAiNewKeys((prev) => ({ ...prev, [pid]: keys }))}
         onToggleRemoveKey={toggleRemoveAiKey}
         onOpenUrl={onOpenUrl}
@@ -1037,7 +1156,9 @@ export const SettingsView: React.FC<{
                 style={{ color: 'var(--accent-sky)' }}
                 title={cfg.voice.ptt_binding || ''}
               >
-                {pttFormatted || cfg.voice.ptt_binding || 'Não configurado'}
+                {(pttFormatted.binding === (cfg.voice.ptt_binding ?? null) && pttFormatted.text) ||
+                  cfg.voice.ptt_binding ||
+                  'Não configurado'}
               </div>
               <button
                 onClick={capturePtt}
@@ -1047,17 +1168,9 @@ export const SettingsView: React.FC<{
                 {capturingPtt ? 'Segure e solte...' : 'Gravar'}
               </button>
               <button
-                onClick={async () => {
+                onClick={() => {
                   updateSection('voice', { ptt_binding: null });
-                  setPttFormatted('');
-                  setPttMsg({ ok: true, text: 'Atalho Push-to-Talk removido.' });
-                  const patchRes = await onPatchSettings({
-                    voice: { ptt_binding: null },
-                    _silent: true,
-                  });
-                  if (patchRes?.settings) {
-                    mergeCfg(patchRes.settings);
-                  }
+                  setPttMsg(null);
                 }}
                 className="h-9 px-2.5 rounded-lg action-tile text-[11px] shrink-0"
               >
@@ -1067,7 +1180,9 @@ export const SettingsView: React.FC<{
             {pttMsg && (
               <span
                 className="text-[10.5px] font-medium"
-                style={{ color: pttMsg.ok ? 'var(--accent-good)' : 'var(--accent-warn)' }}
+                style={{
+                  color: pttMsg.ok ? 'var(--accent-good)' : pttMsg.failed ? 'var(--accent-bad)' : 'var(--accent-warn)',
+                }}
               >
                 {pttMsg.text}
               </span>
@@ -1088,6 +1203,7 @@ export const SettingsView: React.FC<{
                 Atualizar
               </button>
             </div>
+            {inlineError('controllers')}
           </div>
         </div>
       </section>
@@ -1102,14 +1218,7 @@ export const SettingsView: React.FC<{
             <select
               value={selectedVoiceId}
               disabled={Boolean(selectingVoiceId)}
-              onChange={async (e) => {
-                const vid = e.target.value;
-                setSelectedVoiceId(vid);
-                const picked = voices.find((v) => v.id === vid);
-                if (picked) {
-                  updateSection('audio', { tts_provider: picked.provider });
-                }
-              }}
+              onChange={(e) => void pickVoice(e.target.value)}
               className="input-field w-full rounded-lg"
             >
               {voices.map((v) => (
@@ -1118,6 +1227,7 @@ export const SettingsView: React.FC<{
                 </option>
               ))}
             </select>
+            {inlineError('voice')}
           </label>
           <label className="flex flex-col gap-1.5">
             <span className="text-[11px] text-app-muted">

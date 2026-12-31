@@ -10,6 +10,7 @@ from typing import Any
 
 import aiohttp
 
+from src.audio.voice_state import VOICE_PHASES
 from src.diagnostics.gc_guard import QtMainThreadGCGuard
 from src.telemetry.state import RaceState, RivalInfo, TrackWetness
 
@@ -75,6 +76,22 @@ def _deserialize_rival(d: dict[str, Any]) -> RivalInfo:
 
 def _opt_float(value: Any) -> float | None:
     return float(value) if value is not None else None
+
+
+def apply_bridge_voice_phase(apex_live: dict[str, Any], msg: dict[str, Any]) -> None:
+    """Leva a fase da voz (voz/fases-da-voz) do quadro `fast` ou do `state` para o `apex_live` dos overlays."""
+    mtype = msg.get("type")
+    if mtype == "fast":
+        phase = msg.get("voice_phase")
+        problem: Any = apex_live.get("voice_problem")
+    elif mtype == "state" and isinstance(msg.get("voice"), dict):
+        phase = msg["voice"].get("phase")
+        problem = msg["voice"].get("problem")
+    else:
+        return
+    if isinstance(phase, str) and phase in VOICE_PHASES:
+        apex_live["voice_phase"] = phase
+    apex_live["voice_problem"] = dict(problem) if isinstance(problem, dict) else None
 
 
 def apply_bridge_messages_to_state(state: RaceState, msg: dict[str, Any]) -> None:
@@ -312,6 +329,8 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
     apex_live: dict[str, Any] = {
         "voice_enabled": False,
         "voice_status": "disabled",
+        "voice_phase": "off",
+        "voice_problem": None,
         "voice_rms": 0.0,
         "output_rms": 0.0,
         "is_speaking": False,
@@ -390,6 +409,7 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
 
     def _apply_inbox_msg(msg: dict[str, Any]) -> None:
         apply_bridge_messages_to_state(shared_state, msg)
+        apply_bridge_voice_phase(apex_live, msg)
         mtype = msg.get("type")
         if mtype == "fast":
             apex_live["voice_rms"] = float(msg.get("voice_rms") or 0.0)

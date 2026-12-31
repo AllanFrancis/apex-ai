@@ -271,6 +271,12 @@ def _safe_frontend_dist() -> Path:
     return get_resource_path("frontend", "dist")
 
 
+def _heard_age(voice: Any) -> float | None:
+    """Idade da ultima frase aceita, em segundos (interface/frase-ouvida-com-a-resposta); `None` sem frase."""
+    age = getattr(voice, "last_heard_age_sec", None)
+    return round(float(age), 1) if age is not None else None
+
+
 def _build_banner(state: RaceState) -> dict[str, str]:
     if not state.connected:
         return {"level": "idle", "text": "AGUARDANDO SESSÃO DO IRACING", "sub": "Entre na pista ou abra no modo Mock"}
@@ -443,6 +449,7 @@ class WebUIBridge:
             "voice_rms": round(float(voice.last_rms), 4) if voice is not None else 0.0,
             "output_rms": round(float(self.app.audio.output_rms), 4),
             "voice_status": voice.status if voice is not None else "disabled",
+            "voice_phase": self.app.get_voice_view(s)["phase"],
             "is_speaking": bool(self.app.audio.is_speaking),
             "economy_mode": bool(getattr(self.app, "economy_mode", False)),
         }
@@ -454,6 +461,7 @@ class WebUIBridge:
         pit_plan = decode_pit_service_plan(s.pit.pit_sv_flags, s.pit.pit_sv_fuel_l, s.pit.pit_sv_tire_compound)
         pub_cfg = self.app.get_public_settings()
         voice = self.app.voice
+        voice_now = self.app.get_voice_view(s)
         wheel_detected = self._wheel_now()
 
         laps_total = (
@@ -709,6 +717,9 @@ class WebUIBridge:
                 "enabled": bool(voice and voice.is_running),
                 "mode": voice.mode if voice else "wake_word",
                 "status": voice.status if voice else "disabled",
+                "phase": voice_now["phase"],
+                "problem": voice_now["problem"],
+                "wake_words": list(voice.wake_words) if voice else [],
                 "stt_provider": voice.stt_provider if voice else "whisper",
                 "groq_whisper_auto": bool(voice.groq_whisper_auto) if voice else True,
                 "active_stt_engine": voice.active_stt_engine if voice else "whisper_local",
@@ -716,6 +727,7 @@ class WebUIBridge:
                 "ptt_binding": self.app.ptt.binding,
                 "ptt_formatted": format_ptt_binding(self.app.ptt.binding),
                 "last_heard": voice.last_heard if voice else "",
+                "last_heard_age_sec": _heard_age(voice),
                 "is_speaking": bool(self.app.audio.is_speaking),
                 "tts_provider": audio_pub.get("tts_provider", "piper"),
                 "piper_voice": audio_pub.get("piper_voice"),

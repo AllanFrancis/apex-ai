@@ -18,6 +18,15 @@ import type { ApexState, FastTelemetry, ThemeMode, TireCorner } from '../types/t
 import { CarSilhouette } from '../components/CarSilhouette';
 import { TrackMapCanvas } from '../components/TrackMapCanvas';
 import { TireCell } from './PitWallView';
+import {
+  VOICE_PHASE_LABELS,
+  VOICE_PHASE_TONES,
+  VOICE_TONE_STYLES,
+  heardLine,
+  voiceHowTo,
+  voicePhaseOf,
+  voiceProblemText,
+} from '../config/voiceState';
 
 type FocusCardId = 'fuel' | 'tires' | 'map' | 'weather' | 'pit';
 
@@ -74,7 +83,7 @@ export const FocusModeView: React.FC<{
     inRms: 0,
     outRms: 0,
     speaking: false,
-    status: 'paused',
+    status: 'off',
     economyMode: Boolean(state?.performance?.economy_mode),
   });
 
@@ -95,7 +104,7 @@ export const FocusModeView: React.FC<{
         inRms: f.voice_rms || 0,
         outRms: f.output_rms || 0,
         speaking: Boolean(f.is_speaking),
-        status: f.voice_status || 'paused',
+        status: f.voice_phase || 'off', // fase do vocabulário único; 'thinking' vem daqui
         economyMode: Boolean(f.economy_mode ?? state?.performance?.economy_mode),
       };
     });
@@ -156,7 +165,7 @@ export const FocusModeView: React.FC<{
           if (!f.connected) mainColor = '148, 163, 184'; // standby slate
           else if (f.speaking) mainColor = '56, 189, 248'; // speaking sky
           else if (f.status === 'thinking') mainColor = '245, 184, 46'; // thinking amber
-          else if (f.status === 'disabled' || f.status === 'paused') mainColor = '148, 163, 184';
+          else if (f.status === 'off' || f.status === 'standby') mainColor = '148, 163, 184';
 
           const haloR = 86 + smoothLevel * 30;
           const halo = ctx.createRadialGradient(cx, cy, 24, cx, cy, haloR);
@@ -282,27 +291,12 @@ export const FocusModeView: React.FC<{
   };
 
   const isConnected = Boolean(state?.session.connected);
-  const statusText = !isConnected
-    ? 'EM ESPERA'
-    : state?.voice.is_speaking
-    ? 'FALANDO'
-    : state?.voice.status === 'thinking'
-    ? 'PENSANDO'
-    : state?.voice.status === 'ptt_recording'
-    ? 'PTT ATIVO'
-    : state?.voice.enabled
-    ? 'ESCUTANDO'
-    : 'PAUSADO';
-
-  const statusColor = !isConnected
-    ? 'var(--text-muted)'
-    : state?.voice.is_speaking
-    ? 'var(--accent-sky)'
-    : state?.voice.status === 'thinking'
-    ? 'var(--accent-warn)'
-    : state?.voice.enabled
-    ? 'var(--accent-good)'
-    : 'var(--text-muted)';
+  // interface/fase-da-voz-em-toda-tela: rótulo e cor vêm do mapa único
+  const voicePhase = voicePhaseOf(state?.voice);
+  const statusText = VOICE_PHASE_LABELS[voicePhase];
+  const statusColor = VOICE_TONE_STYLES[VOICE_PHASE_TONES[voicePhase]].color;
+  const voiceProblem = voiceProblemText(state?.voice);
+  const heardText = heardLine(state?.voice) ?? lastPilot?.text ?? null;
 
   const sess = state?.session;
   const fuel = state?.fuel;
@@ -396,16 +390,25 @@ export const FocusModeView: React.FC<{
           />
 
           <div className="w-full max-w-3xl text-center space-y-1">
-            {lastPilot && (
+            {voiceProblem && (
+              <div
+                role="alert"
+                className="text-xs sm:text-sm font-semibold px-3 py-1.5 rounded-lg border inline-block"
+                style={VOICE_TONE_STYLES.bad}
+              >
+                {voiceProblem}
+              </div>
+            )}
+            {heardText && (
               <div className="text-xs sm:text-sm 2xl:text-base text-app-muted font-medium">
-                “{lastPilot.text}”
+                “{heardText}”
               </div>
             )}
             <div className="text-lg sm:text-xl 2xl:text-2xl font-bold text-app-primary leading-snug px-2">
               {lastReply
                 ? lastReply.text
                 : isConnected
-                ? 'Estou ouvindo, piloto. Pergunte sobre combustível, pneus, mapa ou plano de box.'
+                ? `${voiceHowTo(state?.voice)}. Pergunte sobre combustível, pneus, mapa ou plano de box.`
                 : 'Aguardando sessão do iRacing para ativar voz e chat.'}
             </div>
           </div>

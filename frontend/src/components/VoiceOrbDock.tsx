@@ -12,6 +12,13 @@ import {
 import type { FastSubscriber } from '../hooks/useApexBridge';
 import type { ApexState, FastTelemetry, ThemeMode, VoiceOption } from '../types/telemetry';
 import { heldSliderValue } from '../config/uiGuards';
+import {
+  VOICE_PHASE_LABELS,
+  VOICE_PHASE_TONES,
+  VOICE_TONE_STYLES,
+  voiceCaption,
+  voicePhaseOf,
+} from '../config/voiceState';
 
 const SLIDER_SETTLE_MS = 400;
 
@@ -320,45 +327,20 @@ export const VoiceOrbDock: React.FC<{
     };
   }, [subscribeFast]);
 
-  const isConnected = Boolean(state?.session.connected);
   const micOn = Boolean(state?.voice.enabled);
-  const isSpeaking = isConnected && Boolean(state?.voice.is_speaking);
-  const isPtt = isConnected && state?.voice.status === 'ptt_recording';
-  const statusLabel = !isConnected
-    ? 'EM ESPERA'
-    : isSpeaking
-    ? 'FALANDO'
-    : isPtt
-    ? 'PTT ATIVO'
-    : micOn
-    ? 'ESCUTANDO'
-    : 'PAUSADO';
-  const statusStyle = !isConnected
-    ? { color: 'var(--text-muted)' }
-    : isSpeaking
-    ? { color: 'var(--accent-sky)' }
-    : isPtt || micOn
-    ? { color: 'var(--accent-good)' }
-    : { color: 'var(--text-muted)' };
+  // interface/fase-da-voz-em-toda-tela: rótulo e cor vêm do mapa único
+  const phase = voicePhaseOf(state?.voice);
+  const statusLabel = VOICE_PHASE_LABELS[phase];
+  const statusStyle = { color: VOICE_TONE_STYLES[VOICE_PHASE_TONES[phase]].color };
 
   const activeVoiceId = state?.voice.active_voice_id || 'piper:pt_BR-faber-medium';
   const activeVoice = voices.find((v) => v.id === activeVoiceId);
   const shortVoiceLabel = activeVoice ? activeVoice.label.split('(')[0].trim() : 'Faber';
 
-  const lastFeed = state?.feed?.length ? state.feed[state.feed.length - 1] : null;
-  const caption = voiceError
-    ? voiceError
-    : selectingVoiceId
-    ? 'Preparando voz selecionada...'
-    : !isConnected
-    ? 'Aguardando sessão do iRacing (chat e voz em standby)'
-    : state?.voice.last_heard && isPtt
-    ? state.voice.last_heard
-    : lastFeed?.text
-    ? lastFeed.text
-    : micOn
-    ? 'Diga “Apex” ou segure seu PTT'
-    : 'Clique em MIC ou digite no Pit Wall';
+  const voiceCap = voiceCaption(state?.voice, state?.feed, Boolean(state?.session.connected));
+  const captionIsError = Boolean(voiceError) || voiceCap.isError;
+  const caption = voiceError ? voiceError : selectingVoiceId ? 'Preparando voz selecionada...' : voiceCap.text;
+  const captionHeard = voiceError || selectingVoiceId ? null : voiceCap.heard;
 
   const handleSlider = (val: number) => {
     if (val > 0) lastNonZeroVolRef.current = val;
@@ -478,9 +460,16 @@ export const VoiceOrbDock: React.FC<{
             {statusLabel}
           </div>
           <div
-            className="text-[12.5px] truncate leading-snug mt-1"
-            style={{ color: voiceError ? 'var(--accent-bad)' : 'var(--text-secondary)' }}
+            role={captionIsError ? 'alert' : undefined}
+            title={captionHeard ? `“${captionHeard}” ${caption}` : caption}
+            className={`text-[12.5px] leading-snug mt-1 ${captionIsError ? 'line-clamp-2 font-semibold' : 'truncate'}`}
+            style={{ color: captionIsError ? 'var(--accent-bad)' : 'var(--text-secondary)' }}
           >
+            {captionHeard && (
+              <span className="text-app-muted">
+                “{captionHeard}”{caption ? ' · ' : ''}
+              </span>
+            )}
             {caption}
           </div>
         </div>

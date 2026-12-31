@@ -27,6 +27,7 @@ import { OverlaysObsView } from './views/OverlaysObsView';
 import { PitWallView } from './views/PitWallView';
 import { SettingsView } from './views/SettingsView';
 import { SaveFailureBanner } from './components/SaveFailureBanner';
+import { StaleDataBanner } from './components/StaleDataBanner';
 import { TelemetryView } from './views/TelemetryView';
 
 function detectStandaloneRoute(): 'app' | 'dash' | 'focus' | 'allinone' {
@@ -63,6 +64,7 @@ export function App() {
   const {
     state,
     wsConnected,
+    lastDataAt,
     subscribeFast,
     sendCommand,
     sendPitAction,
@@ -282,30 +284,39 @@ export function App() {
     }
   }, []);
 
+  // interface/dado-antigo-sem-conexao: toda tela marca o dado parado quando a conexão com o app cai
+  const staleBanner = <StaleDataBanner wsConnected={wsConnected} lastDataAt={lastDataAt} />;
+
   if (route === 'dash') {
     return (
-      <CompanionDashView
-        state={state}
-        wsConnected={wsConnected}
-        subscribeFast={subscribeFast}
-        onPitAction={sendPitAction}
-        onSwitchToFocus={() => navigateStandalone('focus')}
-      />
+      <>
+        {staleBanner}
+        <CompanionDashView
+          state={state}
+          wsConnected={wsConnected}
+          subscribeFast={subscribeFast}
+          onPitAction={sendPitAction}
+          onSwitchToFocus={() => navigateStandalone('focus')}
+        />
+      </>
     );
   }
 
   if (route === 'focus') {
     return (
-      <FocusModeView
-        state={state}
-        theme={theme}
-        isStandalone
-        subscribeFast={subscribeFast}
-        onSendCommand={sendCommand}
-        onToggleMic={toggleMic}
-        onExit={() => navigateStandalone('dash')}
-        onSwitchToDash={() => navigateStandalone('dash')}
-      />
+      <>
+        {staleBanner}
+        <FocusModeView
+          state={state}
+          theme={theme}
+          isStandalone
+          subscribeFast={subscribeFast}
+          onSendCommand={sendCommand}
+          onToggleMic={toggleMic}
+          onExit={() => navigateStandalone('dash')}
+          onSwitchToDash={() => navigateStandalone('dash')}
+        />
+      </>
     );
   }
 
@@ -315,6 +326,7 @@ export function App() {
   if (route === 'allinone') {
     return (
       <>
+        {staleBanner}
         {saveBanner}
         <AllInOneDashboardView
           state={state}
@@ -329,6 +341,7 @@ export function App() {
   if (allInOneDesktop) {
     return (
       <>
+        {staleBanner}
         {saveBanner}
         <AllInOneDashboardView
           state={state}
@@ -342,14 +355,17 @@ export function App() {
 
   if (focusModeDesktop) {
     return (
-      <FocusModeView
-        state={state}
-        theme={theme}
-        subscribeFast={subscribeFast}
-        onSendCommand={sendCommand}
-        onToggleMic={toggleMic}
-        onExit={() => setFocusModeDesktop(false)}
-      />
+      <>
+        {staleBanner}
+        <FocusModeView
+          state={state}
+          theme={theme}
+          subscribeFast={subscribeFast}
+          onSendCommand={sendCommand}
+          onToggleMic={toggleMic}
+          onExit={() => setFocusModeDesktop(false)}
+        />
+      </>
     );
   }
 
@@ -451,6 +467,7 @@ export function App() {
       />
       <WhatsNewTourModal open={tourOpen} onFinish={handleFinishTour} />
       <CrashNotice seq={state?.crash_seq ?? 0} onOpenUrl={handleOpenUrl} />
+      {staleBanner}
       {saveBanner}
       <SaveFailureBanner
         failure={linkFailure}

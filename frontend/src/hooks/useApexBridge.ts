@@ -30,6 +30,9 @@ const DEFAULT_FAST: FastTelemetry = {
 export function useApexBridge() {
   const [state, setState] = useState<ApexState | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
+  // Hora do último quadro recebido antes da queda: a tela marca o dado como antigo a partir dela
+  const [lastDataAt, setLastDataAt] = useState<number | null>(null);
+  const lastDataAtRef = useRef<number | null>(null);
 
   // Frames rapidos (30 Hz) ficam fora do estado React para manter CPU minima e canvas fluido
   const fastRef = useRef<FastTelemetry>(DEFAULT_FAST);
@@ -63,6 +66,7 @@ export function useApexBridge() {
         if (!alive) return;
         try {
           const msg = JSON.parse(ev.data);
+          lastDataAtRef.current = Date.now();
           if (msg.type === 'fast') {
             fastRef.current = msg as FastTelemetry;
             subscribersRef.current.forEach((cb) => cb(fastRef.current));
@@ -77,6 +81,7 @@ export function useApexBridge() {
       ws.onclose = () => {
         if (!alive) return;
         setWsConnected(false);
+        setLastDataAt(lastDataAtRef.current);
         retryTimer = window.setTimeout(connect, 1000);
       };
 
@@ -163,6 +168,7 @@ export function useApexBridge() {
   return {
     state,
     wsConnected,
+    lastDataAt,
     fastRef,
     subscribeFast,
     sendCommand,

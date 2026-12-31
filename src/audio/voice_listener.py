@@ -124,7 +124,12 @@ class WakeWordVoiceListener:
         self._last_discard: dict[str, object] | None = None
         self._last_rms: float = 0.0
         self._status: str = "disabled"
+        self._status_detail: str = ""
+        self._mic_error: str = ""  # erro de abertura que persiste; so some quando o microfone abre
+        self._warming = False  # modelo local de transcricao carregando
+        self._missing_mic: str | None = None
         self._last_heard: str = ""
+        self._last_heard_at: float = 0.0
         self._recognizer = sr.Recognizer() if sr is not None else None
         if self._recognizer is not None:
             # Sem prazo, uma conexao engasgada com o Google prende a thread de transcricao para sempre.
@@ -153,8 +158,10 @@ class WakeWordVoiceListener:
         """Indice do PortAudio do microfone escolhido; nome que nao esta na lista cai no padrao do Windows."""
         chosen = self.mic_device
         if chosen is None or isinstance(chosen, int):
+            self._missing_mic = None
             return chosen
         index = resolve_device_index(sd, chosen, "input")
+        self._missing_mic = chosen if index is None else None
         if index is None and self._missing_mic_warned != chosen:
             self._missing_mic_warned = chosen
             logger.warning("Microfone %r nao esta entre os dispositivos; ouvindo pelo padrao do Windows.", chosen)
@@ -213,15 +220,44 @@ class WakeWordVoiceListener:
 
     @property
     def status(self) -> str:
+        # A janela da chamada fecha sozinha; sem isto "armed" ficaria ate a proxima fala transcrita.
+        if self._status == "armed" and time.monotonic() >= self._armed_until:
+            return "ptt_idle" if self.mode == "ptt" else "listening"
         return self._status
+
+    @property
+    def mic_error(self) -> str:
+        """Mensagem do erro de abertura do microfone enquanto ele persiste; vazia com o microfone aberto."""
+        return self._mic_error
 
     @property
     def last_rms(self) -> float:
         return self._last_rms
 
     @property
+    def status_detail(self) -> str:
+        """O texto que acompanha o status atual (a mensagem do erro, no status `error`)."""
+        return self._status_detail
+
+    @property
+    def missing_mic(self) -> str | None:
+        """Nome do microfone salvo que nao estava entre os dispositivos na ultima abertura; `None` se estava."""
+        return self._missing_mic
+
+    @property
     def last_heard(self) -> str:
+        """A ultima frase aceita como chamada ou comando; o descartado fica em `last_discard`."""
         return self._last_heard
+
+    @property
+    def last_heard_age_sec(self) -> float | None:
+        if not self._last_heard:
+            return None
+        return max(0.0, time.monotonic() - self._last_heard_at)
+
+    def _mark_heard(self, transcript: str) -> None:
+        self._last_heard = transcript
+        self._last_heard_at = time.monotonic()
 
     @property
     def last_discard(self) -> dict[str, object] | None:
@@ -276,6 +312,7 @@ class WakeWordVoiceListener:
 
     def _set_status(self, state: str, detail: str = "") -> None:
         self._status = state
+        self._status_detail = detail
         if self.on_status is not None:
             try:
                 self.on_status(state, detail)
@@ -325,7 +362,7 @@ class WakeWordVoiceListener:
             try:
                 self._audio_queue.put_nowait((utterance, True, time.monotonic(), 0, False))
             except queue.Full:
-                pass
+                self._restore_idle_status()
         else:
             self._discard(DISCARD_TOO_SHORT)
             self._restore_idle_status()
@@ -452,6 +489,7 @@ class WakeWordVoiceListener:
                 if consecutive_errors > 0:
                     logger.info("Microfone reconectado com sucesso (device=%s).", target_device)
                 consecutive_errors = 0
+                self._mic_error = ""
                 is_recording = False
                 recording_during_speech = False
                 recording_chunks = []
@@ -560,7 +598,7 @@ class WakeWordVoiceListener:
                                         (utterance, False, speech_end_ts, int(round(vad_wait_sec * 1000)), was_during_speech)
                                     )
                                 except queue.Full:
-                                    pass
+                                    self._restore_idle_status()
                             elif not was_during_speech:
                                 self._discard(DISCARD_TOO_SHORT)
                                 self._restore_idle_status()
@@ -584,6 +622,7 @@ class WakeWordVoiceListener:
                 if consecutive_errors <= 2:
                     self._set_status("reconnecting", "Reconectando microfone...")
                 else:
+                    self._mic_error = f"Erro no microfone: {exc}"
                     self._set_status("error", f"Erro no microfone: {exc} (tentando reconectar...)")
                 stop_event.wait(backoff)
             finally:
@@ -601,6 +640,8 @@ class WakeWordVoiceListener:
     def _restore_idle_status(self) -> None:
         if self._stop_event.is_set():
             self._set_status("disabled", "Microfone desligado")
+        elif self._warming:
+            self._set_status("loading", "Carregando reconhecimento de voz local...")
         elif self._ptt_active:
             self._set_status("ptt_recording", "PTT ativo — fale e solte para enviar...")
         elif self.mode == "ptt":
@@ -657,7 +698,7 @@ class WakeWordVoiceListener:
         `stop_event` e a parada da escuta que gravou a fala: se ela ja foi desligada, nada volta a "armed".
         """
         if is_ptt:
-            self._last_heard = transcript
+            self._mark_heard(transcript)
             self._trigger_barge_in()
             found_wake, after = self._extract_after_wake_word(transcript, at_start=True)
             cmd = after if (found_wake and after) else transcript
@@ -673,7 +714,7 @@ class WakeWordVoiceListener:
             # voz/chamada-durante-a-fala: por cima do "Fala, piloto" o comando vale, sem repetir a chamada
             over_ack = not found_wake and not echo and in_window and speech_end_ts < self._ack_until
             if over_ack:
-                self._last_heard = transcript
+                self._mark_heard(transcript)
                 self._trigger_barge_in()
                 self._armed_until = 0.0
                 self._dispatch_command(transcript)
@@ -682,7 +723,7 @@ class WakeWordVoiceListener:
                 logger.debug("STT ignorado durante fala (eco/sem wake word): '%s'", transcript)
                 self._discard(DISCARD_ECHO if echo else DISCARD_NO_WAKE_WORD, transcript)
                 return False
-            self._last_heard = transcript
+            self._mark_heard(transcript)
             self._trigger_barge_in()
             if command_after:
                 self._armed_until = 0.0
@@ -693,8 +734,8 @@ class WakeWordVoiceListener:
                 self._ack_wake()
             return True
 
-        self._last_heard = transcript
         if found_wake:
+            self._mark_heard(transcript)
             if self.should_pause_wake is not None and self.should_pause_wake():
                 self._trigger_barge_in()
             if command_after:
@@ -709,6 +750,7 @@ class WakeWordVoiceListener:
             if self._is_ack_echo(transcript):
                 self._discard(DISCARD_ECHO, transcript)
                 return False
+            self._mark_heard(transcript)
             if self.should_pause_wake is not None and self.should_pause_wake():
                 self._trigger_barge_in()
             self._armed_until = 0.0
@@ -732,8 +774,12 @@ class WakeWordVoiceListener:
         can_listen_now = self.should_listen is None or self.should_listen()
         use_groq_startup = self.groq_whisper_auto and self.groq_key_available
         if can_listen_now and self.stt_provider == "whisper" and self._local_stt.is_configured and not use_groq_startup:
+            self._warming = True
             self._set_status("loading", "Carregando reconhecimento de voz local...")
-            self._local_stt.warmup()
+            try:
+                self._local_stt.warmup()
+            finally:
+                self._warming = False
         if not stop_event.is_set():
             self._restore_idle_status()
 
@@ -823,7 +869,9 @@ class WakeWordVoiceListener:
                 if not transcribed:
                     self._on_no_transcript(is_ptt=is_ptt, during_speech=during_speech, speech_end_ts=speech_end_ts)
             finally:
-                if time.monotonic() >= self._armed_until and (not during_speech or is_ptt or handled_barge):
+                # "hearing" posto no comeco de uma gravacao que acabou por cima da fala do engenheiro tambem volta ao repouso
+                stuck_hearing = self._status == "hearing"
+                if time.monotonic() >= self._armed_until and (not during_speech or is_ptt or handled_barge or stuck_hearing):
                     self._restore_idle_status()
 
     def _dispatch_command(self, command: str) -> None:

@@ -45,6 +45,7 @@
 - **indice-salvo-vira-nome** — Ao abrir o app, número salvo em `voice.mic_device` ou `audio.output_device` é trocado pelo nome do dispositivo daquele índice e o `settings.yaml` é regravado; se o nome vem de outra host API e um dispositivo da lista começa igual (um é o começo do outro, com 31 caracteres ou mais), guarda-se o nome da lista. Índice que não existe, sem canais do tipo, ou lista que não pôde ser consultada vira `null` (padrão do Windows), também regravado, e o app abre normalmente (SPEC-20261231-1914)
 - **microfone-salvo-ausente** — Microfone salvo cujo nome não está entre os dispositivos não espera as tentativas de reconexão: a escuta abre na hora no microfone padrão do Windows, com um aviso no log por microfone escolhido, e o valor salvo não muda (SPEC-20261231-1914)
 - **directsound-interrompe-sempre** — Em saída DirectSound a fala é entregue por callback num stream que abre, para e fecha dentro do `PORTAUDIO_LOCK`; interrupção ou parada do player corta a fala em até 20 ms, em qualquer momento, inclusive se chegar antes de o stream existir. (SPEC-20261231-1914)
+- **fases-da-voz** — A voz está em uma fase por vez, de um vocabulário único (`VOICE_PHASES` em `src/audio/voice_state.py`, com o rótulo em português de cada uma em `VOICE_PHASE_LABELS`): `unavailable` (VOZ INDISPONÍVEL), `speaking` (FALANDO), `thinking` (PENSANDO), `off` (MICROFONE DESLIGADO), `mic_error` (ERRO NO MICROFONE), `reconnecting` (RECONECTANDO MICROFONE), `loading` (CARREGANDO VOZ), `standby` (EM ESPERA, sem sessão no simulador), `hearing` (OUVINDO VOCÊ, na escuta ou no Push-to-Talk), `transcribing` (TRANSCREVENDO), `armed` (PODE FALAR), `muted` (ENGENHEIRO MUDO, volume zero), `ptt_ready` (PTT PRONTO) e `listening` (ESCUTANDO). Quando mais de uma vale, ganha a que vem antes nessa ordem; `thinking` cobre o comando falado e o digitado enquanto a resposta é montada (SPEC-20261231-1926)
 
 ## Decisões arquiteturais ativas
 
@@ -66,6 +67,9 @@
 - **nome-pela-ordem-de-host-api** — o nome salvo identifica um dispositivo pela ordem MME, DirectSound, WASAPI, demais, e a lista das Configurações mostra só a primeira com dispositivos; o MME converte a taxa de amostragem (a escuta abre a 16 kHz) e é o caminho de saída já usado, mas corta o nome em 31 caracteres: dois aparelhos iguais nos primeiros 31 caracteres não se distinguem. (SPEC-20261231-1914)
 - **indice-direto-so-por-codigo** — player e escuta ainda aceitam inteiro como índice direto do PortAudio, para testes e uso programático; pelo arquivo (migração ao abrir) e pela interface (`_check_settings_patch`) só entra nome ou `null`. (SPEC-20261231-1914)
 - **directsound-por-callback** — a saída DirectSound usa stream próprio com callback, aberto e fechado no `PORTAUDIO_LOCK`, e o laço confere o cancelamento a cada 20 ms; `sd.play`/`sd.stop` e o sinal `_directsound_active` saíram, porque a interrupção entre ligar o sinal e o stream existir se perdia e a fala tocava inteira. (SPEC-20261231-1914)
+- **fase-decidida-no-python** — a fase sai de `voice_view` (`src/audio/voice_state.py`), que junta o status da escuta, o player e o app; as telas, o OBS e o processo dos overlays só recebem o nome pronto. Perde-se a fase no primeiro instante da tela (até o primeiro `state` ela mostra MICROFONE DESLIGADO). (SPEC-20261231-1926)
+- **erro-de-microfone-fora-do-status** — o erro que persiste fica em `mic_error` da escuta e só some quando o stream abre; o status sozinho era sobrescrito pelo Push-to-Talk e por `update_config`, e o erro sumia da tela com o microfone ainda morto. (SPEC-20261231-1926)
+- **last-heard-so-do-aceito** — `last_heard` guarda só a frase aceita como chamada ou comando; conversa sem palavra de chamada fica em `last_discard`. Perde-se ver na tela o que a escuta pegou e descartou, que é assunto de interface-feed-radio. (SPEC-20261231-1926)
 
 ## Gotchas
 
@@ -90,6 +94,8 @@
 - **lista-do-portaudio-e-da-abertura** — o PortAudio só relê os dispositivos ao reiniciar; headset plugado com o app aberto não entra na lista, e o nome salvo dele segue caindo no padrão do Windows até reabrir o app. (SPEC-20261231-1914)
 - **nome-de-outra-host-api-parece-ausente** — nome salvo que só existe fora da host API listada (WDM-KS, ou nome inteiro escrito à mão no YAML) abre normalmente, mas as telas o mostram como "(indisponível)", porque a comparação com a lista é por igualdade. (SPEC-20261231-1914)
 - **devices-recebe-o-sd-de-quem-chama** — as funções de `src/audio/devices.py` recebem o módulo `sounddevice` como argumento e pegam o `PORTAUDIO_LOCK` sozinhas; chamar uma delas já segurando o lock trava (ele não é reentrante), e teste troca `player_mod.sd` ou `vl_mod.sd`, não o de `devices`. (SPEC-20261231-1914)
+- **status-e-de-duas-threads** — captura e transcrição sobrescrevem o mesmo `_status`; "armed" expira na leitura (`status`), "hearing" de gravação que terminou por cima do engenheiro é desfeito no fim da transcrição e "loading" é mantido por `_warming`. Status novo que não seja desfeito por alguém fica preso na tela. (SPEC-20261231-1926)
+- **microfone-ausente-so-na-abertura** — `missing_mic` é recalculado só quando o stream abre; reconectar o microfone com a escuta rodando no padrão do Windows não troca nada até desligar e ligar o MIC, e por isso o texto da ação manda fazer isso. (SPEC-20261231-1926)
 
 ## Alternativas consideradas e rejeitadas
 

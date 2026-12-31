@@ -70,6 +70,7 @@ export interface FastTelemetry {
   voice_rms: number;
   output_rms: number;
   voice_status: string;
+  voice_phase?: string;
   is_speaking: boolean;
   economy_mode?: boolean;
 }
@@ -331,6 +332,9 @@ export interface ApexState {
     enabled: boolean;
     mode: string;
     status: string;
+    phase?: string;
+    problem?: { code: string; text: string; action: string } | null;
+    wake_words?: string[];
     stt_provider: string;
     groq_whisper_auto?: boolean;
     active_stt_engine?: string;
@@ -338,6 +342,7 @@ export interface ApexState {
     ptt_binding: string | null;
     ptt_formatted: string;
     last_heard: string;
+    last_heard_age_sec?: number | null;
     is_speaking: boolean;
     tts_provider: string;
     piper_voice?: string;

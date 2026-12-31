@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { FastSubscriber } from '../hooks/useApexBridge';
 import type { ApexState, FastTelemetry, TireCorner } from '../types/telemetry';
+import { VoiceStatusStrip } from '../components/VoiceStatus';
 
 const PIN_STORAGE_KEY = 'apex_companion_pin';
 
@@ -291,6 +292,14 @@ export const CompanionDashView: React.FC<{
             {flagBanner.text}
           </div>
         )}
+
+        {/* Voz do engenheiro: mesma fase e mesma legenda das outras telas */}
+        <VoiceStatusStrip
+          voice={state?.voice}
+          feed={state?.feed}
+          simConnected={Boolean(sess?.connected)}
+          className="mt-1.5 text-slate-200"
+        />
       </header>
 
       <main

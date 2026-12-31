@@ -65,6 +65,7 @@ from src.audio.tts_client import (
     list_voice_catalog,
 )
 from src.audio.voice_listener import WakeWordVoiceListener
+from src.audio.voice_state import voice_view
 from src.diagnostics.crash_reporter import GlobalCrashManager
 from src.diagnostics.single_instance import SingleInstanceGuard, hold_app_running_mutex
 from src.input.hotkeys import HotkeyManager
@@ -468,6 +469,8 @@ class RaceEngineerApp:
         self._undo_stack: deque[dict[str, Any]] = deque(maxlen=10)
         self._undo_epoch = 0  # sobe a cada limpeza da pilha (troca de sessao); protegido por _undo_lock
         self._turn_local = threading.local()  # epoca do desfazer no inicio da pergunta em andamento
+        self._thinking_lock = threading.Lock()
+        self._thinking_count = 0  # perguntas livres com a resposta ainda sendo montada (fase `thinking`)
         self.strategist = RaceStrategist(
             model=str(ai_cfg.get("text_model", "gemini-3.5-flash-lite")),
             audio_player=self.audio,
@@ -823,6 +826,19 @@ class RaceEngineerApp:
             self._last_feed_ts = time.time()
         self._append_radio_audit({"kind": kind, "tag": tag, "text": text})
 
+    def get_voice_view(self, state: RaceState | None = None) -> dict[str, Any]:
+        """Fase da voz e problema do microfone (voz/fases-da-voz); so memoria, serve ao laco da interface.
+
+        Quem ja guardou o estado no comeco da operacao passa `state` (projeto/estado-lido-por-copia-unica).
+        """
+        return voice_view(
+            self.voice,
+            sim_connected=bool((state or self.latest_state).connected),
+            speaking=bool(self.audio.is_speaking),
+            thinking=self._thinking_count > 0,
+            volume_pct=int(self.audio.volume_pct),
+        )
+
     def get_apex_live_snapshot(self) -> dict[str, Any]:
         """Retorna snapshot ao vivo da voz, transcricao e ultima acao para o overlay OBS do Apex AI."""
         with self._feed_lock:
@@ -842,9 +858,12 @@ class RaceEngineerApp:
         voice = self.voice
         apex_ov = self._get_overlays_snapshot().get("apex_ai")
         show_cards = bool(apex_ov.get("show_context_cards", False)) if isinstance(apex_ov, dict) else False
+        view = self.get_voice_view()
         return {
             "voice_enabled": bool(voice and voice.is_running),
             "voice_status": str(voice.status if voice is not None else "disabled"),
+            "voice_phase": view["phase"],
+            "voice_problem": view["problem"],
             "voice_rms": round(float(voice.last_rms), 4) if voice is not None else 0.0,
             "output_rms": round(float(self.audio.output_rms), 4),
             "is_speaking": bool(self.audio.is_speaking),
@@ -2095,10 +2114,14 @@ class RaceEngineerApp:
 
         with self._undo_lock:
             self._turn_local.undo_epoch = self._undo_epoch
+        with self._thinking_lock:
+            self._thinking_count += 1
         try:
             resp = self.strategist.ask(cmd, state, speak=True, on_audio_ready=_on_audio_ready if audio_running else None)
         finally:
             del self._turn_local.undo_epoch
+            with self._thinking_lock:
+                self._thinking_count -= 1
         resp_holder.append(resp)
         print(f"[ENGENHEIRO | {resp.source} | {resp.latency_ms} ms | {resp.context_bytes} B]: {scrub_driver_name(resp.text)}")
         if not audio_running:

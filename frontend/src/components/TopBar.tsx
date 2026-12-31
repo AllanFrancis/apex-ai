@@ -83,10 +83,10 @@ export const TopBar: React.FC<{
               )}
               {!wsConnected && (
                 <span
-                  className="px-1.5 py-[1px] rounded text-[9px] font-bold shrink-0"
+                  className="px-1.5 py-[1px] rounded text-[12px] font-bold shrink-0"
                   style={{ background: 'var(--accent-bad-soft)', color: 'var(--accent-bad)' }}
                 >
-                  RECONECTANDO
+                  SEM CONEXÃO
                 </span>
               )}
             </div>

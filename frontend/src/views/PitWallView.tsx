@@ -16,6 +16,8 @@ import { CarSilhouette } from '../components/CarSilhouette';
 import { InputsCanvas } from '../components/InputsCanvas';
 import { StandingsTable } from '../components/StandingsTable';
 import { TrackMapCanvas } from '../components/TrackMapCanvas';
+import { VoicePhaseChip } from '../components/VoiceStatus';
+import { VOICE_TONE_STYLES, voiceHowTo, voiceProblemText } from '../config/voiceState';
 
 const QUICK_PROMPTS: Array<{ label: string; prompt: string }> = [
   { label: 'Resumo', prompt: 'Resumo da corrida' },
@@ -512,45 +514,18 @@ export const PitWallView: React.FC<{
                 </div>
               </div>
             </div>
-            <span
-              className="px-2 py-0.5 rounded-full text-[0.625rem] font-bold border shrink-0"
-              style={
-                !isConnected
-                  ? {
-                      background: 'var(--bg-tile)',
-                      borderColor: 'var(--border-app)',
-                      color: 'var(--text-muted)',
-                    }
-                  : state?.voice.is_speaking
-                  ? {
-                      background: 'var(--accent-sky-soft)',
-                      borderColor: 'var(--accent-sky-border)',
-                      color: 'var(--accent-sky)',
-                    }
-                  : state?.voice.enabled
-                  ? {
-                      background: 'var(--accent-good-soft)',
-                      borderColor: 'var(--accent-good-border)',
-                      color: 'var(--accent-good)',
-                    }
-                  : {
-                      background: 'var(--bg-tile)',
-                      borderColor: 'var(--border-app)',
-                      color: 'var(--text-muted)',
-                    }
-              }
-            >
-              {!isConnected
-                ? 'EM ESPERA'
-                : state?.voice.is_speaking
-                ? 'FALANDO'
-                : state?.voice.status === 'ptt_recording'
-                ? 'PTT ATIVO'
-                : state?.voice.enabled
-                ? 'ESCUTANDO'
-                : 'PAUSADO'}
-            </span>
+            <VoicePhaseChip voice={state?.voice} />
           </div>
+
+          {voiceProblemText(state?.voice) && (
+            <div
+              role="alert"
+              className="shrink-0 mt-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold leading-snug"
+              style={VOICE_TONE_STYLES.bad}
+            >
+              {voiceProblemText(state?.voice)}
+            </div>
+          )}
 
           <div
             ref={feedScrollRef}
@@ -565,7 +540,7 @@ export const PitWallView: React.FC<{
                 </div>
                 <div className="text-[0.68rem] 2xl:text-xs text-app-muted max-w-xs">
                   {isConnected
-                    ? 'Chame “Apex” ou “Engenheiro”, segure seu PTT ou use um atalho abaixo.'
+                    ? `${voiceHowTo(state?.voice)}, ou use um atalho abaixo.`
                     : 'Entre em uma sessão no iRacing (ou abra no modo Mock) para conversar com o engenheiro.'}
                 </div>
               </div>

@@ -40,6 +40,7 @@ import {
   saveStoredAllInOneConfig,
 } from './allInOneThemes';
 import { hexDraftToColor } from '../config/uiGuards';
+import { VoiceStatusStrip } from '../components/VoiceStatus';
 
 function fmtLap(sec: number | null | undefined): string {
   if (!sec || !Number.isFinite(sec) || sec <= 0) return '-:--.---';
@@ -681,6 +682,14 @@ export const AllInOneDashboardView: React.FC<{
           )}
         </div>
       </header>
+
+      {/* Voz do engenheiro: mesma fase e mesma legenda das outras telas */}
+      <div
+        className={`shrink-0 border-b ${isCompact ? 'px-2.5 py-0.5' : 'px-3 py-1'}`}
+        style={{ background: 'var(--aio-surface)', borderColor: 'var(--aio-border)', color: 'var(--aio-text)' }}
+      >
+        <VoiceStatusStrip voice={state?.voice} feed={state?.feed} simConnected={connected} />
+      </div>
 
       {/* FAIXA 2 — ÁREA CENTRAL (STANDINGS/RELATIVE + MAPA/CLIMA) */}
       <div className={`flex-1 min-h-0 grid grid-cols-12 gap-2 ${isCompact ? 'p-1.5' : 'p-2'} overflow-hidden`}>

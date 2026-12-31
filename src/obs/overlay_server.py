@@ -243,6 +243,8 @@ def _build_preview_state() -> dict[str, Any]:
         "apex_live": {
             "voice_enabled": True,
             "voice_status": "speaking",
+            "voice_phase": "speaking",
+            "voice_problem": None,
             "voice_rms": 0.0,
             "output_rms": 0.42,
             "is_speaking": True,
@@ -1752,6 +1754,8 @@ class OBSOverlayServer:
                             data["apex_live"] = {
                                 "voice_enabled": False,
                                 "voice_status": "disabled",
+                                "voice_phase": "off",
+                                "voice_problem": None,
                                 "voice_rms": 0.0,
                                 "output_rms": 0.0,
                                 "is_speaking": False,

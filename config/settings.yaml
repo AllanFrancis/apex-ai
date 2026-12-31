@@ -33,6 +33,7 @@ alerts:
     blue_flag: true
     white_flag: false
     black_flag: true
+    pit_limiter_off: true
     corner_coaching: true
     rejoin_voice: true
 coaching:
@@ -45,9 +46,12 @@ audio:
   sample_rate: 24000
   radio_filter: true
   cache_dir: cache/audio
-  tts_provider: edge
-  edge_voice: pt-BR-AntonioNeural
+  tts_provider: piper
+  edge_voice: pt-PT-RaquelNeural
   edge_rate: +40%
+  piper_voice: pt_BR-cadu-medium
+  piper_speed: 1.18
+  volume: 100
 voice:
   enabled: true
   mode: wake_word
@@ -56,8 +60,12 @@ voice:
   - apex
   - engenheiro
   mic_device: null
-  energy_threshold: 0.015
+  energy_threshold: 0.01
   language: pt-BR
+  stt_provider: whisper
+  whisper_model: base
+  silence_timeout_sec: 0.9
+  groq_whisper_auto: true
 hotkeys:
   enabled: false
   bindings: {}
@@ -67,16 +75,43 @@ ai:
   tts_voice: Orus
   language: pt-BR
   history_turns: 6
+  provider_priority:
+  - groq
+  - gemini
+  - openrouter
+  - xai
+  - openai
+  - ollama
+  providers:
+    groq:
+      enabled: true
+      model: qwen/qwen3.8-27b
+    gemini:
+      enabled: true
+      model: gemini-3.5-flash-lite
+    openrouter:
+      enabled: false
+      model: openrouter/free
+    xai:
+      enabled: false
+      model: grok-3-mini-fast
+    openai:
+      enabled: false
+      model: gpt-4o-mini
+    ollama:
+      enabled: false
+      model: llama3.2:3b
+      base_url: http://127.0.0.1:11434/v1
 overlays:
   locked: true
   standings:
-    enabled: true
+    enabled: false
     x: 24
     y: 34
     w: 620
     h: 310
   relative:
-    enabled: true
+    enabled: false
     x: 2046
     y: 1096
     w: 490
@@ -88,11 +123,38 @@ overlays:
     w: 480
     h: 78
   inputs:
-    enabled: true
+    enabled: false
     x: 1045
     y: 1268
     w: 470
     h: 98
+  pit_lane:
+    enabled: false
+  apex_ai:
+    enabled: true
 obs:
   enabled: true
   port: 4747
+settings_schema_version: 2
+companion:
+  enabled: false
+  port: 4780
+  allow_controls: false
+  pin: ''
+ui:
+  v2_video_watched: true
+  v2_tour_completed: true
+  theme: dark
+  font_scale: 100
+  show_discord_card: false
+  minimize_to_tray: false
+  start_minimized_to_tray: false
+  all_in_one:
+    preset: paddock_green
+    font_scale: 100
+    density: normal
+    colors: {}
+auto_fuel:
+  enabled: false
+  safety_margin_laps: 0.7
+  trigger_mode: on_pit_entry

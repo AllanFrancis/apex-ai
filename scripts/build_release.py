@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -198,12 +199,17 @@ def _prune_frozen_app(apex_dir: Path) -> int:
     return removed_bytes
 
 
-def build_release() -> Path:
+def build_release(*, local: bool = False) -> Path:
+    """Gera a release oficial assinada ou, com local=True, so o instalador sem assinatura para uso proprio.
+
+    A build local nao leva build_integrity.json: o app a identifica como "Build nao oficial".
+    """
     version = __version__
     priv_key = ROOT / ".signing_keys" / "apex_ai_release.pem"
-    if not priv_key.is_file():
+    if not local and not priv_key.is_file():
         raise FileNotFoundError(
-            f"Chave privada Ed25519 ausente em {priv_key}. Gere-a antes de assinar a release oficial."
+            f"Chave privada Ed25519 ausente em {priv_key}. Gere-a antes de assinar a release oficial. "
+            "Para um instalador de uso proprio, sem assinatura, use --local."
         )
 
     ico_path = ROOT / "assets" / "branding" / "apex_ai.ico"
@@ -218,7 +224,7 @@ def build_release() -> Path:
         raise FileNotFoundError(f"Script Inno Setup ausente em {iss_script}")
 
     out_dir = ROOT / "builds" / f"v{version}"
-    work_dir = ROOT / "build" / f"release_v{version}"
+    work_dir = ROOT / "build" / (f"local_v{version}" if local else f"release_v{version}")
     if work_dir.exists():
         shutil.rmtree(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -380,31 +386,32 @@ def build_release() -> Path:
     pruned_bytes = _prune_frozen_app(apex_dir)
     print(f">>> Total removido pelo prune: {pruned_bytes / (1024 * 1024):.1f} MB (descomprimido)", flush=True)
 
-    # 2) Assina build_integrity.json (verificado pelo proprio ApexAI.exe ao abrir)
-    exe_sha256 = sha256_file(apex_exe)
-    built_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    build_integrity = sign_manifest(
-        {
-            "app": "Apex AI",
-            "version": version,
-            "exe_filename": "ApexAI.exe",
-            "exe_sha256": exe_sha256,
-            "built_at": built_at,
-        },
-        priv_key,
-    )
-    (apex_dir / "build_integrity.json").write_text(
-        json.dumps(build_integrity, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    if not local:
+        # 2) Assina build_integrity.json (verificado pelo proprio ApexAI.exe ao abrir)
+        exe_sha256 = sha256_file(apex_exe)
+        built_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        build_integrity = sign_manifest(
+            {
+                "app": "Apex AI",
+                "version": version,
+                "exe_filename": "ApexAI.exe",
+                "exe_sha256": exe_sha256,
+                "built_at": built_at,
+            },
+            priv_key,
+        )
+        (apex_dir / "build_integrity.json").write_text(
+            json.dumps(build_integrity, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
 
-    # 3) Gera pacote portatil oficial (ApexAI-Portable-<version>.zip) como alternativa sem instalador .exe
-    portable_zip = out_dir / f"ApexAI-Portable-{version}.zip"
-    print(f"\n>>> Gerando pacote portatil {apex_dir} -> {portable_zip}...", flush=True)
-    _zip_directory(apex_dir, portable_zip, root_folder="ApexAI")
+        # 3) Gera pacote portatil oficial (ApexAI-Portable-<version>.zip) como alternativa sem instalador .exe
+        portable_zip = out_dir / f"ApexAI-Portable-{version}.zip"
+        print(f"\n>>> Gerando pacote portatil {apex_dir} -> {portable_zip}...", flush=True)
+        _zip_directory(apex_dir, portable_zip, root_folder="ApexAI")
 
     # 4) Compila instalador nativo profissional com Inno Setup 6 (zero PyInstaller --onefile / zero PowerShell)
-    setup_name = f"ApexAI-Setup-{version}"
+    setup_name = f"ApexAI-Setup-{version}" + ("-local" if local else "")
     icon_hash = hashlib.sha256(ico_path.read_bytes()).hexdigest()[:8]
     wizard_large, wizard_small = _generate_wizard_bmps(logo_path, work_dir)
     _run(
@@ -425,6 +432,11 @@ def build_release() -> Path:
     installer_exe = out_dir / f"{setup_name}.exe"
     if not installer_exe.is_file():
         raise RuntimeError(f"Instalador nao foi gerado em {installer_exe}")
+
+    if local:
+        size_mb = installer_exe.stat().st_size / (1024 * 1024)
+        print(f"\n>>> BUILD LOCAL CONCLUIDA, SEM ASSINATURA (v{version}): {installer_exe} ({size_mb:.1f} MB)")
+        return installer_exe
 
     # 5) Gera release_manifest.json assinado com Ed25519 + SHA256SUMS.txt
     installer_sha256 = sha256_file(installer_exe)
@@ -480,4 +492,10 @@ def build_release() -> Path:
 
 
 if __name__ == "__main__":
-    build_release()
+    parser = argparse.ArgumentParser(description="Gera o instalador do Apex AI.")
+    parser.add_argument(
+        "--local",
+        action="store_true",
+        help="gera so o instalador, sem assinatura oficial, para uso proprio",
+    )
+    build_release(local=parser.parse_args().local)

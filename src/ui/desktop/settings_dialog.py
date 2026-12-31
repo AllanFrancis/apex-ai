@@ -31,6 +31,7 @@ from src.audio.voice_listener import WakeWordVoiceListener
 from src.input.ptt import capture_next_ptt_binding, format_ptt_binding
 from src.obs.overlay_server import OBS_LOCAL_DIR, OBS_OVERLAY_SPECS
 from src.ui.desktop.assets import FONT_FAMILY
+from src.ui.desktop.settings_diff import FIELD_RANGES, device_items, diff_settings
 
 if TYPE_CHECKING:
     from src.main import RaceEngineerApp
@@ -244,15 +245,15 @@ class SettingsDialog(QDialog):
 
         lay.addWidget(self._lbl("Microfone de entrada:"))
         self.cb_mic = QComboBox()
-        self.cb_mic.addItem("Padrão do Windows", None)
-        for dev in WakeWordVoiceListener.list_input_devices():
-            self.cb_mic.addItem(f"[{dev['index']}] {dev['name']}", dev["index"])
+        saved_mic = cfg["voice"]["mic_device"]
+        for label, value in device_items(WakeWordVoiceListener.list_input_devices(), saved_mic, "Padrão do Windows"):
+            self.cb_mic.addItem(label, value)
         self._select_combo(self.cb_mic, cfg["voice"]["mic_device"])
         lay.addWidget(self.cb_mic)
 
         lay.addWidget(self._lbl("Sensibilidade do microfone (menor = mais sensível):"))
         self.sp_thresh = QDoubleSpinBox()
-        self.sp_thresh.setRange(0.004, 0.08)
+        self.sp_thresh.setRange(*FIELD_RANGES["voice.energy_threshold"])
         self.sp_thresh.setSingleStep(0.002)
         self.sp_thresh.setDecimals(3)
         self.sp_thresh.setValue(float(cfg["voice"]["energy_threshold"]))
@@ -280,9 +281,9 @@ class SettingsDialog(QDialog):
         spd_row = QHBoxLayout()
         spd_row.setSpacing(10)
         spd_left = QVBoxLayout()
-        spd_left.addWidget(self._lbl("Velocidade Piper local (0.80–1.60×):"))
+        spd_left.addWidget(self._lbl("Velocidade Piper local (0.60–2.00×):"))
         self.sp_piper_speed = QDoubleSpinBox()
-        self.sp_piper_speed.setRange(0.80, 1.60)
+        self.sp_piper_speed.setRange(*FIELD_RANGES["audio.piper_speed"])
         self.sp_piper_speed.setSingleStep(0.05)
         self.sp_piper_speed.setDecimals(2)
         self.sp_piper_speed.setValue(float(cfg["audio"].get("piper_speed", 1.18)))
@@ -298,9 +299,9 @@ class SettingsDialog(QDialog):
 
         lay.addWidget(self._lbl("Dispositivo de saída de áudio:"))
         self.cb_out = QComboBox()
-        self.cb_out.addItem("Padrão atual do Windows (dinâmico)", None)
-        for dev in AudioPlayer.list_output_devices():
-            self.cb_out.addItem(f"[{dev['index']}] {dev['name']}", dev["index"])
+        saved_out = cfg["audio"]["output_device"]
+        for label, value in device_items(AudioPlayer.list_output_devices(), saved_out, "Padrão atual do Windows (dinâmico)"):
+            self.cb_out.addItem(label, value)
         self._select_combo(self.cb_out, cfg["audio"]["output_device"])
         lay.addWidget(self.cb_out)
 
@@ -321,7 +322,7 @@ class SettingsDialog(QDialog):
         cust_grid.setSpacing(8)
         cust_grid.addWidget(self._lbl("Escala dos overlays (0.75× – 1.50×):"), 0, 0)
         self.sp_ov_scale = QDoubleSpinBox()
-        self.sp_ov_scale.setRange(0.75, 1.50)
+        self.sp_ov_scale.setRange(*FIELD_RANGES["overlays.scale"])
         self.sp_ov_scale.setSingleStep(0.05)
         self.sp_ov_scale.setDecimals(2)
         self.sp_ov_scale.setValue(float(ov_cfg.get("scale", 1.0)))
@@ -329,7 +330,7 @@ class SettingsDialog(QDialog):
 
         cust_grid.addWidget(self._lbl("Opacidade geral (0.35 – 1.00):"), 0, 2)
         self.sp_ov_opacity = QDoubleSpinBox()
-        self.sp_ov_opacity.setRange(0.35, 1.00)
+        self.sp_ov_opacity.setRange(*FIELD_RANGES["overlays.opacity"])
         self.sp_ov_opacity.setSingleStep(0.05)
         self.sp_ov_opacity.setDecimals(2)
         self.sp_ov_opacity.setValue(float(ov_cfg.get("opacity", 0.95)))
@@ -337,13 +338,13 @@ class SettingsDialog(QDialog):
 
         cust_grid.addWidget(self._lbl("Linhas no Standings (6–20):"), 1, 0)
         self.sp_st_rows = QSpinBox()
-        self.sp_st_rows.setRange(6, 20)
+        self.sp_st_rows.setRange(*(int(v) for v in FIELD_RANGES["overlays.standings_rows"]))
         self.sp_st_rows.setValue(int(ov_cfg.get("standings_rows", 10)))
         cust_grid.addWidget(self.sp_st_rows, 1, 1)
 
         cust_grid.addWidget(self._lbl("Carros por lado no Relative (2–6):"), 1, 2)
         self.sp_rel_side = QSpinBox()
-        self.sp_rel_side.setRange(2, 6)
+        self.sp_rel_side.setRange(*(int(v) for v in FIELD_RANGES["overlays.relative_each_side"]))
         self.sp_rel_side.setValue(int(ov_cfg.get("relative_each_side", 4)))
         cust_grid.addWidget(self.sp_rel_side, 1, 3)
         lay.addLayout(cust_grid)
@@ -372,7 +373,7 @@ class SettingsDialog(QDialog):
         af_row.setSpacing(8)
         af_row.addWidget(self._lbl("Margem de segurança (voltas):"))
         self.sp_af_margin = QDoubleSpinBox()
-        self.sp_af_margin.setRange(0.0, 5.0)
+        self.sp_af_margin.setRange(*FIELD_RANGES["auto_fuel.safety_margin_laps"])
         self.sp_af_margin.setSingleStep(0.1)
         self.sp_af_margin.setDecimals(1)
         self.sp_af_margin.setValue(float(af_cfg.get("safety_margin_laps", 0.7)))
@@ -395,7 +396,7 @@ class SettingsDialog(QDialog):
         obs_top.addWidget(self.chk_obs, 1)
         obs_top.addWidget(self._lbl("Porta:"))
         self.sp_obs_port = QSpinBox()
-        self.sp_obs_port.setRange(1024, 65535)
+        self.sp_obs_port.setRange(*(int(v) for v in FIELD_RANGES["obs.port"]))
         self.sp_obs_port.setValue(obs_port)
         self.sp_obs_port.setFixedWidth(84)
         self.sp_obs_port.valueChanged.connect(self._refresh_obs_targets)
@@ -481,6 +482,9 @@ class SettingsDialog(QDialog):
         btns.addWidget(btn_cancel)
         btns.addWidget(btn_save)
         root.addLayout(btns)
+
+        # Retrato dos campos na abertura: salvar envia so o que ficar diferente dele
+        self._initial_fields = self._read_fields()
 
         if focus_api_key:
             self.ed_api_key.setFocus()
@@ -625,9 +629,10 @@ class SettingsDialog(QDialog):
             pending_note="○ Chave será removida ao salvar — o Apex AI passará a operar em modo offline.",
         )
 
-    def _save(self) -> None:
+    def _read_fields(self) -> dict[str, dict[str, object]]:
+        """O valor atual de cada campo, no formato do pedido de `apply_settings_update`."""
         wake_words = [w.strip() for w in self.ed_wake.text().split(",") if w.strip()]
-        patch: dict[str, object] = {
+        return {
             "voice": {
                 "enabled": self.chk_voice.isChecked(),
                 "mode": self.cb_voice_mode.currentData(),
@@ -670,9 +675,16 @@ class SettingsDialog(QDialog):
                 "port": int(self.sp_obs_port.value()),
             },
         }
+
+    def _save(self) -> None:
+        patch: dict[str, object] = diff_settings(self._initial_fields, self._read_fields())
         if self._api_key_dirty:
             new_key = "" if self._api_key_cleared else self.ed_api_key.text().strip()
             patch["ai"] = {"api_key": new_key}
+        if not patch:
+            # Nada mudou: nao ha o que enviar nem gravar
+            self.accept()
+            return
         try:
             self.app.apply_settings_update(patch)
         except ValueError as exc:

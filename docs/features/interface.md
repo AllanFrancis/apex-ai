@@ -1,7 +1,7 @@
 # Feature: interface
 
 **Keywords:** interface, janela, WebView2, pywebview, React, frontend, API REST, WebSocket, configurações, settings.yaml, Companion Dash, LAN, PIN, modo foco, All-in-One, bandeja, minimizar, fechar, tema, boas-vindas, PySide6, legacy
-**Arquivos principais:** src/ui/desktop_v2.py, src/ui/web_bridge.py, src/ui/desktop/window.py, src/ui/desktop/settings_dialog.py, src/ui/desktop/dialogs.py, src/ui/desktop/help_dialog.py, src/ui/desktop/analytics_dialog.py, frontend/src/**, src/main.py, config/settings.default.yaml, tests/test_web_bridge_v2.py, tests/test_all_in_one_dashboard.py, tests/test_desktop_v2_tray.py, tests/test_onboarding_and_api_key.py
+**Arquivos principais:** src/ui/desktop_v2.py, src/ui/web_bridge.py, src/ui/desktop/window.py, src/ui/desktop/settings_dialog.py, src/ui/desktop/dialogs.py, src/ui/desktop/help_dialog.py, src/ui/desktop/analytics_dialog.py, frontend/src/**, src/main.py, config/settings.default.yaml, tests/test_web_bridge_v2.py, tests/test_all_in_one_dashboard.py, tests/test_desktop_v2_tray.py, tests/test_onboarding_and_api_key.py, src/ui/desktop/settings_diff.py
 **Resumo:** A janela do app e o caminho entre ela e o Python: servidor local REST e WebSocket, telas React, gravação das configurações, painel no celular pela rede local, bandeja e a interface antiga em PySide6.
 
 ## Regras vigentes
@@ -34,6 +34,9 @@
 - **estado-do-salvamento** — O cabeçalho de Configurações mostra "Alterações pendentes", "Salvando..." e "Salvo", este só com a confirmação do app. Recusa ou falha de rede mostra o motivo com "Tentar de novo", mantém o que foi digitado (chaves de IA também) e não reenvia sozinha a mesma mudança; valor que o app ajustou ao limite aparece ajustado depois de salvo. (SPEC-20261231-1717)
 - **falha-de-chamada-aparece** — Chamada ao app que falha fora do salvamento de Configurações mostra mensagem em cor de erro e como tentar de novo: gravação feita por outra tela (tema, fonte, volume, overlays, OBS, boas-vindas) vira aviso no topo com o motivo e "Tentar de novo", que reenvia o mesmo pedido; áudio da Ajuda, botão "Colar" da chave, lista de controles, atalho Push-to-Talk, novo PIN, troca de voz, prévia do OBS, cópia de link e reset de overlays avisam no próprio lugar. (SPEC-20261231-1717)
 - **seletor-de-estilo** — As Configurações têm o seletor "Estilo do engenheiro" com "Sério", "Parceiro" e "Resenha", na tela React (grava sozinho, como os outros seletores) e na interface antiga em PySide6; os rótulos e valores das duas telas vêm da mesma lista do Python e um teste compara as três (SPEC-20261231-1741)
+- **antiga-salva-a-diferenca** — Na interface antiga (PySide6), "Salvar e Aplicar" envia a `apply_settings_update` só os campos cujo valor na tela difere do retrato tirado dos próprios campos na abertura do diálogo, chave por chave (cada overlay, cada regra de alerta e o estilo do engenheiro inclusive); o que mudou fora com o diálogo aberto, como um overlay ligado por voz, continua como está, e sem nenhuma diferença nada é enviado nem gravado. A interface antiga continua existindo e recebe a correção (SPEC-20261231-1840)
+- **antiga-dispositivo-indisponivel** — Na interface antiga, microfone ou saída de áudio salvos que não estão na lista de dispositivos no momento aparecem selecionados como "<valor salvo> (indisponível)" e guardam o valor salvo; só vira "Padrão do Windows" (`None`) se o usuário escolher esse item (SPEC-20261231-1840)
+- **antiga-faixas-dos-campos** — Os campos numéricos da interface antiga aceitam a mesma faixa que o app: `piper_speed` 0,60 a 2,00, sensibilidade do microfone 0,002 a 1,000, margem do combustível automático 0 a 5 voltas, porta do OBS 1 a 65535, escala dos overlays 0,75 a 1,50, opacidade 0,35 a 1,00, linhas do Standings 6 a 20 e carros por lado no Relative 2 a 6; as faixas ficam numa tabela só (`FIELD_RANGES`) e um teste as compara com o que `apply_settings_update` e o gerenciador de overlays aceitam (SPEC-20261231-1840)
 
 ## Decisões arquiteturais ativas
 
@@ -48,6 +51,8 @@
 - **ponte-nunca-rejeita** — `patchSettings` devolve sempre uma resposta, e recusa ou falha de rede vira `{ ok: false, error }`. Sem `quiet`, a falha vai para o aviso do topo, que guarda o pedido para o "Tentar de novo"; a tela de Configurações usa `quiet` e mostra a sua no cabeçalho. (SPEC-20261231-1717)
 - **recusa-bloqueia-o-reenvio** — a mudança que o app recusou (ou que voltou com aviso de salvamento parcial) fica na tela e não é reenviada sozinha; só nova edição ou "Tentar de novo" destrava. Sem isso o mesmo erro voltaria a cada 0,6 s. (SPEC-20261231-1717)
 - **estilo-em-audio** — a chave é `audio.engineer_style` (seção que a tela de voz já grava), e não uma seção nova; a lista de rótulos é `ENGINEER_STYLE_LABELS` no Python, usada direto pela PySide6, com cópia em `ENGINEER_STYLES` de `frontend/src/config/settingsDraft.ts` conferida por teste. (SPEC-20261231-1741)
+- **retrato-vem-dos-campos** — o diálogo antigo compara o que está nos campos ao salvar com o que estava nos mesmos campos na abertura (`_read_fields`), e não com o `get_public_settings`; assim o arredondamento do spinbox e o seletor cujo valor salvo não está na lista (TTS "gemini", STT "groq") não viram diferença. Perde-se a gravação "de tudo" que servia de conserto: salvar sem mexer não envia nem regrava nada. (SPEC-20261231-1840)
+- **interface-antiga-mantida** — a PySide6 continua existindo e foi corrigida em vez de removida, por ser o caminho mais simples (decisão do lote, sem o usuário). (SPEC-20261231-1840)
 
 ## Gotchas
 
@@ -66,8 +71,12 @@
 - **rascunho-contra-o-que-foi-enviado** — depois de salvar, a tela adota o valor do app comparando com o que foi ENVIADO, não com a base antiga; comparar com a base deixaria o valor ajustado ao limite (margem 9 que vira 5) pendente para sempre, em laço de gravação. (SPEC-20261231-1717)
 - **campo-novo-de-texto-segura-a-gravacao** — quem decide se um campo espera o foco sair é `isTypedField` (pelo tipo do input) e o atributo `data-hold-save` (linha inteira, como a da chave nova); campo de texto fora desses dois grava a cada tecla depois de 0,6 s. (SPEC-20261231-1717)
 - **configuracoes-grava-em-silencio** — o salvamento automático vai com `_silent: true` e não deixa mais a linha "CONFIG" no feed nem no Race Control; antes havia uma por clique em "Salvar e Aplicar". (SPEC-20261231-1717)
+- **campo-novo-no-dialogo-antigo** — campo novo em `settings_dialog.py` entra em `_read_fields`, senão nunca é enviado; campo numérico novo entra também em `FIELD_RANGES` de `settings_diff.py`, e o teste que confere a lista de spinboxes quebra se faltar. (SPEC-20261231-1840)
+- **indisponivel-so-nos-dispositivos** — só microfone e saída ganham o item "(indisponível)"; nos outros seletores o valor salvo fora da lista é preservado pela diferença, mas a tela mostra o primeiro item como se fosse o atual. (SPEC-20261231-1840)
+- **teto-da-sensibilidade** — o teto de 1,000 da sensibilidade do microfone existe só no spinbox do diálogo antigo; o app aplica apenas o mínimo de 0,002. (SPEC-20261231-1840)
 
 ## Alternativas consideradas e rejeitadas
 
 - **botao-com-marca-de-pendente** — manter o botão, marcar o que está pendente e avisar ao sair da tela foi descartado por ser a opção mais cara das duas que a demanda deixou, e metade da tela (tema, fonte, economia, Companion, atalho) já gravava na hora. (SPEC-20261231-1717)
 - **debounce-em-campo-de-texto** — gravar texto e número com espera, como os sliders, foi descartado porque o app ajusta ao limite um número digitado pela metade (porta "47" vira 1024) e troca o campo debaixo do cursor. (SPEC-20261231-1717)
+- **marcar-campo-tocado** — guardar quais campos o usuário tocou (sinais de cada widget) foi descartado: são dezenas de ligações e mexer e voltar ao valor original contaria como mudança; a comparação com o retrato dá o mesmo resultado com uma função. (SPEC-20261231-1840)

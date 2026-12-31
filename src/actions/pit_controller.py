@@ -285,6 +285,14 @@ class PitController:
         self._announce("pit_confirmed")
         return rec
 
+    def clear_windshield(self) -> PitCommandRecord:
+        """Desmarca a limpeza do para-brisa."""
+        return self._send_pit_command("clear_ws", 0)
+
+    def clear_fast_repair(self) -> PitCommandRecord:
+        """Desmarca o reparo rapido."""
+        return self._send_pit_command("clear_fr", 0)
+
     def fast_repair(self) -> PitCommandRecord:
         """Ativa reparo rapido (Fast Repair), se disponivel na sessao."""
         rec = self._send_pit_command("fr", 0)

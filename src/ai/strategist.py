@@ -141,7 +141,9 @@ REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
   - {"name": "set_tire_compound", "params": {"compound": "dry|wet"}}
   - {"name": "clear_tires", "params": {}}
   - {"name": "tearoff_windshield", "params": {}}
+  - {"name": "clear_windshield", "params": {}}
   - {"name": "fast_repair", "params": {}}
+  - {"name": "clear_fast_repair", "params": {}}
   - {"name": "clear_all", "params": {}}
   - {"name": "send_chat_macro", "params": {"macro_index": <1..15>}}
   - {"name": "send_chat_text", "params": {"text": "<mensagem curta sem quebras de linha, max 80 chars>"}}

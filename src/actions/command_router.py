@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+import math
 import re
 from typing import Any
 import unicodedata
 
+from src.actions.box_phrases import BoxPhrase, drop_questions, fix_spoken_numbers, mentions_service, read_box_phrase, read_liters
 from src.actions.pit_controller import PitController
 from src.telemetry.state import RaceState, compute_fuel_strategy, decode_pit_service_plan
 
@@ -61,7 +63,9 @@ ALLOWED_ACTIONS = {
     "set_tire_compound",
     "clear_tires",
     "tearoff_windshield",
+    "clear_windshield",
     "fast_repair",
+    "clear_fast_repair",
     "clear_all",
     "send_chat_macro",
     "send_chat_text",
@@ -85,7 +89,9 @@ REVERSIBLE_ACTION_DOMAINS: dict[str, str] = {
     "set_tire_compound": "pit",
     "clear_tires": "pit",
     "tearoff_windshield": "pit",
+    "clear_windshield": "pit",
     "fast_repair": "pit",
+    "clear_fast_repair": "pit",
     "clear_all": "pit",
     "set_overlay": "overlays",
     "set_overlays_locked": "overlays",
@@ -419,6 +425,63 @@ _FACTUAL_ACTION_INTENT_RE = re.compile(
     r"deixa\s+preparad[oa]|deixa\s+marcad[oa]|deixa\s+programad[oa]"
     r")\b"
 )
+
+_CLEAR_BOX_PHRASES = (
+    "limpa tudo",
+    "limpar tudo",
+    "desativa tudo",
+    "desativar tudo",
+    "desmarca tudo",
+    "desmarcar tudo",
+    "desmarque tudo",
+    "desmarquei tudo",
+    "nao fazer nada",
+    "nao faca nada",
+    "sem fazer nada",
+    "nao faz nada",
+    "sem nenhum servico",
+    "sem servicos no box",
+    "limpa o box",
+    "limpar o box",
+    "limpa box",
+    "limpar box",
+    "limpa todas as selecoes",
+    "limpar todas as selecoes",
+    "limpa as selecoes",
+    "limpar as selecoes",
+    "limpa selecoes",
+    "limpar selecoes",
+    "cancela o box",
+    "cancelar box",
+    "cancela pit",
+    "zerar box",
+)
+
+_FUEL_TO_END_PHRASES = (
+    "abastece pro fim",
+    "abastece pro final",
+    "abastecer pro final",
+    "combustivel pro fim",
+    "combustivel pro final",
+    "combustivel ate o fim",
+    "combustivel ate o final",
+    "combustivel pra terminar",
+    "combustivel para terminar",
+    "combustivel pra acabar",
+    "abastece ate o fim",
+    "abastece pra terminar",
+    "calcula combustivel",
+)
+
+# Servicos de box, na ordem em que as acoes sao enviadas, e o comando que desmarca cada um
+_CLEAR_ACTION_BY_SERVICE = {
+    "fuel": "clear_fuel",
+    "tires": "clear_tires",
+    "windshield": "clear_windshield",
+    "repair": "clear_fast_repair",
+}
+
+_BOX_ACTIONS = {name for name, domain in REVERSIBLE_ACTION_DOMAINS.items() if domain == "pit"}
 
 _VOICE_INFO_PHRASES = ("trocar a voz", "trocar de voz", "mudar a voz")
 
@@ -758,6 +821,201 @@ class CommandRouter:
         return None
 
     @staticmethod
+    def _wants_clear_box(norm: str) -> bool:
+        if "overlay" in norm or re.search(
+            r"\bnao\s+(?:(?:quero|precisa|preciso|vai|vou|e|pra|para|pode)\s+)*(?:limp|desativ|desmar|cancel|zer)", norm
+        ):
+            return False
+        return any(p in norm for p in _CLEAR_BOX_PHRASES)
+
+    @staticmethod
+    def _parse_box_actions(text: str) -> tuple[list[CommandAction], bool]:
+        """Servicos de box da frase, sem as perguntas e com recusa e exclusividade resolvidas.
+
+        O segundo valor diz se a frase mandou limpar tudo: nesse caso o resto dela e ignorado.
+        """
+        spoken = fix_spoken_numbers(_fix_stt_typos(_normalize(_strip_wake_prefix(text))))
+        orders = drop_questions(spoken)
+        phrase = read_box_phrase(orders)
+        orders_norm = _strip_inner_punct(orders)
+        # A virgula de "nao, limpa tudo" separa a correcao da ordem
+        clear_box = CommandRouter._wants_clear_box(_strip_inner_punct(re.sub(r"\bnao\s*[,.;:!?]+", " ", orders)))
+
+        exclusive = CommandRouter._is_exclusive_box_phrase(phrase.asked_or_held, orders_norm)
+        asked = CommandRouter._parse_asked_services(phrase.asked, phrase, exclusive or clear_box)
+        if clear_box or (exclusive and asked):
+            kept = (phrase.kept | phrase.held_services) - asked.keys()
+            if not kept:
+                clear = CommandAction("clear_all", {"requested": True} if clear_box else {})
+                return [clear, *(a for acts in asked.values() for a in acts)], clear_box
+            # Com ressalva, desmarca um a um: a SDK nao tem "limpa tudo menos"
+            for service in _CLEAR_ACTION_BY_SERVICE:
+                if service not in kept and service not in asked:
+                    asked[service] = [CommandAction(_CLEAR_ACTION_BY_SERVICE[service])]
+        else:
+            asked = CommandRouter._parse_asked_services(phrase.asked_or_held, phrase, exclusive)
+            if exclusive and asked:
+                return [CommandAction("clear_all"), *(a for acts in asked.values() for a in acts)], False
+            for service in phrase.refused - asked.keys():
+                asked[service] = [CommandAction(_CLEAR_ACTION_BY_SERVICE[service])]
+        return [a for service in _CLEAR_ACTION_BY_SERVICE for a in asked.get(service, [])], clear_box
+
+    @staticmethod
+    def _is_exclusive_box_phrase(asked: str, orders_norm: str) -> bool:
+        if re.search(r"\b(?:apenas|somente|unicamente|nada mais|sem mais nada)\b", orders_norm):
+            return True
+        # Cuidado para nao confundir "troca so os dianteiros" (exclusividade de eixo) com limpar combustivel!
+        if re.search(
+            r"\bso\s+(?:[oa]s?\s+)?(?:dois\s+)?(?:pneus?\s+)?(?:dianteir|traseir|esquerd|direit|da frente|de tras)", asked
+        ):
+            return False
+        return bool(
+            re.search(
+                r"\bso\s+(?:[oa]s?\s+)?(?:abastec|coloc|poe|por|bot|adicion|prepar|combustivel|gasolina|fuel|"
+                r"\d+(?:[.,]\d+)?\s*(?:l|lt|litro|litros)?\b|troc|limp|(?:quatro\s+)?pneu|para-?\s?brisa|vidro|reparo|fast repair)",
+                asked,
+            )
+        )
+
+    @staticmethod
+    def _parse_asked_services(asked: str, phrase: BoxPhrase, exclusive: bool) -> dict[str, list[CommandAction]]:
+        """Acoes de marcar, por servico, no trecho que o piloto realmente pediu."""
+        services: dict[str, list[CommandAction]] = {}
+        liters = read_liters(asked, about_fuel="fuel" in phrase.refused)
+        if any(p in asked for p in _FUEL_TO_END_PHRASES):
+            services["fuel"] = [CommandAction("set_fuel_auto")]
+        elif liters is not None:
+            services["fuel"] = [CommandAction("set_fuel", {"liters": liters})]
+        elif exclusive and re.search(r"\b(?:abastec\w*|reabastec\w*|combustivel|gasolina|fuel)\b", asked):
+            services["fuel"] = [CommandAction("set_fuel_only")]
+        tires = CommandRouter._parse_tire_actions(asked, phrase)
+        if tires:
+            services["tires"] = tires
+        if any(p in asked for p in ("para-brisa", "parabrisa", "para brisa", "vidro", "tearoff")):
+            services["windshield"] = [CommandAction("tearoff_windshield")]
+        if any(p in asked for p in ("fast repair", "reparo rapido", "conserto rapido", "conserta o carro")):
+            services["repair"] = [CommandAction("fast_repair")]
+        return services
+
+    @staticmethod
+    def _parse_tire_actions(asked: str, phrase: BoxPhrase) -> list[CommandAction]:
+        actions: list[CommandAction] = []
+        wants_tires = phrase.wants_tires
+        # Selecao de composto de pneu (Dry/Slick vs Wet/Chuva) para o box
+        wants_pit_tire_intent = wants_tires or any(
+            w in asked
+            for w in ("box", "pit", "coloca", "colocar", "troca", "trocar", "usar", "use", "bota", "botar", "poe", "por", "muda", "mudar", "seleciona", "selecionar", "marca", "marcar")
+        )
+        compound_selected: str | None = None
+        # "nao coloca pneu de chuva, coloca de pista seca"
+        m_compound = re.search(r"\b(?:coloc\w+|poe|bota|botar|usa|usar)\s+(?:[oa]s?\s+)?de\s+(chuva|molhado|pista\s+seca|seco)\b", asked)
+        # "troca os slicks por pneu de chuva"
+        m_compound = m_compound or re.search(
+            r"\b(?:por|pelos?)\s+(?:pneus?\s+)?(?:de\s+)?(chuva|molhado|pista\s+seca|seco|slicks?)\b", asked
+        )
+        if m_compound:
+            compound_selected = "wet" if m_compound.group(1) in ("chuva", "molhado") else "dry"
+        elif wants_pit_tire_intent and any(
+            p in asked
+            for p in (
+                "pneu de pista seca",
+                "pneus de pista seca",
+                "pneu pista seca",
+                "pneus pista seca",
+                "pneu seco",
+                "pneus secos",
+                "composto seco",
+                "para seco",
+                "pra seco",
+                "para pista seca",
+                "pra pista seca",
+                "slick",
+                "slicks",
+                "composto dry",
+                "pneu dry",
+                "pneus dry",
+            )
+        ):
+            compound_selected = "dry"
+        elif wants_pit_tire_intent and any(
+            p in asked
+            for p in (
+                "pneu de chuva",
+                "pneus de chuva",
+                "pneu chuva",
+                "pneus chuva",
+                "composto chuva",
+                "composto de chuva",
+                "composto wet",
+                "pneu wet",
+                "pneus wet",
+                "composto molhado",
+                "composto de molhado",
+                "pneu molhado",
+                "pneus molhados",
+                "para molhado",
+                "pra molhado",
+                "pista molhada",
+                "para molhada",
+                "pra molhada",
+            )
+        ):
+            compound_selected = "wet"
+
+        has_front_kw = any(w in asked for w in ("dianteiro", "dianteira", "frente"))
+        has_rear_kw = any(w in asked for w in ("traseiro", "traseira", "atras", "tras"))
+        has_left_kw = "esquerd" in asked
+        has_right_kw = "direit" in asked
+        has_tire_word = bool(re.search(r"\b(?:pneu|pneus)\b", asked))
+        # Eixo ou lado recusado: "troca os pneus, menos os dianteiros" troca so os traseiros
+        names_all = any(p in asked for p in ("quatro pneus", "4 pneus", "todos os pneus"))
+        refused_axles = phrase.excepted_axles or (set() if names_all else phrase.refused_axles)
+        if has_tire_word and len(refused_axles) == 2 and not (has_front_kw or has_rear_kw or has_left_kw or has_right_kw):
+            # "os quatro pneus menos o dianteiro esquerdo"
+            wheels = {"lf": {"front", "left"}, "rf": {"front", "right"}, "lr": {"rear", "left"}, "rr": {"rear", "right"}}
+            return [CommandAction("change_tires", {w: sides != refused_axles for w, sides in wheels.items()})]
+        if len(refused_axles) == 1 and not (has_front_kw or has_rear_kw or has_left_kw or has_right_kw):
+            refused = next(iter(refused_axles))
+            has_front_kw, has_rear_kw = refused == "rear", refused == "front"
+            has_left_kw, has_right_kw = refused == "right", refused == "left"
+
+        if compound_selected is not None:
+            actions.append(CommandAction("set_tire_compound", {"compound": compound_selected}))
+            actions.append(CommandAction("change_tires", {"lf": True, "rf": True, "lr": True, "rr": True}))
+        elif has_tire_word and (has_front_kw or has_rear_kw) and (has_left_kw or has_right_kw) and wants_pit_tire_intent:
+            actions.append(
+                CommandAction(
+                    "change_tires",
+                    {
+                        "lf": bool(has_front_kw and has_left_kw),
+                        "rf": bool(has_front_kw and has_right_kw),
+                        "lr": bool(has_rear_kw and has_left_kw),
+                        "rr": bool(has_rear_kw and has_right_kw),
+                    },
+                )
+            )
+        elif (wants_tires and has_tire_word) or any(p in asked for p in ("quatro pneus", "4 pneus", "todos os pneus", "pneus novos")):
+            if has_front_kw and not has_rear_kw:
+                actions.append(CommandAction("change_tires", {"lf": True, "rf": True, "lr": False, "rr": False}))
+            elif has_rear_kw and not has_front_kw:
+                actions.append(CommandAction("change_tires", {"lf": False, "rf": False, "lr": True, "rr": True}))
+            elif has_left_kw and not has_right_kw:
+                actions.append(CommandAction("change_tires", {"lf": True, "rf": False, "lr": True, "rr": False}))
+            elif has_right_kw and not has_left_kw:
+                actions.append(CommandAction("change_tires", {"lf": False, "rf": True, "lr": False, "rr": True}))
+            else:
+                actions.append(CommandAction("change_tires", {"lf": True, "rf": True, "lr": True, "rr": True}))
+        elif any(p in asked for p in ("pneus dianteiros", "so dianteiros", "so os dianteiros", "pneus da frente")):
+            actions.append(CommandAction("change_tires", {"lf": True, "rf": True, "lr": False, "rr": False}))
+        elif any(p in asked for p in ("pneus traseiros", "so traseiros", "so os traseiros", "pneus de tras")):
+            actions.append(CommandAction("change_tires", {"lf": False, "rf": False, "lr": True, "rr": True}))
+        elif any(p in asked for p in ("lado esquerdo", "pneus esquerdos")):
+            actions.append(CommandAction("change_tires", {"lf": True, "rf": False, "lr": True, "rr": False}))
+        elif any(p in asked for p in ("lado direito", "pneus direitos")):
+            actions.append(CommandAction("change_tires", {"lf": False, "rf": True, "lr": False, "rr": True}))
+        return actions
+
+    @staticmethod
     def parse_local_actions(text: str) -> list[CommandAction]:
         """Extrai acoes oficiais de pit/chat/tela/volume de uma frase em portugues sem usar IA."""
         if CommandRouter.is_corrupted_or_noise(text):
@@ -794,230 +1052,10 @@ class CommandRouter:
         if revert_acts:
             return revert_acts
 
-        has_followup_service = bool(
-            re.search(
-                r"\b(?:apenas|somente|so|deixa|mantem|manter)\b",
-                norm,
-            )
-            and re.search(
-                r"\b(?:reparo\s+rapido|fast\s+repair|para-?brisa|parabrisa|vidro|pneus?|litros?|combustivel|gasolina|abastec\w*)\b",
-                norm,
-            )
-        )
-        if "overlay" not in norm and not has_followup_service and any(
-            p in norm
-            for p in (
-                "limpa tudo",
-                "limpar tudo",
-                "desativa tudo",
-                "desativar tudo",
-                "desmarca tudo",
-                "desmarcar tudo",
-                "desmarque tudo",
-                "desmarquei tudo",
-                "nao fazer nada",
-                "nao faca nada",
-                "sem fazer nada",
-                "nao faz nada",
-                "sem nenhum servico",
-                "sem servicos no box",
-                "limpa o box",
-                "limpar o box",
-                "limpa box",
-                "limpar box",
-                "limpa todas as selecoes",
-                "limpar todas as selecoes",
-                "limpa as selecoes",
-                "limpar as selecoes",
-                "limpa selecoes",
-                "limpar selecoes",
-                "cancela o box",
-                "cancelar box",
-                "cancela pit",
-                "zerar box",
-            )
-        ):
-            return [CommandAction("clear_all")]
-
-        # Cuidado para nao confundir "troca so os dianteiros" (exclusividade de eixo) com limpar combustivel!
-        has_wheel_only = bool(
-            re.search(r"\bso\s+(?:os\s+)?(?:dois\s+)?(?:pneus?\s+)?(?:dianteir|traseir|esquerd|direit|da frente|de tras)", norm)
-        )
-        is_exclusive_service = (
-            bool(re.search(r"\b(apenas|somente|unicamente|nada mais|sem mais nada)\b", norm))
-            or (
-                bool(
-                    re.search(
-                        r"\bso\s+(?:abastec|coloc|poe|por|bot|adicion|prepar|combustivel|gasolina|fuel|\d{1,3}\s*(?:l|lt|litro|litros)?\b|troc|limp|para-?brisa|vidro|reparo|fast repair)",
-                        norm,
-                    )
-                )
-                and not has_wheel_only
-            )
-        )
-
-        if any(
-            p in norm
-            for p in (
-                "sem combustivel",
-                "nao abastece",
-                "nao abastecer",
-                "nao quero abastecer",
-                "nao vou abastecer",
-                "nao precisa abastecer",
-                "nao quero combustivel",
-                "sem abastecer",
-                "sem reabastecer",
-                "limpa combustivel",
-                "limpar combustivel",
-                "tira combustivel",
-            )
-        ) or re.search(
-            r"\b(?:desativa|desativar|desmarca|desmarcar|tira|tirar|limpa|limpar|cancela|cancelar|nao)\s+(?:o\s+)?(?:abastecimento|reabastecimento|combustivel|gasolina|fuel)\b",
-            norm,
-        ):
-            actions.append(CommandAction("clear_fuel"))
-        elif any(
-            p in norm
-            for p in (
-                "abastece pro fim",
-                "abastece pro final",
-                "abastecer pro final",
-                "combustivel pro fim",
-                "combustivel pro final",
-                "combustivel ate o fim",
-                "combustivel ate o final",
-                "combustivel pra terminar",
-                "combustivel para terminar",
-                "combustivel pra acabar",
-                "abastece ate o fim",
-                "abastece pra terminar",
-                "calcula combustivel",
-            )
-        ):
-            actions.append(CommandAction("set_fuel_auto"))
-        else:
-            m_fuel = re.search(
-                r"(?:coloca|colocar|poe|por|abastece|abastecer|bota|botar|adiciona|adicionar|prepara|preparar|quero)?\s*(\d{1,3})\s*(?:l|lt|litro|litros)\b",
-                norm,
-            )
-            if not m_fuel:
-                m_fuel = re.search(
-                    r"(?:abastece|abastecer|reabastece|reabastecer|combustivel|gasolina)\s+(?:de\s+|com\s+|so\s+|apenas\s+)?(\d{1,3})\b",
-                    norm,
-                )
-            if m_fuel:
-                liters = int(m_fuel.group(1))
-                actions.append(CommandAction("set_fuel", {"liters": liters}))
-
-        if (
-            is_exclusive_service
-            and not any(a.name in ("clear_fuel", "set_fuel_auto", "set_fuel") for a in actions)
-            and re.search(r"\b(abastec\w*|reabastec\w*|combustivel|gasolina|fuel)\b", norm)
-        ):
-            actions.append(CommandAction("set_fuel_only"))
-
-        # Selecao de composto de pneu (Dry/Slick vs Wet/Chuva) para o box
-        wants_pit_tire_intent = any(
-            w in norm
-            for w in ("box", "pit", "coloca", "colocar", "troca", "trocar", "usar", "use", "bota", "botar", "poe", "por", "muda", "mudar", "seleciona", "selecionar", "marca", "marcar")
-        )
-        compound_selected: str | None = None
-        if wants_pit_tire_intent and any(
-            p in norm
-            for p in (
-                "pneu de pista seca",
-                "pneus de pista seca",
-                "pneu pista seca",
-                "pneus pista seca",
-                "pneu seco",
-                "pneus secos",
-                "composto seco",
-                "para seco",
-                "pra seco",
-                "para pista seca",
-                "pra pista seca",
-                "slick",
-                "slicks",
-                "composto dry",
-                "pneu dry",
-                "pneus dry",
-            )
-        ):
-            compound_selected = "dry"
-        elif wants_pit_tire_intent and any(
-            p in norm
-            for p in (
-                "pneu de chuva",
-                "pneus de chuva",
-                "pneu chuva",
-                "pneus chuva",
-                "composto chuva",
-                "composto de chuva",
-                "composto wet",
-                "pneu wet",
-                "pneus wet",
-                "composto molhado",
-                "composto de molhado",
-                "pneu molhado",
-                "pneus molhados",
-                "para molhado",
-                "pra molhado",
-                "pista molhada",
-                "para molhada",
-                "pra molhada",
-            )
-        ):
-            compound_selected = "wet"
-
-        has_front_kw = any(w in norm for w in ("dianteiro", "dianteira", "frente"))
-        has_rear_kw = any(w in norm for w in ("traseiro", "traseira", "atras", "tras"))
-        has_left_kw = "esquerd" in norm
-        has_right_kw = "direit" in norm
-        has_tire_word = bool(re.search(r"\b(?:pneu|pneus)\b", norm))
-
-        if compound_selected is not None:
-            actions.append(CommandAction("set_tire_compound", {"compound": compound_selected}))
-            actions.append(CommandAction("change_tires", {"lf": True, "rf": True, "lr": True, "rr": True}))
-        elif re.search(r"\b(?:sem|nao\s+(?:quero\s+|vou\s+|precisa\s+|vai\s+)?troc\w*|nao\s+(?:quero\s+|vou\s+|precisa\s+|vai\s+)?mud\w*|limp\w*|tir\w*|desmar(?:c|qu)\w*)\s+(?:os\s+|o\s+|nenhum\s+)?pneus?\b", norm):
-            actions.append(CommandAction("clear_tires"))
-        elif has_tire_word and (has_front_kw or has_rear_kw) and (has_left_kw or has_right_kw) and wants_pit_tire_intent:
-            actions.append(
-                CommandAction(
-                    "change_tires",
-                    {
-                        "lf": bool(has_front_kw and has_left_kw),
-                        "rf": bool(has_front_kw and has_right_kw),
-                        "lr": bool(has_rear_kw and has_left_kw),
-                        "rr": bool(has_rear_kw and has_right_kw),
-                    },
-                )
-            )
-        elif any(p in norm for p in ("quatro pneus", "4 pneus", "todos os pneus", "troca pneu", "trocar pneu", "pneus novos")):
-            if has_front_kw and not has_rear_kw:
-                actions.append(CommandAction("change_tires", {"lf": True, "rf": True, "lr": False, "rr": False}))
-            elif has_rear_kw and not has_front_kw:
-                actions.append(CommandAction("change_tires", {"lf": False, "rf": False, "lr": True, "rr": True}))
-            elif has_left_kw and not has_right_kw:
-                actions.append(CommandAction("change_tires", {"lf": True, "rf": False, "lr": True, "rr": False}))
-            elif has_right_kw and not has_left_kw:
-                actions.append(CommandAction("change_tires", {"lf": False, "rf": True, "lr": False, "rr": True}))
-            else:
-                actions.append(CommandAction("change_tires", {"lf": True, "rf": True, "lr": True, "rr": True}))
-        elif any(p in norm for p in ("pneus dianteiros", "so dianteiros", "so os dianteiros", "pneus da frente")):
-            actions.append(CommandAction("change_tires", {"lf": True, "rf": True, "lr": False, "rr": False}))
-        elif any(p in norm for p in ("pneus traseiros", "so traseiros", "so os traseiros", "pneus de tras")):
-            actions.append(CommandAction("change_tires", {"lf": False, "rf": False, "lr": True, "rr": True}))
-        elif any(p in norm for p in ("lado esquerdo", "pneus esquerdos")):
-            actions.append(CommandAction("change_tires", {"lf": True, "rf": False, "lr": True, "rr": False}))
-        elif any(p in norm for p in ("lado direito", "pneus direitos")):
-            actions.append(CommandAction("change_tires", {"lf": False, "rf": True, "lr": False, "rr": True}))
-
-        if any(p in norm for p in ("para-brisa", "parabrisa", "para brisa", "vidro", "tearoff")):
-            actions.append(CommandAction("tearoff_windshield"))
-
-        if any(p in norm for p in ("fast repair", "reparo rapido", "conserto rapido", "conserta o carro")):
-            actions.append(CommandAction("fast_repair"))
+        box_actions, cleared_box = CommandRouter._parse_box_actions(text)
+        if cleared_box:
+            return box_actions
+        actions.extend(box_actions)
 
         chat_act = CommandRouter._parse_chat_action(norm, text)
         if chat_act is not None:
@@ -1039,10 +1077,6 @@ class CommandRouter:
             )
             for a in actions
         )
-        if is_exclusive_service and has_pit_service_action and all(a.name != "clear_all" for a in actions):
-            actions = [a for a in actions if a.name != "clear_tires"]
-            actions.insert(0, CommandAction("clear_all"))
-
         # Volume, velocidade da fala e troca de voz da IA
         vol_actions = CommandRouter._parse_volume_actions(norm)
         actions.extend(vol_actions)
@@ -1059,6 +1093,11 @@ class CommandRouter:
         elif not voice_actions and (not has_pit_service_action or has_overlay_word):
             overlay_actions = CommandRouter._parse_overlay_actions(norm)
             actions.extend(overlay_actions)
+        elif not voice_actions:
+            # "tira o radar e troca os pneus": o overlay sai so dos trechos que nao citam servico de box
+            clauses = re.split(r"[,.;:!?]+(?!\d)|\s+e\s+", _fix_stt_typos(_normalize(_strip_wake_prefix(text))))
+            rest = " ".join(c for c in clauses if not mentions_service(c))
+            actions.extend(CommandRouter._parse_overlay_actions(_strip_inner_punct(rest)))
 
         return actions
 
@@ -1317,6 +1356,14 @@ class CommandRouter:
             else None
         )
         prev_fuel_l = float(state.pit.pit_sv_fuel_l) if (state.pit.pit_sv_flags & 0x10) else 0.0
+        names = {a.name for a in actions}
+        clear_requested = any(a.name == "clear_all" and a.params.get("requested") for a in actions)
+        # Sem media nao ha o que abastecer: "apenas abastece pro fim" nao pode esvaziar o box
+        no_average = (
+            "set_fuel_auto" in names and pit is not None and pit.calculate_fuel_to_finish(state) is None
+        )
+        if no_average and names & _BOX_ACTIONS == {"clear_all", "set_fuel_auto"} and not clear_requested:
+            actions = [a for a in actions if a.name != "clear_all"]
         prev_announce = pit._announce_confirmations if pit is not None else False
         if pit is not None:
             pit._announce_confirmations = False
@@ -1434,14 +1481,14 @@ class CommandRouter:
                     if liters > max_cap:
                         liters = max_cap
                         pit.set_fuel(liters)
-                        desc = f"{int(round(liters))} litros (limitado à capacidade máxima do tanque)"
+                        desc = f"{math.ceil(liters)} litros (limitado à capacidade máxima do tanque)"
                         executed.append(desc)
                         reversible_succeeded.append(desc)
                     elif liters < 0.0:
                         executed.append("valor de combustível inválido ignorado")
                     else:
                         pit.set_fuel(liters)
-                        desc = f"{int(round(liters))} litros de combustível"
+                        desc = f"{math.ceil(liters)} litros de combustível"
                         executed.append(desc)
                         reversible_succeeded.append(desc)
                 elif act.name == "set_fuel_auto":
@@ -1450,33 +1497,44 @@ class CommandRouter:
                         if liters <= 0.0:
                             desc = "tanque já suficiente até o fim — abastecimento desmarcado"
                         else:
-                            desc = f"{liters:.0f} litros calculados até o fim"
+                            desc = f"{math.ceil(liters)} litros calculados até o fim"
                         executed.append(desc)
                         reversible_succeeded.append(desc)
                     else:
-                        executed.append("combustível ainda sem média para cálculo automático")
+                        if prev_fuel_l > 0.5 and not clear_requested and "clear_all" in names and len(names & _BOX_ACTIONS) > 2:
+                            pit.set_fuel(prev_fuel_l)
+                            desc = f"{math.ceil(prev_fuel_l)} litros mantidos"
+                            executed.append(desc)
+                            reversible_succeeded.append(desc)
+                        msg = "Ainda não tenho média de consumo para calcular até o fim. Diga a quantidade."
+                        executed.append(msg)
+                        if out_errors is not None:
+                            out_errors.append(msg)
                 elif act.name == "set_fuel_only":
                     liters = pit.set_fuel_to_finish(state)
                     if liters is not None:
                         if liters <= 0.0:
                             desc = "tanque já suficiente até o fim — abastecimento desmarcado"
                         else:
-                            desc = f"{liters:.0f} litros calculados até o fim"
+                            desc = f"{math.ceil(liters)} litros calculados até o fim"
                         executed.append(desc)
                         reversible_succeeded.append(desc)
                     elif prev_fuel_l > 0.5:
                         pit.set_fuel(prev_fuel_l)
-                        desc = f"{prev_fuel_l:.0f} litros mantidos"
+                        desc = f"{math.ceil(prev_fuel_l)} litros mantidos"
                         executed.append(desc)
                         reversible_succeeded.append(desc)
                     elif state.fuel.max_capacity_l and state.fuel.max_capacity_l > state.fuel.level_l + 0.5:
                         fill_l = min(150.0, max(1.0, state.fuel.max_capacity_l - state.fuel.level_l))
                         pit.set_fuel(fill_l)
-                        desc = f"{fill_l:.0f} litros para completar o tanque"
+                        desc = f"{math.ceil(fill_l)} litros para completar o tanque"
                         executed.append(desc)
                         reversible_succeeded.append(desc)
                     else:
-                        executed.append("combustível sem média — informe a quantidade de litros")
+                        msg = "combustível sem média — informe a quantidade de litros"
+                        executed.append(msg)
+                        if out_errors is not None:
+                            out_errors.append(msg)
                 elif act.name == "set_tire_compound":
                     comp = str(act.params.get("compound", "dry")).lower()
                     pit.set_tire_compound(comp)
@@ -1515,9 +1573,19 @@ class CommandRouter:
                     desc = "limpeza de para-brisa"
                     executed.append(desc)
                     reversible_succeeded.append(desc)
+                elif act.name == "clear_windshield":
+                    pit.clear_windshield()
+                    desc = "limpeza de para-brisa desmarcada"
+                    executed.append(desc)
+                    reversible_succeeded.append(desc)
                 elif act.name == "fast_repair":
                     pit.fast_repair()
                     desc = "reparo rápido ativado"
+                    executed.append(desc)
+                    reversible_succeeded.append(desc)
+                elif act.name == "clear_fast_repair":
+                    pit.clear_fast_repair()
+                    desc = "reparo rápido desmarcado"
                     executed.append(desc)
                     reversible_succeeded.append(desc)
                 elif act.name == "send_chat_macro":
@@ -1643,12 +1711,13 @@ class CommandRouter:
         if not executed:
             return RoutedExecution(handled=False, reply="")
 
-        if len(executed) == 1 and exec_errors:
+        done = [d for d in executed if d not in exec_errors]
+        if not done:
             return RoutedExecution(handled=True, reply=exec_errors[0], executed_descriptions=executed)
         if len(actions) == 1 and actions[0].name == "revert_last_action":
             reply = executed[0]
-        elif executed and executed[0] == "serviços de box limpos" and len(executed) > 1:
-            reply = "Confirmado: demais serviços de box desmarcados, apenas " + ", ".join(executed[1:]) + "."
+        elif done[0] == "serviços de box limpos" and len(done) > 1:
+            reply = "Confirmado: demais serviços de box desmarcados, apenas " + ", ".join(done[1:]) + "."
         elif len(actions) == 1 and actions[0].name == "send_chat_macro" and actions[0].params.get("macro_index") == 1:
             plan = decode_pit_service_plan(
                 state.pit.pit_sv_flags,
@@ -1670,7 +1739,9 @@ class CommandRouter:
             svc_txt = ", ".join(parts) if parts else "sem serviços extras marcados"
             reply = f"Box nesta volta confirmado e avisado no chat. Programado: {svc_txt}."
         else:
-            reply = "Confirmado: " + ", ".join(executed) + "."
+            reply = "Confirmado: " + ", ".join(done) + "."
+        if exec_errors:
+            reply += " " + " ".join(e if e.endswith((".", "!", "?")) else f"{e}." for e in exec_errors)
         return RoutedExecution(handled=True, reply=reply, executed_descriptions=executed)
 
     @staticmethod

@@ -135,6 +135,10 @@ class MockTelemetryClient(TelemetryClient):
             self._pit_sv_flags |= 0x20
         elif m == "fr":
             self._pit_sv_flags |= 0x40
+        elif m == "clear_ws":
+            self._pit_sv_flags &= ~0x20
+        elif m == "clear_fr":
+            self._pit_sv_flags &= ~0x40
         elif m == "tc":
             self._pit_sv_tire_compound = int(value)
 

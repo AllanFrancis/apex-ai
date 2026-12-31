@@ -4,7 +4,7 @@ Corrigir os defeitos achados ao levantar a memória inicial, em 31/12/2026. As d
 
 <!-- sdd:programa: lista refeita pelo specctl; escreva fora das marcas -->
 
-- [ ] box-frases-comuns
+- [x] box-frases-comuns · SPEC-20261231-1241
   Os comandos de box falados erram com frases comuns de corrida. Achado no levantamento de 31/12/2026 e reprodu…
 - [ ] rejoin-parado-pista
   O engenheiro diz "Aguarde! Tráfego chegando em 0.2 segundos. Segure fora da pista" com o carro parado na pist…

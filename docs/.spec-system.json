@@ -1,0 +1,45 @@
+{
+  "schema": "sdd-5",
+  "versao": "5.0.0",
+  "projeto": "apex-ai",
+  "comandos": {
+    "suite": ".venv/Scripts/python.exe -m pytest -q",
+    "rapida": ".venv/Scripts/python.exe -m pytest -q --ignore=tests/test_close_and_single_instance.py --ignore=tests/test_py314_gc_crash_fix.py --ignore=tests/test_race_audit_and_fernando_fixes.py",
+    "arquivo": ".venv/Scripts/python.exe -m pytest -q {arquivos}",
+    "tipos": "frontend/node_modules/.bin/tsc --noEmit -p frontend",
+    "lint": ""
+  },
+  "provas": [
+    "**/test/**",
+    "**/tests/**",
+    "**/__tests__/**",
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/*_test.*",
+    "**/*_tests.rs",
+    "**/tests.rs",
+    "**/test_*.py",
+    "**/*Test.*",
+    "**/*Tests.*",
+    "**/*_spec.rb"
+  ],
+  "provas_lentas": [
+    "**/e2e/**",
+    "tests/test_close_and_single_instance.py",
+    "tests/test_py314_gc_crash_fix.py",
+    "tests/test_race_audit_and_fernando_fixes.py"
+  ],
+  "ramos_protegidos": [
+    "main",
+    "master",
+    "develop",
+    "homolog",
+    "hmg"
+  ],
+  "areas_sensiveis": [],
+  "aprovacao": "autonoma",
+  "commit": "automatico",
+  "commit_rodape": [],
+  "segredos_ignorar": [],
+  "tempo_limite_min": 20
+}

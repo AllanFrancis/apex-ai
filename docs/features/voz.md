@@ -11,9 +11,9 @@
 - **chave-sem-repeticao** — Um item é recusado se outro com a mesma chave está na fila ou tocando, qualquer que seja a prioridade.
 - **interrupcao-da-fala** — Interromper corta na hora a fala atual, mesmo CRITICAL, e descarta o que espera na fila, exceto os itens CRITICAL, que tocam em seguida.
 - **surdo-sem-simulador** — Sem sessão conectada no iRacing, o áudio do microfone é descartado e o Push-to-Talk não grava, mesmo com a voz ligada.
-- **palavra-de-chamada** — Fora do Push-to-Talk, só vale o que vem depois da palavra de chamada, em qualquer ponto da frase; dita sozinha, ela abre 8,5 s para falar o comando sem repeti-la.
+- **palavra-de-chamada** — Fora do Push-to-Talk, só vale o que vem depois da palavra de chamada, em qualquer ponto da frase; havendo mais de uma, conta a primeira dita, e as variações de som ("ápice", "alex") só contam se nenhuma palavra exata aparecer (suposto); dita sozinha, ela abre 8,5 s para falar o comando sem repeti-la. (SPEC-20261231-1414)
 - **chamada-durante-a-fala** — Enquanto o engenheiro fala, só a palavra de chamada o interrompe, mesmo dentro da janela de 8,5 s; transcrição de duas ou mais palavras contida no texto que ele está falando é tratada como eco e ignorada.
-- **ptt-dispensa-chamada** — No Push-to-Talk a frase inteira vira comando, exceto quando há palavra de chamada seguida de texto: aí vale só o que vem depois dela; apertar o botão já interrompe o engenheiro.
+- **ptt-dispensa-chamada** — No Push-to-Talk a frase inteira vira comando, exceto quando ela abre com a palavra de chamada (aceita "ei", "oi", "olá", "ok" ou "fala" antes) seguida de texto: aí vale só o que vem depois dela. "Ápice" ou "Apex" no meio da frase, ou no começo e seguido de "da curva" e afins, é o ponto da curva, não a chamada (suposto); apertar o botão já interrompe o engenheiro. (SPEC-20261231-1414)
 - **tamanho-da-gravacao** — A gravação para em 12 s, ou em 4,5 s quando fala por cima do engenheiro; o Push-to-Talk inclui até 0,56 s anteriores ao aperto e descarta menos de 0,2 s de áudio.
 - **silencio-encerra-frase** — A frase termina após 0,90 s de silêncio (ajustável de 0,5 a 2,5 s), exceto sem o Silero VAD, quando o mínimo é 1,25 s, e por cima do engenheiro, quando o máximo é 0,55 s.
 - **ordem-da-transcricao** — Com `stt_provider: whisper`, a transcrição usa o Groq na nuvem se houver chave válida e `groq_whisper_auto` ligado (o padrão), depois o Whisper local e, sem o modelo local, o Google; com `google`, usa só o Google.
@@ -30,6 +30,9 @@
 - **reserva-sem-internet** — Se a voz online (Edge ou Gemini) falha ou não devolve áudio antes de começar a tocar, a mesma fala sai numa voz Piper instalada, a escolhida pelo usuário ou a primeira do catálogo em português do Brasil; sem nenhuma instalada, a fala se perde e o erro vai para o log (suposto). (SPEC-20261231-1409)
 - **pausa-da-voz-online** — Depois de uma falha da voz online, as falas dos 30 s seguintes vão direto para a Piper de reserva, para um alerta não esperar outro tempo esgotado; passado esse prazo, a voz online é tentada de novo (suposto). (SPEC-20261231-1409)
 - **limite-da-voz-gemini** — A voz Gemini desiste depois de 10,5 s sem receber dados, em vez de esperar para sempre (suposto). (SPEC-20261231-1409)
+- **escuta-reinicia-inteira** — Trocar de microfone, ou desligar e religar a voz, durante uma transcrição deixa a escuta funcionando no microfone atual; a fala que já estava sendo transcrita ainda é atendida, e as que esperavam na fila são descartadas (suposto). (SPEC-20261231-1414)
+- **voz-desligada-fica-desligada** — Transcrição que termina depois de a voz ser desligada não volta a mostrar a escuta como ativa. (SPEC-20261231-1414)
+- **tecla-mais-no-atalho** — A tecla "+" funciona como Push-to-Talk, sozinha ou num atalho combinado, e a gravação termina ao soltá-la mesmo que o Shift tenha sido solto antes. (SPEC-20261231-1414)
 
 ## Decisões arquiteturais ativas
 
@@ -40,6 +43,7 @@
 - **portaudio-em-serie** — Abrir e fechar streams e consultar dispositivos passa pelo `PORTAUDIO_LOCK`, dividido entre player e escuta, porque o PortAudio não aceita isso em paralelo no Windows.
 - **atalho-sem-duplicata** — Um mesmo aperto pode chegar por XInput, WinMM e Raw Input HID; a captura do atalho fica com um só, nessa ordem de preferência, e usa HID para os botões acima de 32, que o WinMM não enxerga.
 - **reserva-local-na-falha** — a reserva da voz online é só a Piper, criada na primeira falha e guardada até o app ficar ocioso; perde-se a voz escolhida por pelo menos 30 s, em troca de o alerta não esperar outro tempo esgotado. (SPEC-20261231-1409)
+- **mais-no-texto-do-atalho** — o atalho continua salvo como texto separado por "+", e "key:+" é lido como a própria tecla; não foi preciso converter atalhos já gravados. (SPEC-20261231-1414)
 
 ## Gotchas
 
@@ -55,6 +59,7 @@
 - **esc-cancela-captura** — Esc cancela a captura do atalho; por isso não pode ser escolhido como tecla de Push-to-Talk por ela.
 - **ajuda-usa-critical** — Os exemplos da tela de ajuda entram na fila como CRITICAL. Se estiverem esperando, sobrevivem a uma interrupção.
 - **folga-do-winmm** — cada chamada ao `PlaySoundW` termina com 80 ms de folga para o dispositivo esvaziar; repartir uma fala em blocos pequenos transforma essa folga em silêncio audível. (SPEC-20261231-1409)
+- **escuta-antiga-ainda-viva** — parar a escuta espera só 2 s; uma transcrição mais longa continua na thread antiga, em paralelo com a nova, por isso nada que as duas usam para parar ou receber áudio pode ser compartilhado. (SPEC-20261231-1414)
 
 ## Alternativas consideradas e rejeitadas
 
@@ -62,3 +67,4 @@
 - **directsound-como-padrao** — Perdia áudio no dispositivo padrão do Windows; foi trocado pela reprodução nativa.
 - **reusar-conexao-da-edge** — A Microsoft encerra as conexões, e reusá-las causava picos de 3 a 7 s por tempo esgotado; cada fala abre uma nova e só o DNS fica em cache por 5 minutos.
 - **encurtar-a-folga-do-winmm** — tirar os 80 ms cortaria o fim das frases, porque o WinMM não avisa quando o dispositivo terminou. (SPEC-20261231-1409)
+- **tirar-apice-dos-apelidos** — "ápice" é como a transcrição costuma ouvir "Apex"; tirá-lo dos apelidos faria a chamada falhar fora do Push-to-Talk. (SPEC-20261231-1414)

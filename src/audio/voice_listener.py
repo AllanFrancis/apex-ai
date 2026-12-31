@@ -37,6 +37,11 @@ _WAKE_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 
+_PTT_GREETING = r"(?:(?:ei|oi|ola|ok|fala)\W+)?"
+# "apice da curva 3" fala do ponto da curva, nao chama o engenheiro
+_APEX_OF_CORNER = r"(?!\s+d[aeo]s?\s+(?:curva|chicane|hairpin|grampo|primeira|segunda|terceira|ultima|proxima)\b)"
+
+
 def _norm(text: str) -> str:
     nfkd = unicodedata.normalize("NFKD", text.lower())
     clean = "".join(ch for ch in nfkd if not unicodedata.combining(ch))
@@ -299,9 +304,12 @@ class WakeWordVoiceListener:
         if self.is_running:
             return True
 
-        self._stop_event.clear()
-        self._stt_thread = threading.Thread(target=self._stt_loop, name="VoiceSTT", daemon=True)
-        self._capture_thread = threading.Thread(target=self._capture_loop, name="VoiceCapture", daemon=True)
+        # Fila e parada novas a cada inicio: a thread antiga pode ainda estar transcrevendo.
+        self._stop_event = threading.Event()
+        self._audio_queue = queue.Queue(maxsize=6)
+        session = (self._stop_event, self._audio_queue)
+        self._stt_thread = threading.Thread(target=self._stt_loop, args=session, name="VoiceSTT", daemon=True)
+        self._capture_thread = threading.Thread(target=self._capture_loop, args=session, name="VoiceCapture", daemon=True)
         self._stt_thread.start()
         self._capture_thread.start()
         return True
@@ -323,8 +331,14 @@ class WakeWordVoiceListener:
             self._stt_thread = None
         self._set_status("disabled", "Microfone desligado")
 
-    def _capture_loop(self) -> None:
+    def _capture_loop(
+        self,
+        stop_event: threading.Event | None = None,
+        audio_queue: queue.Queue[tuple[bytes, bool, float, int, bool] | None] | None = None,
+    ) -> None:
         assert sd is not None
+        stop_event = stop_event or self._stop_event
+        audio_queue = audio_queue or self._audio_queue
         block_sec = 0.08
         blocksize = int(self.sample_rate * block_sec)
         pre_buffer: deque[bytes] = deque(maxlen=10)
@@ -343,7 +357,7 @@ class WakeWordVoiceListener:
         consecutive_errors = 0
         use_default_fallback = False
 
-        while not self._stop_event.is_set():
+        while not stop_event.is_set():
             stream = None
             target_device = None if use_default_fallback else self.mic_device
             try:
@@ -365,7 +379,7 @@ class WakeWordVoiceListener:
                 silence_blocks = 0
                 pre_buffer.clear()
                 self._restore_idle_status()
-                while not self._stop_event.is_set():
+                while not stop_event.is_set():
                     data, _ = stream.read(blocksize)
                     if self.should_listen is not None and not self.should_listen():
                         self._last_rms = 0.0
@@ -463,7 +477,7 @@ class WakeWordVoiceListener:
                             min_dur_sec = 0.28 if was_during_speech else 0.35
                             if len(utterance) >= self.sample_rate * 2 * min_dur_sec:
                                 try:
-                                    self._audio_queue.put_nowait(
+                                    audio_queue.put_nowait(
                                         (utterance, False, speech_end_ts, int(round(vad_wait_sec * 1000)), was_during_speech)
                                     )
                                 except queue.Full:
@@ -471,7 +485,7 @@ class WakeWordVoiceListener:
                             elif not was_during_speech:
                                 self._restore_idle_status()
             except Exception as exc:
-                if self._stop_event.is_set():
+                if stop_event.is_set():
                     break
                 consecutive_errors += 1
                 use_default_fallback = (
@@ -491,7 +505,7 @@ class WakeWordVoiceListener:
                     self._set_status("reconnecting", "Reconectando microfone...")
                 else:
                     self._set_status("error", f"Erro no microfone: {exc} (tentando reconectar...)")
-                self._stop_event.wait(backoff)
+                stop_event.wait(backoff)
             finally:
                 if stream is not None:
                     with PORTAUDIO_LOCK:
@@ -505,7 +519,9 @@ class WakeWordVoiceListener:
                             pass
 
     def _restore_idle_status(self) -> None:
-        if self._ptt_active:
+        if self._stop_event.is_set():
+            self._set_status("disabled", "Microfone desligado")
+        elif self._ptt_active:
             self._set_status("ptt_recording", "PTT ativo — fale e solte para enviar...")
         elif self.mode == "ptt":
             self._set_status("ptt_idle", "Push-to-Talk pronto")
@@ -514,20 +530,20 @@ class WakeWordVoiceListener:
         else:
             self._set_status("listening", f"Ouvindo '{self.wake_words[0]}'...")
 
-    def _extract_after_wake_word(self, transcript: str) -> tuple[bool, str]:
+    def _extract_after_wake_word(self, transcript: str, *, at_start: bool = False) -> tuple[bool, str]:
+        """Texto depois da palavra de chamada; com `at_start`, ela so conta se abrir a frase."""
         norm_text = _norm(transcript)
-        candidates: list[str] = []
-        for wake in self.wake_words:
-            nw = _norm(wake)
-            if not nw:
+        exact = [nw for nw in map(_norm, self.wake_words) if nw]
+        aliases = [alias for nw in exact for alias in _WAKE_ALIASES.get(nw, ())]
+        for words in (exact, aliases):
+            if not words:
                 continue
-            candidates.append(nw)
-            for alias in _WAKE_ALIASES.get(nw, ()):
-                if alias not in candidates:
-                    candidates.append(alias)
-
-        for cand in candidates:
-            match = re.search(rf"\b{re.escape(cand)}\b", norm_text)
+            call = rf"\b(?:{'|'.join(map(re.escape, words))})\b"
+            match = (
+                re.match(rf"\W*{_PTT_GREETING}{call}{_APEX_OF_CORNER}", norm_text)
+                if at_start
+                else re.search(call, norm_text)
+            )
             if match:
                 after = norm_text[match.end() :].strip(" ,.:;!?-")
                 return True, after
@@ -559,7 +575,7 @@ class WakeWordVoiceListener:
         if is_ptt:
             self._last_heard = transcript
             self._trigger_barge_in()
-            found_wake, after = self._extract_after_wake_word(transcript)
+            found_wake, after = self._extract_after_wake_word(transcript, at_start=True)
             cmd = after if (found_wake and after) else transcript
             self._armed_until = 0.0
             self._dispatch_command(cmd)
@@ -601,17 +617,23 @@ class WakeWordVoiceListener:
         logger.debug("STT ignorado (sem wake word): '%s'", transcript)
         return False
 
-    def _stt_loop(self) -> None:
+    def _stt_loop(
+        self,
+        stop_event: threading.Event | None = None,
+        audio_queue: queue.Queue[tuple[bytes, bool, float, int, bool] | None] | None = None,
+    ) -> None:
+        stop_event = stop_event or self._stop_event
+        audio_queue = audio_queue or self._audio_queue
         can_listen_now = self.should_listen is None or self.should_listen()
         use_groq_startup = self.groq_whisper_auto and self.groq_key_available
         if can_listen_now and self.stt_provider == "whisper" and self._local_stt.is_configured and not use_groq_startup:
             self._set_status("loading", "Carregando reconhecimento de voz local...")
             self._local_stt.warmup()
-        if not self._stop_event.is_set():
+        if not stop_event.is_set():
             self._restore_idle_status()
 
-        while not self._stop_event.is_set():
-            item = self._audio_queue.get()
+        while not stop_event.is_set():
+            item = audio_queue.get()
             if item is None:
                 break
             utterance, is_ptt, speech_end_ts, vad_wait_ms = item[0], item[1], item[2], item[3]

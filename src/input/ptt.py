@@ -5,6 +5,7 @@ import ctypes
 from ctypes import wintypes
 from dataclasses import dataclass
 import logging
+import re
 import sys
 import threading
 import time
@@ -964,7 +965,7 @@ def parse_ptt_combo(binding: str | None) -> tuple[PttInput, ...]:
         return ()
     tokens: list[PttInput] = []
     seen: set[PttInput] = set()
-    for part in raw.split("+"):
+    for part in re.split(r"(?<!key:)\+", raw):  # em "key:+" o sinal e a propria tecla
         parsed = _parse_single_token(part)
         if parsed is None:
             return ()
@@ -1447,15 +1448,20 @@ class PushToTalkMonitor:
                 self.stop()
                 return False
 
+            # Shift solto antes muda o nome da tecla ("+" vira "="); o codigo fisico nao muda.
+            held_by_vk: dict[int, PttInput] = {}
+
             def _press(key) -> None:
                 kname = _normalize_pynput_key(key)
                 item = key_items.get(kname or "")
                 if item is not None:
+                    if (vk := getattr(key, "vk", None)) is not None:
+                        held_by_vk[vk] = item
                     self._set_input_state(item, True)
 
             def _release(key) -> None:
                 kname = _normalize_pynput_key(key)
-                item = key_items.get(kname or "")
+                item = held_by_vk.pop(getattr(key, "vk", None), None) or key_items.get(kname or "")
                 if item is not None:
                     self._set_input_state(item, False)
 

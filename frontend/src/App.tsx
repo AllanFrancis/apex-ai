@@ -8,6 +8,7 @@ import { UpdateModal } from './components/UpdateModal';
 import { VoiceOrbDock } from './components/VoiceOrbDock';
 import { WhatsNewTourModal } from './components/WhatsNewTourModal';
 import { useApexBridge } from './hooks/useApexBridge';
+import { appOwnsRootFontScale, escapeWelcomeAction, nextWelcomeStep } from './config/uiGuards';
 import type { TabId, ThemeMode, VoiceOption } from './types/telemetry';
 import { AllInOneDashboardView } from './views/AllInOneDashboardView';
 import { CompanionDashView } from './views/CompanionDashView';
@@ -46,11 +47,11 @@ export function App() {
   const [tourOpen, setTourOpen] = useState(false);
   const [discordOpen, setDiscordOpen] = useState(false);
   const welcomeCheckedRef = useRef(false);
+  const escapeWelcomeRef = useRef<() => void>(() => {});
 
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [selectingVoiceId, setSelectingVoiceId] = useState<string | null>(null);
   const [voiceError, setVoiceError] = useState('');
-  const volTimerRef = useRef<number | null>(null);
 
   const { state, wsConnected, subscribeFast, sendCommand, sendPitAction, toggleMic, patchSettings } =
     useApexBridge();
@@ -63,9 +64,12 @@ export function App() {
     document.documentElement.dataset.mobileRoute = route === 'app' ? '0' : '1';
   }, [route]);
 
+  // No All-in-One vale a escala dele: este efeito roda depois do efeito do filho e passaria por cima
+  const ownsFontScale = appOwnsRootFontScale(route, allInOneDesktop);
   useEffect(() => {
+    if (!ownsFontScale) return;
     document.documentElement.style.setProperty('--font-scale', String(fontScale / 100));
-  }, [fontScale]);
+  }, [fontScale, ownsFontScale]);
 
   useEffect(() => {
     const onPop = () => setRoute(detectStandaloneRoute());
@@ -112,6 +116,7 @@ export function App() {
       setNavSeq(nav.seq);
       return;
     }
+    setFocusModeDesktop(false);
     setAllInOneDesktop(false);
     setActiveTab(nav.tab);
     setNavSubView(nav.sub_view ?? null);
@@ -121,11 +126,12 @@ export function App() {
   useEffect(() => {
     if (!state || welcomeCheckedRef.current || route !== 'app') return;
     welcomeCheckedRef.current = true;
-    if (state.ui?.v2_video_watched === false) {
+    const first = nextWelcomeStep('start', state.ui);
+    if (first === 'video') {
       window.setTimeout(() => setVideoOpen(true), 320);
-    } else if (state.ui?.v2_tour_completed === false) {
+    } else if (first === 'tour') {
       window.setTimeout(() => setTourOpen(true), 350);
-    } else if (state.ui?.show_discord_card) {
+    } else if (first === 'discord') {
       window.setTimeout(() => setDiscordOpen(true), 450);
     }
   }, [state, route]);
@@ -138,8 +144,7 @@ export function App() {
         setActiveTab('help');
       } else if (e.key === 'Escape') {
         setUpdateOpen(false);
-        setVideoOpen(false);
-        setTourOpen(false);
+        escapeWelcomeRef.current();
         setDiscordOpen(false);
         setFocusModeDesktop(false);
         setAllInOneDesktop(false);
@@ -181,9 +186,10 @@ export function App() {
   const handleVideoWatched = useCallback(() => {
     setVideoOpen(false);
     patchSettings({ ui: { v2_video_watched: true }, _silent: true });
-    if (state?.ui?.v2_tour_completed === false) {
+    const next = nextWelcomeStep('video', state?.ui);
+    if (next === 'tour') {
       window.setTimeout(() => setTourOpen(true), 220);
-    } else if (state?.ui?.show_discord_card) {
+    } else if (next === 'discord') {
       window.setTimeout(() => setDiscordOpen(true), 250);
     }
   }, [patchSettings, state?.ui?.v2_tour_completed, state?.ui?.show_discord_card]);
@@ -191,10 +197,17 @@ export function App() {
   const handleFinishTour = useCallback(() => {
     setTourOpen(false);
     patchSettings({ ui: { v2_tour_completed: true }, _silent: true });
-    if (state?.ui?.show_discord_card) {
+    if (nextWelcomeStep('tour', state?.ui) === 'discord') {
       window.setTimeout(() => setDiscordOpen(true), 250);
     }
   }, [patchSettings, state?.ui?.show_discord_card]);
+
+  // Esc fecha o vídeo ou o tour pelo mesmo caminho do botão: marca como visto e chama o próximo
+  escapeWelcomeRef.current = () => {
+    const closing = escapeWelcomeAction(videoOpen, tourOpen);
+    if (closing === 'video') handleVideoWatched();
+    else if (closing === 'tour') handleFinishTour();
+  };
 
   const handleCloseDiscord = useCallback(
     (dontShowAgain: boolean) => {
@@ -206,15 +219,9 @@ export function App() {
     [patchSettings]
   );
 
+  // A espera entre os passos do arrasto fica no slider (useHeldSlider), que precisa saber quando o envio terminou
   const handleVolumeChange = useCallback(
-    (pct: number) => {
-      if (volTimerRef.current !== null) {
-        window.clearTimeout(volTimerRef.current);
-      }
-      volTimerRef.current = window.setTimeout(() => {
-        patchSettings({ audio: { volume: pct }, _silent: true });
-      }, 120);
-    },
+    (pct: number) => patchSettings({ audio: { volume: pct }, _silent: true }),
     [patchSettings]
   );
 

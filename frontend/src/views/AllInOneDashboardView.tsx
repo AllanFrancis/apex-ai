@@ -39,6 +39,7 @@ import {
   resolveAllInOnePalette,
   saveStoredAllInOneConfig,
 } from './allInOneThemes';
+import { hexDraftToColor } from '../config/uiGuards';
 
 function fmtLap(sec: number | null | undefined): string {
   if (!sec || !Number.isFinite(sec) || sec <= 0) return '-:--.---';
@@ -149,6 +150,35 @@ const TireMiniBox: React.FC<{
         />
       </div>
     </div>
+  );
+};
+
+/** Campo hexadecimal com rascunho: o texto incompleto fica no campo e a cor só é aplicada quando válida. */
+const HexColorInput: React.FC<{
+  value: string;
+  label: string;
+  onApply: (hex: string) => void;
+}> = ({ value, label, onApply }) => {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      type="text"
+      value={draft ?? value.toUpperCase()}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        const color = hexDraftToColor(e.target.value);
+        if (color) onApply(color);
+      }}
+      onBlur={() => setDraft(null)}
+      maxLength={7}
+      aria-label={`Hex de ${label}`}
+      className="w-[70px] h-6 px-1.5 rounded border text-[0.68rem] font-mono tabular uppercase"
+      style={{
+        background: 'var(--aio-surface)',
+        borderColor: 'var(--aio-border)',
+        color: 'var(--aio-text)',
+      }}
+    />
   );
 };
 
@@ -1541,23 +1571,10 @@ export const AllInOneDashboardView: React.FC<{
                             className="w-6 h-6 rounded border cursor-pointer bg-transparent p-0"
                             style={{ borderColor: 'var(--aio-border)' }}
                           />
-                          <input
-                            type="text"
-                            value={currentVal.toUpperCase()}
-                            onChange={(e) => {
-                              const raw = e.target.value.startsWith('#') ? e.target.value : `#${e.target.value}`;
-                              if (isValidHex(raw)) {
-                                handleColorChange(key, raw);
-                              }
-                            }}
-                            maxLength={7}
-                            aria-label={`Hex de ${label}`}
-                            className="w-[70px] h-6 px-1.5 rounded border text-[0.68rem] font-mono tabular uppercase"
-                            style={{
-                              background: 'var(--aio-surface)',
-                              borderColor: 'var(--aio-border)',
-                              color: 'var(--aio-text)',
-                            }}
+                          <HexColorInput
+                            value={currentVal}
+                            label={label}
+                            onApply={(hex) => handleColorChange(key, hex)}
                           />
                         </div>
                       </label>

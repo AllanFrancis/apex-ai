@@ -2,9 +2,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import http.client
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import urllib.error
@@ -18,7 +21,10 @@ from src.updater.integrity import (
 )
 from src.version import APP_NAME, GITHUB_RELEASES_API, GITHUB_RELEASES_URL, __version__
 
-_SEMVER_RE = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
+# Ancorada no comeco: "release-2026.12.31" nao e versao. O terceiro numero pode faltar ("v2.2" vale 2.2.0).
+_SEMVER_RE = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?", re.IGNORECASE)
+_UPDATE_DIR_NAME = "ApexAI_Update"
+INCOMPLETE_DOWNLOAD_MESSAGE = "Download incompleto, tente de novo."
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,10 +49,13 @@ class UpdateCheckResult:
 
 
 def parse_semver(version_str: str) -> tuple[int, int, int]:
-    m = _SEMVER_RE.search(version_str or "")
+    """Texto que nao comeca pela versao vale (0, 0, 0): nunca e mais novo que nada, entao nao e oferecido."""
+    if not isinstance(version_str, str):
+        return (0, 0, 0)
+    m = _SEMVER_RE.match(version_str.strip())
     if not m:
         return (0, 0, 0)
-    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
 
 
 def is_newer_version(remote_version: str, current_version: str = __version__) -> bool:
@@ -131,6 +140,34 @@ def check_for_updates(
     )
 
 
+class _TrustedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Confere cada salto: redirecionamento para fora da lista oficial, ou sem https, e recusado antes da conexao."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        if not is_trusted_download_url(newurl):
+            raise ValueError(f"Redirecionamento de download não autorizado: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _receive_to_file(resp, part: Path, on_progress: Callable[[int, int], None] | None) -> None:  # type: ignore[no-untyped-def]
+    total = int(resp.headers.get("Content-Length") or 0)
+    downloaded = 0
+    try:
+        with part.open("wb") as fh:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                fh.write(chunk)
+                downloaded += len(chunk)
+                if on_progress is not None:
+                    on_progress(downloaded, total)
+    except http.client.IncompleteRead as exc:
+        raise RuntimeError(INCOMPLETE_DOWNLOAD_MESSAGE) from exc
+    if total and downloaded != total:
+        raise RuntimeError(INCOMPLETE_DOWNLOAD_MESSAGE)
+
+
 def _download_file(
     url: str,
     dest: Path,
@@ -141,20 +178,34 @@ def _download_file(
     if not is_trusted_download_url(url):
         raise ValueError(f"URL de download não autorizada: {url}")
     dest.parent.mkdir(parents=True, exist_ok=True)
+    # Nome provisorio: quem olhar a pasta so encontra `dest` quando ele chegou inteiro
+    part = dest.with_name(dest.name + ".part")
     req = urllib.request.Request(url, headers={"User-Agent": f"{APP_NAME}/{__version__}"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        total = int(resp.headers.get("Content-Length") or 0)
-        downloaded = 0
-        with dest.open("wb") as fh:
-            while True:
-                chunk = resp.read(65536)
-                if not chunk:
-                    break
-                fh.write(chunk)
-                downloaded += len(chunk)
-                if on_progress is not None:
-                    on_progress(downloaded, total)
+    opener = urllib.request.build_opener(_TrustedRedirectHandler)
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            _receive_to_file(resp, part, on_progress)
+        os.replace(part, dest)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
     return dest
+
+
+def _remove_other_version_dirs(update_root: Path, keep: Path) -> None:
+    """Apaga instaladores de outras versoes: so subpastas diretas de `update_root`, nunca a da versao em curso."""
+    if not update_root.is_dir():
+        return
+    keep_resolved = keep.resolve()
+    for child in update_root.iterdir():
+        if child.is_symlink() or not child.is_dir():
+            continue
+        child_resolved = child.resolve()
+        if child_resolved.parent != update_root.resolve():
+            continue
+        if keep_resolved == child_resolved or child_resolved in keep_resolved.parents:
+            continue
+        shutil.rmtree(child, ignore_errors=True)
 
 
 def download_and_verify_update(
@@ -173,7 +224,12 @@ def download_and_verify_update(
             "Atualização bloqueada por segurança: arquivo 'release_manifest.json' assinado não encontrado."
         )
 
-    out_dir = dest_dir or (Path(tempfile.gettempdir()) / "ApexAI_Update" / release.version)
+    if dest_dir is None:
+        update_root = Path(tempfile.gettempdir()) / _UPDATE_DIR_NAME
+        out_dir = update_root / release.version
+        _remove_other_version_dirs(update_root, keep=out_dir)
+    else:
+        out_dir = dest_dir
     out_dir.mkdir(parents=True, exist_ok=True)
 
     if on_stage:

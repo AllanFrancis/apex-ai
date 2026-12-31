@@ -6,6 +6,7 @@ import asyncio
 from collections import OrderedDict
 from collections.abc import Iterator
 import importlib.util
+import inspect
 import io
 import json
 import logging
@@ -305,7 +306,35 @@ class EdgeTTSClient(BaseTTSClient):
         with self._cache_lock:
             had_cache = bool(self._pcm_cache)
             self._pcm_cache.clear()
-        return had_cache
+        return self.close() or had_cache
+
+    def close(self, timeout: float = 1.0) -> bool:
+        """Encerra o laco e a thread da Edge; a proxima fala cria outros. Devolve se havia o que encerrar."""
+        with self._loop_lock:
+            loop, thread, connector = self._loop, self._loop_thread, self._connector
+            self._loop = self._loop_thread = self._connector = None
+        if loop is None or thread is None or not thread.is_alive():
+            return False
+
+        async def _shutdown() -> None:
+            # Sintese em andamento termina antes: cancelar derrubaria quem espera o resultado.
+            pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            try:
+                if connector is not None and not getattr(connector, "closed", True):
+                    closing = connector.close()
+                    if inspect.isawaitable(closing):
+                        await closing
+            finally:
+                loop.stop()
+
+        try:
+            asyncio.run_coroutine_threadsafe(_shutdown(), loop)
+        except RuntimeError:  # laco ja fechado
+            return False
+        thread.join(timeout=timeout)
+        return True
 
     def _ensure_loop(self) -> asyncio.AbstractEventLoop:
         with self._loop_lock:
@@ -317,7 +346,10 @@ class EdgeTTSClient(BaseTTSClient):
             def _runner() -> None:
                 asyncio.set_event_loop(loop)
                 ready.set()
-                loop.run_forever()
+                try:
+                    loop.run_forever()
+                finally:
+                    loop.close()
 
             t = threading.Thread(target=_runner, name="EdgeTTSLoop", daemon=True)
             t.start()

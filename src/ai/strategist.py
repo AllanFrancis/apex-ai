@@ -22,10 +22,13 @@ from src.actions.pit_controller import PitController
 from src.ai.env_config import (
     api_key_id,
     get_env_api_keys,
+    is_malformed_api_key,
     is_valid_api_key,
+    MALFORMED_API_KEY_MESSAGE,
     mask_api_key,
     normalize_api_key,
     normalize_api_keys,
+    redact_api_keys,
 )
 from src.ai.providers import (
     OpenAICompatClient,
@@ -285,6 +288,7 @@ class RaceStrategist:
         self._provider_runtime: dict[str, dict[str, Any]] = {}
         # (pid, chave, modelo) -> (fim da espera, tipo, mensagem); "" vale para qualquer chave/modelo
         self._blocks: dict[AISlot, tuple[float, str, str]] = {}
+        self._session_epoch = 0  # sobe a cada clear_history; protegido por _history_lock
 
         for pid, spec in PROVIDER_MAP.items():
             raw_cfg = (providers_config or {}).get(pid) if isinstance(providers_config, dict) else None
@@ -328,6 +332,7 @@ class RaceStrategist:
 
     def clear_history(self) -> None:
         with self._history_lock:
+            self._session_epoch += 1  # pergunta que comecou antes daqui nao grava turno depois
             self._history.clear()
             self._last_radio_callout = None
 
@@ -363,10 +368,19 @@ class RaceStrategist:
             return str(callout["text"])
         return None
 
-    def _record_turn(self, state: RaceState, question: str, reply: str, actions: list[str]) -> None:
+    def _record_turn(
+        self,
+        state: RaceState,
+        question: str,
+        reply: str,
+        actions: list[str],
+        session_epoch: int | None = None,
+    ) -> None:
         if self.max_history_turns <= 0:
             return
         with self._history_lock:
+            if session_epoch is not None and session_epoch != self._session_epoch:
+                return  # a sessao trocou enquanto a pergunta era respondida
             self._history.append(
                 {
                     "ts": time.monotonic(),
@@ -454,7 +468,7 @@ class RaceStrategist:
                         cur["model"] = normalize_provider_model(pid, str(patch["model"]).strip())
                     if pid == "ollama" and "base_url" in patch:
                         cur["base_url"] = validate_ollama_base_url(patch.get("base_url"))
-                    else:
+                    elif pid != "ollama":  # Ollama sem base_url no pedido mantem o endereco configurado
                         cur["base_url"] = spec.base_url
                     self._clear_blocks_unlocked(pid)
                     self._provider_runtime[pid]["cooldown_until"] = 0.0
@@ -574,10 +588,18 @@ class RaceStrategist:
             self._last_model_used = model
             self._last_api_error = None
 
+    def _known_keys(self, *extra: str | None) -> list[str]:
+        with self._client_lock:
+            return [k for keys in self._provider_keys.values() for k in keys] + [k for k in extra if k]
+
+    def _redact(self, text: object, *extra: str | None) -> str:
+        """Texto de erro pronto para log, print e interface: chave conhecida so aparece mascarada."""
+        return redact_api_keys(text, self._known_keys(*extra))
+
     def _record_provider_failure(self, slot: AISlot, exc: Exception) -> tuple[str, str]:
         pid = slot.pid
         spec = PROVIDER_MAP[pid]
-        kind, friendly, cooldown_sec = classify_provider_error(spec.name, exc)
+        kind, friendly, cooldown_sec = classify_provider_error(spec.name, exc, self._known_keys(slot.key))
         scope = failure_scope(spec, kind, exc)
         blocked = AISlot(
             pid,
@@ -896,6 +918,8 @@ class RaceStrategist:
     ) -> StrategyResponse:
         """Processa comando/consulta factual localmente (< 2 ms) ou consulta Gemini Flash com streaming."""
         t0 = time.monotonic()
+        with self._history_lock:
+            session_epoch = self._session_epoch
 
         routed = self._router.try_handle_local(
             question,
@@ -911,7 +935,7 @@ class RaceStrategist:
         )
         if routed.handled:
             latency_ms = int((time.monotonic() - t0) * 1000)
-            self._record_turn(state, question, routed.reply, routed.executed_descriptions)
+            self._record_turn(state, question, routed.reply, routed.executed_descriptions, session_epoch)
             self._speak_if_needed(routed.reply, speak, on_audio_ready=on_audio_ready)
             return StrategyResponse(
                 text=routed.reply,
@@ -924,7 +948,7 @@ class RaceStrategist:
         factual = self._router.try_handle_factual_query(question, state)
         if factual.handled:
             latency_ms = int((time.monotonic() - t0) * 1000)
-            self._record_turn(state, question, factual.reply, [])
+            self._record_turn(state, question, factual.reply, [], session_epoch)
             self._speak_if_needed(factual.reply, speak, on_audio_ready=on_audio_ready)
             return StrategyResponse(
                 text=factual.reply,
@@ -987,7 +1011,7 @@ class RaceStrategist:
                     else:
                         non_fatal_seen = True
                     failed = (self._describe_slot(slot), kind)
-                    last_failure = (spec.name, exc, friendly)
+                    last_failure = (spec.name, self._redact(exc, slot.key), friendly)
             else:
                 if failed is not None:
                     logger.warning("Falha na API %s (%s). Usando fallback local.", *last_failure[:2])
@@ -1005,7 +1029,7 @@ class RaceStrategist:
             # Fora do laco: erro ao executar nao e falha do provedor, e outro provedor repetiria a acao
             text, executed_actions = self._apply_ai_actions(text, raw_actions, state)
 
-        self._record_turn(state, question, text, executed_actions)
+        self._record_turn(state, question, text, executed_actions, session_epoch)
         latency_ms = int((time.monotonic() - t0) * 1000)
         self._speak_if_needed(text, speak, on_audio_ready=on_audio_ready)
 
@@ -1178,6 +1202,8 @@ class RaceStrategist:
                 keys = [k for k in keys if api_key_id(k) == key_id]
             stored_key = keys[0] if keys else ""
 
+        if is_malformed_api_key(api_key):
+            return {"ok": False, "provider": pid, "latency_ms": 0, "error": f"Chave de API {MALFORMED_API_KEY_MESSAGE}"}
         eff_key = normalize_api_key(api_key) if api_key is not None and normalize_api_key(api_key) else stored_key
         eff_model = normalize_provider_model(pid, str(model or cur_cfg.get("model") or spec.default_model).strip() or spec.default_model)
         eff_base_url = validate_ollama_base_url(base_url or cur_cfg.get("base_url")) if pid == "ollama" else spec.base_url
@@ -1226,7 +1252,7 @@ class RaceStrategist:
             }
         except Exception as exc:
             dt_ms = int((time.monotonic() - t0) * 1000)
-            _, friendly, _ = classify_provider_error(spec.name, exc)
+            _, friendly, _ = classify_provider_error(spec.name, exc, self._known_keys(eff_key))
             return {
                 "ok": False,
                 "provider": pid,
@@ -1583,7 +1609,9 @@ class RaceStrategist:
                         fatal_errors.append(friendly)
                     else:
                         non_fatal_seen = True
-                    logger.warning("Falha ao gerar debriefing %s (%s). Tentando fallback.", spec.name, exc)
+                    logger.warning(
+                        "Falha ao gerar debriefing %s (%s). Tentando fallback.", spec.name, self._redact(exc, slot.key)
+                    )
             if fatal_errors and not non_fatal_seen:
                 with self._client_lock:
                     self._last_api_error = fatal_errors[0]

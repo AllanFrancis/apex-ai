@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
@@ -53,6 +54,88 @@ def _safe_class_color(raw: str | None) -> QColor:
     if not c.isValid():
         return QColor("#38bdf8")
     return c
+
+
+# Piso da escala interna: o overlay flutuante (nao compacto) encolhe junto com a janela ate a
+# escala 0,75 do usuario; so o painel compacto da janela principal mantem o piso legivel antigo.
+_OVERLAY_MIN_SCALE = 0.50
+
+
+def standings_metrics(w: float, compact: bool = False) -> tuple[bool, float, float, float, float, float]:
+    """Medidas do Standings para a largura dada: (narrow, scale, top_h, row_h, sub_h, cls_hdr_h)."""
+    if compact:
+        narrow = w < 490.0
+        scale = max(0.88, min(1.48, w / 650.0)) if not narrow else 0.88
+    else:
+        narrow = False
+        scale = max(_OVERLAY_MIN_SCALE, min(1.48, w / 650.0))
+    if narrow:
+        return True, scale, 22.0, 22.0, 19.5, 18.0
+    return False, scale, float(round(25.0 * scale)), float(round(25.5 * scale)), float(round(22.0 * scale)), float(round(21.0 * scale))
+
+
+def standings_height_for_rows(w: float, rows: int, compact: bool = False) -> int:
+    """Altura minima do widget para caber `rows` linhas numa classe so (a mesma conta do paintEvent)."""
+    _narrow, _scale, top_h, row_h, sub_h, _cls = standings_metrics(w, compact)
+    return int(math.ceil(top_h + sub_h + 4.0 + max(1, int(rows)) * row_h))
+
+
+def relative_metrics(w: float, compact: bool = False) -> tuple[bool, float, float, float, float]:
+    """Medidas do Relative para a largura dada: (narrow, scale, hdr_h, ftr_h, row_h)."""
+    if compact:
+        narrow = w < 460.0
+        scale = max(0.90, min(1.50, w / 540.0)) if not narrow else 0.90
+    else:
+        narrow = False
+        scale = max(_OVERLAY_MIN_SCALE, min(1.50, w / 540.0))
+    if narrow:
+        return True, scale, 22.0, 20.0, 22.5
+    return False, scale, float(round(25.0 * scale)), float(round(24.0 * scale)), float(round(26.0 * scale))
+
+
+def relative_height_for_side(w: float, cars_each_side: int, compact: bool = False) -> int:
+    """Altura minima do widget para caber o piloto e `cars_each_side` carros de cada lado."""
+    _narrow, _scale, hdr_h, ftr_h, row_h = relative_metrics(w, compact)
+    return int(math.ceil(hdr_h + ftr_h + (max(1, int(cars_each_side)) * 2 + 1) * row_h))
+
+
+def fit_multiclass_items(
+    items: list[RivalInfo | dict[str, object] | None],
+    avail_h: float,
+    row_h: float,
+    hdr_h: float,
+) -> list[RivalInfo | dict[str, object] | None]:
+    """Corta o que nao cabe em `avail_h` sem tirar o piloto: saem primeiro, do fim para o comeco,
+    as linhas das outras classes; depois as da classe dele; o cabecalho de classe vazia sai junto."""
+    groups: list[tuple[dict[str, object], list[RivalInfo]]] = []
+    for it in items:
+        if isinstance(it, dict):
+            groups.append((it, []))
+        elif isinstance(it, RivalInfo) and groups:
+            groups[-1][1].append(it)
+
+    def _height() -> float:
+        return sum(hdr_h + len(rows) * row_h for _h, rows in groups if rows)
+
+    def _drop_last(player_class: bool) -> bool:
+        for _hdr, rows in reversed(groups):
+            if any(r.is_player for r in rows) != player_class:
+                continue
+            for i in range(len(rows) - 1, -1, -1):
+                if not rows[i].is_player:
+                    del rows[i]
+                    return True
+        return False
+
+    while _height() > avail_h + 1.0:
+        if not (_drop_last(False) or _drop_last(True)):
+            break
+    out: list[RivalInfo | dict[str, object] | None] = []
+    for hdr, rows in groups:
+        if rows:
+            out.append(hdr)
+            out.extend(rows)
+    return out
 
 
 class Bo2StandingsWidget(QWidget):
@@ -172,10 +255,7 @@ class Bo2StandingsWidget(QWidget):
         w, h = float(self.width()), float(self.height())
         state = self._state
 
-        narrow = w < 490.0
-        scale = max(0.88, min(1.48, w / 650.0)) if not narrow else 0.88
-        top_h = round(25.0 * scale) if not narrow else 22.0
-        row_h = round(25.5 * scale) if not narrow else 22.0
+        narrow, scale, top_h, row_h, sub_single_h, cls_hdr_base_h = standings_metrics(w, self._compact)
 
         if state is None or not state.standings:
             p.fillRect(QRectF(0, 0, w, h), QColor(10, 12, 16, 246))
@@ -187,16 +267,18 @@ class Bo2StandingsWidget(QWidget):
         standings = state.standings
         n_classes = len({e.car_class_id for e in standings})
         is_multiclass = n_classes > 1
-        sub_h = 0.0 if is_multiclass else (round(22.0 * scale) if not narrow else 19.5)
-        cls_hdr_h = (round(21.0 * scale) if not narrow else 18.0) if is_multiclass else 0.0
+        sub_h = 0.0 if is_multiclass else sub_single_h
+        cls_hdr_h = cls_hdr_base_h if is_multiclass else 0.0
         usable_h = max(row_h, h - top_h - sub_h - 4 - (n_classes * cls_hdr_h if is_multiclass else 0.0))
-        avail_rows = max(4, int(usable_h // row_h))
+        # Sem piso: prometer linha que nao cabe faz o laco cortar o fim da lista, onde pode estar o piloto.
+        avail_rows = max(1, int(usable_h // row_h))
         effective_max = min(max(self._max_rows, 14), avail_rows) if self._compact else min(self._max_rows, avail_rows)
-        rows = (
-            self._build_multiclass_items(standings, effective_max)
-            if is_multiclass
-            else list(self._select_rows(standings, effective_max))
-        )
+        if is_multiclass:
+            rows = fit_multiclass_items(
+                self._build_multiclass_items(standings, effective_max), h - top_h - 1.0, row_h, cls_hdr_h
+            )
+        else:
+            rows = list(self._select_rows(standings, effective_max))
 
         # Fundo obsidian de alto contraste + barra de sessao
         p.fillRect(QRectF(0, 0, w, top_h), QColor(8, 10, 14, 250))
@@ -523,11 +605,7 @@ class Bo2RelativeWidget(QWidget):
         w, h = float(self.width()), float(self.height())
         state = self._state
 
-        narrow = w < 460.0
-        scale = max(0.90, min(1.50, w / 540.0)) if not narrow else 0.90
-        hdr_h = round(25.0 * scale) if not narrow else 22.0
-        ftr_h = round(24.0 * scale) if not narrow else 20.0
-        row_h = round(26.0 * scale) if not narrow else 22.5
+        narrow, scale, hdr_h, ftr_h, row_h = relative_metrics(w, self._compact)
 
         if state is None or not state.relative:
             p.fillRect(QRectF(0, 0, w, h), QColor(14, 16, 20, 236))

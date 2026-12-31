@@ -128,8 +128,6 @@ class ForzaRadarWidget(QWidget):
 
     def set_state(self, state: RaceState) -> None:
         self._state = state
-        if self._preview_mode:
-            return
         if not state.connected or not state.is_on_track:
             sig: tuple = ("hidden",)
         else:
@@ -244,20 +242,27 @@ class ForzaRadarWidget(QWidget):
         p.setBrush(grad)
         p.drawPath(path)
 
-    def paintEvent(self, _event) -> None:
-        if self._preview_mode:
-            blips = [
-                RadarCarBlip(side="left", lane_idx=1, gap_sec=0.06, severity="danger"),
-                RadarCarBlip(side="right", lane_idx=1, gap_sec=0.14, severity="near"),
-            ]
-            wl, wr, dl, dr = True, True, True, False
-        else:
-            st = self._state
-            if st is None or not st.connected or not st.is_on_track:
-                return
+    def _scene_to_draw(self) -> tuple[list[RadarCarBlip], bool, bool, bool, bool] | None:
+        """O que o radar desenha agora. Destravado, os carros de exemplo so entram quando falta
+        o dado real: desconectado, fora da pista ou sem trafego."""
+        st = self._state
+        if st is not None and st.connected and st.is_on_track:
             blips, wl, wr, dl, dr = compute_radar_blips(st)
-            if not (blips or wl or wr):
-                return
+            if blips or wl or wr:
+                return blips, wl, wr, dl, dr
+        if not self._preview_mode:
+            return None
+        sample = [
+            RadarCarBlip(side="left", lane_idx=1, gap_sec=0.06, severity="danger"),
+            RadarCarBlip(side="right", lane_idx=1, gap_sec=0.14, severity="near"),
+        ]
+        return sample, True, True, True, False
+
+    def paintEvent(self, _event) -> None:
+        scene = self._scene_to_draw()
+        if scene is None:
+            return
+        blips, wl, wr, dl, dr = scene
 
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)

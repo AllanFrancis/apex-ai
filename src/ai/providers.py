@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 import json
 import re
@@ -11,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 import requests
 
 from src.actions.command_router import asks_for_action
+from src.ai.env_config import redact_api_keys
 
 
 @dataclass(frozen=True, slots=True)
@@ -433,8 +435,12 @@ def failure_scope(spec: ProviderSpec, kind: str, exc: Exception) -> str:
     return "model"
 
 
-def classify_provider_error(provider_name: str, exc: Exception) -> tuple[str, str, float]:
+def classify_provider_error(
+    provider_name: str, exc: Exception, known_keys: Iterable[str | None] = ()
+) -> tuple[str, str, float]:
     """Classifica erro como ('fatal'|'rate_limit'|'transient'|'other', msg_amigavel, cooldown_sec).
+
+    `known_keys`: chaves que, se aparecerem no texto do erro, saem mascaradas na mensagem.
 
     O codigo HTTP decide; o texto so desempata casos que o codigo nao distingue, pois o corpo
     pode conter numeros ("Used 5401") e termos ("billing") sem relacao com a causa.
@@ -516,7 +522,8 @@ def classify_provider_error(provider_name: str, exc: Exception) -> tuple[str, st
             f"{provider_name} temporariamente indisponível ou lento.",
             20.0,
         )
-    excerpt = " ".join(str(exc or "").split())[:140]
+    # Mascara antes de cortar: o corte no meio deixaria um pedaco da chave sem casar com ela
+    excerpt = " ".join(redact_api_keys(exc or "", known_keys).split())[:140]
     return ("other", f"Falha em {provider_name}: {excerpt}", 15.0)
 
 

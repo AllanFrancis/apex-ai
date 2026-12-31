@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Check, Copy, Eye, Lock, RotateCcw, Unlock } from 'lucide-react';
 import type { ApexState } from '../types/telemetry';
+import { useHeldSlider } from '../components/VoiceOrbDock';
 
 const OVERLAY_LIST: Array<{ id: string; title: string; desc: string }> = [
   { id: 'standings', title: 'Standings BO2', desc: 'Grid com bandeiras, logos das marcas e ±iRating' },
@@ -22,10 +23,17 @@ export const OverlaysObsView: React.FC<{
 }> = ({ state, onPatchSettings }) => {
   const ov = state?.overlays ?? {};
   const locked = Boolean(ov.locked ?? true);
-  const scale = Number(ov.scale ?? 1.0);
-  const opacity = Number(ov.opacity ?? 0.95);
-  const standingsRows = Number(ov.standings_rows ?? 10);
-  const relativeSide = Number(ov.relative_each_side ?? 4);
+  // Rascunho local com espera: um envio por parada do arrasto, e o polegar não volta a cada resposta
+  const sendOverlay = (key: string) => (value: number) =>
+    onPatchSettings({ overlays: { [key]: value }, _silent: true });
+  const scaleSlider = useHeldSlider(Number(ov.scale ?? 1.0), sendOverlay('scale'));
+  const opacitySlider = useHeldSlider(Number(ov.opacity ?? 0.95), sendOverlay('opacity'));
+  const rowsSlider = useHeldSlider(Number(ov.standings_rows ?? 10), sendOverlay('standings_rows'));
+  const sideSlider = useHeldSlider(Number(ov.relative_each_side ?? 4), sendOverlay('relative_each_side'));
+  const scale = scaleSlider.value;
+  const opacity = opacitySlider.value;
+  const standingsRows = rowsSlider.value;
+  const relativeSide = sideSlider.value;
   const obsEnabled = Boolean(state?.obs.enabled ?? false);
   const obsPort = Number(state?.obs.port ?? 4747);
   const obsPreview = Boolean(state?.obs.preview_mode ?? false);
@@ -151,7 +159,8 @@ export const OverlaysObsView: React.FC<{
             max={1.5}
             step={0.05}
             value={scale}
-            onChange={(e) => onPatchSettings({ overlays: { scale: Number(e.target.value) }, _silent: true })}
+            onPointerDown={scaleSlider.dragStart}
+            onChange={(e) => scaleSlider.change(Number(e.target.value))}
             className="w-full accent-sky-500"
           />
         </label>
@@ -168,7 +177,8 @@ export const OverlaysObsView: React.FC<{
             max={1.0}
             step={0.05}
             value={opacity}
-            onChange={(e) => onPatchSettings({ overlays: { opacity: Number(e.target.value) }, _silent: true })}
+            onPointerDown={opacitySlider.dragStart}
+            onChange={(e) => opacitySlider.change(Number(e.target.value))}
             className="w-full accent-sky-500"
           />
         </label>
@@ -185,9 +195,8 @@ export const OverlaysObsView: React.FC<{
             max={20}
             step={1}
             value={standingsRows}
-            onChange={(e) =>
-              onPatchSettings({ overlays: { standings_rows: Number(e.target.value) }, _silent: true })
-            }
+            onPointerDown={rowsSlider.dragStart}
+            onChange={(e) => rowsSlider.change(Number(e.target.value))}
             className="w-full accent-sky-500"
           />
         </label>
@@ -204,9 +213,8 @@ export const OverlaysObsView: React.FC<{
             max={6}
             step={1}
             value={relativeSide}
-            onChange={(e) =>
-              onPatchSettings({ overlays: { relative_each_side: Number(e.target.value) }, _silent: true })
-            }
+            onPointerDown={sideSlider.dragStart}
+            onChange={(e) => sideSlider.change(Number(e.target.value))}
             className="w-full accent-sky-500"
           />
         </label>

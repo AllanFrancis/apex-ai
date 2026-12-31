@@ -258,6 +258,7 @@ class _DesktopV2TrayController:
         self._form = getattr(window, "native", None)
         if self._form is None or os.name != "nt":
             self.tray_available = False
+            self._show_window_without_tray()
             return
 
         try:
@@ -348,6 +349,24 @@ class _DesktopV2TrayController:
         except Exception as exc:
             logger.warning("Nao foi possivel inicializar icone da bandeja WinForms: %s", exc)
             self.tray_available = False
+            self._show_window_without_tray()
+
+    def _show_window_without_tray(self) -> None:
+        """Sem icone na bandeja nao ha por onde reabrir: a janela que nasceria escondida aparece."""
+        if not self.start_minimized:
+            return
+        window = self._window
+        # O pywebview le `hidden` logo depois do before_show para decidir se mostra a janela
+        try:
+            window.hidden = False
+        except Exception as exc:
+            logger.debug("Falha ao desmarcar janela escondida: %s", exc)
+        form = self._form
+        try:
+            if form is not None and not form.IsDisposed and not form.Visible:
+                form.Show()
+        except Exception as exc:
+            logger.debug("Falha ao mostrar janela sem bandeja: %s", exc)
 
     def restore_window(self) -> None:
         def _do_restore() -> None:

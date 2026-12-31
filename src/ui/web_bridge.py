@@ -5,7 +5,9 @@ from collections import OrderedDict, deque
 from collections.abc import Callable
 import hmac
 import io
+import json
 import logging
+import math
 from pathlib import Path
 import socket
 import threading
@@ -212,6 +214,52 @@ _LAN_CONTROL_ROUTES: set[tuple[str, str]] = {
 }
 
 
+_WS_SEND_TIMEOUT_SEC = 1.0
+_BUILD_ERROR_LOG_EVERY_SEC = 30.0
+_BAD_JSON = "JSON inválido"
+_BAD_BODY = "Payload deve ser objeto JSON"
+
+
+def _bad_request(error: str) -> web.Response:
+    return web.json_response({"ok": False, "error": error}, status=400)
+
+
+async def _read_json_object(request: web.Request) -> dict[str, Any] | web.Response:
+    """Corpo JSON que tem de ser objeto; qualquer outra coisa vira a resposta 400 pronta."""
+    try:
+        body = await request.json()
+    except Exception:
+        return _bad_request(_BAD_JSON)
+    if not isinstance(body, dict):
+        return _bad_request(_BAD_BODY)
+    return body
+
+
+def _text_field(body: dict[str, Any], key: str) -> str | None:
+    """Texto do campo, vazio se faltar; None quando veio com outro tipo."""
+    value = body.get(key, "")
+    return value.strip() if isinstance(value, str) else None
+
+
+def _local_port_of(transport: Any) -> int | None:
+    """Porta local por onde a conexao entrou (a do listener que a aceitou)."""
+    if transport is None:
+        return None
+    try:
+        sockname = transport.get_extra_info("sockname")
+        return int(sockname[1]) if sockname else None
+    except Exception:
+        return None
+
+
+def _abort_transport(transport: Any) -> None:
+    try:
+        if transport is not None and not transport.is_closing():
+            transport.abort()
+    except Exception:
+        pass
+
+
 def _safe_frontend_dist() -> Path:
     return get_resource_path("frontend", "dist")
 
@@ -287,6 +335,11 @@ class WebUIBridge:
         self._help_audio_lock = threading.Lock()
 
         self._ws_clients: set[web.WebSocketResponse] = set()
+        self._ws_transports: dict[web.WebSocketResponse, Any] = {}
+        self._ws_send_tasks: dict[web.WebSocketResponse, asyncio.Task[None]] = {}
+        self._lan_transports: set[Any] = set()
+        self._closed_lan_ports: set[int] = set()
+        self._build_error_log: dict[str, float] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._runner: web.AppRunner | None = None
         self._lan_site: web.TCPSite | None = None
@@ -683,9 +736,7 @@ class WebUIBridge:
             "crash_seq": crash[0] if crash is not None else 0,
             "wheel_info": {
                 "detected": detect_connected_wheel(),
-                "active_model": resolve_wheel_model(
-                    (((pub_cfg.get("overlays") or {}).get("inputs") or {}).get("wheel_model"))
-                ),
+                "active_model": resolve_wheel_model(self._wheel_model_setting(pub_cfg)),
                 "catalog": list_wheel_catalog_dicts(),
             },
             "obs": {
@@ -694,6 +745,12 @@ class WebUIBridge:
                 "specs": obs_specs,
             },
         }
+
+    @staticmethod
+    def _wheel_model_setting(pub_cfg: dict[str, Any]) -> Any:
+        overlays = pub_cfg.get("overlays")
+        inputs = overlays.get("inputs") if isinstance(overlays, dict) else None
+        return inputs.get("wheel_model") if isinstance(inputs, dict) else None
 
     def _get_companion_cfg(self) -> dict[str, Any]:
         if hasattr(self.app, "get_companion_settings"):
@@ -750,14 +807,18 @@ class WebUIBridge:
 
         need_stop = cur_site is not None and (not want_enabled or cur_port != want_port)
         if need_stop and cur_site is not None:
-            try:
-                await cur_site.stop()
-            except Exception as exc:
-                logger.warning("Falha ao parar listener LAN do Companion: %s", exc)
+            # Primeiro a porta deixa de valer (o middleware passa a recusar), depois caem as conexoes abertas
             with self._lan_lock:
                 self._lan_site = None
                 self._lan_port = None
                 self._lan_error = ""
+                if cur_port is not None and cur_port != self.port:
+                    self._closed_lan_ports.add(cur_port)
+            try:
+                await cur_site.stop()
+            except Exception as exc:
+                logger.warning("Falha ao parar listener LAN do Companion: %s", exc)
+            self._drop_lan_connections()
             cur_site = None
 
         if want_enabled and cur_site is None:
@@ -768,6 +829,7 @@ class WebUIBridge:
                     self._lan_site = new_site
                     self._lan_port = want_port
                     self._lan_error = ""
+                    self._closed_lan_ports.discard(want_port)
                 logger.info("Companion LAN ativo em http://%s:%d/dash", detect_lan_ip(), want_port)
             except OSError as exc:
                 msg = f"Porta {want_port} indisponível: {exc}"
@@ -781,6 +843,32 @@ class WebUIBridge:
                 self._lan_error = ""
 
         return self.build_companion_info(is_loopback=True)
+
+    def _drop_lan_connections(self) -> None:
+        """Fecha o que entrou pela rede: parar o site so fecha a escuta, WebSocket e keep-alive seguiriam atendidos."""
+        for transport in list(self._lan_transports):
+            _abort_transport(transport)
+        self._lan_transports.clear()
+        for ws, transport in list(self._ws_transports.items()):
+            port = _local_port_of(transport)
+            if port is not None and port != self.port:
+                self._drop_ws_client(ws)
+
+    def _came_by_closed_lan_port(self, request: web.Request) -> bool:
+        """Pedido que chegou por uma porta do Companion ja fechada; os da porta ativa ficam registrados."""
+        transport = request.transport
+        port = _local_port_of(transport)
+        if port is None or port == self.port:
+            return False
+        with self._lan_lock:
+            active_port = self._lan_port
+            was_closed = port in self._closed_lan_ports
+        if port != active_port:
+            return was_closed
+        if transport not in self._lan_transports:
+            self._lan_transports = {t for t in self._lan_transports if not t.is_closing()}
+            self._lan_transports.add(transport)
+        return False
 
     def sync_companion_site(self) -> dict[str, Any]:
         loop = self._loop
@@ -796,6 +884,11 @@ class WebUIBridge:
 
     @web.middleware
     async def _lan_security_middleware(self, request: web.Request, handler: Any) -> web.StreamResponse:
+        if self._came_by_closed_lan_port(request):
+            refused = web.json_response({"ok": False, "error": "Companion desligado."}, status=403)
+            refused.force_close()
+            return refused
+
         if is_loopback_remote(request.remote):
             return await handler(request)
 
@@ -884,7 +977,8 @@ class WebUIBridge:
 
     async def _handle_companion_regenerate_pin(self, _request: web.Request) -> web.Response:
         if hasattr(self.app, "regenerate_companion_pin"):
-            self.app.regenerate_companion_pin()
+            loop = asyncio.get_running_loop()
+            await loop.run_in_executor(None, self.app.regenerate_companion_pin)
         return web.json_response({"ok": True, **self.build_companion_info(is_loopback=True)})
 
     async def _handle_spa(self, request: web.Request) -> web.StreamResponse:
@@ -913,38 +1007,53 @@ class WebUIBridge:
     async def _handle_ws(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=20.0)
         await ws.prepare(request)
+        self._ws_transports[ws] = request.transport
         self._ws_clients.add(ws)
         try:
-            await ws.send_json(self.build_state_payload())
-            await ws.send_json(self.build_fast_payload())
+            # Sem estado agora (erro ao montar), a conexao fica: o laco manda o proximo quadro
+            self._send_frames(ws, self._build_frames(send_state=True, state_first=True))
             async for _msg in ws:
                 pass
         finally:
-            self._ws_clients.discard(ws)
+            self._forget_ws_client(ws)
         return ws
 
     async def _handle_get_state(self, _request: web.Request) -> web.Response:
         return web.json_response(self.build_state_payload())
 
     async def _handle_command(self, request: web.Request) -> web.Response:
-        try:
-            body = await request.json()
-        except Exception:
-            return web.json_response({"ok": False, "error": "JSON inválido"}, status=400)
-        text = str(body.get("text") or "").strip()
+        body = await _read_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        text = _text_field(body, "text")
+        if text is None:
+            return _bad_request("Texto deve ser uma frase")
         if not text:
-            return web.json_response({"ok": False, "error": "Texto vazio"}, status=400)
+            return _bad_request("Texto vazio")
         self.app._add_feed("pilot", "PILOTO", text)
         loop = asyncio.get_running_loop()
         await loop.run_in_executor(None, lambda: self.app.handle_command(text))
         return web.json_response({"ok": True, "state": self.build_state_payload()})
 
     async def _handle_pit(self, request: web.Request) -> web.Response:
-        try:
-            body = await request.json()
-        except Exception:
-            return web.json_response({"ok": False, "error": "JSON inválido"}, status=400)
-        action = str(body.get("action") or "").strip().lower()
+        body = await _read_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        action = _text_field(body, "action")
+        if action is None:
+            return _bad_request("Ação deve ser texto")
+        action = action.lower()
+        fuel_liters = 0.0
+        macro_idx = 1
+        if action == "fuel":
+            raw_liters = body.get("liters", 0)
+            if isinstance(raw_liters, bool) or not isinstance(raw_liters, (int, float)) or not math.isfinite(raw_liters):
+                return _bad_request("Litros deve ser um número")
+            fuel_liters = float(raw_liters)
+        elif action == "chat":
+            macro_idx = body.get("macro", 1)
+            if isinstance(macro_idx, bool) or not isinstance(macro_idx, int):
+                return _bad_request("Macro deve ser um número inteiro de 1 a 15")
         state = self.app.latest_state
         pit = self.app.pit
 
@@ -960,10 +1069,9 @@ class WebUIBridge:
                     return f"Combustível automático ajustado para {liters:.0f} L."
                 return "Ainda sem média por volta."
             if action == "fuel":
-                liters = float(body.get("liters", 0))
-                pit.set_fuel(liters)
+                pit.set_fuel(fuel_liters)
                 self.app.auto_fuel.notify_manual_override()
-                return f"Combustível ajustado para {liters:.0f} L."
+                return f"Combustível ajustado para {fuel_liters:.0f} L."
             if action == "tires_all":
                 pit.change_all_tires()
                 return "Troca dos 4 pneus ativada."
@@ -987,10 +1095,9 @@ class WebUIBridge:
                 pit.send_chat_macro(1)
                 return "Macro #1 (Entrando Box) enviada."
             if action == "chat":
-                idx = int(body.get("macro", 1))
-                if 1 <= idx <= 15:
-                    pit.send_chat_macro(idx)
-                    return f"Macro de chat #{idx} enviada."
+                if 1 <= macro_idx <= 15:
+                    pit.send_chat_macro(macro_idx)
+                    return f"Macro de chat #{macro_idx} enviada."
             raise ValueError(f"Ação desconhecida: {action}")
 
         loop = asyncio.get_running_loop()
@@ -1007,22 +1114,34 @@ class WebUIBridge:
         if voice is None:
             return web.json_response({"ok": False, "error": "Microfone indisponível"}, status=400)
         want_on = not voice.is_running
-        self.app.apply_settings_update({"voice": {"enabled": want_on}, "_silent": True})
+        loop = asyncio.get_running_loop()
+        try:
+            await loop.run_in_executor(
+                None, lambda: self.app.apply_settings_update({"voice": {"enabled": want_on}, "_silent": True})
+            )
+        except (ValueError, TypeError) as exc:
+            return _bad_request(str(exc))
         return web.json_response({"ok": True, "enabled": voice.is_running})
 
     async def _handle_get_settings(self, _request: web.Request) -> web.Response:
         return web.json_response(self.app.get_public_settings())
 
     async def _handle_patch_settings(self, request: web.Request) -> web.Response:
-        try:
-            patch = await request.json()
-        except Exception:
-            return web.json_response({"ok": False, "error": "JSON inválido"}, status=400)
-        if not isinstance(patch, dict):
-            return web.json_response({"ok": False, "error": "Payload deve ser objeto JSON"}, status=400)
+        patch = await _read_json_object(request)
+        if isinstance(patch, web.Response):
+            return patch
         loop = asyncio.get_running_loop()
-        updated = await loop.run_in_executor(None, lambda: self.app.apply_settings_update(patch))
-        return web.json_response({"ok": True, "settings": updated})
+        try:
+            updated = await loop.run_in_executor(None, lambda: self.app.apply_settings_update(patch))
+        except (ValueError, TypeError) as exc:
+            # O app confere tudo antes de aplicar: entrada com tipo errado nao muda nada
+            return _bad_request(str(exc) or "Configuração inválida")
+        body: dict[str, Any] = {"ok": True, "settings": updated}
+        warning = getattr(self.app, "last_settings_warning", None)
+        if isinstance(warning, str) and warning:
+            # Salvou em parte (ex.: o .env nao gravou): a tela nao pode anunciar tudo como salvo
+            body["warning"] = warning
+        return web.json_response(body)
 
     async def _handle_devices(self, _request: web.Request) -> web.Response:
         from src.audio.player import AudioPlayer
@@ -1306,14 +1425,15 @@ class WebUIBridge:
         )
 
     async def _handle_select_voice(self, request: web.Request) -> web.Response:
-        try:
-            body = await request.json()
-        except Exception:
-            return web.json_response({"ok": False, "error": "JSON inválido"}, status=400)
-        voice_id = str(body.get("voice_id") or "").strip()
-        preview = bool(body.get("preview", False))
+        body = await _read_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        voice_id = _text_field(body, "voice_id")
+        preview = body.get("preview", False)
         if not voice_id:
-            return web.json_response({"ok": False, "error": "voice_id obrigatório"}, status=400)
+            return _bad_request("voice_id obrigatório")
+        if not isinstance(preview, bool):
+            return _bad_request("preview deve ser verdadeiro ou falso")
         loop = asyncio.get_running_loop()
         try:
             result = await loop.run_in_executor(
@@ -1327,11 +1447,12 @@ class WebUIBridge:
         return web.json_response({**result, "state": self.build_state_payload()})
 
     async def _handle_obs_preview(self, request: web.Request) -> web.Response:
-        try:
-            body = await request.json()
-        except Exception:
-            return web.json_response({"ok": False, "error": "JSON inválido"}, status=400)
-        enabled = bool(body.get("enabled", False))
+        body = await _read_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        enabled = body.get("enabled", False)
+        if not isinstance(enabled, bool):
+            return _bad_request("enabled deve ser verdadeiro ou falso")
         self.app.obs_server.set_preview_mode(enabled)
         return web.json_response({"ok": True, "preview_mode": bool(self.app.obs_server.preview_mode)})
 
@@ -1351,17 +1472,16 @@ class WebUIBridge:
         )
 
     async def _handle_ai_test(self, request: web.Request) -> web.Response:
-        try:
-            body = await request.json()
-        except Exception:
-            return web.json_response({"ok": False, "error": "JSON inválido"}, status=400)
-        provider_id = str(body.get("provider_id") or "").strip().lower()
+        body = await _read_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        provider_id = (_text_field(body, "provider_id") or "").lower()
         api_key = body.get("api_key")
         key_id = body.get("key_id")
         model = body.get("model")
         base_url = body.get("base_url")
         if not provider_id:
-            return web.json_response({"ok": False, "error": "provider_id obrigatório"}, status=400)
+            return _bad_request("provider_id obrigatório")
         loop = asyncio.get_running_loop()
         result = await loop.run_in_executor(
             None,
@@ -1389,48 +1509,94 @@ class WebUIBridge:
         return web.json_response({"ok": False, "mode": "browser", "url": "/allinone"})
 
     async def _handle_open_url(self, request: web.Request) -> web.Response:
-        try:
-            body = await request.json()
-        except Exception:
-            return web.json_response({"ok": False, "error": "JSON inválido"}, status=400)
-        target = str(body.get("url") or "").strip()
+        body = await _read_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        target = _text_field(body, "url") or ""
         if not is_allowed_external_url(target):
             return web.json_response({"ok": False, "error": "URL não autorizada"}, status=400)
         loop = asyncio.get_running_loop()
         await loop.run_in_executor(None, lambda: webbrowser.open(target))
         return web.json_response({"ok": True, "url": target})
 
+    def _log_build_error(self, what: str, exc: Exception) -> None:
+        """Registra o erro sem inundar o log: o mesmo erro, no maximo uma vez a cada 30 s."""
+        key = f"{what}:{type(exc).__name__}:{exc}"
+        now = time.monotonic()
+        last = self._build_error_log.get(key)
+        if last is not None and (now - last) < _BUILD_ERROR_LOG_EVERY_SEC:
+            return
+        if len(self._build_error_log) > 50:
+            self._build_error_log.clear()
+        self._build_error_log[key] = now
+        logger.error("Falha ao montar %s para a interface: %s", what, exc, exc_info=exc)
+
+    def _build_frames(self, *, send_state: bool, state_first: bool = False) -> list[str]:
+        """Quadros ja em texto; o que falhar ao montar e registrado e fica de fora, sem derrubar o laco."""
+        builders: list[tuple[str, Callable[[], dict[str, Any]]]] = [("o quadro rápido", self.build_fast_payload)]
+        if send_state:
+            builders.insert(0 if state_first else 1, ("o estado", self.build_state_payload))
+        frames: list[str] = []
+        for what, build in builders:
+            try:
+                frames.append(json.dumps(build()))
+            except Exception as exc:
+                self._log_build_error(what, exc)
+        return frames
+
+    def _forget_ws_client(self, ws: web.WebSocketResponse) -> None:
+        self._ws_clients.discard(ws)
+        self._ws_transports.pop(ws, None)
+        self._ws_send_tasks.pop(ws, None)
+
+    def _drop_ws_client(self, ws: web.WebSocketResponse) -> None:
+        """Corta a conexao na hora: fechar com educacao esperaria o cliente que nao le."""
+        transport = self._ws_transports.get(ws)
+        self._forget_ws_client(ws)
+        _abort_transport(transport)
+
+    async def _send_with_deadline(self, ws: web.WebSocketResponse, frames: list[str]) -> None:
+        try:
+            async with asyncio.timeout(_WS_SEND_TIMEOUT_SEC):
+                for frame in frames:
+                    await ws.send_str(frame)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            self._drop_ws_client(ws)
+
+    def _send_frames(self, ws: web.WebSocketResponse, frames: list[str]) -> None:
+        """Um envio por cliente de cada vez: quem ainda nao terminou o anterior perde este quadro e nao segura os outros."""
+        if not frames:
+            return
+        if ws.closed:
+            self._forget_ws_client(ws)
+            return
+        pending = self._ws_send_tasks.get(ws)
+        if pending is not None and not pending.done():
+            return
+        self._ws_send_tasks[ws] = asyncio.get_running_loop().create_task(self._send_with_deadline(ws, frames))
+
+    def _broadcast_plan(self, tick: int) -> tuple[float, bool]:
+        connected = bool(self.app.latest_state.connected)
+        if not connected:
+            return 0.5, True
+        if bool(getattr(self.app, "economy_mode", False)):
+            return 0.10, tick % 5 == 0
+        return 0.033, tick % 6 == 0
+
     async def _broadcast_loop(self) -> None:
         tick = 0
         while not self._stop_event.is_set():
-            connected = bool(self.app.latest_state.connected)
-            eco = bool(getattr(self.app, "economy_mode", False))
-            if not connected:
-                sleep_sec = 0.5
-                send_state = True
-            elif eco:
-                sleep_sec = 0.10
-                send_state = (tick % 5 == 0)
-            else:
-                sleep_sec = 0.033
-                send_state = (tick % 6 == 0)
-
-            if self._ws_clients:
-                fast = self.build_fast_payload()
-                state_msg = self.build_state_payload() if send_state else None
-                dead: list[web.WebSocketResponse] = []
-                for ws in list(self._ws_clients):
-                    if ws.closed:
-                        dead.append(ws)
-                        continue
-                    try:
-                        await ws.send_json(fast)
-                        if state_msg is not None:
-                            await ws.send_json(state_msg)
-                    except Exception:
-                        dead.append(ws)
-                for ws in dead:
-                    self._ws_clients.discard(ws)
+            sleep_sec = 0.5
+            try:
+                sleep_sec, send_state = self._broadcast_plan(tick)
+                if self._ws_clients:
+                    frames = self._build_frames(send_state=send_state)
+                    for ws in list(self._ws_clients):
+                        self._send_frames(ws, frames)
+            except Exception as exc:
+                self._log_build_error("o envio", exc)
             tick += 1
             await asyncio.sleep(sleep_sec)
 
@@ -1465,7 +1631,12 @@ class WebUIBridge:
                     loop.run_until_complete(asyncio.wait_for(ws.close(), timeout=0.5))
                 except Exception:
                     pass
+            for task in list(self._ws_send_tasks.values()):
+                task.cancel()
             self._ws_clients.clear()
+            self._ws_transports.clear()
+            self._ws_send_tasks.clear()
+            self._lan_transports.clear()
             with self._lan_lock:
                 self._lan_site = None
                 self._lan_port = None

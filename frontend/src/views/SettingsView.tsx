@@ -21,6 +21,7 @@ import { AIProvidersCard } from '../components/AIProvidersCard';
 import { QrCodeBox } from '../components/QrCodeBox';
 import type { AIProviderState, ThemeMode, VoiceOption } from '../types/telemetry';
 import { onlyChanges, refreshDraft } from '../config/settingsDraft';
+import { isSettingsPayload, readSaveResult, readSettingsLoad, saveWarningOf } from '../config/uiGuards';
 
 interface CompanionInfo {
   enabled: boolean;
@@ -162,6 +163,10 @@ export const SettingsView: React.FC<{
   const [wakeText, setWakeText] = useState('apex, engenheiro');
   const [capturingPtt, setCapturingPtt] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [loadSeq, setLoadSeq] = useState(0);
   const [aiSaveSeq, setAiSaveSeq] = useState(0);
   const [selectedVoiceId, setSelectedVoiceId] = useState<string>('piper:pt_BR-faber-medium');
   const [compInfo, setCompInfo] = useState<CompanionInfo | null>(null);
@@ -204,12 +209,15 @@ export const SettingsView: React.FC<{
   const toggleEconomyMode = async (next: boolean) => {
     if (ecoBusy) return;
     setEcoBusy(true);
+    setSaveError('');
     try {
-      const res = await onPatchSettings({ performance: { economy_mode: next } });
-      if (res?.settings) {
-        replaceCfg(res.settings);
-        hydrateAiDrafts(res.settings.ai);
+      const result = readSaveResult(await onPatchSettings({ performance: { economy_mode: next } }));
+      if (result.kind === 'error') {
+        showSaveError(result.message);
+        return;
       }
+      // Como nos checkboxes do Companion: o que está em edição nesta tela fica
+      mergeCfg(result.data);
       refreshCompanionInfo();
       setSavedMsg(
         next
@@ -217,9 +225,16 @@ export const SettingsView: React.FC<{
           : 'Modo Economia desativado — preferências anteriores restauradas.'
       );
       window.setTimeout(() => setSavedMsg(''), 3200);
+    } catch {
+      showSaveError('Não foi possível falar com o app. Tente de novo.');
     } finally {
       setEcoBusy(false);
     }
+  };
+
+  const showSaveError = (message: string) => {
+    setSavedMsg('');
+    setSaveError(message);
   };
 
   const refreshCompanionInfo = () => {
@@ -248,33 +263,62 @@ export const SettingsView: React.FC<{
   };
 
   useEffect(() => {
-    Promise.all([
-      fetch('/api/settings').then((r) => r.json()),
-      fetch('/api/devices').then((r) => r.json()),
-      fetch('/api/companion/info').then((r) => r.json()).catch(() => null),
-    ]).then(([s, d, c]) => {
-      replaceCfg(s);
-      hydrateAiDrafts(s.ai);
-      setInputs(d.inputs ?? []);
-      setOutputs(d.outputs ?? []);
-      setControllers(d.controllers ?? []);
-      setPttFormatted(s.voice?.ptt_formatted || '');
-      if (c) setCompInfo(c as CompanionInfo);
-    });
-  }, []);
+    let cancelled = false;
+    // Falha de rede ou resposta que não é JSON vira `ok: false`, para cair na mesma mensagem de erro
+    const getJson = (url: string) =>
+      fetch(url)
+        .then(async (r) => ({ ok: r.ok, body: await r.json().catch(() => null) }))
+        .catch(() => ({ ok: false, body: null }));
+    setLoadError('');
+    Promise.all([getJson('/api/settings'), getJson('/api/devices'), getJson('/api/companion/info')]).then(
+      ([s, d, c]) => {
+        if (cancelled) return;
+        const result = readSettingsLoad(s.ok, s.body, d.ok, d.body);
+        if (result.kind === 'error') {
+          setLoadError(result.message);
+          return;
+        }
+        const { settings, devices } = result.data;
+        replaceCfg(settings);
+        hydrateAiDrafts(settings.ai);
+        setInputs(devices.inputs ?? []);
+        setOutputs(devices.outputs ?? []);
+        setControllers(devices.controllers ?? []);
+        setPttFormatted(settings.voice?.ptt_formatted || '');
+        if (c.ok && c.body) setCompInfo(c.body as CompanionInfo);
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [loadSeq]);
 
   // Acompanha o que muda fora desta tela (chaves de IA, volume, voz, microfone) sem tocar no que esta sendo editado
   useEffect(() => {
     const timer = window.setInterval(() => {
       fetch('/api/settings')
-        .then((r) => r.json())
+        .then(async (r) => (r.ok ? r.json() : null))
         .then((s) => {
-          if (s?.voice && serverCfg.current) mergeCfg(s);
+          if (isSettingsPayload(s) && serverCfg.current) mergeCfg(s);
         })
         .catch(() => {});
     }, 5000);
     return () => window.clearInterval(timer);
   }, []);
+
+  if (!cfg && loadError) {
+    return (
+      <div className="h-full flex flex-col items-center justify-center gap-2.5 text-[13px]">
+        <div style={{ color: 'var(--accent-bad)' }}>{loadError}</div>
+        <button
+          onClick={() => setLoadSeq((n) => n + 1)}
+          className="h-8 px-3 rounded-lg action-tile text-[11.5px] font-semibold text-app-primary"
+        >
+          Tentar de novo
+        </button>
+      </div>
+    );
+  }
 
   if (!cfg) {
     return (
@@ -383,23 +427,43 @@ export const SettingsView: React.FC<{
     };
 
     const voicePicked = selectedVoiceId !== voiceIdOf(serverCfg.current);
-    const res = await onPatchSettings(payload);
-    if (res?.settings) {
-      serverCfg.current = res.settings;
-      setCfg(res.settings);
-      hydrateAiDrafts(res.settings.ai);
-      setWakeText(wakeTextOf(res.settings));
-      if (!voicePicked) setSelectedVoiceId(voiceIdOf(res.settings));
+    setSaveError('');
+    setSaving(true);
+    try {
+      // Sem a confirmação do app nada é anunciado nem limpo: as chaves digitadas ficam para a nova tentativa
+      const rawSave = await onPatchSettings(payload);
+      const result = readSaveResult(rawSave);
+      const saveWarning = saveWarningOf(rawSave);
+      if (result.kind === 'error') {
+        showSaveError(result.message);
+        return;
+      }
+      const saved = result.data;
+      serverCfg.current = saved;
+      setCfg(saved);
+      hydrateAiDrafts(saved.ai);
+      setWakeText(wakeTextOf(saved));
+      if (!voicePicked) setSelectedVoiceId(voiceIdOf(saved));
+      if (!saveWarning) {
+        setAiNewKeys({});
+        setAiRemovedKeyIds({});
+      }
+      setAiSaveSeq((n) => n + 1);
+      refreshCompanionInfo();
+      if (selectedVoiceId && voicePicked) {
+        await onSelectVoice(selectedVoiceId);
+      }
+      if (saveWarning) {
+        showSaveError(saveWarning);
+        return;
+      }
+      setSavedMsg('Configurações salvas e aplicadas ao vivo.');
+      window.setTimeout(() => setSavedMsg(''), 2800);
+    } catch {
+      showSaveError('Não foi possível salvar: sem resposta do app. Tente de novo.');
+    } finally {
+      setSaving(false);
     }
-    refreshCompanionInfo();
-    if (selectedVoiceId && voicePicked) {
-      await onSelectVoice(selectedVoiceId);
-    }
-    setAiNewKeys({});
-    setAiRemovedKeyIds({});
-    setAiSaveSeq((n) => n + 1);
-    setSavedMsg('Configurações salvas e aplicadas ao vivo.');
-    window.setTimeout(() => setSavedMsg(''), 2800);
   };
 
   return (
@@ -420,11 +484,17 @@ export const SettingsView: React.FC<{
               <CheckCircle2 className="w-3.5 h-3.5" /> {savedMsg}
             </span>
           )}
+          {saveError && (
+            <span className="text-[11.5px] font-medium" style={{ color: 'var(--accent-bad)' }}>
+              {saveError}
+            </span>
+          )}
           <button
             onClick={handleSave}
-            className="h-9 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-semibold text-[12px] flex items-center gap-1.5 transition active:scale-95"
+            disabled={saving}
+            className="h-9 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-white font-semibold text-[12px] flex items-center gap-1.5 transition active:scale-95"
           >
-            <Save className="w-3.5 h-3.5" /> Salvar e Aplicar
+            <Save className="w-3.5 h-3.5" /> {saveError ? 'Tentar de novo' : 'Salvar e Aplicar'}
           </button>
         </div>
       </div>

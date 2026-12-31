@@ -8,6 +8,7 @@ from datetime import datetime
 import faulthandler
 import gc
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -25,7 +26,14 @@ import yaml
 from src.actions.auto_fuel import AutoFuelConfig, AutoFuelController
 from src.actions.command_router import CommandAction, REVERSIBLE_ACTION_DOMAINS, UI_TAB_LABELS
 from src.actions.pit_controller import PitCommandRecord, PitController, plan_after_commands
-from src.ai.env_config import api_key_id, normalize_api_key, normalize_api_keys, save_env_api_keys
+from src.ai.env_config import (
+    MALFORMED_API_KEY_MESSAGE,
+    api_key_id,
+    is_malformed_api_key,
+    normalize_api_key,
+    normalize_api_keys,
+    save_env_api_keys,
+)
 from src.ai.providers import PROVIDER_MAP, normalize_provider_priority, validate_ollama_base_url
 from src.ai.strategist import RaceStrategist
 from src.audio.alerts import AlertPriority
@@ -57,6 +65,7 @@ from src.telemetry.base import TelemetryClient
 from src.telemetry.iracing_client import IRacingClient
 from src.telemetry.track_map import TrackMapBuilder, compute_pit_exit_projection
 from src.telemetry.lap_analyzer import LapCornerAnalyzer
+from src.telemetry import monitor as settings_loader
 from src.telemetry.monitor import create_client, load_settings, render_plain
 from src.telemetry.session_store import SessionStore
 from src.telemetry.state import RaceState
@@ -171,6 +180,18 @@ def _trim_process_working_set() -> None:
             pass
 
 
+def announce_settings_recovery(app: "RaceEngineerApp") -> bool:
+    """Conta ao piloto, no feed e no log de corrida, que o settings.yaml ilegivel foi trocado pelos padroes."""
+    notice = settings_loader.LAST_SETTINGS_RECOVERY
+    if not notice:
+        return False
+    settings_loader.LAST_SETTINGS_RECOVERY = None
+    print(f"[AVISO] {notice}", flush=True)
+    app._add_feed("pit", "CONFIG", notice)
+    app.add_race_control_event("CONFIGURAÇÕES RECRIADAS DOS PADRÕES")
+    return True
+
+
 def migrate_settings_for_offline_voice(settings: dict[str, Any]) -> bool:
     """Migra configs antigas (v1.1.x) para voz 100% local quando os modelos estao presentes."""
     cur_ver = int(settings.get("settings_schema_version") or 1)
@@ -206,6 +227,81 @@ def _apply_key_patch(keys: list[str], patch: dict[str, Any]) -> list[str]:
     if isinstance(add_keys, list):
         result += [str(k or "") for k in add_keys]
     return normalize_api_keys(result)
+
+
+_SETTINGS_SECTIONS = ("alerts", "audio", "voice", "overlays", "obs", "ui", "companion", "auto_fuel", "performance", "ai")
+# Campos numericos: os de cima precisam vir com numero; os de baixo aceitam None ("nao mexer")
+_SETTINGS_NUMBERS: dict[str, tuple[str, ...]] = {
+    "audio": ("volume", "piper_speed"),
+    "ui": ("font_scale",),
+    "companion": ("port",),
+    "performance": ("auto_unload_standby_sec",),
+}
+_SETTINGS_OPTIONAL_NUMBERS: dict[str, tuple[str, ...]] = {
+    "voice": ("energy_threshold", "silence_timeout_sec"),
+    "auto_fuel": ("safety_margin_laps",),
+}
+
+
+def _finite_number(value: Any) -> float | None:
+    """O valor como numero finito, ou None se nao for numero, for infinito ou NaN."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _check_ai_keys_patch(ai_patch: dict[str, Any]) -> None:
+    """ia/chave-com-espaco-e-recusada: nenhuma chave do pedido pode ter espaco ou controle no meio."""
+    candidates: list[tuple[str, Any]] = [("gemini", ai_patch["api_key"])] if "api_key" in ai_patch else []
+    providers = ai_patch.get("providers", {})
+    if not isinstance(providers, dict):
+        raise ValueError("Configuração inválida: 'ai.providers' deve ser um objeto.")
+    for pid, p_patch in providers.items():
+        if not isinstance(p_patch, dict):
+            continue
+        add_keys = p_patch.get("add_keys")
+        candidates += [(str(pid), k) for k in [p_patch.get("api_key"), *(add_keys if isinstance(add_keys, list) else [])]]
+    for pid, key in candidates:
+        if is_malformed_api_key(str(key or "")):
+            raise ValueError(f"Chave de API de {pid} recusada: {MALFORMED_API_KEY_MESSAGE}")
+
+
+def _check_settings_patch(patch: Any) -> None:
+    """Confere o pedido inteiro antes de aplicar qualquer parte; recusa com ValueError em pt-BR."""
+
+    def refuse(what: str) -> None:
+        raise ValueError(f"Configuração inválida: {what}.")
+
+    if not isinstance(patch, dict):
+        refuse("o pedido deve ser um objeto")
+    for section in _SETTINGS_SECTIONS:
+        if section in patch and not isinstance(patch[section], dict):
+            refuse(f"'{section}' deve ser um objeto")
+    for required, table in ((True, _SETTINGS_NUMBERS), (False, _SETTINGS_OPTIONAL_NUMBERS)):
+        for section, fields in table.items():
+            sec = patch.get(section, {})
+            for field in fields:
+                if field not in sec or (sec[field] is None and not required):
+                    continue
+                if _finite_number(sec[field]) is None:
+                    refuse(f"'{section}.{field}' deve ser um número finito")
+    reset_done = patch.get("_overlays_reset_done")
+    if reset_done is not None and _finite_number(reset_done) is None:
+        refuse("'_overlays_reset_done' deve ser um número finito")
+    alerts = patch.get("alerts", {})
+    if "rules" in alerts and not isinstance(alerts["rules"], dict):
+        refuse("'alerts.rules' deve ser um objeto")
+    obs = patch.get("obs", {})
+    if "port" in obs:
+        port = _finite_number(obs["port"])
+        if isinstance(obs["port"], bool) or port is None or port != int(port) or not 1 <= port <= 65535:
+            refuse("'obs.port' deve ser um inteiro de 1 a 65535")
+    for oid in _ALL_OVERLAY_IDS:
+        if oid in patch.get("overlays", {}) and not isinstance(patch["overlays"][oid], dict):
+            refuse(f"'overlays.{oid}' deve ser um objeto")
+    _check_ai_keys_patch(patch.get("ai", {}))
 
 
 class RaceEngineerApp:
@@ -327,6 +423,8 @@ class RaceEngineerApp:
         self._ui_nav_sub_view: str | None = None
         self._undo_lock = threading.Lock()
         self._undo_stack: deque[dict[str, Any]] = deque(maxlen=10)
+        self._undo_epoch = 0  # sobe a cada limpeza da pilha (troca de sessao); protegido por _undo_lock
+        self._turn_local = threading.local()  # epoca do desfazer no inicio da pergunta em andamento
         self.strategist = RaceStrategist(
             model=str(ai_cfg.get("text_model", "gemini-3.5-flash-lite")),
             audio_player=self.audio,
@@ -349,6 +447,9 @@ class RaceEngineerApp:
 
         self._state_lock = threading.Lock()
         self._config_file_lock = threading.Lock()
+        self.last_settings_warning: str | None = None  # o que o ultimo salvamento nao conseguiu gravar
+        self._settings_save_seq = 0  # numerado sob _settings_lock, na ordem em que as mudancas foram aplicadas
+        self._settings_written_seq = 0  # ultimo numero gravado; protegido por _config_file_lock
         self._latest_state: RaceState = RaceState()
         self._stop_event = threading.Event()
         self._loop_thread: threading.Thread | None = None
@@ -722,6 +823,7 @@ class RaceEngineerApp:
 
     def _clear_undo_stack(self) -> None:
         with self._undo_lock:
+            self._undo_epoch += 1
             self._undo_stack.clear()
 
     def run_direct_pit_change(self, change: Callable[[], _T]) -> _T:
@@ -790,10 +892,15 @@ class RaceEngineerApp:
         if "voice" in domains:
             captured["voice"] = str(self.get_public_settings()["audio"]["active_voice_id"])
 
+        with self._undo_lock:
+            batch_epoch = getattr(self._turn_local, "undo_epoch", self._undo_epoch)
+
         def _commit(executed_descs: list[str]) -> None:
             if not executed_descs:
                 return
             with self._undo_lock:
+                if batch_epoch != self._undo_epoch:
+                    return  # a sessao trocou desde o inicio da pergunta: o lote nao vale na nova
                 self._undo_stack.append(
                     {
                         "domains": captured,
@@ -1058,10 +1165,14 @@ class RaceEngineerApp:
         should_trim_memory = False
         yaml_text: str | None = None
         ai_feed_msg: tuple[str, str, str] | None = None
+        env_error: str | None = None
+        self.last_settings_warning = None
+        save_seq = 0
+        _check_settings_patch(patch)  # recusa com ValueError antes de mudar qualquer coisa
 
         with self._settings_lock:
             if "_overlays_reset_done" in patch:
-                self._overlays_reset_done = max(self._overlays_reset_done, int(patch["_overlays_reset_done"] or 0))
+                self._overlays_reset_done = max(self._overlays_reset_done, int(float(patch["_overlays_reset_done"] or 0)))
             rules_patch = patch.get("alerts", {}).get("rules")
             if isinstance(rules_patch, dict):
                 for rule_id, enabled in rules_patch.items():
@@ -1180,7 +1291,7 @@ class RaceEngineerApp:
             obs_patch = patch.get("obs")
             if isinstance(obs_patch, dict):
                 want_obs = bool(obs_patch.get("enabled", self._obs_enabled))
-                new_port = int(obs_patch.get("port", self.obs_server.port))
+                new_port = int(float(obs_patch.get("port", self.obs_server.port)))
                 port_changed = new_port != self.obs_server.port
                 if port_changed and self.obs_server.is_running:
                     self.obs_server.stop()
@@ -1413,9 +1524,14 @@ class RaceEngineerApp:
                 new_prov_keys: dict[str, str | list[str]] = {}
 
                 def _update_keys(pid: str, key_patch: dict[str, Any]) -> None:
-                    nonlocal keys_changed
+                    nonlocal keys_changed, env_error
                     new_keys = _apply_key_patch(self.strategist.get_provider_keys(pid), key_patch)
-                    new_prov_keys[pid] = save_env_api_keys(PROVIDER_MAP[pid].env_var, new_keys, self.env_path)
+                    try:
+                        new_prov_keys[pid] = save_env_api_keys(PROVIDER_MAP[pid].env_var, new_keys, self.env_path)
+                    except (OSError, UnicodeError) as exc:
+                        # Sem .env gravado a chave nao muda nem em memoria; o resto do pedido segue
+                        env_error = f"{type(exc).__name__}: {exc}"
+                        return
                     keys_changed = True
 
                 if "api_key" in ai_patch:
@@ -1480,8 +1596,24 @@ class RaceEngineerApp:
                             "IA EM MODO OFFLINE",
                         )
 
+            if env_error is not None:
+                print(f"[AVISO] Falha ao gravar {self.env_path}: {env_error}")
+                ai_feed_msg = (
+                    "IA · ERRO",
+                    # So o tipo do erro: o texto dele traz o caminho com o nome do usuario do Windows
+                    f"Não foi possível gravar as chaves no .env ({env_error.split(':', 1)[0]}). "
+                    "As demais configurações foram salvas.",
+                    "FALHA AO GRAVAR O .ENV",
+                )
+                self.last_settings_warning = (
+                    "As chaves de IA não foram gravadas: o arquivo .env não pôde ser escrito. "
+                    "As demais configurações foram salvas."
+                )
+
             try:
                 yaml_text = yaml.safe_dump(self.settings, sort_keys=False, allow_unicode=True)
+                self._settings_save_seq += 1
+                save_seq = self._settings_save_seq
             except Exception as exc:
                 print(f"[AVISO] Falha ao serializar {self.config_path}: {exc}")
 
@@ -1507,12 +1639,20 @@ class RaceEngineerApp:
             self.add_race_control_event(ai_feed_msg[2])
 
         if yaml_text is not None:
-            self._write_config_atomic(self.config_path, yaml_text, self._config_file_lock)
+            self._write_settings_in_order(save_seq, yaml_text)
 
         if not patch.get("_silent"):
             self._add_feed("pit", "CONFIG", "Configurações atualizadas e salvas.")
             self.add_race_control_event("CONFIGURAÇÕES ATUALIZADAS")
         return self.get_public_settings()
+
+    def _write_settings_in_order(self, save_seq: int, yaml_text: str) -> None:
+        """Grava o settings.yaml, a menos que um estado mais novo ja tenha sido gravado."""
+        with self._config_file_lock:
+            if save_seq <= self._settings_written_seq:
+                return
+            self._settings_written_seq = save_seq
+            self._write_config_atomic(self.config_path, yaml_text)
 
     @staticmethod
     def _write_config_atomic(cfg_path: Path, yaml_text: str, lock: threading.Lock | None = None) -> None:
@@ -1771,7 +1911,8 @@ class RaceEngineerApp:
                     msg = f"Macro de chat {macro} {'enviada' if rec else 'ignorada (cooldown)'}."
                     print(f"[CHAT] {msg}")
                     self._add_feed("pit", "CHAT", msg)
-                    self.add_race_control_event(f"CHAT MACRO #{macro} ENVIADA")
+                    if rec:
+                        self.add_race_control_event(f"CHAT MACRO #{macro} ENVIADA")
                     return True
             print("Uso: /chat <1-15>")
             return True
@@ -1828,7 +1969,12 @@ class RaceEngineerApp:
                 deferred_tts_ms.append(tts_ms)
                 ready_ready.set()
 
-        resp = self.strategist.ask(cmd, state, speak=True, on_audio_ready=_on_audio_ready if audio_running else None)
+        with self._undo_lock:
+            self._turn_local.undo_epoch = self._undo_epoch
+        try:
+            resp = self.strategist.ask(cmd, state, speak=True, on_audio_ready=_on_audio_ready if audio_running else None)
+        finally:
+            del self._turn_local.undo_epoch
         resp_holder.append(resp)
         print(f"[ENGENHEIRO | {resp.source} | {resp.latency_ms} ms | {resp.context_bytes} B]: {resp.text}")
         if not audio_running:
@@ -1883,6 +2029,8 @@ class RaceEngineerApp:
                 try:
                     liters_val = float(parts[2])
                 except ValueError:
+                    liters_val = float("nan")
+                if liters_val != liters_val or liters_val in (float("inf"), float("-inf")):
                     print("Uso: /pit fuel <litros|auto>")
                     return
                 self.pit.set_fuel(liters_val)
@@ -2051,6 +2199,7 @@ def main() -> None:
             dry_run_audio=args.dry_run_audio,
             enable_voice=False if (one_shot or args.no_voice) else None,
         )
+        announce_settings_recovery(app)
         app.on_background_error = lambda exc, context: crash_manager.handle_exception(
             type(exc), exc, exc.__traceback__, context=context
         )

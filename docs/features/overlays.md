@@ -30,6 +30,8 @@
 - **obs-chuva-real** — O cartão de clima do OBS mostra a precipitação informada pelo simulador. (SPEC-20261231-1427)
 - **margem-de-combustivel** — Em corrida, a margem de combustível dos overlays, do OBS e das telas é a do cálculo de combustível até o fim, que vale também para corrida por tempo; fora de corrida, é a autonomia menos as voltas da sessão, e sem limite de voltas aparece "--" (suposto). (SPEC-20261231-1427)
 - **tempo-restante-no-overlay** — O overlay nativo recebe o tempo restante da sessão e os dados da corrida que o cálculo de combustível usa; o relógio do Standings mostra esse tempo. (SPEC-20261231-1427)
+- **linhas-em-escala-baixa** — Standings e Relative mostram o número de linhas configurado em qualquer escala de 0,75 a 1,5, e no multiclasse a classe do piloto é desenhada antes de qualquer corte. (SPEC-20261231-1522)
+- **cartao-mapa-sem-fora-do-mundo** — O mapa do cartão Apex AI não desenha carro fora do mundo nem rebocado. (SPEC-20261231-1522)
 
 ## Decisões arquiteturais ativas
 
@@ -39,6 +41,7 @@
 - **gc-na-thread-qt** — No CPython 3.14.0 a 3.14.4, o processo dos overlays desliga o GC automático e coleta a cada 2,5 s na thread Qt, porque o GC incremental dessas versões derruba o Qt durante o desenho.
 - **obs-com-requisicoes-em-serie** — Cada página espera a resposta antes de pedir de novo, com timeout, em vez de `setInterval`; assim não acumula requisições se o app travar.
 - **reset-com-confirmacao** — o app só para de anunciar um reset quando o processo dos overlays confirma as posições novas (`_overlays_reset_done`); se a confirmação se perder, o reset se repete na próxima abertura. (SPEC-20261231-1427)
+- **overlay-flutuante-sem-piso-de-escala** — o piso 0,88/0,90 e o modo estreito valem só para o painel compacto da janela antiga; o overlay flutuante encolhe até 0,50. No multiclasse os cabeçalhos de classe consomem linhas, então aparecem menos que o configurado, mas o piloto sempre aparece. (SPEC-20261231-1522)
 
 ## Gotchas
 
@@ -51,5 +54,6 @@
 - **config-comparada-antes-de-aplicar** — O host só reaplica a configuração quando o JSON dela muda. Reaplicar a cada mensagem devolveria à posição salva a janela que está sendo arrastada.
 - **padrao-do-yaml-vence** — `config/settings.default.yaml` já traz Standings, Relative e Inputs ligados. As posições do Relative e do Inputs não cabem em tela 1920 × 1080; ali quem os traz de volta é a regra de fora da tela. O `DEFAULT_OVERLAY_CONFIG` só cobre o que falta no YAML.
 - **margem-em-um-lugar-so** — a margem mostrada sai de `display_fuel_margin_laps`, em `state.py`, e o OBS recebe o número pronto; o overlay nativo a recalcula e por isso precisa de todos os campos da corrida que o cálculo usa no payload. (SPEC-20261231-1427)
+- **obs-html-e-gerado** — `OBSOverlayServer.start()` regrava os `obs/*.html` versionados quando roda do código-fonte; teste ou experimento que suba o servidor sem `local_dir` temporário suja o repositório. (SPEC-20261231-1522)
 
 ## Alternativas consideradas e rejeitadas

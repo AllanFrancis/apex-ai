@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import sys
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
@@ -91,16 +91,31 @@ def verify_file_integrity(file_path: Path, expected_sha256: str) -> bool:
     return sha256_file(file_path) == expected
 
 
+def _has_parent_segment(path: str) -> bool:
+    """Caminho com ".." (tambem codificado, como %2e%2e) sairia de /releases/ depois de normalizado pelo servidor."""
+    decoded = path
+    for _ in range(3):  # codificacao dupla: %252e%252e
+        step = unquote(decoded)
+        if step == decoded:
+            break
+        decoded = step
+    return ".." in decoded.replace("\\", "/").split("/")
+
+
 def is_trusted_download_url(url: str) -> bool:
     """Aceita apenas URLs HTTPS oficiais do GitHub Releases do repositorio Apex AI."""
+    if not isinstance(url, str):
+        return False
     try:
         parsed = urlparse(url.strip())
+        host = (parsed.hostname or "").lower()
     except Exception:
         return False
     if parsed.scheme.lower() != "https":
         return False
-    host = (parsed.hostname or "").lower()
     if host not in _TRUSTED_RELEASE_HOSTS:
+        return False
+    if _has_parent_segment(parsed.path):
         return False
     if host == "github.com":
         return parsed.path.lower().startswith(f"/{GITHUB_REPO_SLUG.lower()}/releases/")

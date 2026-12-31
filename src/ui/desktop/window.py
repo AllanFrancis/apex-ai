@@ -29,14 +29,14 @@ from src.diagnostics.gc_guard import QtMainThreadGCGuard
 from src.input.ptt import format_ptt_binding
 from src.rules.engine import RulesEngine
 from src.telemetry.irating_calc import format_irating_k
-from src.telemetry.state import RaceState, format_lap_time, fuel_lasts_to_finish
+from src.telemetry.state import RaceState, display_fuel_margin_laps, format_lap_time, fuel_lasts_to_finish
 from src.ui.desktop.analytics_dialog import PostRaceAnalyticsDialog
 from src.ui.desktop.assets import load_app_fonts
 from src.ui.desktop.bo2_widgets import Bo2InputsWidget, Bo2RelativeWidget, Bo2StandingsWidget
 from src.ui.desktop.dialogs import CrashReportDialog, DiscordWelcomeDialog
 from src.ui.desktop.help_dialog import HelpGuideDialog
 from src.ui.desktop.overlays import OverlayManager
-from src.ui.desktop.settings_dialog import SettingsDialog
+from src.ui.desktop.settings_dialog import LEGACY_OVERLAY_LABELS, SettingsDialog
 from src.ui.desktop.track_map_widget import TrackMapWidget
 from src.ui.desktop.update_dialog import UpdateDialog
 from src.updater.integrity import IntegrityStatus, verify_self_integrity
@@ -97,6 +97,18 @@ QLineEdit#radioInput:focus {{
     border-color: #56c8ff;
 }}
 """
+
+
+_FUEL_MARGIN_NEUTRAL = "#64748b"
+
+
+def fuel_margin_label(state: RaceState) -> tuple[str, str]:
+    """Texto e cor da margem de combustível: a mesma conta dos overlays, e "--" neutro quando não há."""
+    margin = display_fuel_margin_laps(state)
+    if margin is None:
+        return "--", _FUEL_MARGIN_NEUTRAL
+    color = "#2fd675" if margin >= 0.5 else ("#f5b82e" if margin >= -1.0 else "#e03c4a")
+    return f"{'+' if margin >= 0 else ''}{margin:.1f} VOLTAS", color
 
 
 class PitWallWindow(QMainWindow):
@@ -930,17 +942,7 @@ class PitWallWindow(QMainWindow):
             "QMenu::separator { height: 1px; background: #263140; margin: 5px 8px; }"
         )
         self._ov_actions: dict[str, QAction] = {}
-        for oid, lbl in (
-            ("standings", "Standings BO2 (Grid + Bandeiras + ±iR)"),
-            ("relative", "Relative BO2 (Cores de volta + SOF)"),
-            ("spotter_rejoin", "Spotter Visual + Rejoin Helper (bo2)"),
-            ("inputs", "Inputs Telemetry 60 Hz (Pedais + Volante)"),
-            ("radar", "Radar de Proximidade (Centro · Forza Style)"),
-            ("pit_lane", "Pit Lane Bar (Velocidade + Limite + Reparos)"),
-            ("delta_bar", "Delta Bar F1 (Melhor + Ótimo)"),
-            ("mini_fuel", "Mini Combustível (Tanque + Margem + Box)"),
-            ("track_map", "Mapa da Pista + Pit Exit Ghost"),
-        ):
+        for oid, lbl in LEGACY_OVERLAY_LABELS:
             act = QAction(lbl, self)
             act.setCheckable(True)
             act.toggled.connect(lambda checked, k=oid: self._toggle_overlay(k, checked))
@@ -1129,8 +1131,8 @@ class PitWallWindow(QMainWindow):
         self._sync_overlay_menu_state()
 
     def _reset_overlay_positions(self) -> None:
-        cfg = self.overlays.reset_positions()
-        self.app.apply_settings_update({"overlays": cfg, "_silent": True})
+        # Mesmo caminho da interface nova: alem das posicoes, volta escala 1,0 e opacidade 0,95.
+        self.overlays.apply_config(self.app.reset_overlay_positions())
         self._sync_overlay_menu_state()
 
     def _on_overlay_moved(self, oid: str, x: int, y: int) -> None:
@@ -1699,16 +1701,11 @@ class PitWallWindow(QMainWindow):
             self._lbl_fuel_laps.setText(f"{laps_rem:.1f} VOLTAS" if laps_rem is not None else "-- VOLTAS")
             self._lbl_fuel_avg.setText(f"{state.fuel.avg_per_lap_l:.2f} L/V" if state.fuel.avg_per_lap_l else "-- L/V")
 
-            if laps_rem is not None and state.session_laps_remain is not None:
-                margin = laps_rem - state.session_laps_remain
-                m_sign = "+" if margin >= 0 else ""
-                m_col = "#2fd675" if margin >= 0.5 else ("#f5b82e" if margin >= -1.0 else "#e03c4a")
-                self._lbl_fuel_margin.setText(f"{m_sign}{margin:.1f} VOLTAS")
-                if self._ui_cache.get("fuel_m_col") != m_col:
-                    self._ui_cache["fuel_m_col"] = m_col
-                    self._lbl_fuel_margin.setStyleSheet(f"color: {m_col}; font-size: {px(13.5)}px; font-weight: 800;")
-            else:
-                self._lbl_fuel_margin.setText("PLANO A")
+            m_txt, m_col = fuel_margin_label(state)
+            self._lbl_fuel_margin.setText(m_txt)
+            if self._ui_cache.get("fuel_m_col") != m_col:
+                self._ui_cache["fuel_m_col"] = m_col
+                self._lbl_fuel_margin.setStyleSheet(f"color: {m_col}; font-size: {px(13.5)}px; font-weight: 800;")
 
             if not self._fuel_samples or abs(self._fuel_samples[-1] - state.fuel.level_l) >= 0.4 or state.timing.current_lap != self._last_lap_for_fuel:
                 self._last_lap_for_fuel = state.timing.current_lap
@@ -1719,9 +1716,9 @@ class PitWallWindow(QMainWindow):
             self._lbl_fuel_laps.setText("-- VOLTAS")
             self._lbl_fuel_avg.setText("-- L/V")
             self._lbl_fuel_margin.setText("AGUARDANDO")
-            if self._ui_cache.get("fuel_m_col") != "#64748b":
-                self._ui_cache["fuel_m_col"] = "#64748b"
-                self._lbl_fuel_margin.setStyleSheet(f"color: #64748b; font-size: {px(13.5)}px; font-weight: 800;")
+            if self._ui_cache.get("fuel_m_col") != _FUEL_MARGIN_NEUTRAL:
+                self._ui_cache["fuel_m_col"] = _FUEL_MARGIN_NEUTRAL
+                self._lbl_fuel_margin.setStyleSheet(f"color: {_FUEL_MARGIN_NEUTRAL}; font-size: {px(13.5)}px; font-weight: 800;")
 
         rc_events = self.app.get_race_control_log()[-5:]
         rc_sig = tuple((e["time"], e["text"]) for e in rc_events)

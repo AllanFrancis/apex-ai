@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QMessageBox,
     QApplication,
     QCheckBox,
     QComboBox,
@@ -54,6 +55,22 @@ RULE_LABELS: dict[str, str] = {
     "corner_coaching": "Coach de curvas (só desvios/ganhos)",
     "rejoin_voice": "Assistente de retorno à pista (Rejoin voz)",
 }
+
+
+# Os 11 overlays, na ordem em que a interface antiga os lista (menu da janela e esta tela).
+LEGACY_OVERLAY_LABELS: tuple[tuple[str, str], ...] = (
+    ("standings", "Standings BO2 (Grid + Bandeiras + ±iR)"),
+    ("relative", "Relative BO2 (Cores de volta + SOF)"),
+    ("spotter_rejoin", "Spotter Visual + Rejoin Helper (bo2)"),
+    ("inputs", "Inputs Telemetry 60 Hz (Pedais + Volante)"),
+    ("radar", "Radar de Proximidade (Centro · Forza Style)"),
+    ("pit_lane", "Pit Lane Bar (Velocidade + Limite + Reparos)"),
+    ("delta_bar", "Delta Bar F1 (Melhor + Ótimo)"),
+    ("gap_rivals", "Delta Frente & Trás (Gap + Tendência)"),
+    ("mini_fuel", "Mini Combustível (Tanque + Margem + Box)"),
+    ("track_map", "Mapa da Pista + Pit Exit Ghost"),
+    ("apex_ai", "Apex AI ao Vivo (Resposta + Cartões de contexto)"),
+)
 
 
 class SettingsDialog(QDialog):
@@ -284,18 +301,7 @@ class SettingsDialog(QDialog):
         ov_grid = QGridLayout()
         ov_grid.setSpacing(6)
         self._ov_checks: dict[str, QCheckBox] = {}
-        ov_specs = (
-            ("standings", "Standings BO2 (Grid + Bandeiras + ±iR)"),
-            ("relative", "Relative BO2 (Cores de volta + SOF)"),
-            ("spotter_rejoin", "Spotter Visual + Rejoin Helper (bo2)"),
-            ("inputs", "Inputs Telemetry 60 Hz (Pedais + Volante)"),
-            ("radar", "Radar de Proximidade (Centro · Forza Style)"),
-            ("pit_lane", "Pit Lane Bar (Velocidade + Limite + Reparos)"),
-            ("delta_bar", "Delta Bar F1 (Melhor + Ótimo)"),
-            ("mini_fuel", "Mini Combustível (Tanque + Margem + Box)"),
-            ("track_map", "Mapa da Pista + Pit Exit Ghost"),
-        )
-        for idx, (oid, label) in enumerate(ov_specs):
+        for idx, (oid, label) in enumerate(LEGACY_OVERLAY_LABELS):
             cb = QCheckBox(label)
             cb.setChecked(bool((ov_cfg.get(oid) or {}).get("enabled", False)))
             self._ov_checks[oid] = cb
@@ -658,5 +664,10 @@ class SettingsDialog(QDialog):
         if self._api_key_dirty:
             new_key = "" if self._api_key_cleared else self.ed_api_key.text().strip()
             patch["ai"] = {"api_key": new_key}
-        self.app.apply_settings_update(patch)
+        try:
+            self.app.apply_settings_update(patch)
+        except ValueError as exc:
+            # Recusa do app (ex.: chave de API com espaco): nada foi aplicado, o dialogo fica aberto
+            QMessageBox.warning(self, "Configurações", str(exc))
+            return
         self.accept()

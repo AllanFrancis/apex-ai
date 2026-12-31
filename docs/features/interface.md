@@ -27,6 +27,10 @@
 - **salvar-so-o-que-mudou** — "Salvar e Aplicar" envia só o que foi mudado naquela tela, então volume, voz ou microfone trocados fora dela continuam como estão; o que não foi editado ali acompanha o valor atual do app a cada 5 s. (SPEC-20261231-1427)
 - **fechar-principal-fecha-tudo** — Fechar a janela principal, quando ela não vai para a bandeja, fecha também a All-in-One e encerra o app. (SPEC-20261231-1427)
 - **aviso-de-erro-inesperado** — Erro inesperado aparece como aviso no painel principal, com o resumo, o botão de abrir a issue preenchida no GitHub e o de fechar; os detalhes só são servidos ao próprio PC. (SPEC-20261231-1436)
+- **falha-de-carga-aparece** — Em Configurações e Telemetria, resposta de erro ou falha de rede mostra mensagem com opção de tentar de novo em vez de travar em "Carregando" ou deixar a tela em branco; "salvas" só aparece quando o app confirmou, e as chaves digitadas só são limpas nesse caso. Na Telemetria, detalhe e debriefing que chegam de uma sessão que não é mais a selecionada são descartados. (SPEC-20261231-1522)
+- **entrada-com-tipo-errado** — Corpo ou seção com tipo errado em qualquer rota (`alerts: null`, volume infinito, porta do OBS nula ou fora de 1 a 65535, overlay que não é objeto, corpo que não é objeto) responde 400 e não aplica nada; as páginas locais do OBS só são regravadas depois de o servidor abrir a porta. (SPEC-20261231-1522)
+- **gravacoes-em-ordem** — Dois salvamentos quase juntos deixam no `settings.yaml` o estado mais novo; a gravação segue a ordem em que as mudanças foram aplicadas. (SPEC-20261231-1522)
+- **bandeja-que-falha-mostra-a-janela** — Com "iniciar minimizado" ligado, se o ícone da bandeja não pôde ser criado a janela aparece. (SPEC-20261231-1522)
 
 ## Decisões arquiteturais ativas
 
@@ -34,6 +38,9 @@
 - **bandeja-winforms** — A interface React usa um `NotifyIcon` do WinForms, preso à janela do pywebview, e a antiga usa `QSystemTrayIcon`. Mudança na bandeja ou no fechamento precisa ser feita nas duas.
 - **rascunho-contra-o-valor-do-app** — a tela de Configurações compara o que mostra com o último valor recebido do app; campo não editado segue o app, e campo editado vence no salvar mesmo que tenha mudado fora. (SPEC-20261231-1427)
 - **aviso-de-erro-em-duas-partes** — o estado ao vivo leva só um número, porque também chega ao celular na rede local; o texto do erro vem de uma rota que só atende o próprio PC, um erro por vez, até cinco guardados. (SPEC-20261231-1436)
+- **um-envio-por-cliente** — cada cliente do WebSocket tem a sua tarefa de envio com prazo de 1 s; quem ainda não terminou o envio anterior perde o quadro, quem estoura é abortado. (SPEC-20261231-1522)
+- **validar-antes-de-aplicar** — `apply_settings_update` confere o pedido inteiro e levanta `ValueError` sem aplicar nada; valor não numérico em campo numérico e seção `null`, antes ignorados em silêncio, são recusados. Quem chama trata o erro (a ponte responde 400, o diálogo antigo mostra a mensagem). (SPEC-20261231-1522)
+- **aviso-de-salvamento-parcial** — quando o `.env` não grava, a resposta do PATCH traz `warning` e a tela mantém as chaves digitadas; o aviso fica em `app.last_settings_warning`, que é do último salvamento e pode se misturar em dois salvamentos simultâneos. (SPEC-20261231-1522)
 
 ## Gotchas
 
@@ -46,5 +53,8 @@
 - **ia-incompleta-no-websocket** — `ai.providers`, `ai.provider_priority` e `voice.silence_timeout_sec` estão no tipo `ApexState`, mas só chegam por `/api/settings`. No `state` do WebSocket eles vêm `undefined`.
 - **dist-define-o-que-abre** — Mudança em `frontend/src` só aparece no app depois de compilar o `frontend/dist`; os testes que leem os `.tsx` passam mesmo com o `dist` velho.
 - **campo-novo-na-tela** — campo novo editável nas Configurações precisa entrar em `buildSettingsPayload`, senão a edição não é enviada. (SPEC-20261231-1427)
+- **companion-na-porta-local** — com a porta do Companion igual à porta local (modo dev), desligá-lo não derruba conexão nenhuma, porque não há como distingui-las. (SPEC-20261231-1522)
+- **prova-do-frontend-le-o-fonte** — os componentes React não têm teste de renderização; a prova são funções puras em `frontend/src/config/uiGuards.ts` e testes pytest que conferem trechos do `.tsx`, e esses quebram ao renomear o trecho. (SPEC-20261231-1522)
+- **crlf-esconde-a-prova** — arquivo de teste gravado com CRLF não é lido pelo `specctl` como prova das regras; os testes do projeto são LF. (SPEC-20261231-1522)
 
 ## Alternativas consideradas e rejeitadas

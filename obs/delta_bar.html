@@ -109,13 +109,14 @@ function startLoop(onState, onDisconnect, liveMs, retryMs = 350) {
   let alive = false;
   async function step() {
     const st = await fetchState(alive ? 450 : 500);
+    // Erro ao desenhar nao pode impedir o proximo pedido de estado
     if (st) {
       alive = true;
-      onState(st);
+      try { onState(st); } catch (e) { console.error(e); }
       setTimeout(step, liveMs);
     } else {
       alive = false;
-      onDisconnect();
+      try { onDisconnect(); } catch (e) { console.error(e); }
       setTimeout(step, retryMs);
     }
   }

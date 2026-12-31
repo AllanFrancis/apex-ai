@@ -368,13 +368,14 @@ function startLoop(onState, onDisconnect, liveMs, retryMs = 350) {{
   let alive = false;
   async function step() {{
     const st = await fetchState(alive ? 450 : 500);
+    // Erro ao desenhar nao pode impedir o proximo pedido de estado
     if (st) {{
       alive = true;
-      onState(st);
+      try {{ onState(st); }} catch (e) {{ console.error(e); }}
       setTimeout(step, liveMs);
     }} else {{
       alive = false;
-      onDisconnect();
+      try {{ onDisconnect(); }} catch (e) {{ console.error(e); }}
       setTimeout(step, retryMs);
     }}
   }}
@@ -1632,6 +1633,10 @@ def sync_local_obs_files(
     return paths
 
 
+def is_valid_obs_port(port: Any) -> bool:
+    return isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535
+
+
 class OBSOverlayServer:
     """Micro-servidor HTTP local leve (127.0.0.1) para OBS Studio Browser Source."""
 
@@ -1675,12 +1680,10 @@ class OBSOverlayServer:
     def start(self, sync_files: bool = True) -> bool:
         if self.is_running:
             return True
+        if not is_valid_obs_port(self.port):
+            logger.warning("Porta do servidor OBS invalida (%r): use de 1 a 65535", self.port)
+            return False
         self._stopping = False
-        if sync_files and self.local_dir is not None:
-            try:
-                sync_local_obs_files(host=self.host, port=self.port, target_dir=self.local_dir)
-            except Exception as exc:
-                logger.warning("Nao foi possivel gerar arquivos locais OBS: %s", exc)
         owner = self
         get_state = self._get_state
         port = self.port
@@ -1817,12 +1820,20 @@ class OBSOverlayServer:
             self._server.daemon_threads = True
             self._thread = threading.Thread(target=self._server.serve_forever, name="OBSOverlayServer", daemon=True)
             self._thread.start()
-            return True
-        except OSError as exc:
+        except (OSError, OverflowError) as exc:
             logger.warning("Nao foi possivel iniciar servidor OBS na porta %s: %s", self.port, exc)
+            if self._server is not None:
+                self._server.server_close()
             self._server = None
             self._thread = None
             return False
+        # So depois de a porta abrir: pagina local regravada com uma porta que nao subiu deixaria o OBS sem nada
+        if sync_files and self.local_dir is not None:
+            try:
+                sync_local_obs_files(host=self.host, port=self.port, target_dir=self.local_dir)
+            except Exception as exc:
+                logger.warning("Nao foi possivel gerar arquivos locais OBS: %s", exc)
+        return True
 
     def stop(self, grace_sec: float = 0.28) -> None:
         self._stopping = True

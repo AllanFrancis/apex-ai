@@ -8,7 +8,6 @@ telemetry:
 mock:
   track_name: Autodromo Jose Carlos Pace (Interlagos)
   car_name: Ferrari 296 GT3
-  lap_length_km: 4.309
   base_lap_time_sec: 93.5
   speed_multiplier: 6.0
   initial_fuel_l: 22.0
@@ -59,6 +58,7 @@ voice:
   stt_provider: whisper
   whisper_model: base
   silence_timeout_sec: 0.90
+  groq_whisper_auto: true
   ptt_binding: null
   wake_words:
   - apex
@@ -66,6 +66,10 @@ voice:
   mic_device: null
   energy_threshold: 0.015
   language: pt-BR
+auto_fuel:
+  enabled: false
+  safety_margin_laps: 0.7
+  trigger_mode: on_pit_entry
 hotkeys:
   enabled: false
   bindings: {}
@@ -104,6 +108,10 @@ ai:
       base_url: http://127.0.0.1:11434/v1
 overlays:
   locked: true
+  scale: 1.0
+  opacity: 0.96
+  standings_rows: 10
+  relative_each_side: 4
   standings:
     enabled: true
     x: 24
@@ -128,6 +136,43 @@ overlays:
     y: 1268
     w: 470
     h: 98
+  radar:
+    enabled: false
+    x: null
+    y: null
+    w: 260
+    h: 260
+    opacity: 0.8
+  pit_lane:
+    enabled: false
+    x: null
+    y: null
+    w: 460
+    h: 88
+  delta_bar:
+    enabled: false
+    x: null
+    y: null
+    w: 360
+    h: 74
+  gap_rivals:
+    enabled: false
+    x: null
+    y: null
+    w: 340
+    h: 96
+  mini_fuel:
+    enabled: false
+    x: null
+    y: null
+    w: 300
+    h: 84
+  track_map:
+    enabled: false
+    x: null
+    y: null
+    w: 320
+    h: 260
   apex_ai:
     enabled: false
     show_context_cards: false

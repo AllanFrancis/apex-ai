@@ -7,7 +7,19 @@ import re
 from typing import Any
 import unicodedata
 
-from src.actions.box_phrases import BoxPhrase, drop_questions, fix_spoken_numbers, mentions_service, read_box_phrase, read_liters
+from src.actions.box_phrases import (
+    BoxPhrase,
+    asks_relative_fuel,
+    drop_fuel_reports,
+    drop_questions,
+    ends_as_question,
+    fix_spoken_numbers,
+    mentions_service,
+    read_box_phrase,
+    read_liters,
+    wheels_by_stretch,
+    wheels_of,
+)
 from src.actions.pit_controller import PitController
 from src.telemetry.state import RaceState, compute_fuel_strategy, decode_pit_service_plan
 
@@ -483,6 +495,59 @@ _CLEAR_ACTION_BY_SERVICE = {
 
 _BOX_ACTIONS = {name for name, domain in REVERSIBLE_ACTION_DOMAINS.items() if domain == "pit"}
 
+_NEG_HELPERS = r"(?:(?:quero|queria|precisa|preciso|vai|vou|pode|e\s+pra|e\s+para|era\s+pra|que|voce|me)\s+)*"
+
+# Desfazer: frase negada ou pergunta nao desfaz nada
+_REVERT_WORD = r"(?:reverter|reverte|reverta|desfazer|desfaz|desfaca|desfas|undo)\b"
+_REVERT_NEGATED_RE = re.compile(r"\b(?:nao|nunca|sem)\s+" + _NEG_HELPERS + _REVERT_WORD)
+_REVERT_ASKED_RE = re.compile(
+    r"\b(?:da\s+(?:pra|para)|posso|podemos|consigo|conseguimos|tem\s+como|sera\s+que)\s+(?:\w+\s+){0,2}?" + _REVERT_WORD + r"[^,.;!]*\?"
+    r"|\bse\s+(?:eu\s+|a\s+gente\s+)?(?:consigo|conseguimos|posso|podemos|da|tem)\s+(?:\w+\s+){0,2}?" + _REVERT_WORD
+)
+
+# Chat: verbos que pedem uma mensagem ("coloca" e de box, nao de chat)
+_CHAT_VERB = (
+    r"(?:manda|mandar|mande|escreve|escrever|escreva|digita|digitar|digite|fala|falar|fale|envia|enviar|envie|"
+    r"avisa|avisar|avise|pede|pedir|peca|diga|diz)"
+)
+_CHAT_TYPO_RE = re.compile(r"\b(?:xat|chete)\b", re.IGNORECASE)
+_CHAT_CLAUSE_START_RE = re.compile(r"(?:^|[,.;:!?]|\b(?:e|mas|depois|entao|ai))\s*$", re.IGNORECASE)
+# A negacao que cancela e a do verbo que introduz o recado; "manda no chat que eu nao vou pedir desculpa" envia
+_CHAT_FIRST_VERB_RE = re.compile(r"\b" + _CHAT_VERB + r"\b")
+_CHAT_NEGATION_BEFORE_RE = re.compile(r"\b(?:nao|nunca)\s+" + _NEG_HELPERS + r"$")
+_CHAT_TARGET_RAW_RE = re.compile(r"\s+(?:no|pro|para\s+o|ao)\s+chat\b", re.IGNORECASE)
+_CHAT_MACRO_RE = re.compile(
+    r"\bmacro\s*(?:numero\s*)?(\d{1,2})\b|\bchat\s*numero\s*(\d{1,2})\b|\bchat\s*(\d{1,2})(?:\s+(?:por\s+favor|agora|ai))?$"
+)
+_CHAT_TARGET_RE = re.compile(r"\b(?:no|pro|para\s+o|ao)\s+chat\b|\bmacros?\b")
+
+# Overlays
+_OVERLAY_HIDE = (
+    r"(?:oculta|ocultar|oculto|ocultou|ocultaram|esconde|esconder|desativa|desativar|desativou|desativaram|desliga|desligar|"
+    r"fecha|fechar|tira|tirar|remove|remover|some|sumir|desabilita|desabilitar)"
+)
+_OVERLAY_SHOW = (
+    r"(?:ativa|ativar|ativou|ativaram|ativando|liga|ligar|ligou|ligaram|mostra|mostrar|mostrou|mostrando|exibe|exibir|"
+    r"abre|abrir|coloca|colocar|habilita|habilitar|volta|voltar)"
+)
+_OVERLAY_LOCK = r"(?:trava|travar|fixa|fixar|bloqueia|bloquear|destrava|destravar|libera|liberar)"
+_OVERLAY_HIDE_RE = re.compile(r"\b" + _OVERLAY_HIDE + r"\b")
+_OVERLAY_SHOW_RE = re.compile(r"\b" + _OVERLAY_SHOW + r"\b")
+_OVERLAY_NEGATED_RE = re.compile(
+    r"\b(?:nao|nunca|(?:para|pare|parar|deixa|deixe)\s+de)\s+" + _NEG_HELPERS
+    + r"(?:" + _OVERLAY_HIDE + "|" + _OVERLAY_SHOW + "|" + _OVERLAY_LOCK + r")\b"
+)
+_OVERLAY_QUESTION_RE = re.compile(
+    r"^(?:(?:e|mas|entao)\s+)*(?:como|por\s+que|porque|pq|onde|qual|quais|o\s+que|sera\s+que)\b"
+)
+# "onde estiver o carro mostra o radar": imperativo de overlay longe da palavra de pergunta e ordem
+_OVERLAY_ORDER_AFTER_QUESTION_RE = re.compile(
+    r"^(?:(?:e|mas|entao)\s+)*(?:como|por\s+que|porque|pq|onde|qual|quais|o\s+que|sera\s+que)\s+(?:\w+\s+){3,}?"
+    r"(?:oculta|esconde|desativa|desliga|fecha|tira|remove|desabilita|ativa|liga|mostra|exibe|abre|coloca|habilita)\b"
+)
+_OVERLAY_SPLIT_RE = re.compile(r"\s+e\s+(?=(?:\w+\s+){0,2}?(?:" + _OVERLAY_HIDE + "|" + _OVERLAY_SHOW + r")\b)")
+_VOLUME_STEP = 15
+
 _VOICE_INFO_PHRASES = ("trocar a voz", "trocar de voz", "mudar a voz")
 
 
@@ -600,8 +665,11 @@ class CommandRouter:
         )
 
     @staticmethod
-    def _parse_revert_action(norm: str) -> list[CommandAction]:
+    def _parse_revert_action(norm: str, spoken: str = "") -> list[CommandAction]:
+        """`spoken` e a frase ainda com pontuacao: "nao, desfaz" corrige e desfaz; "nao desfaz" nao."""
         if re.match(r"^(?:como|o\s+que|pra\s+que|para\s+que|qual)\b", norm):
+            return []
+        if _REVERT_NEGATED_RE.search(spoken or norm) or _REVERT_ASKED_RE.search(spoken or norm):
             return []
         if re.search(r"\b(?:reverter|reverte|reverta|desfazer|desfaz|desfaca|desfas|undo)\b", norm):
             return [CommandAction("revert_last_action")]
@@ -653,6 +721,13 @@ class CommandRouter:
                 return [CommandAction("set_volume", {"percent": 0})]
 
         if "volume" in norm:
+            up = bool(re.search(r"\b(?:aumenta|aumentar|aumente|sobe|subir|suba|eleva|elevar)\b", norm))
+            down = bool(re.search(r"\b(?:abaixa|abaixar|abaixe|baixa|baixar|baixe|diminui|diminuir|reduz|reduzir)\b", norm))
+            # "aumenta o volume em 20": soma ao volume atual, nao vira 20%
+            m_rel = re.search(r"\bvolume\s+em\s+(\d{1,3})\s*(?:%|por\s*cento)?(?!\S)", norm) if up != down else None
+            if m_rel:
+                delta = min(100, int(m_rel.group(1)))
+                return [CommandAction("adjust_volume", {"delta": delta if up else -delta})]
             m_pct = re.search(
                 r"\bvolume\s+(?:para|pra|pro|em|no|na|a|de)?\s*(\d{1,3})\s*(?:%|por\s*cento)?\b",
                 norm,
@@ -669,12 +744,22 @@ class CommandRouter:
                 return [CommandAction("set_volume", {"percent": 100})]
             if re.search(r"\b(?:no\s+)?minimo\b", norm):
                 return [CommandAction("set_volume", {"percent": 15})]
-            if re.search(r"\bbaixo\b", norm):
-                return [CommandAction("set_volume", {"percent": 30})]
             if re.search(r"\bmedio\b|\bmetade\b", norm):
                 return [CommandAction("set_volume", {"percent": 60})]
-            if re.search(r"\balto\b", norm):
-                return [CommandAction("set_volume", {"percent": 90})]
+            # Com verbo de ajuste, "alto" e "baixo" descrevem o volume de agora: quem decide e o verbo, mais abaixo
+            if not (up or down):
+                complaint = re.search(
+                    r"\b(?:ta|esta|tava|estava|ficou)\s+(?:muito\s+|bem\s+|meio\s+|um\s+pouco\s+)?(alto|baixo)\b"
+                    r"|\bmuito\s+(alto|baixo)\b|\b(alto|baixo)\s+demais\b",
+                    norm,
+                )
+                if complaint and not re.search(r"\b(?:coloca|colocar|poe|deixa|deixar|ajusta|ajustar|bota|botar|quero)\b", norm):
+                    too_loud = "alto" in complaint.groups()
+                    return [CommandAction("adjust_volume", {"delta": -_VOLUME_STEP if too_loud else _VOLUME_STEP})]
+                if re.search(r"\bbaixo\b", norm):
+                    return [CommandAction("set_volume", {"percent": 30})]
+                if re.search(r"\balto\b", norm):
+                    return [CommandAction("set_volume", {"percent": 90})]
 
         if any(w in norm for w in ("volume", "audio", "voz", "som")) and "velocidade" not in norm:
             if re.search(r"\b(aumenta|aumentar|sobe|subir|mais alto|eleva)\b", norm):
@@ -689,7 +774,7 @@ class CommandRouter:
             re.search(r"\b(fala|falar|voz|velocidade|engenheiro|apex|audio|ritmo da fala)\b", norm)
         )
         m_num = re.search(
-            r"\bvelocidade\s+(?:da\s+(?:fala|voz)|do\s+(?:engenheiro|apex))?\s*(?:para|pra|pro|em|no|a|de)?\s*(\d(?:[.,]\d{1,2})?|\d{2,3}\s*%)\b",
+            r"\bvelocidade\s+(?:da\s+(?:fala|voz)|do\s+(?:engenheiro|apex))?\s*(?:para|pra|pro|em|no|a|de)?\s*(\d{2,3}\s*%|\d(?:[.,]\d{1,2})?\b)",
             norm,
         )
         if m_num and has_voice_ctx:
@@ -732,7 +817,7 @@ class CommandRouter:
         voice_names = ("faber", "cadu", "jeff", "edresson", "antonio", "francisca", "duarte", "raquel")
         has_voice_word = bool(re.search(r"\b(voz|vozes)\b", norm))
         for vname in voice_names:
-            if re.search(rf"\b{vname}\b", norm) and (has_voice_word or any(p in norm for p in ("para ", "pra ", "pro "))):
+            if re.search(rf"\b{vname}\b", norm) and has_voice_word:
                 return [CommandAction("set_voice", {"voice": vname})]
         if re.search(r"\bvoz\s+(?:feminina|de\s+mulher)\b", norm):
             return [CommandAction("set_voice", {"voice": "feminina"})]
@@ -792,7 +877,11 @@ class CommandRouter:
             return [CommandAction("navigate_ui", {"tab": "discord"})]
         if any(p in norm for p in ("configuracoes", "configuracao", "configs", "ajustes")):
             return [CommandAction("navigate_ui", {"tab": "settings"})]
-        if any(p in norm for p in ("ajuda", "manual", "tutorial")) and not any(w in norm for w in ("como", "o que")):
+        if re.search(
+            r"\b(?:abre|abrir|mostra|mostrar|exibe|exibir|vai|va|ir|volta|voltar|muda|mudar|ver|ve|acessa|acessar)\s+"
+            r"(?:(?:a|o|as|os|para|pra|pro|na|no|tela|aba|pagina|de|da|do)\s+)*(?:ajuda|manual|tutorial)\b",
+            norm,
+        ) and not any(w in norm for w in ("como", "o que")):
             return [CommandAction("navigate_ui", {"tab": "help"})]
         if any(p in norm for p in ("creditos", "credito", "agradecimentos", "contribuidores")):
             return [CommandAction("navigate_ui", {"tab": "credits"})]
@@ -814,9 +903,16 @@ class CommandRouter:
 
     @staticmethod
     def _parse_chat_action(norm: str, raw_text: str) -> CommandAction | None:
-        m_chat = re.search(r"(?:macro|chat)\s*(?:numero\s*)?(\d{1,2})\b", norm)
+        cleaned_raw = _CHAT_TYPO_RE.sub("chat", _strip_wake_prefix(raw_text))
+        # Frase negada nao envia; a virgula de "nao, manda ..." e correcao e continua valendo
+        chat_spoken = _normalize(cleaned_raw)
+        first_verb = _CHAT_FIRST_VERB_RE.search(chat_spoken)
+        if first_verb and _CHAT_NEGATION_BEFORE_RE.search(chat_spoken[: first_verb.start()]):
+            return None
+        # "chat 3" e macro; "manda no chat 2 voltas pro box" e texto
+        m_chat = _CHAT_MACRO_RE.search(norm)
         if m_chat:
-            macro_id = int(m_chat.group(1))
+            macro_id = int(next(g for g in m_chat.groups() if g))
             if 1 <= macro_id <= 15:
                 return CommandAction("send_chat_macro", {"macro_index": macro_id})
 
@@ -829,23 +925,7 @@ class CommandRouter:
             return CommandAction("send_chat_macro", {"macro_index": 2})
 
         # Extracao de mensagem livre: "<verbo> <msg> no chat" ou "<verbo> no chat <msg>"
-        cleaned_raw = _strip_wake_prefix(raw_text)
-        cleaned_raw = re.sub(r"\b(?:xat|chete)\b", "chat", cleaned_raw, flags=re.IGNORECASE)
-        extracted = ""
-        m_before = re.search(
-            r"\b(?:manda|mandar|mande|escreve|escrever|escreva|digita|digitar|digite|fala|falar|fale|envia|enviar|envie|avisa|avisar|avise|coloca|colocar|pede|pedir|peca|diga|diz)\s+(.+?)\s+(?:no|pro|para\s+o|ao)\s+chat\b",
-            cleaned_raw,
-            flags=re.IGNORECASE,
-        )
-        m_after = re.search(
-            r"\b(?:manda|mandar|mande|escreve|escrever|escreva|digita|digitar|digite|fala|falar|fale|envia|enviar|envie|avisa|avisar|avise|coloca|colocar|pede|pedir|peca|diga|diz)\s+(?:no|pro|para\s+o|ao)\s+chat(?:\s*[:,-])?\s+(.+)$",
-            cleaned_raw,
-            flags=re.IGNORECASE,
-        )
-        if m_before:
-            extracted = m_before.group(1)
-        elif m_after:
-            extracted = m_after.group(1)
+        extracted = CommandRouter._chat_message_span(cleaned_raw)[2]
 
         if extracted:
             if re.search(
@@ -861,7 +941,10 @@ class CommandRouter:
                 return CommandAction("send_chat_text", {"text": candidate})
             return None
 
-        # Macros diretas oficiais do iRacing (#3 Pass Left, #4 Pass Right, #5 Sorry!, #6 Thanks!)
+        # Macros diretas oficiais do iRacing (#3 Pass Left, #4 Pass Right, #5 Sorry!, #6 Thanks!).
+        # So com "no chat" ou "macro": "me avisa quando tiver carro na direita" pede aviso ao piloto, nao ao chat.
+        if not _CHAT_TARGET_RE.search(norm):
+            return None
         if "esquerda" in norm or "pass left" in norm:
             return CommandAction("send_chat_macro", {"macro_index": 3})
         if "direita" in norm or "pass right" in norm:
@@ -871,6 +954,39 @@ class CommandRouter:
         if any(w in norm for w in ("obrigad", "thanks", "thank you", "valeu")):
             return CommandAction("send_chat_macro", {"macro_index": 6})
         return None
+
+    @staticmethod
+    def _without_chat_message(text: str) -> str:
+        """A frase sem o recado do chat: "avisa no chat que vou colocar 30 litros" nao marca 30 litros."""
+        text = _CHAT_TYPO_RE.sub("chat", text)
+        start, end, _ = CommandRouter._chat_message_span(text)
+        return text[:start] + " " + text[end:]
+
+    @staticmethod
+    def _chat_message_span(text: str) -> tuple[int, int, str]:
+        """Onde esta o pedido de chat (do verbo que introduz o recado ate o fim dele) e o recado.
+
+        O verbo e o ultimo antes de "no chat": em "pede pra trocar os pneus e manda desculpa no chat" o recado
+        e "desculpa", e o que vem antes de "manda" continua sendo ordem de box.
+        """
+        target = _CHAT_TARGET_RAW_RE.search(text)
+        verbs = list(re.finditer(r"\b" + _CHAT_VERB + r"\b", text[: target.start()], re.IGNORECASE)) if target else []
+        if not verbs:
+            return len(text), len(text), ""
+        # Verbo no meio do recado ("manda fala comigo no chat") nao abre outro pedido: so o que comeca um trecho
+        openers = [v for v in verbs if _CHAT_CLAUSE_START_RE.search(text[: v.start()])]
+        verb = openers[-1] if openers else verbs[0]
+        between = text[verb.end() : target.start()].strip()
+        if between:
+            return verb.start(), target.end(), between  # "manda desculpa no chat"
+        after = re.sub(r"^\s*[:,-]", "", text[target.end() :]).strip()
+        return verb.start(), len(text), after  # "avisa no chat que vou parar"
+
+    @staticmethod
+    def _clear_tires_action(phrase: BoxPhrase) -> CommandAction:
+        """ "tira os pneus dianteiros" desmarca so esse eixo; sem eixo, desmarca os quatro."""
+        only = wheels_of(phrase.unmarked_axles) if phrase.unmarked_axles else []
+        return CommandAction("clear_tires", {"only": only} if 0 < len(only) < 4 else {})
 
     @staticmethod
     def _wants_clear_box(norm: str) -> bool:
@@ -887,8 +1003,10 @@ class CommandRouter:
         O segundo valor diz se a frase mandou limpar tudo: nesse caso o resto dela e ignorado.
         """
         spoken = fix_spoken_numbers(_fix_stt_typos(_normalize(_strip_wake_prefix(text))))
-        orders = drop_questions(spoken)
+        asked_orders = drop_questions(spoken)
+        orders = drop_fuel_reports(asked_orders)
         phrase = read_box_phrase(orders)
+        phrase.reported_fuel = orders != asked_orders
         orders_norm = _strip_inner_punct(orders)
         # A virgula de "nao, limpa tudo" separa a correcao da ordem
         clear_box = CommandRouter._wants_clear_box(_strip_inner_punct(re.sub(r"\bnao\s*[,.;:!?]+", " ", orders)))
@@ -909,7 +1027,8 @@ class CommandRouter:
             if exclusive and asked:
                 return [CommandAction("clear_all"), *(a for acts in asked.values() for a in acts)], False
             for service in phrase.refused - asked.keys():
-                asked[service] = [CommandAction(_CLEAR_ACTION_BY_SERVICE[service])]
+                clear = CommandAction(_CLEAR_ACTION_BY_SERVICE[service])
+                asked[service] = [CommandRouter._clear_tires_action(phrase) if service == "tires" else clear]
         return [a for service in _CLEAR_ACTION_BY_SERVICE for a in asked.get(service, [])], clear_box
 
     @staticmethod
@@ -933,7 +1052,7 @@ class CommandRouter:
     def _parse_asked_services(asked: str, phrase: BoxPhrase, exclusive: bool) -> dict[str, list[CommandAction]]:
         """Acoes de marcar, por servico, no trecho que o piloto realmente pediu."""
         services: dict[str, list[CommandAction]] = {}
-        liters = read_liters(asked, about_fuel="fuel" in phrase.refused)
+        liters = read_liters(asked, about_fuel="fuel" in phrase.refused or phrase.reported_fuel)
         if any(p in asked for p in _FUEL_TO_END_PHRASES):
             services["fuel"] = [CommandAction("set_fuel_auto")]
         elif liters is not None:
@@ -1031,9 +1150,12 @@ class CommandRouter:
             has_front_kw, has_rear_kw = refused == "rear", refused == "front"
             has_left_kw, has_right_kw = refused == "right", refused == "left"
 
+        stretched = wheels_by_stretch(asked) if (has_front_kw or has_rear_kw) and (has_left_kw or has_right_kw) else None
         if compound_selected is not None:
             actions.append(CommandAction("set_tire_compound", {"compound": compound_selected}))
             actions.append(CommandAction("change_tires", {"lf": True, "rf": True, "lr": True, "rr": True}))
+        elif stretched and has_tire_word and wants_pit_tire_intent and not phrase.refused_axles and not phrase.excepted_axles:
+            actions.append(CommandAction("change_tires", {w: w in stretched for w in ("lf", "rf", "lr", "rr")}))
         elif has_tire_word and (has_front_kw or has_rear_kw) and (has_left_kw or has_right_kw) and wants_pit_tire_intent:
             actions.append(
                 CommandAction(
@@ -1072,7 +1194,8 @@ class CommandRouter:
         """Extrai acoes oficiais de pit/chat/tela/volume de uma frase em portugues sem usar IA."""
         if CommandRouter.is_corrupted_or_noise(text):
             return []
-        norm = _strip_inner_punct(_fix_stt_typos(_normalize(_strip_wake_prefix(text))))
+        spoken = _fix_stt_typos(_normalize(_strip_wake_prefix(text)))  # ainda com pontuacao
+        norm = _strip_inner_punct(spoken)
         if CommandRouter._is_aborted_speech(norm):
             return []
         actions: list[CommandAction] = []
@@ -1100,11 +1223,15 @@ class CommandRouter:
         ):
             return []
 
-        revert_acts = CommandRouter._parse_revert_action(norm)
+        revert_acts = CommandRouter._parse_revert_action(norm, spoken)
         if revert_acts:
             return revert_acts
 
-        box_actions, cleared_box = CommandRouter._parse_box_actions(text)
+        box_text = CommandRouter._without_chat_message(text)
+        # Pedido relativo de combustivel: nada da frase e feito aqui, ela vai inteira para a IA
+        if asks_relative_fuel(drop_questions(_fix_stt_typos(_normalize(_strip_wake_prefix(box_text))))):
+            return []
+        box_actions, cleared_box = CommandRouter._parse_box_actions(box_text)
         if cleared_box:
             return box_actions
         actions.extend(box_actions)
@@ -1143,18 +1270,31 @@ class CommandRouter:
         if nav_actions:
             actions.extend(nav_actions)
         elif not voice_actions and (not has_pit_service_action or has_overlay_word):
-            overlay_actions = CommandRouter._parse_overlay_actions(norm)
-            actions.extend(overlay_actions)
+            # A virgula de "nao, tira o radar" e correcao: so o "nao" colado ao verbo nega
+            corrected = _strip_inner_punct(re.sub(r"\bnao\s*[,.;:!?]+", " ", spoken))
+            actions.extend(CommandRouter._parse_overlay_actions(corrected, question=ends_as_question(spoken)))
         elif not voice_actions:
             # "tira o radar e troca os pneus": o overlay sai so dos trechos que nao citam servico de box
-            clauses = re.split(r"[,.;:!?]+(?!\d)|\s+e\s+", _fix_stt_typos(_normalize(_strip_wake_prefix(text))))
+            clauses = re.split(r"[,.;:!?]+(?!\d)|\s+e\s+", re.sub(r"\bnao\s*[,.;:!?]+", " ", spoken))
             rest = " ".join(c for c in clauses if not mentions_service(c))
-            actions.extend(CommandRouter._parse_overlay_actions(_strip_inner_punct(rest)))
+            actions.extend(CommandRouter._parse_overlay_actions(_strip_inner_punct(rest), question=ends_as_question(spoken)))
 
         return actions
 
     @staticmethod
-    def _parse_overlay_actions(norm: str) -> list[CommandAction]:
+    def _parse_overlay_actions(norm: str, question: bool = False) -> list[CommandAction]:
+        """Pergunta e frase negada nao agem; mostrar e ocultar na mesma frase valem cada um para o seu trecho."""
+        asked = _OVERLAY_QUESTION_RE.match(norm) and not _OVERLAY_ORDER_AFTER_QUESTION_RE.match(norm)
+        if question or asked or _OVERLAY_NEGATED_RE.search(norm):
+            return []
+        if _OVERLAY_HIDE_RE.search(norm) and _OVERLAY_SHOW_RE.search(norm):
+            parts = _OVERLAY_SPLIT_RE.split(norm)
+            if len(parts) > 1:
+                return [a for part in parts for a in CommandRouter._parse_overlay_part(part)]
+        return CommandRouter._parse_overlay_part(norm)
+
+    @staticmethod
+    def _parse_overlay_part(norm: str) -> list[CommandAction]:
         # Tolerancia a erros comuns do STT pt-BR para "overlay(s)" ("overland", "uber(s)")
         has_overlay_word = bool(
             re.search(r"\b(overlay|overlays|overland|overlands|uber|ubers)\b", norm)
@@ -1164,18 +1304,8 @@ class CommandRouter:
         if any(w in norm for w in ("trava", "travar", "fixa", "fixar", "bloqueia", "bloquear")) and has_overlay_word:
             return [CommandAction("set_overlays_locked", {"locked": True})]
 
-        want_hide = bool(
-            re.search(
-                r"\b(oculta|ocultar|oculto|ocultou|ocultaram|esconde|esconder|desativa|desativar|desativou|desativaram|desliga|desligar|fecha|fechar|tira|tirar|remove|remover|some|sumir|desabilita|desabilitar)\b",
-                norm,
-            )
-        )
-        want_show = bool(
-            re.search(
-                r"\b(ativa|ativar|ativou|ativaram|ativando|liga|ligar|ligou|ligaram|mostra|mostrar|mostrou|mostrando|exibe|exibir|abre|abrir|coloca|colocar|habilita|habilitar|volta|voltar)\b",
-                norm,
-            )
-        )
+        want_hide = bool(_OVERLAY_HIDE_RE.search(norm))
+        want_show = bool(_OVERLAY_SHOW_RE.search(norm))
         if not (want_hide or want_show):
             return []
         # Se ambos aparecerem (ex: "desativa"), prioriza ocultar
@@ -1555,7 +1685,11 @@ class CommandRouter:
                 elif act.name == "set_fuel":
                     liters = float(act.params["liters"])
                     max_cap = min(150.0, float(state.fuel.max_capacity_l)) if state.fuel.max_capacity_l else 150.0
-                    if liters > max_cap:
+                    if not math.isfinite(liters):
+                        msg = "valor de combustível inválido ignorado"
+                        executed.append(msg)
+                        errors.append(msg)
+                    elif liters > max_cap:
                         liters = max_cap
                         pit.set_fuel(liters)
                         desc = f"{math.ceil(liters)} litros (limitado à capacidade máxima do tanque)"
@@ -1623,8 +1757,16 @@ class CommandRouter:
                     executed.append(desc)
                     reversible_succeeded.append(desc)
                 elif act.name == "clear_tires":
-                    pit.clear_tires()
-                    desc = "troca de pneus desmarcada"
+                    # "tira os pneus dianteiros": os outros marcados continuam
+                    only = set(act.params.get("only") or ())
+                    marked = {w for w, bit in (("lf", 0x01), ("rf", 0x02), ("lr", 0x04), ("rr", 0x08)) if state.pit.pit_sv_flags & bit}
+                    left = [w for w in ("lf", "rf", "lr", "rr") if w in marked - only]
+                    if only and left:
+                        pit.change_tires(**{w: True for w in left})
+                        desc = "troca de pneus mantida só em " + ", ".join(w.upper() for w in left)
+                    else:
+                        pit.clear_tires()
+                        desc = "troca de pneus desmarcada"
                     executed.append(desc)
                     reversible_succeeded.append(desc)
                 elif act.name == "change_tires":
@@ -1772,7 +1914,7 @@ class CommandRouter:
                 )
             if (
                 re.search(r"\b(?:overlay|overlays|overland|overlands|uber|ubers)\s+(?:de|do|da)\s+\w+", norm_box)
-                and not self._parse_overlay_actions(norm_box)
+                and not self._parse_overlay_part(norm_box)  # negada ou pergunta com overlay conhecido vai para a IA
                 and not self._parse_ui_navigation_actions(norm_box)
             ):
                 return RoutedExecution(

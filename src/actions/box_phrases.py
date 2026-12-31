@@ -34,6 +34,7 @@ _STRONG_QUESTION_RE = re.compile(
     r"|\bme\s+(?:avisa|lembra)\b"
     r"|\b(?:da\s+(?:pra|para)|consigo|conseguimos)\s+(?:ir|terminar|chegar|correr|ficar|completar|acabar|aguentar|ganhar|fazer|segurar|parar|economizar)\b"
     r"|^(?:e\s+)?quem\b"
+    r"|^(?:(?:e|mas|entao)\s+)*da\s+(?:pra|para)\s+" + _INFINITIVE + r"\b"
     r"|^(?:eu\s+)?(?:tem|temos|tenho)\s+(?:combustivel|gasolina)\b"
     r"|\d\s*(?:l|litros?)\s+(?:da|dao|chegam?|bastam?|aguentam?|duram?)\b"
 )
@@ -43,6 +44,8 @@ _WEAK_QUESTION_RE = re.compile(
     r"tem(?!\s+como)|melhor|seria|quando|como|onde|faz\s+sentido|adianta|"
     r"troco|coloco|abasteco|boto|marco)\b"
     r"|^e\b|\b(?:chegam?|bastam?|aguentam?|duram?|suficientes?|hora\s+de|termino|chego|completo|consigo)\b"
+    # "o combustivel pro final ta ok?", "combustivel pra terminar a corrida da?"
+    r"|\b(?:ta|esta|tao|estao)\s+(?:ok|bom|boa|bons|certo|certa|suficiente)$|\b(?:da|deu|vai\s+dar)$"
 )
 _CLAUSE_SPLIT_RE = re.compile(
     r"(" + _PUNCT + r"|\s+(?:e|mas)\s+(?=(?:(?:ja|entao|agora|depois|so)\s+)*" + _IMPERATIVE
@@ -52,7 +55,7 @@ _CLAUSE_SPLIT_RE = re.compile(
 
 # "vou trocar os pneus, ta?" e pedido com confirmacao no fim, nao pergunta
 _TAG_QUESTION_RE = re.compile(
-    r"[,\s]+(?:ta(?:\s+bom)?|ok|okay|beleza|certo|pode\s+ser|combinado|por\s+favor|fechou|valeu|ne)\s*\?"
+    r"(?<!\bta)(?<!\besta)(?<!\btao)(?<!\bestao)[,\s]+(?:ta(?:\s+bom)?|ok|okay|beleza|certo|pode\s+ser|combinado|por\s+favor|fechou|valeu|ne)\s*\?"
 )
 _QUESTION_THEN_ORDER_RE = re.compile(
     r"\b(?:quant[oa]s?|qual|quais)\s+(?P<middle>\w+(?:\s+\w+)+?)\s+"
@@ -115,7 +118,7 @@ _TIRES = r"(?:pneus?|slicks?)\b(?:\s+(?:do\s+lado\s+)?" + _AXLE + r")*"
 _FUEL = r"(?:combustivel|gasolina|fuel|abastecimento|reabastecimento)\b"
 _REFUEL = r"(?:re)?abastec\w+"
 _INFO = (
-    r"(?:como|desgaste|pressao|calibragem|temperatura|estado|condicao|vida|estrategia|sobre|saber|ver|"
+    r"(?:como|desgaste|pressao|calibragem|psi|kpa|libras|temperatura|estado|condicao|vida|estrategia|sobre|saber|ver|"
     r"mostra|mostrar|abre|abrir|exibe|exibir|oculta|ocultar|esconde|esconder|overlays?|overlands?|ubers?|mapa|"
     r"painel|tela|aba|mini|combustivel\s+flutuante|poupa\w*|economiz\w+|cuid\w+|aquec\w+|esquent\w+|preserv\w+|acab\w+)\b"
 )
@@ -129,7 +132,16 @@ _REFUSAL_AHEAD = (
                        _TIRES, _FUEL, _REFUEL, _INFO, _AXLE, r"\d", r"[,.;:!?]")) + r"))"
 )
 _TOKEN_RE = re.compile(
-    r"(?P<relative>\b(?:tira|tirar|tire|retira|diminui|diminuir|reduz|reduzir)\s+(?:mais\s+|uns\s+)?\d+(?:[.,]\d+)?\s*(?:l|litros?)\b)"
+    r"(?P<relative>\b(?:tira|tirar|tire|retira|diminui|diminuir|reduz|reduzir)\s+(?:mais\s+|uns\s+)?\d+(?:[.,]\d+)?\s*(?:l|litros?)\b"
+    # "coloca mais 5 litros", "20 litros a mais", "aumenta o combustivel em 5 litros": soma ao que ja esta marcado
+    r")|(?P<more>\bmais\s+(?:uns\s+)?" + _NUMBER + r"\s*(?:l|litros?)\b|" + _NUMBER + r"\s*(?:l|litros?)\s+a\s+mais\b"
+    # so com "em": "aumenta para 50 litros" diz o total
+    r"|\b(?:aument\w+|acrescent\w+|sobe|subir|suba|diminu\w+|reduz\w*)\s+(?:(?!e\b|" + _IMPERATIVE + r")\w+\s+){0,3}?em\s+"
+    + _NUMBER + r"\s*(?:l|litros?)\b)"
+    # "desliga o auto fuel": a funcao, nao o servico
+    r"|(?P<feature>\b(?:auto\s*-?\s*fuel|(?:re)?abastecimento\s+automatico|combustivel\s+automatico)\b)"
+    # "to sem combustivel", "vou ficar sem pneu": relato de falta
+    r"|(?P<lack>\b(?:to|tou|estou|tava|estava|fiquei|vou\s+ficar)\s+(?:quase\s+)?sem\b)"
     r"|(?P<limit>\bnao\s+(?:\w+\s+){0,2}(?:mais\s+(?:do\s+)?(?:que|de)|passa\s+de)\s+(?=\d))"
     r"|(?P<affirm>\bnao\s+(?:deixa|deixe)\s+de\b)"
     r"|(?P<worry>\bnao\s+(?:\w+\s+){0,3}?(?:parar|paro|ficar|fico|sair|saio|sai|ir|correr|terminar|chegar|chego)\s+sem\b)"
@@ -195,7 +207,9 @@ class BoxPhrase:
     held_services: set[str] = field(default_factory=set)
     refused_axles: set[str] = field(default_factory=set)  # "nao troca os dianteiros"
     excepted_axles: set[str] = field(default_factory=set)  # "os quatro pneus, menos os dianteiros"
+    unmarked_axles: set[str] = field(default_factory=set)  # "tira os pneus dianteiros": so esse eixo sai
     wants_tires: bool = False
+    reported_fuel: bool = False  # a frase trazia um relato de litros, ja retirado
 
 
 @dataclass(slots=True)
@@ -207,6 +221,7 @@ class _Piece:
     tire_intent: bool
     axles: set[str] = field(default_factory=set)
     excepted: bool = False
+    tire_axles: set[str] = field(default_factory=set)  # eixo dito junto de "pneus"
 
 
 class _Scanner:
@@ -251,7 +266,7 @@ class _Scanner:
             # "nao mexe nos pneus nem no combustivel": continua a recusa ou a ressalva anterior
             self._govern(_KEPT if self.polarity == _KEPT else _REFUSED)
             self.negation_open = True
-        elif kind in ("report", "worry"):
+        elif kind in ("report", "worry", "lack", "feature"):
             self._govern(_IGNORED)
             self.negation_open = kind == "worry"
         elif kind in ("limit", "affirm", "not_only"):
@@ -284,7 +299,7 @@ class _Scanner:
             self._govern(_ASKED)
         elif kind == "info":
             self.ignoring = True
-        elif kind == "relative":
+        elif kind in ("relative", "more"):
             self._govern(_ASKED)
             self.ignoring = True
         elif kind == "whole":
@@ -350,6 +365,7 @@ def read_box_phrase(text: str) -> BoxPhrase:
                 scan.tire_intent or re.match(r"\s+sim\b", text[tok.end() :]) is not None,
                 _axles_in(tok.group(0)) if kind == "axle" and not ignored else set(),
                 excepted=scan.excepting,
+                tire_axles=_axles_in(tok.group(0)) if kind == "tires" and not ignored else set(),
             )
         )
         last_named = kind in _NAMED or (kind == "punct" and previous in _NAMED)
@@ -358,9 +374,14 @@ def read_box_phrase(text: str) -> BoxPhrase:
     phrase = BoxPhrase()
     phrase.asked = _join(p.text for p in pieces if p.polarity == _ASKED and not p.held)
     phrase.asked_or_held = _join(p.text for p in pieces if p.polarity == _ASKED)
+    refused_tires = [p for p in pieces if p.polarity == _REFUSED and p.service == "tires"]
+    if refused_tires and all(p.tire_axles for p in refused_tires):
+        phrase.unmarked_axles = set().union(*(p.tire_axles for p in refused_tires))
     for p in pieces:
         if p.polarity == _REFUSED:
             (phrase.excepted_axles if p.excepted else phrase.refused_axles).update(p.axles)
+            if phrase.unmarked_axles:
+                phrase.unmarked_axles.update(p.axles)
         if p.service is None:
             continue
         if p.polarity == _REFUSED:
@@ -385,6 +406,39 @@ def _join(texts) -> str:
     return re.sub(r"\s+", " ", re.sub(_PUNCT, " ", " ".join(texts))).strip()
 
 
+def ends_as_question(text: str) -> bool:
+    """ "tira o radar?" e pergunta; "tira o radar, ta?" e pedido com confirmacao no fim."""
+    return _TAG_QUESTION_RE.sub(".", text).rstrip().endswith("?")
+
+
+def wheels_of(axles: set[str]) -> list[str]:
+    """Rodas de um eixo, de um lado ou do cruzamento dos dois: {"front", "left"} e so a dianteira esquerda."""
+    axis, side = axles & {"front", "rear"}, axles & {"left", "right"}
+    wheels = {"lf": ("front", "left"), "rf": ("front", "right"), "lr": ("rear", "left"), "rr": ("rear", "right")}
+    return [w for w, (a, s) in wheels.items() if (not axis or a in axis) and (not side or s in side)]
+
+
+def wheels_by_stretch(asked: str) -> list[str] | None:
+    """ "os traseiros e o dianteiro esquerdo": cada trecho e lido sozinho e as rodas se somam.
+
+    Devolve None quando a frase nao junta trechos assim ("dianteiro e traseiro esquerdos" divide o lado).
+    """
+    stretches = [s for s in re.split(r"\s+e\s+", asked) if _axles_in(s)]
+    if len(stretches) < 2:
+        return None
+    found: set[str] = set()
+    for stretch in stretches:
+        axles = _axles_in(stretch)
+        axis, side = axles & {"front", "rear"}, axles & {"left", "right"}
+        if len(axis) > 1 or len(side) > 1:
+            return None
+        whole_axle = re.search(r"\b(?:(?:dianteir|traseir|esquerd|direit)[oa]s|frente|tras)\b", stretch)
+        if not (axis and side) and not whole_axle:
+            return None
+        found.update(wheels_of(axles))
+    return [w for w in ("lf", "rf", "lr", "rr") if w in found]
+
+
 def mentions_service(text: str) -> bool:
     return any(m.lastgroup in _NAMED for m in _TOKEN_RE.finditer(text))
 
@@ -399,6 +453,31 @@ _FUEL_BARE_RE = re.compile(
 _FUEL_BARE_VERB_RE = re.compile(r"\b(?:coloca|colocar|poe|bota|botar|marca|marcar)\s+(" + _NUMBER + r")\b" + _OTHER_UNIT)
 
 
+# Relato nao e pedido: "tenho 12 litros", "gastando 3 litros por volta", "o lider colocou 40 litros"
+_REPORT_VERB = (
+    r"(?:tenho|temos|tem|(?:to|tou|estou|ta|esta|tava|estava|estamos)\s+com|sobr(?:a|am|ou|aram|ando)|"
+    r"rest(?:a|am|ou|aram|ando)|gast\w+|consum\w+(?:\s+(?:medio|atual))?(?:\s+(?:e|ta|esta|foi|era))?|"
+    r"falt(?:a|am|ou|aram|ando)|colocou|colocaram|botou|botaram|"
+    r"abasteceu|abasteceram|usou|usei|usaram)"
+)
+_FUEL_REPORT_RE = re.compile(
+    # O numero e o objeto do verbo: entre os dois so cabe "so", "uns", "de"...; virgula ou outro substantivo abre pedido
+    r"\b" + _REPORT_VERB + r"\s+(?:(?:so|apenas|ainda|ja|uns|quase|de|cerca\s+de|mais\s+de|menos\s+de)\s+){0,2}"
+    + _NUMBER + r"\s*(?:l|lt|litros?|gal|galao|galoes)\b(?:\s+de\s+(?:combustivel|gasolina)\b)?"
+    r"|" + _NUMBER + r"\s*(?:l|lt|litros?)\s+(?:por|a\s+cada|pra\s+cada|para\s+cada)\s+volta\b"
+)
+
+
+def drop_fuel_reports(orders: str) -> str:
+    """Tira da frase, ainda com pontuacao, os litros que so relatam o tanque, o consumo ou a parada de outro."""
+    return re.sub(r"\s+", " ", _FUEL_REPORT_RE.sub(" ", orders)).strip()
+
+
+def asks_relative_fuel(orders: str) -> bool:
+    """ "coloca mais 5 litros": a conta depende do que ja esta marcado, e a frase inteira fica para a IA."""
+    return any(m.lastgroup == "more" for m in _TOKEN_RE.finditer(orders))
+
+
 def read_liters(asked: str, *, about_fuel: bool = False) -> float | None:
     """Quantidade pedida, em litros. `about_fuel` aceita "coloca 40" quando a frase ja falou de litros."""
     m = _FUEL_UNIT_RE.search(asked)
@@ -409,8 +488,39 @@ def read_liters(asked: str, *, about_fuel: bool = False) -> float | None:
     return float(m.group(1).replace(",", ".")) if m else None
 
 
+_UNITS = {"um": 1, "uma": 1, "dois": 2, "duas": 2, "tres": 3, "quatro": 4, "cinco": 5, "seis": 6, "sete": 7, "oito": 8, "nove": 9}
+_TEENS = {
+    "dez": 10, "onze": 11, "doze": 12, "treze": 13, "catorze": 14, "quatorze": 14, "quinze": 15, "dezesseis": 16,
+    "dezasseis": 16, "dezessete": 17, "dezassete": 17, "dezoito": 18, "dezenove": 19, "dezanove": 19,
+}  # fmt: skip
+_TENS = {"vinte": 20, "trinta": 30, "quarenta": 40, "cinquenta": 50, "sessenta": 60, "setenta": 70, "oitenta": 80, "noventa": 90}
+_SPOKEN_LITERS_RE = re.compile(
+    r"\b(?:(?P<round>cem)|(?:(?P<hundred>cento)\s+e\s+)?(?:(?P<tens>" + "|".join(_TENS) + r")(?:\s+e\s+(?P<tens_unit>"
+    + "|".join(_UNITS) + r"))?|(?P<teens>" + "|".join(_TEENS) + r")|(?P<unit>" + "|".join(_UNITS) + r")))(?=\s+litros?\b)"
+)
+_MAX_SPOKEN_LITERS = 150
+# "trinta virgula cinco litros", "quinhentos e vinte e cinco litros": so o fim de um numero maior nao e o numero
+_NUMBER_BEFORE_RE = re.compile(
+    r"(?:\b(?:virgula|ponto|mil|cem|cento|\w+entos|" + "|".join([*_TENS, *_TEENS, *(u for u in _UNITS if u not in ("um", "uma"))])
+    + r")|\d)(?:\s+e)?\s+$"
+)
+
+
+def _spoken_liters(m: re.Match[str]) -> str:
+    if _NUMBER_BEFORE_RE.search(m.string[: m.start()]):
+        return m.group(0)
+    if m.group("round"):
+        return "100"
+    value = (
+        (100 if m.group("hundred") else 0) + _TENS.get(m.group("tens") or "", 0) + _UNITS.get(m.group("tens_unit") or "", 0)
+        + _TEENS.get(m.group("teens") or "", 0) + _UNITS.get(m.group("unit") or "", 0)
+    )
+    return str(value) if value <= _MAX_SPOKEN_LITERS else m.group(0)
+
+
 def fix_spoken_numbers(text: str) -> str:
-    """ "30 virgula 5" vira "30,5" e "30 nao 40 litros" vira "40 litros"."""
+    """ "trinta litros" vira "30 litros", "30 virgula 5" vira "30,5" e "30 nao 40 litros" vira "40 litros"."""
+    text = _SPOKEN_LITERS_RE.sub(_spoken_liters, text)
     text = re.sub(r"(\d)\s+(?:virgula|ponto)\s+(\d)", r"\1,\2", text)
     text = re.sub(r"\b(\d{1,3})\.(\d{3})\b", r"\1\2", text)  # "1.000 litros"
     # "30 litros nao 40": a correcao herda a unidade

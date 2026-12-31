@@ -21,7 +21,7 @@
 - **fluxo-troca-de-sessao** — telemetria → alertas, box, ia. Conectar, desconectar ou mudar carro, pista, tipo de sessão ou subsessão zera regras, Auto-Fuel, gravação do mapa, histórico da conversa e pilha de desfazer. Estado novo que valha por sessão precisa entrar nesses três pontos do `_telemetry_loop`.
 - **fluxo-consumo** — telemetria → box, alertas, ia, interface, overlays. A média das sessões salvas alimenta o consumo até a primeira volta válida, e dela saem Auto-Fuel, alerta de combustível, resposta da IA e avisos na tela. Erro na média aparece em todos de uma vez.
 - **fluxo-estado-na-tela** — telemetria → interface → overlays. `web_bridge.py` monta o JSON do `RaceState`; as telas React e o processo dos overlays só enxergam o que está nele. O OBS tem outro serializador, em `src/obs/overlay_server.py`. Campo novo precisa entrar nos dois, em `apply_bridge_messages_to_state` e em `frontend/src/types/telemetry.ts`.
-- **fluxo-configuracao** — interface, overlays → voz, ia, alertas, box, overlays. Tudo passa por `apply_settings_update`, que aplica ao vivo e regrava o `settings.yaml`; as chaves de IA desviam para o `.env`. Configuração nova precisa do padrão em `config/settings.default.yaml` e desse caminho, ou só vale ao reabrir o app.
+- **fluxo-configuracao** — interface → `apply_settings_update` confere tudo → aplica → grava o YAML na ordem numerada; a recusa volta como `ValueError` (400 na ponte) e a falha do `.env` como `warning` na resposta, sem impedir o resto. (SPEC-20261231-1522)
 - **fluxo-resposta-da-ia** — resposta do provedor → validação no roteador, que lista as recusas → execução fora do rodízio → fala da IA só se tudo saiu como pedido, senão os fatos. (SPEC-20261231-1331)
 
 ## Gotchas

@@ -11,6 +11,94 @@ import {
 } from 'lucide-react';
 import type { FastSubscriber } from '../hooks/useApexBridge';
 import type { ApexState, FastTelemetry, ThemeMode, VoiceOption } from '../types/telemetry';
+import { heldSliderValue } from '../config/uiGuards';
+
+const SLIDER_SETTLE_MS = 400;
+
+/**
+ * Slider cujo valor também muda fora da tela: mostra o valor local enquanto há arrasto, espera ou envio
+ * pendente (senão o polegar volta a cada resposta do app) e só então volta a seguir o valor do app.
+ */
+export function useHeldSlider(
+  serverValue: number,
+  send: (value: number) => Promise<unknown> | void,
+  delayMs = 150
+) {
+  const [local, setLocal] = useState<number>(serverValue);
+  const [held, setHeld] = useState(false);
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  const draggingRef = useRef(false);
+  const inFlightRef = useRef(0);
+  const waitingRef = useRef<{ timer: number; value: number } | null>(null);
+  const settleRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setLocal((prev) => heldSliderValue(prev, serverValue, held));
+  }, [serverValue, held]);
+
+  const releaseIfIdle = () => {
+    if (settleRef.current !== null) window.clearTimeout(settleRef.current);
+    settleRef.current = null;
+    if (draggingRef.current || inFlightRef.current > 0 || waitingRef.current) return;
+    // O estado do app chega pelo WebSocket um pouco depois da resposta do envio
+    settleRef.current = window.setTimeout(() => {
+      settleRef.current = null;
+      setHeld(false);
+    }, SLIDER_SETTLE_MS);
+  };
+
+  const flush = async (value: number) => {
+    waitingRef.current = null;
+    inFlightRef.current += 1;
+    try {
+      await sendRef.current(value);
+    } catch {
+      // Falhou: ao soltar, o slider volta ao valor que o app realmente tem
+    } finally {
+      inFlightRef.current -= 1;
+      releaseIfIdle();
+    }
+  };
+
+  const change = (value: number) => {
+    setLocal(value);
+    setHeld(true);
+    if (settleRef.current !== null) window.clearTimeout(settleRef.current);
+    settleRef.current = null;
+    if (waitingRef.current) window.clearTimeout(waitingRef.current.timer);
+    waitingRef.current = { value, timer: window.setTimeout(() => void flush(value), delayMs) };
+  };
+
+  const dragStart = () => {
+    draggingRef.current = true;
+    setHeld(true);
+    const end = () => {
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      draggingRef.current = false;
+      releaseIfIdle();
+    };
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+  };
+
+  useEffect(
+    () => () => {
+      if (settleRef.current !== null) window.clearTimeout(settleRef.current);
+      const waiting = waitingRef.current;
+      if (waiting) {
+        // Saiu da tela antes da espera acabar: o último valor escolhido ainda é enviado
+        window.clearTimeout(waiting.timer);
+        waitingRef.current = null;
+        void Promise.resolve(sendRef.current(waiting.value)).catch(() => {});
+      }
+    },
+    []
+  );
+
+  return { value: local, change, dragStart };
+}
 
 export const VoiceOrbDock: React.FC<{
   state: ApexState | null;
@@ -18,7 +106,7 @@ export const VoiceOrbDock: React.FC<{
   subscribeFast: (cb: FastSubscriber) => () => void;
   onToggleMic: () => void;
   onSelectVoice: (voiceId: string) => Promise<void>;
-  onVolumeChange: (pct: number) => void;
+  onVolumeChange: (pct: number) => Promise<unknown> | void;
   onOpenPitWall: () => void;
   voices: VoiceOption[];
   selectingVoiceId: string | null;
@@ -40,7 +128,8 @@ export const VoiceOrbDock: React.FC<{
   const themeRef = useRef<ThemeMode>(theme);
   const ecoRef = useRef<boolean>(Boolean(state?.performance?.economy_mode));
   const [menuOpen, setMenuOpen] = useState(false);
-  const [localVol, setLocalVol] = useState<number>(state?.voice.volume ?? 100);
+  const volume = useHeldSlider(state?.voice.volume ?? 100, onVolumeChange);
+  const localVol = volume.value;
   const lastNonZeroVolRef = useRef<number>(85);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -53,11 +142,8 @@ export const VoiceOrbDock: React.FC<{
   }, [state?.performance?.economy_mode]);
 
   useEffect(() => {
-    if (typeof state?.voice.volume === 'number') {
-      setLocalVol(state.voice.volume);
-      if (state.voice.volume > 0) {
-        lastNonZeroVolRef.current = state.voice.volume;
-      }
+    if (typeof state?.voice.volume === 'number' && state.voice.volume > 0) {
+      lastNonZeroVolRef.current = state.voice.volume;
     }
   }, [state?.voice.volume]);
 
@@ -275,9 +361,8 @@ export const VoiceOrbDock: React.FC<{
     : 'Clique em MIC ou digite no Pit Wall';
 
   const handleSlider = (val: number) => {
-    setLocalVol(val);
     if (val > 0) lastNonZeroVolRef.current = val;
-    onVolumeChange(val);
+    volume.change(val);
   };
 
   const handleMuteToggle = () => {
@@ -423,6 +508,7 @@ export const VoiceOrbDock: React.FC<{
           step={1}
           value={localVol}
           aria-label="Volume do Engenheiro"
+          onPointerDown={volume.dragStart}
           onChange={(e) => handleSlider(Number(e.target.value))}
           className="w-24 lg:w-32 accent-sky-500 cursor-pointer"
         />

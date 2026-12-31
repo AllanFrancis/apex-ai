@@ -42,6 +42,7 @@ class UpdateDialog(QDialog):
         self.release = release
         self._on_ready_to_restart = on_ready_to_restart
         self._downloading = False
+        self._cancelled = False
 
         self._progress_signal.connect(self._on_progress)
         self._stage_signal.connect(self._on_stage)
@@ -177,6 +178,7 @@ class UpdateDialog(QDialog):
         if self._downloading:
             return
         self._downloading = True
+        self._cancelled = False
         self.btn_update.setEnabled(False)
         self.btn_later.setEnabled(False)
         self.lbl_status.setVisible(True)
@@ -196,6 +198,25 @@ class UpdateDialog(QDialog):
 
         threading.Thread(target=_worker, name="ApexAIUpdater", daemon=True).start()
 
+    def reject(self) -> None:
+        # Esc, o X da janela e "Depois" passam por aqui. O download nao tem como ser interrompido,
+        # entao fica marcado: quando terminar, nada e instalado nem o app e encerrado.
+        if self._downloading:
+            self._cancelled = True
+        super().reject()
+
+    def closeEvent(self, event) -> None:
+        if self._downloading:
+            self._cancelled = True
+        super().closeEvent(event)
+
+    def _reset_after_cancel(self) -> None:
+        self._downloading = False
+        self.btn_update.setEnabled(True)
+        self.btn_later.setEnabled(True)
+        self.progress.setVisible(False)
+        self.lbl_status.setVisible(False)
+
     def _on_stage(self, msg: str) -> None:
         self.lbl_status.setText(msg)
         self.lbl_status.setStyleSheet("color: #7dd3fc; font-size: 11.5px; font-weight: 700;")
@@ -210,6 +231,9 @@ class UpdateDialog(QDialog):
             self.progress.setFormat(f"{pct}%  ({mb_d:.1f} / {mb_t:.1f} MB)")
 
     def _on_download_done(self, installer_obj: object) -> None:
+        if self._cancelled:
+            self._reset_after_cancel()
+            return
         installer_path = installer_obj if isinstance(installer_obj, Path) else Path(str(installer_obj))
         self.progress.setRange(0, 100)
         self.progress.setValue(100)
@@ -225,6 +249,9 @@ class UpdateDialog(QDialog):
             self._on_download_error(f"Falha ao iniciar o instalador: {exc}")
 
     def _on_download_error(self, msg: str) -> None:
+        if self._cancelled:
+            self._reset_after_cancel()
+            return
         self._downloading = False
         self.btn_update.setEnabled(True)
         self.btn_later.setEnabled(True)

@@ -13,6 +13,8 @@ from src.ui.desktop.bo2_widgets import (
     Bo2RelativeWidget,
     Bo2SpotterRejoinWidget,
     Bo2StandingsWidget,
+    relative_height_for_side,
+    standings_height_for_rows,
 )
 from src.ui.desktop.extra_overlays import (
     ApexAIOverlayWidget,
@@ -44,6 +46,7 @@ DEFAULT_OVERLAY_CONFIG: dict[str, Any] = {
     "apex_ai": {"enabled": False, "show_context_cards": False, "x": None, "y": None, "w": 420, "h": 90},
 }
 
+_CONTAINER_MARGIN = 4
 _META_KEYS = frozenset({"locked", "scale", "opacity", "standings_rows", "relative_each_side"})
 _PREVIEWABLE_TYPES = (
     Bo2SpotterRejoinWidget,
@@ -80,7 +83,7 @@ class OverlayContainerWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(4, 4, 4, 4)
+        lay.setContentsMargins(_CONTAINER_MARGIN, _CONTAINER_MARGIN, _CONTAINER_MARGIN, _CONTAINER_MARGIN)
         lay.setSpacing(0)
         lay.addWidget(content)
 
@@ -298,12 +301,18 @@ class OverlayManager:
 
     def _compute_target_size(self, oid: str, ocfg: dict[str, Any], scale: float) -> tuple[int, int]:
         base_w = int(ocfg.get("w") or DEFAULT_OVERLAY_CONFIG[oid]["w"])
+        target_w = max(120, int(round(base_w * scale)))
+        # O widget ocupa a janela menos a margem do container; a altura nunca fica abaixo do que
+        # ele precisa para as linhas configuradas, na escala que ele mesmo usa para desenhar.
+        min_h = 0
         if oid == "standings":
             rows = int(self._config.get("standings_rows", 10))
             base_h = 58 + rows * 27
+            min_h = standings_height_for_rows(target_w - _CONTAINER_MARGIN * 2, rows) + _CONTAINER_MARGIN * 2
         elif oid == "relative":
             side = int(self._config.get("relative_each_side", 4))
             base_h = 54 + (side * 2 + 1) * 26
+            min_h = relative_height_for_side(target_w - _CONTAINER_MARGIN * 2, side) + _CONTAINER_MARGIN * 2
         elif oid == "apex_ai":
             base_h = (
                 self.apex_ai_widget.desired_base_height()
@@ -312,7 +321,7 @@ class OverlayManager:
             )
         else:
             base_h = int(ocfg.get("h") or DEFAULT_OVERLAY_CONFIG[oid]["h"])
-        return max(120, int(round(base_w * scale))), max(48, int(round(base_h * scale)))
+        return target_w, max(48, min_h, int(round(base_h * scale)))
 
     def apply_config(self, cfg: dict[str, Any]) -> None:
         self._config = self._merge_config(cfg)

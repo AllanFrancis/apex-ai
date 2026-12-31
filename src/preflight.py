@@ -25,6 +25,7 @@ REQUIRED_PACKAGES: tuple[tuple[str, str], ...] = (
     ("pydantic", "pydantic"),
     ("requests", "requests"),
     ("aiohttp", "aiohttp"),
+    ("cryptography", "cryptography"),
 )
 
 

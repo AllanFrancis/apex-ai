@@ -31,6 +31,10 @@
 - **erro-na-acao-nao-troca-provedor** — Erro ao executar a ação não conta como falha do provedor, não repete a ação em outro e não vira resposta local; o que já tinha sido feito entra na resposta e pode ser desfeito. (SPEC-20261231-1331)
 - **tempo-limite-gemini** — Toda chamada ao Gemini para responder, fazer o debriefing ou testar a chave tem limite de tempo, também quando ele é a única opção com uma só chave: 10,5 s sem dados na pergunta ao vivo, 30 s no debriefing e 15 s no teste. (SPEC-20261231-1331)
 - **local-por-palavra-inteira** — Na resposta sem IA, "temp", "sof" e "bar" só valem como palavra inteira; pergunta sobre tempo de volta responde a última e a melhor volta, e "tempo" só é clima quando a frase fala do clima. (SPEC-20261231-1331)
+- **chave-com-espaco-e-recusada** — Chave de API com espaço, quebra de linha ou caractere de controle no meio é recusada ao salvar, com mensagem, e nunca chega ao provedor, ao log nem ao `.env`. (SPEC-20261231-1522)
+- **env-gravado-inteiro** — O `.env` é escrito em arquivo temporário e trocado de uma vez; se a gravação dele falha, o erro é avisado e o restante das configurações ainda é salvo. (SPEC-20261231-1522)
+- **ollama-endereco-preservado** — Atualizar o Ollama sem mandar `base_url` mantém o endereço configurado. (SPEC-20261231-1522)
+- **resposta-de-sessao-anterior** — Pergunta que começou antes da troca de sessão não grava turno no histórico nem lote no desfazer da sessão nova. (SPEC-20261231-1522)
 
 ## Decisões arquiteturais ativas
 
@@ -41,6 +45,7 @@
 - **ollama-restrito-contra-ssrf** — O endereço do Ollama é limitado ao próprio PC para o servidor do app não ser usado para alcançar outros endereços.
 - **acao-fora-do-rodizio** — A ação roda depois do laço de provedores, não dentro dele; assim um erro nela não bloqueia chave nem repete a ação, e em troca a pergunta não é refeita em outro provedor. (SPEC-20261231-1331)
 - **fala-factual-no-lugar-da-ia** — Se algo saiu diferente do pedido, a fala da IA inteira é trocada pelos fatos, mesmo que trouxesse informação útil junto; misturar as duas deixaria confirmação e recusa na mesma resposta. (SPEC-20261231-1331)
+- **chave-ruim-recusa-o-pedido** — uma chave com espaço ou quebra de linha recusa o salvamento inteiro, inclusive as outras chaves válidas do mesmo pedido; e se o `.env` não grava, a chave também não vale em memória. (SPEC-20261231-1522)
 
 ## Gotchas
 
@@ -53,6 +58,7 @@
 - **reasoning-recusado-com-400** — Alguns modelos recusam `reasoning` ou `response_format` com 400; o cliente tira o campo e repete até 2 vezes antes de contar como falha.
 - **confirmacao-sem-acao** — Se a IA disser que marcou algo e mandar `actions` vazia, o piloto ainda ouve a confirmação; só pelo texto não dá para distinguir de uma resposta informativa. (SPEC-20261231-1331)
 - **tempo-e-clima-ou-volta** — "tempo" é volta, clima ou duração; a ordem no `_local_fallback` é temperatura, meu tempo, clima e só então volta, e mudar a ordem quebra frases de um dos lados. (SPEC-20261231-1331)
+- **acao-de-sessao-antiga-ainda-executa** — pergunta que atravessa a troca de sessão não grava turno nem lote de desfazer, mas as ações dela ainda são executadas. (SPEC-20261231-1522)
 
 ## Alternativas consideradas e rejeitadas
 

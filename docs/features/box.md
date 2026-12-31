@@ -33,6 +33,11 @@
 - **ate-o-fim-que-nao-cabe** — Por fala ou pela IA, quando o combustível até o fim não cabe no tanque, o app marca o que cabe e diz que não chega até o fim; tanque cheio que não basta não é chamado de suficiente. (SPEC-20261231-1331)
 - **auto-fuel-ponto-de-partida** — O valor marcado nos primeiros 2 s na pista, depois de ligar o Auto-Fuel ou de sair da vaga conta como ponto de partida, não como escolha do piloto (suposto); uma diferença só vale como mudança do piloto se durar 0,5 s ou se ainda estiver lá na entrada do pit (suposto). (SPEC-20261231-1418)
 - **auto-fuel-e-o-automatico-do-jogo** — Enquanto o abastecimento automático do próprio iRacing está ativo, a mudança de valor feita por ele não cala o Auto-Fuel (suposto). (SPEC-20261231-1418)
+- **relato-nao-e-pedido** — Frase que só relata combustível não marca abastecimento e segue para a IA: verbo de relato antes do número (tenho, estou com, sobraram, gastando, consumo, faltam), "N litros por volta", ou ação de outro no passado (colocou, botou, abasteceu). "Mais N litros", "N litros a mais" e "aumenta o combustível em N" são pedido relativo: o roteador local não marca N como total e deixa a frase para a IA. "Desliga o auto fuel" ou "abastecimento automático" fala da função, não do serviço, e não desmarca o combustível (suposto). (SPEC-20261231-1522)
+- **desfazer-e-overlay-com-negacao** — O desfazer não age em frase negada ("não desfaz", "não precisa desfazer") nem em pergunta ("dá pra desfazer?", "posso desfazer depois?"). Nos overlays, "não tira o radar" não oculta, "não mostra" e "para de mostrar" não exibem, pergunta (como, por que, onde, ou "?") não age, e mostrar e ocultar na mesma frase valem cada um para o seu trecho. (SPEC-20261231-1522)
+- **rodas-por-trecho** — Quando a frase junta eixo e roda avulsa ("os traseiros e o dianteiro esquerdo"), cada trecho é lido sozinho e as rodas se somam. Recusar um eixo com os quatro marcados ("tira os pneus dianteiros") deixa os outros marcados. (SPEC-20261231-1522)
+- **volume-relativo** — "Aumenta o volume em 20" e "abaixa o volume em 10 por cento" somam ou tiram esse tanto do volume atual; com verbo de ajuste na frase, "alto" e "baixo" não viram alvo; reclamação sem verbo ("o volume tá muito alto") abaixa o volume um passo em vez de pôr 90% (suposto). (SPEC-20261231-1522)
+- **litros-por-extenso** — Litros ditos por extenso, de um a cento e cinquenta, são lidos pelo roteador local, inclusive com outro serviço na mesma frase. (SPEC-20261231-1522)
 
 ## Decisões arquiteturais ativas
 
@@ -43,6 +48,9 @@
 - **leitura-por-governante** — `box_phrases.py` percorre a frase e cada serviço herda o último verbo, negação ou ressalva dito antes dele; só o trecho pedido chega às regras antigas de pneus e litros. Perde-se a simplicidade das listas de frases: verbo novo precisa entrar no grupo certo de `_TOKEN_RE`. (SPEC-20261231-1241)
 - **ressalva-desmarca-um-a-um** — "Limpa tudo menos X" envia a desmarcação dos outros serviços em vez de limpar e remarcar X, porque remarcar perderia as rodas e os litros que estavam programados. (SPEC-20261231-1241)
 - **ajuste-direto-reescreve-a-fotografia** — botão, `/pit` e Auto-Fuel aplicam seus comandos também sobre as fotografias já guardadas, em vez de virarem itens da pilha; assim desfazer nunca os apaga, mas também não os desfaz. (SPEC-20261231-1418)
+- **relato-pelo-verbo-colado** — relato de combustível só vale com o verbo colado ao número (entre eles cabem "só", "uns", "de"), conferido no texto ainda com pontuação; relato com outra oração no meio volta a ser pedido, e alguma frase de relato mais solta ainda pode marcar litros. (SPEC-20261231-1522)
+- **relativo-manda-a-frase-inteira-a-ia** — "mais N litros" junto de outro serviço faz o roteador local não agir em nada da frase, para a IA somar; "tira 10 litros e troca os pneus" ficou como era (só os pneus) para não mudar resultado antigo. (SPEC-20261231-1522)
+- **recusa-de-eixo-usa-o-plano** — "tira os pneus dianteiros" emite `clear_tires` com `only`, e a execução remarca as rodas que sobram a partir de `pit_sv_flags`; o prompt da IA não conhece esse parâmetro. (SPEC-20261231-1522)
 
 ## Gotchas
 
@@ -58,6 +66,8 @@
 - **tres-listas-na-execucao** — `execute_actions` separa o que foi feito (`out_executed`), o que falhou (`out_errors`) e o que saiu diferente (`out_changed`); ação nova que possa divergir do pedido precisa entrar em `out_changed`, senão a confirmação da IA volta a ser falsa. (SPEC-20261231-1331)
 - **zero-de-passagem** — desfazer limpa o box e remarca tudo, então a telemetria mostra 0 L por instantes; por isso uma diferença só conta como mudança do piloto depois de 0,5 s, ou na entrada do pit. (SPEC-20261231-1418)
 - **automatico-do-jogo-nao-visto** — o nome `dpFuelAutoFillActive` veio da lista de variáveis da SDK e não foi conferido no simulador; se vier vazio, o app se comporta como se o automático do jogo estivesse desligado. (SPEC-20261231-1418)
+- **interrogacao-manda-overlay-a-ia** — "pode tirar o radar?" não age mais localmente e depende da IA; "tira o radar, tá?" segue agindo. (SPEC-20261231-1522)
+- **recado-do-chat-fora-do-box** — o trecho extraído para o chat é o mesmo que deixa de ser lido como ordem de box; mexer em um sem o outro volta a marcar serviço citado no recado. (SPEC-20261231-1522)
 
 ## Alternativas consideradas e rejeitadas
 

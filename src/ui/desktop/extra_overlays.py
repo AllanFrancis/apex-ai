@@ -864,7 +864,7 @@ class ApexAIOverlayWidget(QWidget):
             p.drawPath(tpath)
 
             n_pts = len(pts)
-            for rival in state.standings:
+            for rival in _map_card_cars(state):
                 idx = int(round((rival.lap_dist_pct % 1.0) * (n_pts - 1)))
                 dot = _map_pt(pts[idx][0], pts[idx][1])
                 p.setPen(Qt.PenStyle.NoPen)
@@ -1096,6 +1096,12 @@ class ApexAIOverlayWidget(QWidget):
             p.end()
 
 
+def _map_card_cars(state: RaceState) -> list[RivalInfo]:
+    """Carros do cartao "mapa": o mesmo filtro do TrackMapWidget. Fora do mundo (lap_dist_pct < 0)
+    ou rebocado nao tem lugar na pista; sem o filtro, `-1 % 1.0` o poria na linha de chegada."""
+    return [r for r in state.standings if not r.is_towing and r.lap_dist_pct >= 0]
+
+
 class GapRivalsWidget(QWidget):
     """Overlay compacto estilo SimHub ON TRACK: delta ao vivo e tendencia para o carro a frente e atras."""
 
@@ -1108,6 +1114,9 @@ class GapRivalsWidget(QWidget):
         self._last_sig: tuple | None = None
         self._ahead_hist: deque[tuple[float, float]] = deque(maxlen=24)
         self._behind_hist: deque[tuple[float, float]] = deque(maxlen=24)
+        # De quem e cada historico: trocou o carro mais proximo, a tendencia recomeca.
+        self._ahead_idx: int | None = None
+        self._behind_idx: int | None = None
 
     def set_preview_mode(self, enabled: bool) -> None:
         if self._preview_mode != bool(enabled):
@@ -1121,15 +1130,18 @@ class GapRivalsWidget(QWidget):
             return None, None
         ahead: RivalInfo | None = None
         behind: RivalInfo | None = None
-        rel_ahead = [r for r in state.relative if not r.is_player and r.gap_to_player_sec is not None and r.gap_to_player_sec > 0.0]
-        rel_behind = [r for r in state.relative if not r.is_player and r.gap_to_player_sec is not None and r.gap_to_player_sec < 0.0]
+        def _racing(r: RivalInfo) -> bool:
+            return not r.is_player and not r.on_pit_road and not r.is_towing
+
+        rel_ahead = [r for r in state.relative if _racing(r) and r.gap_to_player_sec is not None and r.gap_to_player_sec > 0.0]
+        rel_behind = [r for r in state.relative if _racing(r) and r.gap_to_player_sec is not None and r.gap_to_player_sec < 0.0]
         if rel_ahead:
             ahead = min(rel_ahead, key=lambda r: float(r.gap_to_player_sec or 999.0))
-        elif state.rival_ahead is not None:
+        elif state.rival_ahead is not None and _racing(state.rival_ahead):
             ahead = state.rival_ahead
         if rel_behind:
             behind = max(rel_behind, key=lambda r: float(r.gap_to_player_sec or -999.0))
-        elif state.rival_behind is not None:
+        elif state.rival_behind is not None and _racing(state.rival_behind):
             behind = state.rival_behind
         return ahead, behind
 
@@ -1153,6 +1165,14 @@ class GapRivalsWidget(QWidget):
         ahead, behind = self._pick_on_track(state)
         ag = abs(float(ahead.gap_to_player_sec)) if (ahead and ahead.gap_to_player_sec is not None) else None
         bg = abs(float(behind.gap_to_player_sec)) if (behind and behind.gap_to_player_sec is not None) else None
+        ahead_idx = ahead.car_idx if ahead else None
+        behind_idx = behind.car_idx if behind else None
+        if ahead_idx != self._ahead_idx:
+            self._ahead_idx = ahead_idx
+            self._ahead_hist.clear()
+        if behind_idx != self._behind_idx:
+            self._behind_idx = behind_idx
+            self._behind_hist.clear()
         tr_a = self._record_trend(self._ahead_hist, now, ag)
         tr_b = self._record_trend(self._behind_hist, now, bg)
         sig = (

@@ -37,6 +37,10 @@ HELD_ALERT_DELAY_SEC = 6.0  # tempo para o piloto falar antes de os avisos adiad
 PORTAUDIO_LOCK = threading.Lock()
 
 
+class _OutputDeviceUnavailable(RuntimeError):
+    """O dispositivo de saida escolhido nao abriu (sumiu, foi desligado ou mudou de indice)."""
+
+
 @dataclass(order=True)
 class _QueuedAudio:
     priority: int
@@ -98,6 +102,8 @@ class AudioPlayer:
         self._last_global_play: float = 0.0
         self._stop_event = threading.Event()
         self._worker: threading.Thread | None = None
+        self._worker_gen: int = 0
+        self._warned_output_devices: set[int | str] = set()
         self._is_speaking = False
         self._speech_gen: int = 0
         self._active_cancel_event: threading.Event | None = None
@@ -170,9 +176,28 @@ class AudioPlayer:
     def start(self) -> None:
         if self._worker is not None and self._worker.is_alive():
             return
-        self._stop_event.clear()
-        self._worker = threading.Thread(target=self._run_loop, name="RaceEngineerAudio", daemon=True)
+        with self._lock:
+            # Um worker que ainda termina a fala interrompida sai sozinho ao ver a geracao nova.
+            self._worker_gen += 1
+            gen = self._worker_gen
+            self._drain_stop_sentinels()
+            self._stop_event.clear()
+        self._worker = threading.Thread(target=self._run_loop, args=(gen,), name="RaceEngineerAudio", daemon=True)
         self._worker.start()
+
+    def _drain_stop_sentinels(self) -> None:
+        """Tira da fila as paradas que o worker anterior nao chegou a ler (chamar com o lock)."""
+        kept: list[_QueuedAudio] = []
+        while True:
+            try:
+                q_item = self._queue.get_nowait()
+            except queue.Empty:
+                break
+            if q_item is not None and q_item.kind != "stop":
+                kept.append(q_item)
+            self._queue.task_done()
+        for k_item in kept:
+            self._queue.put(k_item)
 
     def _is_aborted(self, cancel_event: threading.Event | None = None) -> bool:
         return self._stop_event.is_set() or (cancel_event is not None and cancel_event.is_set())
@@ -233,18 +258,26 @@ class AudioPlayer:
 
     def _release_held_alerts(self) -> None:
         with self._lock:
-            held, self._held_alerts = self._held_alerts, []
             if self._stop_event.is_set():
+                self._drop_held_alerts()
                 return
+            held, self._held_alerts = self._held_alerts, []
             for item in held:
                 item.enqueued_gen = self._speech_gen
                 self._queue.put(item)
+
+    def _drop_held_alerts(self) -> None:
+        """Desiste dos avisos retidos e solta as chaves deles, para a regra poder avisar de novo (chamar com o lock)."""
+        held, self._held_alerts = self._held_alerts, []
+        for item in held:
+            self._pending_keys.discard(item.key)
 
     def stop(self, timeout: float = 5.0) -> None:
         self._stop_event.set()
         with self._lock:
             if self._held_timer is not None:
                 self._held_timer.cancel()
+            self._drop_held_alerts()
             self._speech_gen += 1
             if self._active_cancel_event is not None:
                 self._active_cancel_event.set()
@@ -469,8 +502,8 @@ class AudioPlayer:
             )
         return True
 
-    def _run_loop(self) -> None:
-        while not self._stop_event.is_set():
+    def _run_loop(self, gen: int | None = None) -> None:
+        while not self._stop_event.is_set() and (gen is None or gen == self._worker_gen):
             item = self._queue.get()
             if item is None or item.kind == "stop":
                 self._queue.task_done()
@@ -753,7 +786,10 @@ class AudioPlayer:
         assert sd is not None
         if audio.size == 0 or self._is_aborted(cancel_ev):
             return
-        out_rate = self._resolve_playback_rate(device, sample_rate, channels=channels)
+        try:
+            out_rate = self._resolve_playback_rate(device, sample_rate, channels=channels)
+        except Exception as exc:
+            raise _OutputDeviceUnavailable(str(exc)) from exc
         resampled = self._resample_int16(audio, sample_rate, out_rate)
         if self._is_directsound_device(device):
             # PortAudio DirectSound nao bloqueia corretamente em Pa_WriteStream; usa play() serializado.
@@ -763,6 +799,8 @@ class AudioPlayer:
             self._directsound_active = True
             try:
                 sd.play(resampled, samplerate=out_rate, device=device, blocking=True)
+            except sd.PortAudioError as exc:
+                raise _OutputDeviceUnavailable(str(exc)) from exc
             finally:
                 self._directsound_active = False
                 self._output_rms = 0.0
@@ -770,14 +808,17 @@ class AudioPlayer:
 
         frames = np.ascontiguousarray(resampled.reshape(-1, channels), dtype=np.int16)
         with PORTAUDIO_LOCK:
-            stream = sd.OutputStream(
-                samplerate=out_rate,
-                channels=channels,
-                dtype="int16",
-                device=device,
-                blocksize=1024,
-            )
-            stream.start()
+            try:
+                stream = sd.OutputStream(
+                    samplerate=out_rate,
+                    channels=channels,
+                    dtype="int16",
+                    device=device,
+                    blocksize=1024,
+                )
+                stream.start()
+            except Exception as exc:
+                raise _OutputDeviceUnavailable(str(exc)) from exc
         try:
             for start in range(0, len(frames), 1024):
                 if self._is_aborted(cancel_ev):
@@ -813,7 +854,15 @@ class AudioPlayer:
             self._play_winsound(scaled, sample_rate=sample_rate, channels=channels, cancel_ev=cancel_ev)
             return
         device = self._effective_device()
-        self._play_portaudio(scaled, sample_rate=sample_rate, channels=channels, device=device, cancel_ev=cancel_ev)
+        try:
+            self._play_portaudio(scaled, sample_rate=sample_rate, channels=channels, device=device, cancel_ev=cancel_ev)
+        except _OutputDeviceUnavailable as exc:
+            if self.output_device is None or winsound is None:
+                raise
+            if device not in self._warned_output_devices:
+                self._warned_output_devices.add(device)
+                logger.warning("Saida de audio %r nao abriu (%s); falando pelo som padrao do Windows.", device, exc)
+            self._play_winsound(scaled, sample_rate=sample_rate, channels=channels, cancel_ev=cancel_ev)
 
     @staticmethod
     def _resample_int16(audio: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
@@ -862,6 +911,12 @@ class AudioPlayer:
             audio = apply_radio_filter(audio, sample_rate=sample_rate, add_squelch=True)
         self._play_audio_array(audio, sample_rate=sample_rate, channels=1, cancel_ev=cancel_ev)
 
+    @staticmethod
+    def _split_whole_samples(pcm_bytes: bytes) -> tuple[bytes, bytes]:
+        """Separa as amostras inteiras de 16 bits do byte que sobra para o bloco seguinte."""
+        cut = len(pcm_bytes) - (len(pcm_bytes) % 2)
+        return pcm_bytes[:cut], pcm_bytes[cut:]
+
     def _play_stream_overlapped(
         self,
         first_chunk: bytes,
@@ -887,6 +942,7 @@ class AudioPlayer:
         producer = threading.Thread(target=_producer, name="TTSPrefetch", daemon=True)
         producer.start()
 
+        first_chunk, leftover = self._split_whole_samples(first_chunk)
         if self.radio_filter:
             first_arr = np.frombuffer(first_chunk, dtype=np.int16)
             filtered_first = apply_radio_filter(first_arr, sample_rate=sample_rate, add_squelch=False)
@@ -922,6 +978,7 @@ class AudioPlayer:
                     break
                 ended = more is None
                 nxt += more or b""
+            nxt, leftover = self._split_whole_samples(leftover + nxt)
             arr = np.frombuffer(nxt, dtype=np.int16)
             if self.radio_filter:
                 arr = apply_radio_filter(arr, sample_rate=sample_rate, add_squelch=False)

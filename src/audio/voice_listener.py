@@ -27,6 +27,7 @@ except ImportError:  # pragma: no cover
 
 logger = logging.getLogger(__name__)
 
+GOOGLE_STT_TIMEOUT_SEC = 8  # prazo de cada chamada ao Google; estourou, a fala e descartada
 VALID_VOICE_MODES = ("wake_word", "ptt", "both")
 VALID_STT_PROVIDERS = ("whisper", "google")
 
@@ -99,6 +100,9 @@ class WakeWordVoiceListener:
         self._status: str = "disabled"
         self._last_heard: str = ""
         self._recognizer = sr.Recognizer() if sr is not None else None
+        if self._recognizer is not None:
+            # Sem prazo, uma conexao engasgada com o Google prende a thread de transcricao para sempre.
+            self._recognizer.operation_timeout = GOOGLE_STT_TIMEOUT_SEC
         self._local_stt = LocalWhisperSTT(model_name=self.whisper_model)
         self._groq_stt = GroqWhisperSTT()
         self._silero_vad = SileroVADDetector()
@@ -570,8 +574,12 @@ class WakeWordVoiceListener:
         is_ptt: bool,
         during_speech: bool,
         speech_end_ts: float,
+        stop_event: threading.Event | None = None,
     ) -> bool:
-        """Processa transcricao reconhecida com suporte a barge-in seguro contra eco."""
+        """Processa transcricao reconhecida com suporte a barge-in seguro contra eco.
+
+        `stop_event` e a parada da escuta que gravou a fala: se ela ja foi desligada, nada volta a "armed".
+        """
         if is_ptt:
             self._last_heard = transcript
             self._trigger_barge_in()
@@ -592,7 +600,7 @@ class WakeWordVoiceListener:
             if command_after:
                 self._armed_until = 0.0
                 self._dispatch_command(command_after)
-            else:
+            elif not self._voice_turned_off(stop_event):
                 self._armed_until = max(now, speech_end_ts) + 8.5
                 self._set_status("armed", "Sim, piloto? Pode falar o comando...")
             return True
@@ -604,7 +612,7 @@ class WakeWordVoiceListener:
             if command_after:
                 self._armed_until = 0.0
                 self._dispatch_command(command_after)
-            else:
+            elif not self._voice_turned_off(stop_event):
                 self._armed_until = max(now, speech_end_ts) + 8.5
                 self._set_status("armed", "Sim, piloto? Pode falar o comando...")
             return True
@@ -616,6 +624,10 @@ class WakeWordVoiceListener:
             return True
         logger.debug("STT ignorado (sem wake word): '%s'", transcript)
         return False
+
+    def _voice_turned_off(self, stop_event: threading.Event | None) -> bool:
+        """A escuta que gravou a fala foi parada e nenhuma outra foi ligada depois."""
+        return (stop_event or self._stop_event).is_set() and self._stop_event.is_set()
 
     def _stt_loop(
         self,
@@ -702,6 +714,7 @@ class WakeWordVoiceListener:
                     is_ptt=is_ptt,
                     during_speech=during_speech,
                     speech_end_ts=speech_end_ts,
+                    stop_event=stop_event,
                 )
                 if during_speech and handled:
                     handled_barge = True
@@ -709,6 +722,7 @@ class WakeWordVoiceListener:
                 if sr is not None and isinstance(exc, sr.UnknownValueError):
                     pass
                 else:
+                    # Inclui o prazo estourado do Google: a fala e descartada e a escuta segue.
                     logger.warning("Erro STT: %s", exc)
             finally:
                 if time.monotonic() >= self._armed_until and (not during_speech or is_ptt or handled_barge):

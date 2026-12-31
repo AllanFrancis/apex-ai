@@ -203,7 +203,9 @@ class SingleInstanceGuard:
             "port": self._port,
             "token": self._token,
             "mode": mode,
-            "exe": str(Path(sys.executable).resolve()),
+            # Numa venv, sys.executable e o lancador; a imagem real do processo e o Python base,
+            # e e com ela que a proxima instancia compara antes de encerrar esta a forca.
+            "exe": _get_process_image_path(os.getpid()) or str(Path(sys.executable).resolve()),
             "started_at": time.time(),
         }
         tmp_path = self.lock_file.with_name(f"{self.lock_file.name}.{os.getpid()}.tmp")

@@ -218,7 +218,14 @@ class PitController:
         return self._send_pit_command("clear_fuel", 0)
 
     def set_fuel(self, liters: float, *, announce: bool | None = None) -> PitCommandRecord:
-        """Define a quantidade de combustivel a abastecer em litros (inteiro)."""
+        """Define a quantidade de combustivel a abastecer em litros (inteiro).
+
+        Valor que nao e numero finito (NaN, infinito, texto) e recusado: nada e enviado e o registro volta
+        com `command_type="refused"`, fora do historico.
+        """
+        if isinstance(liters, bool) or not isinstance(liters, (int, float)) or not math.isfinite(liters):
+            logger.warning("Combustivel invalido recusado: %r", liters)
+            return PitCommandRecord(timestamp_sec=time.time(), command_type="refused", action="fuel", value=0, sent_to_sim=False)
         clamped = max(0, min(200, int(math.ceil(liters))))
         if clamped == 0:
             rec = self.clear_fuel()

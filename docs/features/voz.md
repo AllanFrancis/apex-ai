@@ -33,6 +33,10 @@
 - **escuta-reinicia-inteira** — Trocar de microfone, ou desligar e religar a voz, durante uma transcrição deixa a escuta funcionando no microfone atual; a fala que já estava sendo transcrita ainda é atendida, e as que esperavam na fila são descartadas (suposto). (SPEC-20261231-1414)
 - **voz-desligada-fica-desligada** — Transcrição que termina depois de a voz ser desligada não volta a mostrar a escuta como ativa. (SPEC-20261231-1414)
 - **tecla-mais-no-atalho** — A tecla "+" funciona como Push-to-Talk, sozinha ou num atalho combinado, e a gravação termina ao soltá-la mesmo que o Shift tenha sido solto antes. (SPEC-20261231-1414)
+- **transcricao-google-com-prazo** — A transcrição pelo Google tem prazo de 8 s; estourou, a fala é descartada e a escuta segue viva. (SPEC-20261231-1522)
+- **saida-que-sumiu-cai-no-padrao** — Se o dispositivo de saída escolhido falha ao abrir, a fala toca pelo som padrão do Windows e o aviso sai uma vez só. (SPEC-20261231-1522)
+- **audio-religa-limpo** — Parar o player com fala em andamento e ligar de novo deixa o worker vivo; liberar os alertas retidos libera também as chaves pendentes deles; cliente de voz Edge descartado encerra o laço e a thread dele; bloco PCM de tamanho ímpar na voz em streaming guarda o byte que sobra para o bloco seguinte. (SPEC-20261231-1522)
+- **ptt-hid-leitura-que-falha** — No Push-to-Talk por HID, relatório cujos botões não puderam ser lidos não muda o estado do botão; só leitura bem-sucedida aperta ou solta. (SPEC-20261231-1522)
 
 ## Decisões arquiteturais ativas
 
@@ -44,6 +48,8 @@
 - **atalho-sem-duplicata** — Um mesmo aperto pode chegar por XInput, WinMM e Raw Input HID; a captura do atalho fica com um só, nessa ordem de preferência, e usa HID para os botões acima de 32, que o WinMM não enxerga.
 - **reserva-local-na-falha** — a reserva da voz online é só a Piper, criada na primeira falha e guardada até o app ficar ocioso; perde-se a voz escolhida por pelo menos 30 s, em troca de o alerta não esperar outro tempo esgotado. (SPEC-20261231-1409)
 - **mais-no-texto-do-atalho** — o atalho continua salvo como texto separado por "+", e "key:+" é lido como a própria tecla; não foi preciso converter atalhos já gravados. (SPEC-20261231-1414)
+- **queda-so-na-abertura** — a fala só cai para o som padrão quando a saída escolhida falha ao abrir; falha no meio da fala não repete do início. (SPEC-20261231-1522)
+- **worker-com-geracao** — o worker do player tem geração; religar com fala em andamento cria um novo e o antigo sai ao terminar a fala. Os avisos retidos são descartados no `stop()`. (SPEC-20261231-1522)
 
 ## Gotchas
 
@@ -60,6 +66,8 @@
 - **ajuda-usa-critical** — Os exemplos da tela de ajuda entram na fila como CRITICAL. Se estiverem esperando, sobrevivem a uma interrupção.
 - **folga-do-winmm** — cada chamada ao `PlaySoundW` termina com 80 ms de folga para o dispositivo esvaziar; repartir uma fala em blocos pequenos transforma essa folga em silêncio audível. (SPEC-20261231-1409)
 - **escuta-antiga-ainda-viva** — parar a escuta espera só 2 s; uma transcrição mais longa continua na thread antiga, em paralelo com a nova, por isso nada que as duas usam para parar ou receber áudio pode ser compartilhado. (SPEC-20261231-1414)
+- **edge-close-espera-a-sintese** — `close()` da voz Edge espera a síntese em curso em vez de cancelar, porque `CancelledError` passaria pelo `except Exception` do player e mataria o worker de áudio. (SPEC-20261231-1522)
+- **erro-de-stt-com-escuta-armada** — se a transcrição falha com a escuta "armed", o status fica em "transcribing" até a janela expirar; não foi mexido. (SPEC-20261231-1522)
 
 ## Alternativas consideradas e rejeitadas
 

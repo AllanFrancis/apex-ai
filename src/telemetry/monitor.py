@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import logging
+import os
 from pathlib import Path
 import time
 from typing import Any
@@ -9,6 +11,7 @@ from src.telemetry.base import TelemetryClient
 from src.telemetry.iracing_client import IRacingClient
 from src.telemetry.mock_client import MockTelemetryClient
 from src.telemetry.state import RaceState, format_lap_time
+from src.version import get_resource_path
 
 try:
     import yaml
@@ -26,12 +29,65 @@ except ImportError:  # pragma: no cover
     Panel = None
     Table = None
 
+logger = logging.getLogger(__name__)
+
+# Aviso para o piloto quando o settings.yaml foi recriado dos padroes nesta abertura
+LAST_SETTINGS_RECOVERY: str | None = None
+
+
+def _read_settings_map(path: Path) -> dict[str, Any] | None:
+    """O mapa do arquivo; None quando o conteudo nao e YAML ou nao e um mapa. Arquivo vazio vale {}.
+
+    Erro de leitura (arquivo em uso, sem permissao) sobe: nao diz nada sobre o conteudo.
+    """
+    try:
+        with path.open("r", encoding="utf-8") as fh:
+            data = yaml.safe_load(fh)
+    except (yaml.YAMLError, UnicodeDecodeError):
+        return None
+    if data is None:
+        return {}
+    return data if isinstance(data, dict) else None
+
+
+def _recover_invalid_settings(config_path: Path) -> dict[str, Any]:
+    """Guarda o arquivo ruim como `<nome>.corrompido`, recria do padrao e devolve os padroes."""
+    default_path = get_resource_path("config", "settings.default.yaml")
+    try:
+        is_default_itself = config_path.resolve() == default_path.resolve()
+    except OSError:
+        is_default_itself = False
+    if is_default_itself:
+        logger.warning("O arquivo de padroes %s esta invalido; abrindo sem configuracao.", config_path)
+        return {}
+
+    backup = config_path.with_name(config_path.name + ".corrompido")
+    # Sem a copia guardada nada e recriado: o erro sobe e o arquivo do usuario fica como esta
+    os.replace(config_path, backup)
+    defaults = (_read_settings_map(default_path) if default_path.is_file() else None) or {}
+    try:
+        if default_path.is_file():
+            config_path.write_bytes(default_path.read_bytes())
+    except OSError:
+        logger.warning("Nao consegui recriar %s a partir dos padroes.", config_path, exc_info=True)
+    logger.warning(
+        "Configuracao invalida em %s: guardada como %s e o app abriu com os padroes.", config_path, backup.name
+    )
+    global LAST_SETTINGS_RECOVERY
+    LAST_SETTINGS_RECOVERY = (
+        f"O arquivo de configurações estava ilegível e foi guardado como {backup.name}. "
+        "O app abriu com as configurações padrão."
+    )
+    return defaults
+
 
 def load_settings(config_path: Path) -> dict[str, Any]:
     if yaml is None or not config_path.exists():
         return {}
-    with config_path.open("r", encoding="utf-8") as fh:
-        return yaml.safe_load(fh) or {}
+    settings = _read_settings_map(config_path)
+    if settings is None:
+        return _recover_invalid_settings(config_path)
+    return settings
 
 
 def create_client(mode: str, settings: dict[str, Any]) -> TelemetryClient:

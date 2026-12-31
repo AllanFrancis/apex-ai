@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 import ctypes
 from ctypes import wintypes
 from dataclasses import dataclass
@@ -371,6 +371,12 @@ def _format_hid_vendor(dev_key: str) -> str:
     return _KNOWN_VENDORS.get(vid, "HID")
 
 
+def _merge_hid_button_reads(reads: Iterable[frozenset[int] | None]) -> frozenset[int] | None:
+    """Junta os botoes dos relatorios de um lote; None quando nenhum deles pode ser lido."""
+    ok = [r for r in reads if r is not None]
+    return frozenset().union(*ok) if ok else None
+
+
 class _RawHidReader:
     """Escuta botoes e D-Pad (Hat Switch) de qualquer volante/button-box HID via Windows Raw Input."""
 
@@ -405,6 +411,21 @@ class _RawHidReader:
     def get_all_povs(self) -> dict[str, str | None]:
         with self._lock:
             return dict(self._povs)
+
+    def _set_buttons(self, dev_key: str, btns: frozenset[int] | None) -> bool:
+        """Grava os botoes lidos e avisa se mudaram; leitura que falhou (None) nao aperta nem solta."""
+        if btns is None:
+            return False
+        with self._lock:
+            if self._pressed.get(dev_key) == btns:
+                return False
+            self._pressed[dev_key] = btns
+        if self._on_change is not None:
+            try:
+                self._on_change(dev_key, btns)
+            except Exception:
+                pass
+        return True
 
     def start(self) -> bool:
         if sys.platform != "win32":
@@ -608,7 +629,7 @@ class _RawHidReader:
             if rep_off + total_rep_bytes > got:
                 return
 
-            active_btns: set[int] = set()
+            btn_reads: list[frozenset[int] | None] = []
             pov_dir: str | None = None
             has_pov_sample = False
             usages = (wintypes.USHORT * 128)()
@@ -627,10 +648,10 @@ class _RawHidReader:
                     int(rh.dwSizeHid),
                 )
                 if (status & 0xFFFFFFFF) == 0x00110000:  # HIDP_STATUS_SUCCESS
-                    for u_i in range(int(usage_len.value)):
-                        btn_num = int(usages[u_i])
-                        if 1 <= btn_num <= 128:
-                            active_btns.add(btn_num)
+                    found = (int(usages[u_i]) for u_i in range(int(usage_len.value)))
+                    btn_reads.append(frozenset(b for b in found if 1 <= b <= 128))
+                else:
+                    btn_reads.append(None)  # ex.: relatorio de outro report ID, sem botoes
                 if hat_range is not None:
                     hat_val = wintypes.ULONG(0)
                     hat_st = hid.HidP_GetUsageValue(
@@ -647,21 +668,12 @@ class _RawHidReader:
                         has_pov_sample = True
                         pov_dir = _decode_hid_hat_direction(int(hat_val.value), hat_range[0], hat_range[1])
 
-            frozen = frozenset(active_btns)
-            changed = False
+            self._set_buttons(dev_key, _merge_hid_button_reads(btn_reads))
             pov_changed = False
             with self._lock:
-                if self._pressed.get(dev_key) != frozen:
-                    self._pressed[dev_key] = frozen
-                    changed = True
                 if has_pov_sample and self._povs.get(dev_key) != pov_dir:
                     self._povs[dev_key] = pov_dir
                     pov_changed = True
-            if changed and self._on_change is not None:
-                try:
-                    self._on_change(dev_key, frozen)
-                except Exception:
-                    pass
             if pov_changed and self._on_pov_change is not None:
                 try:
                     self._on_pov_change(dev_key, pov_dir)

@@ -31,6 +31,10 @@
 - **falha-fatal-sai-com-erro** — Falha que impede o app de continuar encerra o processo com código 1, e o `abrir_engenheiro.bat` mostra o aviso e espera; fechar normalmente ou com Ctrl+C sai com 0. (SPEC-20261231-1436)
 - **versao-unica** — `pyproject.toml` e `src/version.py` trazem a mesma versão, e o README diz o número real de overlays e de fontes do OBS. (SPEC-20261231-1436)
 - **codigo-fonte-nao-instala** — Rodando do código-fonte, a atualização só oferece a página do GitHub, porque o instalador criaria outra cópia do app sem mexer na pasta do projeto (suposto). (SPEC-20261231-1436)
+- **fechar-o-dialogo-cancela** — Fechar o diálogo de atualização da interface antiga durante o download cancela: o instalador não é aberto nem o app encerrado. (SPEC-20261231-1522)
+- **download-incompleto** — Download que termina com menos bytes que o anunciado é apagado e relatado como "download incompleto, tente de novo", não como falha de segurança; o arquivo é baixado com nome provisório e renomeado no fim; instaladores de outras versões na pasta temporária são apagados antes de um novo download. (SPEC-20261231-1522)
+- **tag-fora-do-padrao** — Tag com dois números ("v2.2") vale como "2.2.0"; texto que não começa pela versão ("release-2026.12.31") não é versão e não é oferecido. (SPEC-20261231-1522)
+- **settings-invalido-nao-trava** — `settings.yaml` ilegível ou que não é um mapa é guardado como `settings.yaml.corrompido`, o app abre com os padrões e avisa. (SPEC-20261231-1522)
 
 ## Decisões arquiteturais ativas
 
@@ -40,6 +44,8 @@
 - **saida-por-porta-local** — O pedido de saída entre instâncias vai por uma porta aleatória em 127.0.0.1, com token sorteado a cada abertura e gravado no arquivo de instância. Pedido que chega antes de a janela existir fica guardado e é atendido quando ela registra a função de sair.
 - **instalador-antigo-removido** — o instalador antigo em Python saiu do projeto em 31/12/2026 a pedido do usuário; mudança na instalação vai em `apex_ai_installer.iss`. (SPEC-20261231-1436)
 - **versao-quem-diz-e-a-release** — o pedido de instalar não leva versão nem endereço; o app consulta a release oficial de novo na hora, ao custo de uma consulta a mais. (SPEC-20261231-1436)
+- **erro-de-leitura-nao-e-corrupcao** — só YAML inválido ou que não é mapa troca o `settings.yaml` pelos padrões; arquivo em uso ou sem permissão, e cópia `.corrompido` que não pôde ser guardada, param a abertura sem tocar no arquivo. (SPEC-20261231-1522)
+- **limpeza-so-na-pasta-padrao** — instaladores de outras versões só são apagados em `%TEMP%\ApexAI_Update`, e só subpastas diretas; sem `Content-Length` não há conferência de tamanho, quem decide é o hash. (SPEC-20261231-1522)
 
 ## Gotchas
 

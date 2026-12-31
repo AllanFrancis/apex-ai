@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { FileBarChart2, RefreshCw } from 'lucide-react';
 import type { SessionDetail, SessionListItem, ThemeMode } from '../types/telemetry';
+import { readDebrief, readSessionDetail } from '../config/uiGuards';
+
+const LIST_ERROR = 'Não foi possível carregar as sessões salvas.';
 
 function fmtLap(sec: number | null | undefined): string {
   if (!sec || sec <= 0) return '-:--.---';
@@ -17,14 +20,30 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
   const [subTab, setSubTab] = useState<'summary' | 'radio'>('summary');
   const [debrief, setDebrief] = useState<string>('');
   const [loadingDebrief, setLoadingDebrief] = useState(false);
-  const debriefBusyRef = useRef(false);
+  const debriefBusyRef = useRef<string | null>(null);
+  const [listError, setListError] = useState('');
+  const [detailError, setDetailError] = useState('');
+  const [debriefError, setDebriefError] = useState('');
+  const [detailRetry, setDetailRetry] = useState(0);
+  // Sessão selecionada agora: resposta que chega de outra é descartada
+  const selectedIdRef = useRef<string | null>(null);
+  selectedIdRef.current = selectedId;
 
   const loadSessions = async () => {
-    const res = await fetch('/api/sessions');
-    const data = await res.json();
-    const list = (data.sessions ?? []) as SessionListItem[];
-    setSessions(list);
-    if (!selectedId && list.length > 0) setSelectedId(list[0].id);
+    setListError('');
+    try {
+      const res = await fetch('/api/sessions');
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !Array.isArray(data?.sessions)) {
+        setListError(typeof data?.error === 'string' && data.error ? data.error : LIST_ERROR);
+        return;
+      }
+      const list = data.sessions as SessionListItem[];
+      setSessions(list);
+      setSelectedId((cur) => cur ?? list[0]?.id ?? null);
+    } catch {
+      setListError(LIST_ERROR);
+    }
   };
 
   useEffect(() => {
@@ -36,28 +55,50 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
       setDetail(null);
       return;
     }
+    const requestedId = selectedId;
     setDebrief('');
-    fetch(`/api/sessions/${encodeURIComponent(selectedId)}`)
-      .then((r) => r.json())
-      .then((d) => setDetail(d))
-      .catch(() => setDetail(null));
-  }, [selectedId]);
+    setDebriefError('');
+    setDetailError('');
+    setDetail(null);
+    debriefBusyRef.current = null;
+    setLoadingDebrief(false);
+    fetch(`/api/sessions/${encodeURIComponent(requestedId)}`)
+      .then(async (r) => ({ ok: r.ok, body: await r.json().catch(() => null) }))
+      .catch(() => ({ ok: false, body: null }))
+      .then(({ ok, body }) => {
+        const result = readSessionDetail(ok, body, requestedId, selectedIdRef.current);
+        if (result.kind === 'ok') setDetail(result.data as SessionDetail);
+        else if (result.kind === 'error') setDetailError(result.message);
+      });
+  }, [selectedId, detailRetry]);
 
   const requestDebrief = async () => {
-    if (!selectedId || debriefBusyRef.current) return;
-    debriefBusyRef.current = true;
+    if (!selectedId || debriefBusyRef.current === selectedId) return;
+    const requestedId = selectedId;
+    debriefBusyRef.current = requestedId;
     setSubTab('summary');
     setLoadingDebrief(true);
+    setDebriefError('');
+    let ok = false;
+    let body: unknown = null;
     try {
-      const res = await fetch(`/api/sessions/${encodeURIComponent(selectedId)}/debrief`, {
+      const res = await fetch(`/api/sessions/${encodeURIComponent(requestedId)}/debrief`, {
         method: 'POST',
       });
-      const data = await res.json();
-      setDebrief(data.debrief || 'Sem dados suficientes para o debriefing.');
+      ok = res.ok;
+      body = await res.json().catch(() => null);
+    } catch {
+      ok = false;
     } finally {
-      debriefBusyRef.current = false;
-      setLoadingDebrief(false);
+      // Pedido de outra sessão pode estar em curso: só quem ainda é o dono encerra o "carregando"
+      if (debriefBusyRef.current === requestedId) {
+        debriefBusyRef.current = null;
+        setLoadingDebrief(false);
+      }
     }
+    const result = readDebrief(ok, body, requestedId, selectedIdRef.current);
+    if (result.kind === 'ok') setDebrief(result.data);
+    else if (result.kind === 'error') setDebriefError(result.message);
   };
 
   const envStyle = (env: string) => {
@@ -114,7 +155,17 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
         </div>
 
         <div className="flex-1 overflow-auto space-y-2 pr-1 min-h-0">
-          {filtered.length === 0 ? (
+          {listError ? (
+            <div className="py-10 text-center text-[12px] space-y-2.5">
+              <div style={{ color: 'var(--accent-bad)' }}>{listError}</div>
+              <button
+                onClick={loadSessions}
+                className="h-8 px-3 rounded-lg action-tile text-[11.5px] font-semibold text-app-primary"
+              >
+                Tentar de novo
+              </button>
+            </div>
+          ) : filtered.length === 0 ? (
             <div className="py-10 text-center text-[12px] text-app-muted">
               Nenhuma sessão salva ainda para este filtro.
             </div>
@@ -153,9 +204,21 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
       </section>
 
       <section className="lg:col-span-8 panel-card p-4 flex flex-col gap-3.5 min-h-[380px] lg:min-h-0 overflow-auto min-w-0">
-        {!detail ? (
+        {detailError ? (
+          <div className="h-full flex flex-col items-center justify-center gap-2.5 text-[13px]">
+            <div style={{ color: 'var(--accent-bad)' }}>{detailError}</div>
+            <button
+              onClick={() => setDetailRetry((n) => n + 1)}
+              className="h-8 px-3 rounded-lg action-tile text-[11.5px] font-semibold text-app-primary"
+            >
+              Tentar de novo
+            </button>
+          </div>
+        ) : !detail ? (
           <div className="h-full flex items-center justify-center text-[13px] text-app-muted">
-            Selecione uma sessão ao lado para ver KPIs, voltas, curvas e rádio gravado.
+            {selectedId
+              ? 'Carregando sessão...'
+              : 'Selecione uma sessão ao lado para ver KPIs, voltas, curvas e rádio gravado.'}
           </div>
         ) : (
           <>
@@ -233,6 +296,21 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
                     </div>
                   </div>
                 </div>
+
+                {debriefError && (
+                  <div
+                    className="animate-msg-enter rounded-xl border p-3.5 text-[12px] flex flex-wrap items-center justify-between gap-2.5"
+                    style={{ borderColor: 'var(--border-app)', color: 'var(--accent-bad)' }}
+                  >
+                    <span>{debriefError}</span>
+                    <button
+                      onClick={requestDebrief}
+                      className="h-8 px-3 rounded-lg action-tile text-[11.5px] font-semibold text-app-primary"
+                    >
+                      Tentar de novo
+                    </button>
+                  </div>
+                )}
 
                 {debrief && (
                   <div

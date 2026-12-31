@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 import faulthandler
@@ -435,6 +436,8 @@ class RaceEngineerApp:
         self.track_map = TrackMapBuilder(cache_dir=data_root / "cache" / "track_maps")
 
         self._settings_lock = threading.RLock()
+        # Fila das aplicacoes de configuracao; sempre pego ANTES do _settings_lock, nunca o contrario
+        self._settings_apply_lock = threading.RLock()
         self._voice_download_lock = threading.Lock()
         self._voice_download_id: str | None = None
         self._ui_nav_lock = threading.Lock()
@@ -1238,7 +1241,9 @@ class RaceEngineerApp:
         save_seq = 0
         _check_settings_patch(patch)  # recusa com ValueError antes de mudar qualquer coisa
 
-        with self._settings_lock:
+        # A fila (_settings_apply_lock) fica presa a aplicacao inteira; o _settings_lock e solto em volta
+        # de cada operacao lenta (_settings_lock_released) para quem le a configuracao nao esperar.
+        with self._settings_apply_lock, self._settings_lock:
             if "_overlays_reset_done" in patch:
                 self._overlays_reset_done = max(self._overlays_reset_done, int(float(patch["_overlays_reset_done"] or 0)))
             rules_patch = patch.get("alerts", {}).get("rules")
@@ -1301,12 +1306,7 @@ class RaceEngineerApp:
             if recreate_tts:
                 old_tts = self.tts
                 eff_prov = str(self.settings.get("audio", {}).get("tts_provider") or "piper").strip().lower()
-                new_tts = create_tts_client(self.settings, provider=eff_prov)
-                if old_tts is not new_tts and hasattr(old_tts, "unload"):
-                    try:
-                        old_tts.unload()
-                    except Exception:
-                        pass
+                new_tts = self._swap_tts_unlocked(old_tts, eff_prov)
                 self.tts = new_tts
                 self.audio.tts_client = new_tts
                 if isinstance(new_tts, PiperTTSClient) and new_tts.is_configured and self.latest_state.connected:
@@ -1318,25 +1318,26 @@ class RaceEngineerApp:
 
             voice_patch = patch.get("voice", {})
             if self.voice is not None and voice_patch:
-                self.voice.update_config(
-                    wake_words=voice_patch.get("wake_words"),
-                    energy_threshold=voice_patch.get("energy_threshold"),
-                    mic_device=voice_patch.get("mic_device", ...),
-                    mode=voice_patch.get("mode"),
-                    stt_provider=voice_patch.get("stt_provider"),
-                    whisper_model=voice_patch.get("whisper_model"),
-                    silence_timeout_sec=voice_patch.get("silence_timeout_sec"),
-                    groq_whisper_auto=voice_patch.get("groq_whisper_auto"),
-                )
-                if "ptt_binding" in voice_patch:
-                    self.ptt.set_binding(voice_patch.get("ptt_binding"))
-                if "enabled" in voice_patch:
-                    want_on = bool(voice_patch["enabled"])
-                    if want_on and not self.voice.is_running:
-                        self.voice.start()
-                    elif not want_on and self.voice.is_running:
-                        self.voice.stop()
-                self._sync_ptt_running()
+                with self._settings_lock_released():
+                    self.voice.update_config(
+                        wake_words=voice_patch.get("wake_words"),
+                        energy_threshold=voice_patch.get("energy_threshold"),
+                        mic_device=voice_patch.get("mic_device", ...),
+                        mode=voice_patch.get("mode"),
+                        stt_provider=voice_patch.get("stt_provider"),
+                        whisper_model=voice_patch.get("whisper_model"),
+                        silence_timeout_sec=voice_patch.get("silence_timeout_sec"),
+                        groq_whisper_auto=voice_patch.get("groq_whisper_auto"),
+                    )
+                    if "ptt_binding" in voice_patch:
+                        self.ptt.set_binding(voice_patch.get("ptt_binding"))
+                    if "enabled" in voice_patch:
+                        want_on = bool(voice_patch["enabled"])
+                        if want_on and not self.voice.is_running:
+                            self.voice.start()
+                        elif not want_on and self.voice.is_running:
+                            self.voice.stop()
+                    self._sync_ptt_running()
                 v_cfg = self.settings.setdefault("voice", {})
                 v_cfg["enabled"] = self.voice.is_running
                 v_cfg["mode"] = self.voice.mode
@@ -1364,14 +1365,15 @@ class RaceEngineerApp:
                 want_obs = bool(obs_patch.get("enabled", self._obs_enabled))
                 new_port = int(float(obs_patch.get("port", self.obs_server.port)))
                 port_changed = new_port != self.obs_server.port
-                if port_changed and self.obs_server.is_running:
-                    self.obs_server.stop()
-                self.obs_server.port = new_port
-                self._obs_enabled = want_obs
-                if want_obs and not self.obs_server.is_running:
-                    self.obs_server.start()
-                elif not want_obs and self.obs_server.is_running:
-                    self.obs_server.stop()
+                with self._settings_lock_released():
+                    if port_changed and self.obs_server.is_running:
+                        self.obs_server.stop()
+                    self.obs_server.port = new_port
+                    self._obs_enabled = want_obs
+                    if want_obs and not self.obs_server.is_running:
+                        self.obs_server.start()
+                    elif not want_obs and self.obs_server.is_running:
+                        self.obs_server.stop()
                 obs_cfg = self.settings.setdefault("obs", {})
                 obs_cfg["enabled"] = self._obs_enabled
                 obs_cfg["port"] = self.obs_server.port
@@ -1488,23 +1490,20 @@ class RaceEngineerApp:
                                 "enabled_overlays": saved_overlays,
                             }
                             if self.voice is not None:
-                                self.voice.update_config(stt_provider="google")
-                                self.voice.unload_local_models()
+                                with self._settings_lock_released():
+                                    self.voice.update_config(stt_provider="google")
+                                    self.voice.unload_local_models()
                                 self.settings.setdefault("voice", {})["stt_provider"] = self.voice.stt_provider
                             if _is_edge_runtime_available():
                                 old_tts = self.tts
                                 self.settings.setdefault("audio", {})["tts_provider"] = "edge"
-                                new_tts = create_tts_client(self.settings, provider="edge")
-                                if old_tts is not new_tts and hasattr(old_tts, "unload"):
-                                    try:
-                                        old_tts.unload()
-                                    except Exception:
-                                        pass
+                                new_tts = self._swap_tts_unlocked(old_tts, "edge")
                                 self.tts = new_tts
                                 self.audio.tts_client = new_tts
                             self._obs_enabled = False
-                            if self.obs_server.is_running:
-                                self.obs_server.stop()
+                            with self._settings_lock_released():
+                                if self.obs_server.is_running:
+                                    self.obs_server.stop()
                             self.settings.setdefault("obs", {})["enabled"] = False
                             comp_cfg = self.settings.setdefault("companion", {})
                             if comp_cfg.get("enabled", False):
@@ -1537,25 +1536,22 @@ class RaceEngineerApp:
                             restore_ovs = [str(o) for o in (saved.get("enabled_overlays") or []) if str(o) in _ALL_OVERLAY_IDS]
 
                             if self.voice is not None:
-                                self.voice.update_config(stt_provider=restore_stt)
+                                with self._settings_lock_released():
+                                    self.voice.update_config(stt_provider=restore_stt)
                                 self.settings.setdefault("voice", {})["stt_provider"] = self.voice.stt_provider
                             old_tts = self.tts
                             if restore_tts not in ("piper", "edge", "gemini", "auto"):
                                 restore_tts = "piper"
                             self.settings.setdefault("audio", {})["tts_provider"] = restore_tts
-                            new_tts = create_tts_client(self.settings, provider=restore_tts)
-                            if old_tts is not new_tts and hasattr(old_tts, "unload"):
-                                try:
-                                    old_tts.unload()
-                                except Exception:
-                                    pass
+                            new_tts = self._swap_tts_unlocked(old_tts, restore_tts)
                             self.tts = new_tts
                             self.audio.tts_client = new_tts
                             self._obs_enabled = restore_obs
-                            if restore_obs and not self.obs_server.is_running:
-                                self.obs_server.start()
-                            elif not restore_obs and self.obs_server.is_running:
-                                self.obs_server.stop()
+                            with self._settings_lock_released():
+                                if restore_obs and not self.obs_server.is_running:
+                                    self.obs_server.start()
+                                elif not restore_obs and self.obs_server.is_running:
+                                    self.obs_server.stop()
                             self.settings.setdefault("obs", {})["enabled"] = restore_obs
                             comp_cfg = self.settings.setdefault("companion", {})
                             if bool(comp_cfg.get("enabled", False)) != restore_comp:
@@ -1716,6 +1712,30 @@ class RaceEngineerApp:
             self._add_feed("pit", "CONFIG", "Configurações atualizadas e salvas.")
             self.add_race_control_event("CONFIGURAÇÕES ATUALIZADAS")
         return self.get_public_settings()
+
+    @contextmanager
+    def _settings_lock_released(self) -> Iterator[None]:
+        """Operacao lenta de apply_settings_update: roda sem o _settings_lock e o retoma na saida.
+
+        So vale dentro da aplicacao, que segue presa na fila (_settings_apply_lock): outra aplicacao nao entra
+        no meio, mas quem so le a configuracao (o estado enviado a interface) nao espera a operacao.
+        """
+        self._settings_lock.release()
+        try:
+            yield
+        finally:
+            self._settings_lock.acquire()
+
+    def _swap_tts_unlocked(self, old_tts: Any, provider: str) -> Any:
+        """Cria o TTS do provedor e descarrega o anterior, fora do _settings_lock; devolve o novo."""
+        with self._settings_lock_released():
+            new_tts = create_tts_client(self.settings, provider=provider)
+            if old_tts is not new_tts and hasattr(old_tts, "unload"):
+                try:
+                    old_tts.unload()
+                except Exception:
+                    pass
+        return new_tts
 
     def _write_settings_in_order(self, save_seq: int, yaml_text: str) -> None:
         """Grava o settings.yaml, a menos que um estado mais novo ja tenha sido gravado."""

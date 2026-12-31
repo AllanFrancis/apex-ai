@@ -23,7 +23,13 @@ import numpy as np
 from src.audio.radio_fx import apply_radio_filter
 from src.audio.tts_client import list_voice_catalog
 from src.input.ptt import capture_next_ptt_binding, format_ptt_binding, list_ptt_controllers
-from src.input.wheel_catalog import detect_connected_wheel, list_wheel_catalog_dicts, resolve_wheel_model
+from src.input.wheel_catalog import (
+    DEFAULT_WHEEL_MODEL_ID,
+    WHEEL_SPECS_BY_ID,
+    detect_connected_wheel,
+    list_wheel_catalog_dicts,
+    match_wheel_from_controllers,
+)
 from src.obs.overlay_server import OBS_LOCAL_DIR, OBS_OVERLAY_SPECS, _serialize_rival
 from src.rules.engine import RulesEngine
 from src.telemetry.car_brands import detect_car_category
@@ -216,6 +222,7 @@ _LAN_CONTROL_ROUTES: set[tuple[str, str]] = {
 
 _WS_SEND_TIMEOUT_SEC = 1.0
 _BUILD_ERROR_LOG_EVERY_SEC = 30.0
+_WHEEL_REFRESH_SEC = 15.0  # mesmo prazo do cache de detect_connected_wheel
 _BAD_JSON = "JSON inválido"
 _BAD_BODY = "Payload deve ser objeto JSON"
 
@@ -329,6 +336,10 @@ class WebUIBridge:
         self._crash_seq = 0
         self._crash_lock = threading.Lock()
         self._sessions_cache: dict[str, dict[str, Any]] = {}
+        # Ultimo volante conhecido: no laco do servidor a enumeracao de controles so roda no executor
+        self._wheel_detected: dict[str, Any] = match_wheel_from_controllers([])
+        self._wheel_refresh_at = 0.0
+        self._wheel_refreshing = False
         self._obs_specs_cache: tuple[int, list[dict[str, Any]]] | None = None
         self._track_map_cache: tuple[str, list[tuple[float, float]], list[list[float]]] | None = None
         self._help_audio_cache: OrderedDict[tuple[str, str, str, bool], bytes] = OrderedDict()
@@ -443,6 +454,7 @@ class WebUIBridge:
         pit_plan = decode_pit_service_plan(s.pit.pit_sv_flags, s.pit.pit_sv_fuel_l, s.pit.pit_sv_tire_compound)
         pub_cfg = self.app.get_public_settings()
         voice = self.app.voice
+        wheel_detected = self._wheel_now()
 
         laps_total = (
             s.timing.current_lap + s.session_laps_remain
@@ -735,8 +747,8 @@ class WebUIBridge:
             # So o aviso de que ha erro: o estado tambem vai para o celular na rede local
             "crash_seq": crash[0] if crash is not None else 0,
             "wheel_info": {
-                "detected": detect_connected_wheel(),
-                "active_model": resolve_wheel_model(self._wheel_model_setting(pub_cfg)),
+                "detected": wheel_detected,
+                "active_model": self._active_wheel_model(self._wheel_model_setting(pub_cfg), wheel_detected),
                 "catalog": list_wheel_catalog_dicts(),
             },
             "obs": {
@@ -745,6 +757,40 @@ class WebUIBridge:
                 "specs": obs_specs,
             },
         }
+
+    def _wheel_now(self) -> dict[str, Any]:
+        """Volante detectado sem enumerar controles no laco do servidor.
+
+        No laco devolve o ultimo resultado e, vencidos os 15 s, pede a nova leitura ao executor;
+        fora dele (chamada direta, sem laco para segurar) detecta na hora.
+        """
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._wheel_detected = detect_connected_wheel()
+            return dict(self._wheel_detected)
+        known = dict(self._wheel_detected)
+        if not self._wheel_refreshing and time.monotonic() >= self._wheel_refresh_at:
+            self._wheel_refreshing = True
+            loop.run_in_executor(None, self._refresh_wheel)
+        return known
+
+    def _refresh_wheel(self) -> None:
+        try:
+            self._wheel_detected = detect_connected_wheel()
+        except Exception as exc:
+            self._log_build_error("o volante detectado", exc)
+        finally:
+            self._wheel_refresh_at = time.monotonic() + _WHEEL_REFRESH_SEC
+            self._wheel_refreshing = False
+
+    @staticmethod
+    def _active_wheel_model(setting: Any, detected: dict[str, Any]) -> str:
+        """Modelo escolhido a mao, se valido; senao o detectado (mesma regra de resolve_wheel_model, sem enumerar)."""
+        chosen = str(setting or "").strip().lower()
+        if chosen != "auto" and chosen in WHEEL_SPECS_BY_ID:
+            return chosen
+        return str(detected.get("model_id") or DEFAULT_WHEEL_MODEL_ID)
 
     @staticmethod
     def _wheel_model_setting(pub_cfg: dict[str, Any]) -> Any:
@@ -1207,6 +1253,14 @@ class WebUIBridge:
         self._sessions_cache = new_cache
         return rows
 
+    @staticmethod
+    def _read_session_files(entry: dict[str, Any]) -> tuple[dict[str, Any], list[Any], Any]:
+        """Telemetria, radio e KPIs de uma sessao salva; le disco, entao so roda no executor."""
+        meta = entry["meta"]
+        tel = SessionStore.load_session_telemetry(meta.get("telemetry_path"))
+        radio = SessionStore.load_session_radio(meta.get("radio_path"))
+        return tel, radio, SessionStore.compute_session_kpis(tel, entry.get("profile"))
+
     async def _handle_list_sessions(self, _request: web.Request) -> web.Response:
         loop = asyncio.get_running_loop()
         sessions = await loop.run_in_executor(None, self._collect_sessions)
@@ -1220,9 +1274,7 @@ class WebUIBridge:
         if entry is None:
             return web.json_response({"error": "Sessão não encontrada"}, status=404)
         meta = entry["meta"]
-        tel = SessionStore.load_session_telemetry(meta.get("telemetry_path"))
-        radio = SessionStore.load_session_radio(meta.get("radio_path"))
-        kpis = SessionStore.compute_session_kpis(tel, entry.get("profile"))
+        tel, radio, kpis = await asyncio.get_running_loop().run_in_executor(None, self._read_session_files, entry)
         return web.json_response(
             {
                 "id": sid,
@@ -1243,11 +1295,12 @@ class WebUIBridge:
         entry = self._sessions_cache.get(sid)
         if entry is None:
             return web.json_response({"error": "Sessão não encontrada"}, status=404)
-        tel = SessionStore.load_session_telemetry(entry["meta"].get("telemetry_path"))
         loop = asyncio.get_running_loop()
         debrief = await loop.run_in_executor(
             None,
-            lambda: self.app.strategist.generate_post_race_debrief(tel, entry.get("profile")),
+            lambda: self.app.strategist.generate_post_race_debrief(
+                SessionStore.load_session_telemetry(entry["meta"].get("telemetry_path")), entry.get("profile")
+            ),
         )
         return web.json_response({"ok": True, "debrief": debrief})
 

@@ -23,13 +23,14 @@
 - **chat-so-com-pedido** — "Box nesta volta" só confirma e lê a programação; não envia chat nem marca serviço. Macro ou mensagem exige que a frase fale em chat, macro ou avisar. O botão de box da interface é a exceção: ele envia a macro 1.
 - **chat-intervalo** — Macros (1 a 15) e texto livre dividem o mesmo intervalo mínimo de 3 s; dentro dele o envio é recusado, não enfileirado.
 - **chat-livre-exige-foco** — Texto livre vai em uma linha de até 80 caracteres e só é digitado com a janela do iRacing em foco; fora dela é bloqueado e o piloto é avisado. Macro não depende de foco.
-- **ia-lista-fechada** — Ação vinda da IA só roda se estiver em `ALLOWED_ACTIONS` e com parâmetros válidos; a inválida é descartada em silêncio, sem derrubar as outras.
+- **ia-lista-fechada** — Ação vinda da IA só roda se estiver em `ALLOWED_ACTIONS` e com parâmetros válidos; a inválida é recusada sem derrubar as outras, e a resposta falada diz que ela não foi feita. (SPEC-20261231-1331)
 - **desfazer-por-lote** — Desfazer volta, de uma vez, tudo o que o último comando mudou em box, overlays, tela, volume, velocidade e voz. Guarda até 10 comandos e zera ao conectar, desconectar ou trocar de sessão. Só entram comandos do roteador ou da IA com ao menos um ajuste bem-sucedido; `/pit`, botões, Auto-Fuel e chat ficam de fora.
 - **overlay-desconhecido** — Alvo de overlay não reconhecido nunca vira "todos"; isso exige plural ou "todos/tudo". "Abre o grid" mexe no overlay; com "no programa", "na tela" ou "aba", troca a tela do app.
 - **negacao-desmarca** — Serviço negado na frase ("sem", "não", "nem", "desmarca", "tira", "cancela", "desativa") é desmarcado, nunca marcado, cada um com o próprio comando da SDK: pneus, combustível, para-brisa e reparo rápido. "Desmarca", "tira" e "cancela" valem para a lista inteira; "sem" e "não" valem até a vírgula. Outro verbo de ação, "mas", "só", "com", uma quantidade em litros ou "quatro pneus" também abrem pedido novo. "Não" e "sem" só recusam diante de verbo ou serviço de box: "não deu tempo", "não tenho combustível" e "sem dano" são relato e não desmarcam. "Não" seguido de pausa é correção; dito logo após o serviço, nega esse serviço. "Não tira", "não mexe" e "não quero ficar sem" deixam o serviço como está. "Limpa o para-brisa" marca a limpeza. (SPEC-20261231-1241)
 - **pergunta-nao-age** — Pergunta que cita serviço de box não marca nem desmarca nada e segue para a resposta. "Devo", "será que", "quanto", "qual", "vale a pena" e semelhantes bastam, mesmo sem interrogação; "preciso", "posso", "vou" e "quando" só com interrogação. "Pode trocar os pneus?" e "vou trocar os pneus, tá?" são pedidos. Se a frase junta pergunta e ordem direta ("quanto combustível eu tenho e já abastece 30 litros"), só a ordem roda. (SPEC-20261231-1241)
 - **pneus-sem-dizer-quais** — Pedir troca de pneus sem dizer eixo, lado ou roda marca os quatro; com exceção ("menos os dianteiros", "os dianteiros não"), marca os demais. Citar pneus sem pedir a troca (desgaste, pressão, "os pneus estão bons") não marca nada. (SPEC-20261231-1241)
 - **litros-falados** — Quantidade com decimal vale inteira ("30,5 litros" envia 31) e a resposta fala o valor enviado. Galões são convertidos para litros pelo galão americano, 3,785 L. Número seguido de outra unidade (voltas, minutos, por cento) não é litro. (SPEC-20261231-1241)
+- **ate-o-fim-que-nao-cabe** — Por fala ou pela IA, quando o combustível até o fim não cabe no tanque, o app marca o que cabe e diz que não chega até o fim; tanque cheio que não basta não é chamado de suficiente. (SPEC-20261231-1331)
 
 ## Decisões arquiteturais ativas
 
@@ -51,6 +52,7 @@
 - **listas-duplicadas** — Telas e overlays válidos estão no `command_router.py` e em `main.py` (`request_ui_navigation`, `_ALL_OVERLAY_IDS`); item novo precisa entrar nos dois e no prompt da IA.
 - **recusa-ou-relato** — "Não" e "sem" só recusam se `_REFUSAL_AHEAD` achar verbo ou serviço logo adiante. Alargar essa lista faz "não tenho combustível" voltar a desmarcar o abastecimento. (SPEC-20261231-1241)
 - **pontuacao-muda-o-sentido** — `box_phrases.py` recebe o texto normalizado ainda com pontuação ("não, troca os pneus" é diferente de "não troca os pneus"), e a transcrição erra vírgulas: teste cada frase nova com e sem elas. (SPEC-20261231-1241)
+- **tres-listas-na-execucao** — `execute_actions` separa o que foi feito (`out_executed`), o que falhou (`out_errors`) e o que saiu diferente (`out_changed`); ação nova que possa divergir do pedido precisa entrar em `out_changed`, senão a confirmação da IA volta a ser falsa. (SPEC-20261231-1331)
 
 ## Alternativas consideradas e rejeitadas
 

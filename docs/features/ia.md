@@ -22,10 +22,15 @@
 - **ollama-so-loopback** — O endereço do Ollama só aceita `http` em `127.0.0.1` ou `localhost`; qualquer outro volta ao padrão `http://127.0.0.1:11434/v1`, sem erro.
 - **modelo-descontinuado-migra** — Modelos antigos conhecidos do Groq e do OpenRouter são trocados pelo equivalente ativo ao carregar, configurar e testar; modelo fora da lista sugerida é aceito como está.
 - **texto-solto-nao-executa** — Só um objeto JSON válido com `actions` em lista de objetos pode executar ações; texto solto, JSON quebrado ou `actions` malformado nunca executam nada.
-- **acoes-da-lista-permitida** — Ação da IA só roda se estiver em `ALLOWED_ACTIONS`, e as fora dela somem em silêncio; combustível fora de 0 a 150 L, volume fora de 0 a 100 e macro de chat fora de 1 a 15 são descartados, enquanto velocidade da fala e ajustes relativos são levados ao limite; texto de chat é cortado em 80 caracteres.
+- **acoes-da-lista-permitida** — Ação da IA só roda se estiver em `ALLOWED_ACTIONS`; a fora dela, a sem o valor obrigatório, combustível fora de 0 a 150 L, volume fora de 0 a 100 e macro de chat fora de 1 a 15 são recusados e o piloto fica sabendo, enquanto velocidade da fala e ajustes relativos são levados ao limite; texto de chat é cortado em 80 caracteres. (SPEC-20261231-1331)
 - **contexto-sob-demanda** — A telemetria e a comparação de tempos vão em toda pergunta; estado dos overlays, análise de curvas e histórico de carreira só entram quando a pergunta ou o último turno citam o assunto.
 - **historico-do-radio** — O histórico guarda 6 turnos (`ai.history_turns`) por 300 s, inclusive os respondidos sem IA, e o prompt leva só os 4 últimos; o último aviso automático do rádio entra se for mais novo que o último turno. Tudo é apagado ao conectar, desconectar ou trocar de sessão.
 - **debriefing-sempre-sai** — O debriefing usa o mesmo rodízio e pede 4 bullets em texto; sem provedor ou com todos falhando, monta 4 bullets locais a partir dos KPIs da sessão.
+- **fala-o-que-foi-feito** — Quando uma ação pedida pela IA é recusada, falha ou sai diferente do pedido (teto do tanque, tanque já suficiente, sem média de consumo, litros com decimal, valor levado ao limite), o piloto não ouve a confirmação da IA: ouve o que foi feito de verdade e o que não foi. Ajuste relativo de volume ou velocidade sempre fala o valor final. Com tudo feito como pedido, vale o texto da IA. (SPEC-20261231-1331)
+- **resposta-cortada** — Resposta da IA em JSON cortado ou quebrado nunca é lida crua: o piloto ouve só as frases completas, com o aviso de que ela veio cortada e de que nenhum ajuste foi feito; se a parte perdida era uma ação, ouve só que nada foi alterado. (SPEC-20261231-1331)
+- **erro-na-acao-nao-troca-provedor** — Erro ao executar a ação não conta como falha do provedor, não repete a ação em outro e não vira resposta local; o que já tinha sido feito entra na resposta e pode ser desfeito. (SPEC-20261231-1331)
+- **tempo-limite-gemini** — Toda chamada ao Gemini para responder, fazer o debriefing ou testar a chave tem limite de tempo, também quando ele é a única opção com uma só chave: 10,5 s sem dados na pergunta ao vivo, 30 s no debriefing e 15 s no teste. (SPEC-20261231-1331)
+- **local-por-palavra-inteira** — Na resposta sem IA, "temp", "sof" e "bar" só valem como palavra inteira; pergunta sobre tempo de volta responde a última e a melhor volta, e "tempo" só é clima quando a frase fala do clima. (SPEC-20261231-1331)
 
 ## Decisões arquiteturais ativas
 
@@ -34,6 +39,8 @@
 - **codigo-http-decide-o-erro** — A classificação usa o código HTTP e só recorre ao texto para desempatar, porque o corpo traz números e termos sem relação com a causa.
 - **conta-pronta-no-contexto** — Combustível até o fim e comparação com o recorde vão calculados no contexto, e o prompt proíbe refazer a conta; sozinha, a IA chamava de recorde um tempo mais lento.
 - **ollama-restrito-contra-ssrf** — O endereço do Ollama é limitado ao próprio PC para o servidor do app não ser usado para alcançar outros endereços.
+- **acao-fora-do-rodizio** — A ação roda depois do laço de provedores, não dentro dele; assim um erro nela não bloqueia chave nem repete a ação, e em troca a pergunta não é refeita em outro provedor. (SPEC-20261231-1331)
+- **fala-factual-no-lugar-da-ia** — Se algo saiu diferente do pedido, a fala da IA inteira é trocada pelos fatos, mesmo que trouxesse informação útil junto; misturar as duas deixaria confirmação e recusa na mesma resposta. (SPEC-20261231-1331)
 
 ## Gotchas
 
@@ -44,6 +51,9 @@
 - **catalogo-e-prompt-andam-juntos** — A lista de ações existe no prompt e em `ALLOWED_ACTIONS` (`src/actions/command_router.py`); ação nova só no prompt é descartada sem aviso.
 - **conftest-isola-chaves-e-rede** — Os testes ignoram o `.env` do projeto e bloqueiam rede externa; sem isso, `RaceStrategist()` lê as chaves reais e gasta cota.
 - **reasoning-recusado-com-400** — Alguns modelos recusam `reasoning` ou `response_format` com 400; o cliente tira o campo e repete até 2 vezes antes de contar como falha.
+- **confirmacao-sem-acao** — Se a IA disser que marcou algo e mandar `actions` vazia, o piloto ainda ouve a confirmação; só pelo texto não dá para distinguir de uma resposta informativa. (SPEC-20261231-1331)
+- **tempo-e-clima-ou-volta** — "tempo" é volta, clima ou duração; a ordem no `_local_fallback` é temperatura, meu tempo, clima e só então volta, e mudar a ordem quebra frases de um dos lados. (SPEC-20261231-1331)
 
 ## Alternativas consideradas e rejeitadas
 
+- **outro-provedor-quando-corta** — Tentar outro provedor quando a resposta vem cortada foi descartado, porque o limite de tokens é parecido em todos e a espera dobraria. (SPEC-20261231-1331)

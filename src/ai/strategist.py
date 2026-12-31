@@ -17,7 +17,7 @@ import unicodedata
 
 from dotenv import load_dotenv
 
-from src.actions.command_router import CommandAction, CommandRouter
+from src.actions.command_router import CommandAction, CommandRouter, join_sentences
 from src.actions.pit_controller import PitController
 from src.ai.env_config import (
     api_key_id,
@@ -35,6 +35,7 @@ from src.ai.providers import (
     normalize_provider_model,
     normalize_provider_priority,
     parse_structured_engineer_response,
+    read_partial_reply,
     validate_ollama_base_url,
 )
 from src.audio.alerts import AlertPriority
@@ -160,7 +161,17 @@ REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
 """
 
 
-_REPLY_KEY_RE = re.compile(r'"reply"\s*:\s*"')
+# Resposta sem IA: "temp", "sof" e "bar" soltos casavam com "tempo", "sofrendo" e "barulho"
+_SOF_RE = re.compile(r"\bsoft?\b")
+_BAR_RE = re.compile(r"\bbar\b")
+_TEMPERATURE_RE = re.compile(r"\btemp(?:s|eraturas?)?\b")
+_MY_TIME_RE = re.compile(r"\b(?:meus?|melhor|ultimo)\b.*\btempos?\b|\btempos?\b.*\bfiz\b")
+_LAP_TIME_RE = re.compile(r"\btempos?\b.*\b(?:voltas?|setor)\b|\bvoltas?\b.*\btempos?\b")
+_WEATHER_TIME_RE = re.compile(
+    r"\bprevisao\b.*\btempo\b|\bcomo (?:esta|ta|vai|fica) o tempo\b(?! d[aeo]s? )|\bque tempo faz\b|\btempo la fora\b"
+    r"|(?<!quanto )\btempo (?:vai|vira|virar|virando|muda|mudar|mudando|fecha|fechar|fechando|fechado|abre|abrir|abrindo"
+    r"|esta|ta|fica|nublado|bom|ruim)\b"
+)
 _FIRST_SENTENCE_RE = re.compile(r"^(.{12,}?[.!?])\s+")
 
 
@@ -171,55 +182,7 @@ def _norm_query(text: str) -> str:
 
 def _extract_first_reply_sentence(partial_json: str) -> str | None:
     """Extrai a primeira frase completa do campo JSON 'reply' enquanto o stream ainda chega."""
-    m = _REPLY_KEY_RE.search(partial_json)
-    if not m:
-        return None
-    i = m.end()
-    n = len(partial_json)
-    chars: list[str] = []
-    closed = False
-    while i < n:
-        ch = partial_json[i]
-        if ch == "\\":
-            if i + 1 >= n:
-                break
-            nxt = partial_json[i + 1]
-            if nxt == '"':
-                chars.append('"')
-                i += 2
-            elif nxt == "\\":
-                chars.append("\\")
-                i += 2
-            elif nxt == "n":
-                chars.append(" ")
-                i += 2
-            elif nxt == "t":
-                chars.append(" ")
-                i += 2
-            elif nxt == "r":
-                i += 2
-            elif nxt == "/":
-                chars.append("/")
-                i += 2
-            elif nxt == "u":
-                if i + 6 > n:
-                    break
-                try:
-                    chars.append(chr(int(partial_json[i + 2 : i + 6], 16)))
-                except ValueError:
-                    break
-                i += 6
-            else:
-                chars.append(nxt)
-                i += 2
-        elif ch == '"':
-            closed = True
-            break
-        else:
-            chars.append(ch)
-            i += 1
-
-    decoded = " ".join("".join(chars).split())
+    decoded, closed = read_partial_reply(partial_json)
     if not decoded:
         return None
     sent_match = _FIRST_SENTENCE_RE.match(decoded)
@@ -780,6 +743,13 @@ class RaceStrategist:
                     return mask_api_key(self._provider_keys[pid][0])
             return ""
 
+    @staticmethod
+    def _new_gemini_client(genai_mod: Any, types_mod: Any, key: str, timeout_ms: int) -> Any:
+        """Cliente com limite de tempo: o padrao do SDK e esperar para sempre por uma conexao presa."""
+        if not hasattr(types_mod, "HttpOptions"):
+            return genai_mod.Client(api_key=key)
+        return genai_mod.Client(api_key=key, http_options=types_mod.HttpOptions(timeout=timeout_ms))
+
     def _get_client(self, *, fast_failover: bool = False):
         genai_mod, types_mod = _load_gemini_sdk()
         if genai_mod is None or types_mod is None:
@@ -796,13 +766,10 @@ class RaceStrategist:
                 if self._client is not None and not isinstance(self._client, genai_mod.Client):
                     return self._client
                 if self._fast_client is None:
-                    self._fast_client = genai_mod.Client(
-                        api_key=key,
-                        http_options=types_mod.HttpOptions(timeout=10500),
-                    )
+                    self._fast_client = self._new_gemini_client(genai_mod, types_mod, key, 10500)
                 return self._fast_client
             if self._client is None:
-                self._client = genai_mod.Client(api_key=key)
+                self._client = self._new_gemini_client(genai_mod, types_mod, key, 30000)
             return self._client
 
     def build_context(self, state: RaceState, question: str = "") -> dict[str, Any]:
@@ -969,6 +936,7 @@ class RaceStrategist:
 
         context = self.build_context(state, question=question)
         context_json = json.dumps(context, ensure_ascii=False, separators=(",", ":"))
+        raw_actions: list[dict[str, Any]] = []
         executed_actions: list[str] = []
 
         candidates = self._get_ready_candidates()
@@ -1010,25 +978,6 @@ class RaceStrategist:
                         text, raw_actions = parse_structured_engineer_response(raw_text)
                     p_ms = int((time.monotonic() - t_p0) * 1000)
                     self._record_provider_success(slot, p_ms)
-                    if raw_actions:
-                        valid = self._router.validate_raw_actions(raw_actions)
-                        if valid:
-                            exec_errors: list[str] = []
-                            executed_actions = self._router.execute_actions(
-                                valid,
-                                state,
-                                self._pit,
-                                overlay_handler=self._overlay_handler,
-                                ui_nav_handler=self._ui_nav_handler,
-                                volume_handler=self._volume_handler,
-                                speech_speed_handler=self._speech_speed_handler,
-                                voice_switch_handler=self._voice_switch_handler,
-                                out_errors=exec_errors,
-                                revert_handler=self._revert_handler,
-                                action_batch_recorder=self._action_batch_recorder,
-                            )
-                            if exec_errors:
-                                text = exec_errors[0]
                     source = "gemini" if pid == "gemini" else pid
                     break
                 except Exception as exc:
@@ -1052,6 +1001,10 @@ class RaceStrategist:
             text = self._local_fallback_with_history(question, state)
             source = "local_fallback"
 
+        if raw_actions:
+            # Fora do laco: erro ao executar nao e falha do provedor, e outro provedor repetiria a acao
+            text, executed_actions = self._apply_ai_actions(text, raw_actions, state)
+
         self._record_turn(state, question, text, executed_actions)
         latency_ms = int((time.monotonic() - t0) * 1000)
         self._speak_if_needed(text, speak, on_audio_ready=on_audio_ready)
@@ -1063,6 +1016,40 @@ class RaceStrategist:
             context_bytes=len(context_json.encode("utf-8")),
             executed_actions=executed_actions,
         )
+
+    def _apply_ai_actions(
+        self, text: str, raw_actions: list[dict[str, Any]], state: RaceState
+    ) -> tuple[str, list[str]]:
+        """Executa o que a IA pediu e devolve a fala: a dela se tudo saiu como pedido, senao o que foi feito de fato."""
+        refused: list[str] = []
+        errors: list[str] = []
+        changed: list[str] = []
+        executed: list[str] = []
+        try:
+            self._router.execute_actions(
+                self._router.validate_raw_actions(raw_actions, out_refused=refused),
+                state,
+                self._pit,
+                overlay_handler=self._overlay_handler,
+                ui_nav_handler=self._ui_nav_handler,
+                volume_handler=self._volume_handler,
+                speech_speed_handler=self._speech_speed_handler,
+                voice_switch_handler=self._voice_switch_handler,
+                out_errors=errors,
+                revert_handler=self._revert_handler,
+                action_batch_recorder=self._action_batch_recorder,
+                out_changed=changed,
+                out_executed=executed,
+            )
+        except Exception:
+            logger.exception("Erro ao executar a acao pedida pela IA")
+            errors.append("Deu erro no pedido e parei nele. Confira o que ficou marcado.")
+        if not (refused or errors or changed):
+            return text, executed
+        done = [d for d in executed if d not in errors]
+        not_done = [m for m in changed if m not in executed] + errors + refused
+        parts = ["Confirmado: " + ", ".join(done)] if done else []
+        return join_sentences(parts + not_done), executed
 
     def _speak_if_needed(
         self,
@@ -1113,7 +1100,7 @@ class RaceStrategist:
         retry_transient = bool(getattr(self, "_allow_gemini_transient_retry", True))
         _genai_mod, types_mod = _load_gemini_sdk()
         assert types_mod is not None
-        client = self._get_client(fast_failover=not retry_transient)
+        client = self._get_client(fast_failover=True)
         prompt = self._build_gemini_prompt(question, context_json)
         t_cfg = self._build_thinking_config()
         cfg_kwargs: dict[str, Any] = {
@@ -1204,7 +1191,7 @@ class RaceStrategist:
                 genai_mod, types_mod = _load_gemini_sdk()
                 if genai_mod is None or types_mod is None:
                     raise RuntimeError("Pacote 'google-genai' não instalado.")
-                client = genai_mod.Client(api_key=eff_key)
+                client = self._new_gemini_client(genai_mod, types_mod, eff_key, 15000)
                 resp = client.models.generate_content(
                     model=eff_model,
                     contents="Responda apenas em JSON válido: {\"reply\":\"Rádio checado!\",\"actions\":[]}",
@@ -1281,6 +1268,7 @@ class RaceStrategist:
     def _local_fallback(question: str, state: RaceState) -> str:
         """Resposta deterministica local quando nenhum provedor de IA esta disponivel."""
         q = question.lower()
+        q_norm = _norm_query(question)
         stint = RulesEngine.estimate_stint_status(state)
 
         if any(
@@ -1315,7 +1303,7 @@ class RaceStrategist:
             sof_extra = f" Nesta corrida o SOF está em {state.sof}." if state.sof >= 100 else ""
             return f"SOF é a força média de iRating da sala (Strength of Field) — quanto maior o SOF, mais pontos a corrida vale.{sof_extra}"
 
-        if any(w in q for w in ("irating", "i-rating", "i hate", "arreio", "sof", "rating", "pontos de ir", "ganho de ir")):
+        if any(w in q for w in ("irating", "i-rating", "i hate", "arreio", "rating", "pontos de ir", "ganho de ir")) or _SOF_RE.search(q_norm):
             parts = []
             if state.sof >= 100:
                 parts.append(f"SOF do split em {state.sof}")
@@ -1437,13 +1425,22 @@ class RaceStrategist:
                 )
             return f"Você tem {lvl:.1f} litros no tanque. Ainda calculando a média por volta."
 
-        if not is_cmd_like and any(w in q for w in ("chuva", "clima", "pista", "temp", "molhad", "seca")):
+        about_my_time = bool(_MY_TIME_RE.search(q_norm))
+        about_weather = bool(
+            _TEMPERATURE_RE.search(q_norm) or (_WEATHER_TIME_RE.search(q_norm) and not about_my_time)
+        )
+        if not is_cmd_like and not about_weather and (about_my_time or _LAP_TIME_RE.search(q_norm)):
+            laps = [("última volta", state.timing.last_lap_time_sec), ("melhor volta", state.timing.best_lap_time_sec)]
+            known = [f"{label} {format_lap_time(sec)}" for label, sec in laps if sec and sec > 0]
+            return join_sentences([", ".join(known) or "Ainda não tenho volta registrada nesta sessão."])
+
+        if not is_cmd_like and (about_weather or any(w in q for w in ("chuva", "clima", "pista", "molhad", "seca"))):
             return (
                 f"Pista a {state.weather.track_temp_c:.0f} graus, "
                 f"condição {state.weather.track_wetness.label_pt.lower()} com {state.weather.precipitation_pct:.0f} por cento de chuva."
             )
 
-        if any(w in q for w in ("pressao", "pressão", "composto", "bar")) and not any(w in q for w in ("troca", "coloca", "muda", "overlay")):
+        if (any(w in q for w in ("pressao", "pressão", "composto")) or _BAR_RE.search(q_norm)) and not any(w in q for w in ("troca", "coloca", "muda", "overlay")):
             comp_pt = "de chuva" if state.tires.compound_label == "W" else "seco"
             fl = state.tires.fl.cold_pressure_bar
             rl = state.tires.rl.cold_pressure_bar

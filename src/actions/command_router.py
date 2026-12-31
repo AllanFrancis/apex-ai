@@ -504,6 +504,58 @@ def _spoken_lap_time(sec: float | None) -> str:
     return f"{whole} ponto {tenth} segundos"
 
 
+# Nomes que a IA usa para dizer "nenhuma acao": nao sao pedido, entao nao ha o que recusar
+NO_ACTION_NAMES = frozenset({"", "none", "null", "noop", "no_action", "nenhuma"})
+_REFUSED_ACTION_DEFAULT = "Esse pedido eu não consigo executar daqui."
+_REFUSED_ACTION_REPLIES = {
+    "set_fuel": "Não marquei o combustível: só aceito de 0 a 150 litros.",
+    "change_tires": "Não marquei os pneus: não ficou claro quais.",
+    "set_tire_compound": "Não mudei o composto: não reconheci o pneu pedido.",
+    "send_chat_macro": "Não enviei a macro: só existem as de 1 a 15.",
+    "send_chat_text": "Não enviei o chat: a mensagem veio vazia.",
+    "set_volume": "Não mudei o volume: só vai de 0 a 100 por cento.",
+}
+_NO_HANDLER_REPLY = "Não consegui fazer um dos ajustes agora."
+_CHAT_COOLDOWN_REPLY = "Chat em cooldown, aguarde alguns segundos"
+
+
+def _limited(was_limited: bool) -> dict[str, bool]:
+    """Marca a acao cujo valor foi levado ao limite, para a resposta dizer o valor aplicado."""
+    return {"limited": True} if was_limited else {}
+
+
+def _raw_action_name(item: Any) -> str:
+    raw_name = (item.get("name") or item.get("action")) if isinstance(item, dict) else item
+    return str(raw_name or "").strip().lower()
+
+
+def asks_for_action(item: Any) -> bool:
+    """Diz se um item de `actions` pede algo: sem nome mas com conteudo ainda e um pedido, so que ilegivel."""
+    name = _raw_action_name(item)
+    if name:
+        return name not in NO_ACTION_NAMES
+    return isinstance(item, dict) and any(item.values())
+
+
+def _fuel_to_finish_outcome(liters: float, state: RaceState) -> tuple[str, bool]:
+    """O que dizer do abastecimento ate o fim, e se isso difere de um "marquei ate o fim"."""
+    laps, avg = compute_fuel_strategy(state)["race_laps_remaining_est"], state.fuel.avg_per_lap_l
+    falls_short = bool(laps and avg) and state.fuel.level_l + liters < laps * avg
+    if falls_short and liters <= 0.0:
+        return "tanque já cheio, mas não chega até o fim — abastecimento desmarcado", True
+    if falls_short:
+        return f"{math.ceil(liters)} litros, o que cabe no tanque, mas não chega até o fim", True
+    if liters <= 0.0:
+        return "tanque já suficiente até o fim — abastecimento desmarcado", True
+    return f"{math.ceil(liters)} litros calculados até o fim", False
+
+
+def join_sentences(messages: list[str]) -> str:
+    """Junta avisos numa fala so: sem repetir, cada um com maiuscula e ponto final."""
+    unique = [m for m in dict.fromkeys(messages) if m]
+    return " ".join(m[0].upper() + m[1:] + ("" if m.endswith((".", "!", "?")) else ".") for m in unique)
+
+
 class CommandRouter:
     """Parser deterministico rapido em pt-BR + validador estrito anti-alucinacao de comandos."""
 
@@ -1232,105 +1284,109 @@ class CommandRouter:
         return []
 
     @staticmethod
-    def validate_raw_actions(raw_actions: Any) -> list[CommandAction]:
-        """Valida estritamente acoes vindas da IA (whitelist + limites seguros)."""
+    def validate_raw_actions(raw_actions: Any, out_refused: list[str] | None = None) -> list[CommandAction]:
+        """Valida estritamente acoes vindas da IA (whitelist + limites seguros); `out_refused` recebe o que dizer das recusadas."""
         if not isinstance(raw_actions, list):
             return []
         validated: list[CommandAction] = []
         for item in raw_actions:
-            if not isinstance(item, dict):
-                continue
-            name = str(item.get("name") or item.get("action") or "").strip().lower()
-            if name not in ALLOWED_ACTIONS:
-                continue
-            params = item.get("params") if isinstance(item.get("params"), dict) else item
-
-            if name == "set_fuel":
-                try:
-                    liters = float(params.get("liters", 0))
-                except (TypeError, ValueError):
-                    continue
-                if 0.0 <= liters <= 150.0:
-                    validated.append(CommandAction("set_fuel", {"liters": round(liters, 1)}))
-            elif name == "change_tires":
-                validated.append(
-                    CommandAction(
-                        "change_tires",
-                        {
-                            "lf": _as_bool(params.get("lf"), False),
-                            "rf": _as_bool(params.get("rf"), False),
-                            "lr": _as_bool(params.get("lr"), False),
-                            "rr": _as_bool(params.get("rr"), False),
-                        },
-                    )
-                )
-            elif name == "set_tire_compound":
-                raw_comp = str(params.get("compound") or "").strip().lower()
-                if raw_comp in ("dry", "wet", "seco", "chuva", "slick", "rain", "soft", "medium", "hard"):
-                    norm_comp = "wet" if raw_comp in ("wet", "chuva", "rain") else ("dry" if raw_comp in ("dry", "seco", "slick") else raw_comp)
-                    validated.append(CommandAction("set_tire_compound", {"compound": norm_comp}))
-            elif name == "send_chat_macro":
-                try:
-                    idx = int(params.get("macro_index", 0))
-                except (TypeError, ValueError):
-                    continue
-                if 1 <= idx <= 15:
-                    validated.append(CommandAction("send_chat_macro", {"macro_index": idx}))
-            elif name == "send_chat_text":
-                raw_txt = str(params.get("text") or "")
-                clean_txt = "".join(ch if ch.isprintable() and ch not in "\r\n\t" else " " for ch in raw_txt)
-                clean_txt = " ".join(clean_txt.split())[:80].strip()
-                if clean_txt:
-                    validated.append(CommandAction("send_chat_text", {"text": clean_txt}))
-            elif name == "navigate_ui":
-                tab = str(params.get("tab") or "").strip().lower()
-                sub = str(params.get("sub_view") or "").strip().lower() or None
-                if tab in VALID_UI_TABS:
-                    if sub not in VALID_UI_SUBVIEWS:
-                        sub = None
-                    validated.append(CommandAction("navigate_ui", {"tab": tab, "sub_view": sub}))
-            elif name == "set_volume":
-                try:
-                    pct = int(round(float(params.get("percent", 100))))
-                except (TypeError, ValueError):
-                    continue
-                if pct == -1 or (0 <= pct <= 100):
-                    validated.append(CommandAction("set_volume", {"percent": pct}))
-            elif name == "adjust_volume":
-                try:
-                    delta = int(round(float(params.get("delta", 0))))
-                except (TypeError, ValueError):
-                    continue
-                clamped_d = max(-100, min(100, delta))
-                if clamped_d != 0:
-                    validated.append(CommandAction("adjust_volume", {"delta": clamped_d}))
-            elif name == "set_speech_speed":
-                try:
-                    spd = float(params.get("speed", 1.18))
-                except (TypeError, ValueError):
-                    continue
-                validated.append(CommandAction("set_speech_speed", {"speed": round(max(0.75, min(1.65, spd)), 2)}))
-            elif name == "adjust_speech_speed":
-                try:
-                    delta = float(params.get("delta", 0.0))
-                except (TypeError, ValueError):
-                    continue
-                clamped_s = round(max(-0.5, min(0.5, delta)), 2)
-                if clamped_s != 0.0:
-                    validated.append(CommandAction("adjust_speech_speed", {"delta": clamped_s}))
-            elif name == "set_voice":
-                v_name = " ".join(str(params.get("voice") or "").split())[:40].strip()
-                if v_name:
-                    validated.append(CommandAction("set_voice", {"voice": v_name}))
-            elif name == "set_overlay":
-                target = str(params.get("target") or "").strip().lower()
-                if target in VALID_OVERLAY_IDS or target == "all":
-                    validated.append(CommandAction("set_overlay", {"target": target, "enabled": _as_bool(params.get("enabled", True), True)}))
-            elif name == "set_overlays_locked":
-                validated.append(CommandAction("set_overlays_locked", {"locked": _as_bool(params.get("locked", True), True)}))
-            else:
-                validated.append(CommandAction(name))
+            name = _raw_action_name(item)
+            action = CommandRouter._validate_raw_action(name, item) if isinstance(item, dict) else None
+            if action is not None:
+                validated.append(action)
+            elif out_refused is not None and asks_for_action(item):
+                out_refused.append(_REFUSED_ACTION_REPLIES.get(name, _REFUSED_ACTION_DEFAULT))
         return validated
+
+    @staticmethod
+    def _validate_raw_action(name: str, item: dict[str, Any]) -> CommandAction | None:
+        """Uma acao da IA pronta para executar, ou None se ela for desconhecida ou invalida."""
+        if name not in ALLOWED_ACTIONS:
+            return None
+        params = item.get("params") if isinstance(item.get("params"), dict) else item
+
+        if name == "set_fuel":
+            try:
+                liters = float(params["liters"])
+            except (KeyError, TypeError, ValueError, OverflowError):
+                return None
+            if 0.0 <= liters <= 150.0:
+                return CommandAction("set_fuel", {"liters": round(liters, 1)})
+        elif name == "change_tires":
+            wheels = ("lf", "rf", "lr", "rr")
+            if any(w in params for w in wheels):
+                return CommandAction("change_tires", {w: _as_bool(params.get(w), False) for w in wheels})
+        elif name == "set_tire_compound":
+            raw_comp = str(params.get("compound") or "").strip().lower()
+            if raw_comp in ("dry", "wet", "seco", "chuva", "slick", "rain", "soft", "medium", "hard"):
+                norm_comp = "wet" if raw_comp in ("wet", "chuva", "rain") else ("dry" if raw_comp in ("dry", "seco", "slick") else raw_comp)
+                return CommandAction("set_tire_compound", {"compound": norm_comp})
+        elif name == "send_chat_macro":
+            try:
+                idx = int(params.get("macro_index", 0))
+            except (KeyError, TypeError, ValueError, OverflowError):
+                return None
+            if 1 <= idx <= 15:
+                return CommandAction("send_chat_macro", {"macro_index": idx})
+        elif name == "send_chat_text":
+            raw_txt = str(params.get("text") or "")
+            clean_txt = "".join(ch if ch.isprintable() and ch not in "\r\n\t" else " " for ch in raw_txt)
+            full_txt = " ".join(clean_txt.split())
+            clean_txt = full_txt[:80].strip()
+            if clean_txt:
+                return CommandAction("send_chat_text", {"text": clean_txt, **_limited(clean_txt != full_txt)})
+        elif name == "navigate_ui":
+            tab = str(params.get("tab") or "").strip().lower()
+            sub = str(params.get("sub_view") or "").strip().lower() or None
+            if tab in VALID_UI_TABS:
+                if sub not in VALID_UI_SUBVIEWS:
+                    sub = None
+                return CommandAction("navigate_ui", {"tab": tab, "sub_view": sub})
+        elif name == "set_volume":
+            try:
+                pct = int(round(float(params["percent"])))
+            except (KeyError, TypeError, ValueError, OverflowError):
+                return None
+            if 0 <= pct <= 100:
+                return CommandAction("set_volume", {"percent": pct})
+        elif name == "adjust_volume":
+            try:
+                delta = int(round(float(params.get("delta", 0))))
+            except (KeyError, TypeError, ValueError, OverflowError):
+                return None
+            clamped_d = max(-100, min(100, delta))
+            if clamped_d != 0:
+                return CommandAction("adjust_volume", {"delta": clamped_d})
+        elif name == "set_speech_speed":
+            try:
+                spd = float(params["speed"])
+            except (KeyError, TypeError, ValueError, OverflowError):
+                return None
+            if math.isnan(spd):
+                return None
+            clamped = max(0.75, min(1.65, spd))
+            return CommandAction("set_speech_speed", {"speed": round(clamped, 2), **_limited(clamped != spd)})
+        elif name == "adjust_speech_speed":
+            try:
+                delta = float(params.get("delta", 0.0))
+            except (KeyError, TypeError, ValueError, OverflowError):
+                return None
+            clamped_s = round(max(-0.5, min(0.5, delta)), 2)
+            if clamped_s != 0.0:
+                return CommandAction("adjust_speech_speed", {"delta": clamped_s})
+        elif name == "set_voice":
+            v_name = " ".join(str(params.get("voice") or "").split())[:40].strip()
+            if v_name:
+                return CommandAction("set_voice", {"voice": v_name})
+        elif name == "set_overlay":
+            target = str(params.get("target") or "").strip().lower()
+            if target in VALID_OVERLAY_IDS or target == "all":
+                return CommandAction("set_overlay", {"target": target, "enabled": _as_bool(params.get("enabled", True), True)})
+        elif name == "set_overlays_locked":
+            return CommandAction("set_overlays_locked", {"locked": _as_bool(params.get("locked", True), True)})
+        else:
+            return CommandAction(name)
+        return None
 
     @staticmethod
     def execute_actions(
@@ -1345,9 +1401,17 @@ class CommandRouter:
         out_errors: list[str] | None = None,
         revert_handler: Callable[[], tuple[bool, str]] | None = None,
         action_batch_recorder: Callable[[list[CommandAction], RaceState], Callable[[list[str]], None] | None] | None = None,
+        out_changed: list[str] | None = None,
+        out_executed: list[str] | None = None,
     ) -> list[str]:
-        """Executa apenas acoes ja validadas no PitController, OverlayManager, UI ou Audio."""
-        executed: list[str] = []
+        """Executa apenas acoes ja validadas no PitController, OverlayManager, UI ou Audio.
+
+        `out_changed` recebe o que saiu diferente do pedido ou nao tinha quem executasse. `out_executed` vai
+        sendo preenchida durante a execucao, para quem chama saber o que ja foi feito se uma acao der erro.
+        """
+        executed: list[str] = out_executed if out_executed is not None else []
+        errors = out_errors if out_errors is not None else []
+        changed = out_changed if out_changed is not None else []
         reversible_succeeded: list[str] = []
         reversible_actions = [a for a in actions if a.name in REVERSIBLE_ACTION_DOMAINS]
         commit_snapshot = (
@@ -1375,11 +1439,12 @@ class CommandRouter:
                     else:
                         ok, msg = revert_handler()
                     executed.append(msg)
-                    if not ok and out_errors is not None:
-                        out_errors.append(msg)
+                    if not ok:
+                        errors.append(msg)
                     continue
                 if act.name == "navigate_ui":
                     if ui_nav_handler is None:
+                        changed.append(_NO_HANDLER_REPLY)
                         continue
                     tab = str(act.params.get("tab") or "")
                     sub = act.params.get("sub_view")
@@ -1392,6 +1457,7 @@ class CommandRouter:
                     continue
                 if act.name == "set_volume":
                     if volume_handler is None:
+                        changed.append(_NO_HANDLER_REPLY)
                         continue
                     pct = int(act.params.get("percent", 100))
                     new_pct = volume_handler("set", pct)
@@ -1401,31 +1467,39 @@ class CommandRouter:
                     continue
                 if act.name == "adjust_volume":
                     if volume_handler is None:
+                        changed.append(_NO_HANDLER_REPLY)
                         continue
                     delta = int(act.params.get("delta", 0))
                     new_pct = volume_handler("adjust", delta)
                     desc = "áudio silenciado" if new_pct == 0 else f"volume ajustado para {new_pct}%"
+                    changed.append(desc)
                     executed.append(desc)
                     reversible_succeeded.append(desc)
                     continue
                 if act.name == "set_speech_speed":
                     if speech_speed_handler is None:
+                        changed.append(_NO_HANDLER_REPLY)
                         continue
                     spd = float(act.params.get("speed", 1.18))
                     desc = speech_speed_handler("set", spd)
+                    if act.params.get("limited"):
+                        changed.append(desc)
                     executed.append(desc)
                     reversible_succeeded.append(desc)
                     continue
                 if act.name == "adjust_speech_speed":
                     if speech_speed_handler is None:
+                        changed.append(_NO_HANDLER_REPLY)
                         continue
                     delta = float(act.params.get("delta", 0.0))
                     desc = speech_speed_handler("adjust", delta)
+                    changed.append(desc)  # a IA nao sabe em que valor o ajuste relativo para
                     executed.append(desc)
                     reversible_succeeded.append(desc)
                     continue
                 if act.name == "set_voice":
                     if voice_switch_handler is None:
+                        changed.append(_NO_HANDLER_REPLY)
                         continue
                     req_voice = str(act.params.get("voice") or "").strip()
                     if req_voice:
@@ -1433,11 +1507,12 @@ class CommandRouter:
                         executed.append(msg)
                         if ok:
                             reversible_succeeded.append(msg)
-                        elif out_errors is not None:
-                            out_errors.append(msg)
+                        else:
+                            errors.append(msg)
                     continue
                 if act.name == "set_overlay":
                     if overlay_handler is None:
+                        changed.append(_NO_HANDLER_REPLY)
                         continue
                     target = str(act.params.get("target", "all"))
                     enabled = bool(act.params.get("enabled", True))
@@ -1456,6 +1531,7 @@ class CommandRouter:
                     continue
                 if act.name == "set_overlays_locked":
                     if overlay_handler is None:
+                        changed.append(_NO_HANDLER_REPLY)
                         continue
                     locked = bool(act.params.get("locked", True))
                     overlay_handler({"locked": locked})
@@ -1464,6 +1540,7 @@ class CommandRouter:
                     reversible_succeeded.append(desc)
                     continue
                 if pit is None:
+                    changed.append(_NO_HANDLER_REPLY)
                     continue
                 if act.name == "clear_all":
                     pit.clear_all()
@@ -1482,22 +1559,26 @@ class CommandRouter:
                         liters = max_cap
                         pit.set_fuel(liters)
                         desc = f"{math.ceil(liters)} litros (limitado à capacidade máxima do tanque)"
+                        changed.append(desc)
                         executed.append(desc)
                         reversible_succeeded.append(desc)
                     elif liters < 0.0:
-                        executed.append("valor de combustível inválido ignorado")
+                        msg = "valor de combustível inválido ignorado"
+                        executed.append(msg)
+                        errors.append(msg)
                     else:
                         pit.set_fuel(liters)
                         desc = f"{math.ceil(liters)} litros de combustível"
+                        if liters != math.ceil(liters):
+                            changed.append(desc)
                         executed.append(desc)
                         reversible_succeeded.append(desc)
                 elif act.name == "set_fuel_auto":
                     liters = pit.set_fuel_to_finish(state)
                     if liters is not None:
-                        if liters <= 0.0:
-                            desc = "tanque já suficiente até o fim — abastecimento desmarcado"
-                        else:
-                            desc = f"{math.ceil(liters)} litros calculados até o fim"
+                        desc, differs = _fuel_to_finish_outcome(liters, state)
+                        if differs:
+                            changed.append(desc)
                         executed.append(desc)
                         reversible_succeeded.append(desc)
                     else:
@@ -1508,33 +1589,32 @@ class CommandRouter:
                             reversible_succeeded.append(desc)
                         msg = "Ainda não tenho média de consumo para calcular até o fim. Diga a quantidade."
                         executed.append(msg)
-                        if out_errors is not None:
-                            out_errors.append(msg)
+                        errors.append(msg)
                 elif act.name == "set_fuel_only":
                     liters = pit.set_fuel_to_finish(state)
                     if liters is not None:
-                        if liters <= 0.0:
-                            desc = "tanque já suficiente até o fim — abastecimento desmarcado"
-                        else:
-                            desc = f"{math.ceil(liters)} litros calculados até o fim"
+                        desc, differs = _fuel_to_finish_outcome(liters, state)
+                        if differs:
+                            changed.append(desc)
                         executed.append(desc)
                         reversible_succeeded.append(desc)
                     elif prev_fuel_l > 0.5:
                         pit.set_fuel(prev_fuel_l)
                         desc = f"{math.ceil(prev_fuel_l)} litros mantidos"
+                        changed.append(desc)
                         executed.append(desc)
                         reversible_succeeded.append(desc)
                     elif state.fuel.max_capacity_l and state.fuel.max_capacity_l > state.fuel.level_l + 0.5:
                         fill_l = min(150.0, max(1.0, state.fuel.max_capacity_l - state.fuel.level_l))
                         pit.set_fuel(fill_l)
                         desc = f"{math.ceil(fill_l)} litros para completar o tanque"
+                        changed.append(desc)
                         executed.append(desc)
                         reversible_succeeded.append(desc)
                     else:
                         msg = "combustível sem média — informe a quantidade de litros"
                         executed.append(msg)
-                        if out_errors is not None:
-                            out_errors.append(msg)
+                        errors.append(msg)
                 elif act.name == "set_tire_compound":
                     comp = str(act.params.get("compound", "dry")).lower()
                     pit.set_tire_compound(comp)
@@ -1566,6 +1646,8 @@ class CommandRouter:
                     else:
                         wheels = [w for w, on in (("LF", lf), ("RF", rf), ("LR", lr), ("RR", rr)) if on]
                         desc = f"troca de pneus {', '.join(wheels)}" if wheels else "pneus desmarcados"
+                        if not wheels:
+                            changed.append(desc)
                     executed.append(desc)
                     reversible_succeeded.append(desc)
                 elif act.name == "tearoff_windshield":
@@ -1592,7 +1674,8 @@ class CommandRouter:
                     idx = int(act.params["macro_index"])
                     rec = pit.send_chat_macro(idx)
                     if rec is None:
-                        executed.append("chat em cooldown, aguarde alguns segundos")
+                        executed.append(_CHAT_COOLDOWN_REPLY)
+                        errors.append(_CHAT_COOLDOWN_REPLY)
                     else:
                         executed.append(f"macro de chat {idx} enviada")
                 elif act.name == "send_chat_text":
@@ -1600,18 +1683,23 @@ class CommandRouter:
                     if txt:
                         rec = pit.send_chat_text(txt)
                         if rec is None:
-                            executed.append("chat em cooldown, aguarde alguns segundos")
+                            executed.append(_CHAT_COOLDOWN_REPLY)
+                            errors.append(_CHAT_COOLDOWN_REPLY)
                         elif pit._get_live_sdk() is not None and not rec.sent_to_sim:
-                            executed.append(
-                                f'mensagem "{rec.action}" bloqueada (clique na janela do iRacing para enviar chat livre)'
-                            )
+                            msg = f'mensagem "{rec.action}" bloqueada (clique na janela do iRacing para enviar chat livre)'
+                            executed.append(msg)
+                            errors.append(msg)
                         else:
-                            executed.append(f'mensagem "{rec.action}" enviada no chat')
-            if commit_snapshot is not None and reversible_succeeded:
-                commit_snapshot(reversible_succeeded)
+                            msg = f'mensagem "{rec.action}" enviada no chat'
+                            executed.append(msg)
+                            if act.params.get("limited"):
+                                changed.append(msg)
         finally:
             if pit is not None:
                 pit._announce_confirmations = prev_announce
+            # No finally: o que foi feito antes de um erro tambem precisa poder ser desfeito
+            if commit_snapshot is not None and reversible_succeeded:
+                commit_snapshot(reversible_succeeded)
         return executed
 
     def try_handle_local(
@@ -1713,7 +1801,7 @@ class CommandRouter:
 
         done = [d for d in executed if d not in exec_errors]
         if not done:
-            return RoutedExecution(handled=True, reply=exec_errors[0], executed_descriptions=executed)
+            return RoutedExecution(handled=True, reply=join_sentences(exec_errors[:1]), executed_descriptions=executed)
         if len(actions) == 1 and actions[0].name == "revert_last_action":
             reply = executed[0]
         elif done[0] == "serviços de box limpos" and len(done) > 1:
@@ -1741,7 +1829,7 @@ class CommandRouter:
         else:
             reply = "Confirmado: " + ", ".join(done) + "."
         if exec_errors:
-            reply += " " + " ".join(e if e.endswith((".", "!", "?")) else f"{e}." for e in exec_errors)
+            reply += " " + join_sentences(exec_errors)
         return RoutedExecution(handled=True, reply=reply, executed_descriptions=executed)
 
     @staticmethod

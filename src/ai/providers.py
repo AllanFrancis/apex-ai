@@ -10,6 +10,8 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 import requests
 
+from src.actions.command_router import asks_for_action
+
 
 @dataclass(frozen=True, slots=True)
 class ProviderSpec:
@@ -249,11 +251,92 @@ def _extract_first_json_object(text: str) -> str | None:
     return None
 
 
+# Comeco de objeto JSON em qualquer ponto, mesmo cortado ou depois de texto
+_JSON_START_RE = re.compile(r"[{\[]\s*(?:[\"'{]|$)")
+_REPLY_KEY_RE = re.compile(r'"reply"\s*:\s*"')
+_ACTIONS_RE = re.compile(r'"actions"\s*:\s*(\[\s*\]?|[^\s\[])')
+# Ate o ultimo fim de frase; o ponto depois de um numero no corte pode ser "1.2" pela metade
+_FULL_SENTENCES_RE = re.compile(r"^.*(?:[.!?](?=\s)|(?<!\d)[.!?]$)", re.DOTALL)
+CUT_REPLY_NOTICE = "A resposta veio cortada: se era um ajuste, não foi feito."
+LOST_ACTION_REPLY = "O pedido chegou incompleto da IA e não alterei nada. Pode repetir?"
+
+
+def read_partial_reply(partial_json: str) -> tuple[str, bool]:
+    """Le o campo 'reply' de um JSON incompleto; o segundo valor diz se o campo chegou inteiro."""
+    m = _REPLY_KEY_RE.search(partial_json)
+    if not m:
+        return "", False
+    i = m.end()
+    n = len(partial_json)
+    chars: list[str] = []
+    closed = False
+    while i < n:
+        ch = partial_json[i]
+        if ch == "\\":
+            if i + 1 >= n:
+                break
+            nxt = partial_json[i + 1]
+            if nxt == '"':
+                chars.append('"')
+                i += 2
+            elif nxt == "\\":
+                chars.append("\\")
+                i += 2
+            elif nxt == "n":
+                chars.append(" ")
+                i += 2
+            elif nxt == "t":
+                chars.append(" ")
+                i += 2
+            elif nxt == "r":
+                i += 2
+            elif nxt == "/":
+                chars.append("/")
+                i += 2
+            elif nxt == "u":
+                if i + 6 > n:
+                    break
+                try:
+                    chars.append(chr(int(partial_json[i + 2 : i + 6], 16)))
+                except ValueError:
+                    break
+                i += 6
+            else:
+                chars.append(nxt)
+                i += 2
+        elif ch == '"':
+            closed = True
+            break
+        else:
+            chars.append(ch)
+            i += 1
+
+    return " ".join("".join(chars).split()), closed
+
+
+def _reply_from_broken_json(text: str) -> str:
+    """O que dizer quando a resposta era JSON mas nao abriu: nunca o JSON cru nem uma confirmacao de acao perdida."""
+    actions = _ACTIONS_RE.search(text)
+    if actions and not actions.group(1).endswith("]"):
+        return LOST_ACTION_REPLY
+    reply, closed = read_partial_reply(text)
+    if closed and actions:
+        return reply or LOST_ACTION_REPLY
+    if not closed:
+        sentences = _FULL_SENTENCES_RE.match(reply)
+        reply = sentences.group(0) if sentences else ""
+    elif reply and not reply.endswith((".", "!", "?")):
+        reply += "."
+    return f"{reply} {CUT_REPLY_NOTICE}".strip()
+
+
 def parse_structured_engineer_response(raw_text: str) -> tuple[str, list[dict[str, Any]]]:
     """Extrai e valida (reply, actions) com Pydantic v2; texto solto nunca executa acoes."""
     cleaned = _THINK_BLOCK_RE.sub("", (raw_text or "")).strip()
     if cleaned.startswith("```"):
         cleaned = _CODE_FENCE_RE.sub("", cleaned).strip()
+    if "<think>" in cleaned.lower():  # cortada ainda no raciocinio
+        cleaned = cleaned[: cleaned.lower().index("<think>")].strip() or "{"
     if not cleaned:
         return "Entendido, piloto.", []
 
@@ -272,6 +355,9 @@ def parse_structured_engineer_response(raw_text: str) -> tuple[str, list[dict[st
         try:
             validated = EngineerReplySchema.model_validate(raw_obj)
         except ValidationError:
+            actions = raw_obj.get("actions")
+            if any(asks_for_action(a) for a in (actions if isinstance(actions, list) else [actions])):  # a IA pediu uma acao que nao da para ler: a confirmacao dela seria falsa
+                return LOST_ACTION_REPLY, []
             raw_reply = raw_obj.get("reply")
             reply_txt = " ".join(str(raw_reply or "").split()).strip()
             if reply_txt:
@@ -282,6 +368,8 @@ def parse_structured_engineer_response(raw_text: str) -> tuple[str, list[dict[st
             reply_clean = "Entendido, piloto."
         return reply_clean, list(validated.actions)
 
+    if cleaned.startswith(("{", "[")) or _JSON_START_RE.search(cleaned):
+        return _reply_from_broken_json(cleaned), []
     return " ".join(cleaned.split()).strip(), []
 
 

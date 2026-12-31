@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 
 # PortAudio nao e thread-safe para abrir/fechar streams e consultar dispositivos em paralelo no Windows.
 ONLINE_VOICE_RETRY_SEC = 30.0  # depois de uma falha, quanto tempo falar pela reserva sem tentar a rede
+HELD_ALERT_DELAY_SEC = 6.0  # tempo para o piloto falar antes de os avisos adiados voltarem a fila
 PORTAUDIO_LOCK = threading.Lock()
 
 
@@ -52,6 +53,7 @@ class _QueuedAudio:
     created_at: float = field(default_factory=time.monotonic, compare=False)
     max_age_sec: float | None = field(default=None, compare=False)
     enqueued_gen: int = field(default=0, compare=False)
+    one_shot: bool = field(default=False, compare=False)
 
 
 class AudioPlayer:
@@ -90,6 +92,8 @@ class AudioPlayer:
         self._seq = itertools.count()
         self._lock = threading.Lock()
         self._pending_keys: set[str] = set()
+        self._held_alerts: list[_QueuedAudio] = []
+        self._held_timer: threading.Timer | None = None
         self._last_played_by_key: dict[str, float] = {}
         self._last_global_play: float = 0.0
         self._stop_event = threading.Event()
@@ -174,7 +178,10 @@ class AudioPlayer:
         return self._stop_event.is_set() or (cancel_event is not None and cancel_event.is_set())
 
     def interrupt_speech(self, clear_pending: bool = True) -> bool:
-        """Interrompe imediatamente a fala atual e descarta itens pendentes nao criticos."""
+        """Interrompe imediatamente a fala atual e descarta itens pendentes nao criticos.
+
+        Aviso que a regra so dispara uma vez nao e descartado: volta para a fila depois que o piloto falar.
+        """
         kept: list[_QueuedAudio | None] = []
         with self._lock:
             self._speech_gen += 1
@@ -194,11 +201,13 @@ class AudioPlayer:
                     ):
                         kept.append(q_item)
                     else:
-                        self._pending_keys.discard(q_item.key)
+                        self._drop_or_hold(q_item)
                         was_active = True
                     self._queue.task_done()
                 for k_item in kept:
                     self._queue.put(k_item)
+                if self._held_alerts:
+                    self._schedule_held_alerts()
 
         self._output_rms = 0.0
         if sd is not None and not self.dry_run and self._directsound_active:
@@ -208,9 +217,34 @@ class AudioPlayer:
                 pass
         return was_active
 
+    def _drop_or_hold(self, item: _QueuedAudio) -> None:
+        """Tira da fila um item interrompido (chamar com o lock)."""
+        if item.one_shot:
+            self._held_alerts.append(item)  # a chave segue pendente: a regra nao o repete enquanto isso
+        else:
+            self._pending_keys.discard(item.key)
+
+    def _schedule_held_alerts(self) -> None:
+        if self._held_timer is not None:
+            self._held_timer.cancel()
+        self._held_timer = threading.Timer(HELD_ALERT_DELAY_SEC, self._release_held_alerts)
+        self._held_timer.daemon = True
+        self._held_timer.start()
+
+    def _release_held_alerts(self) -> None:
+        with self._lock:
+            held, self._held_alerts = self._held_alerts, []
+            if self._stop_event.is_set():
+                return
+            for item in held:
+                item.enqueued_gen = self._speech_gen
+                self._queue.put(item)
+
     def stop(self, timeout: float = 5.0) -> None:
         self._stop_event.set()
         with self._lock:
+            if self._held_timer is not None:
+                self._held_timer.cancel()
             self._speech_gen += 1
             if self._active_cancel_event is not None:
                 self._active_cancel_event.set()
@@ -275,8 +309,11 @@ class AudioPlayer:
             self._pending_keys.add(key)
             return True
 
-    def enqueue_alert(self, alert_id: str, fallback_to_tts: bool = True) -> bool:
-        """Enfileira um alerta fixo do catalogo sempre usando a voz ativa do engenheiro."""
+    def enqueue_alert(self, alert_id: str, fallback_to_tts: bool = True, *, text: str | None = None) -> bool:
+        """Enfileira um alerta fixo do catalogo sempre usando a voz ativa do engenheiro.
+
+        `text` troca a frase do catalogo por uma do momento, que o audio gravado em cache nao tem.
+        """
         alert = FIXED_ALERTS.get(alert_id)
         if alert is None:
             raise KeyError(f"Alerta desconhecido: {alert_id}")
@@ -297,7 +334,8 @@ class AudioPlayer:
             if legacy_wav.exists():
                 wav_path = legacy_wav
 
-        if wav_path is not None:
+        has_voice = fallback_to_tts and self.tts_client is not None and self.tts_client.is_configured
+        if wav_path is not None and not (text and has_voice):
             return self.enqueue_wav(
                 wav_path=wav_path,
                 key=alert.alert_id,
@@ -305,15 +343,17 @@ class AudioPlayer:
                 cooldown_sec=alert.cooldown_sec,
                 category=alert.category,
                 label=alert.text,
+                one_shot=alert.one_shot,
             )
 
-        if fallback_to_tts and self.tts_client is not None and self.tts_client.is_configured:
+        if has_voice:
             return self.enqueue_tts(
-                text=alert.text,
+                text=text or alert.text,
                 key=alert.alert_id,
                 priority=alert.priority,
                 cooldown_sec=alert.cooldown_sec,
                 category=alert.category,
+                one_shot=alert.one_shot,
             )
 
         if self.dry_run:
@@ -323,7 +363,8 @@ class AudioPlayer:
                 priority=alert.priority,
                 cooldown_sec=alert.cooldown_sec,
                 category=alert.category,
-                label=alert.text,
+                label=text or alert.text,
+                one_shot=alert.one_shot,
             )
 
         logger.warning("Cache para alerta '%s' (voz=%s) ausente e TTS nao configurado; alerta ignorado.", alert_id, active_voice or "none")
@@ -337,6 +378,7 @@ class AudioPlayer:
         cooldown_sec: float = 0.0,
         category: str = "wav",
         label: str | None = None,
+        one_shot: bool = False,
     ) -> bool:
         item_key = key or wav_path.stem
         if not self._can_enqueue(item_key, priority, cooldown_sec, bypass_global_cooldown=(cooldown_sec <= 0.0)):
@@ -354,6 +396,7 @@ class AudioPlayer:
                     wav_path=wav_path,
                     text=label or item_key,
                     enqueued_gen=gen,
+                    one_shot=one_shot,
                 )
             )
         return True
@@ -367,6 +410,7 @@ class AudioPlayer:
         category: str = "pcm",
         sample_rate: int | None = None,
         label: str | None = None,
+        one_shot: bool = False,
     ) -> bool:
         if not self._can_enqueue(key, priority, cooldown_sec, bypass_global_cooldown=(cooldown_sec <= 0.0)):
             return False
@@ -384,6 +428,7 @@ class AudioPlayer:
                     sample_rate=sample_rate or self.sample_rate,
                     text=label or key,
                     enqueued_gen=gen,
+                    one_shot=one_shot,
                 )
             )
         return True
@@ -397,6 +442,7 @@ class AudioPlayer:
         category: str = "ai",
         on_audio_ready: Callable[[int], None] | None = None,
         max_age_sec: float | None = None,
+        one_shot: bool = False,
     ) -> bool:
         item_key = key or f"tts:{hash(text)}"
         bypass = category == "ai" or cooldown_sec <= 0.0
@@ -418,6 +464,7 @@ class AudioPlayer:
                     created_at=time.monotonic(),
                     max_age_sec=max_age_sec,
                     enqueued_gen=gen,
+                    one_shot=one_shot,
                 )
             )
         return True
@@ -437,7 +484,9 @@ class AudioPlayer:
 
             with self._lock:
                 if item.priority != int(AlertPriority.CRITICAL) and item.enqueued_gen < self._speech_gen:
-                    self._pending_keys.discard(item.key)
+                    self._drop_or_hold(item)
+                    if item.one_shot:
+                        self._schedule_held_alerts()
                     self._queue.task_done()
                     continue
                 cancel_ev = threading.Event()

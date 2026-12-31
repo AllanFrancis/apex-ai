@@ -20,15 +20,17 @@ class FixedAlert:
     priority: AlertPriority
     cooldown_sec: float = 20.0
     category: str = "general"
+    one_shot: bool = False  # a regra nao dispara de novo: interromper a fala adia o aviso em vez de descarta-lo
 
 
 FIXED_ALERTS: dict[str, FixedAlert] = {
     "fuel_low": FixedAlert(
         alert_id="fuel_low",
-        text="Atenção, combustível baixo. Três voltas restantes.",
+        text="Atenção, combustível baixo.",
         priority=AlertPriority.HIGH,
         cooldown_sec=45.0,
         category="fuel",
+        one_shot=True,
     ),
     "fuel_critical": FixedAlert(
         alert_id="fuel_critical",
@@ -64,6 +66,7 @@ FIXED_ALERTS: dict[str, FixedAlert] = {
         priority=AlertPriority.HIGH,
         cooldown_sec=60.0,
         category="weather",
+        one_shot=True,
     ),
     "track_wet": FixedAlert(
         alert_id="track_wet",
@@ -71,6 +74,7 @@ FIXED_ALERTS: dict[str, FixedAlert] = {
         priority=AlertPriority.HIGH,
         cooldown_sec=60.0,
         category="weather",
+        one_shot=True,
     ),
     "track_drying": FixedAlert(
         alert_id="track_drying",
@@ -78,6 +82,7 @@ FIXED_ALERTS: dict[str, FixedAlert] = {
         priority=AlertPriority.NORMAL,
         cooldown_sec=60.0,
         category="weather",
+        one_shot=True,
     ),
     "rival_ahead_pit": FixedAlert(
         alert_id="rival_ahead_pit",
@@ -120,6 +125,7 @@ FIXED_ALERTS: dict[str, FixedAlert] = {
         priority=AlertPriority.HIGH,
         cooldown_sec=20.0,
         category="flags",
+        one_shot=True,
     ),
     "blue_flag": FixedAlert(
         alert_id="blue_flag",
@@ -134,6 +140,7 @@ FIXED_ALERTS: dict[str, FixedAlert] = {
         priority=AlertPriority.HIGH,
         cooldown_sec=120.0,
         category="flags",
+        one_shot=True,
     ),
     "black_flag": FixedAlert(
         alert_id="black_flag",

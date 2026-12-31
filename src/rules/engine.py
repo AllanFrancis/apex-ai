@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+import math
 import time
 
 from src.audio.alerts import AlertPriority, FIXED_ALERTS
@@ -20,15 +21,26 @@ DEFAULT_ENABLED_RULES: dict[str, bool] = {
     "track_drying": True,
     "rival_ahead_pit": True,
     "rival_behind_pit": False,
-    "abs_heavy": False,
+    "abs_heavy": True,
     "yellow_flag": True,
-    "blue_flag": False,
+    "blue_flag": True,
     "white_flag": False,
     "black_flag": True,
     "pit_limiter_off": True,
     "corner_coaching": True,
     "rejoin_voice": True,
 }
+
+
+_YELLOW_FLAGS = {"yellow", "yellow_waving", "caution", "caution_waving"}
+_REFUEL_MIN_L = 0.5
+_LAP_WORDS = ("zero", "uma", "duas", "três", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez")
+
+
+def low_fuel_text(laps_remaining: float) -> str:
+    laps = max(1, math.ceil(laps_remaining))
+    amount = _LAP_WORDS[laps] if laps < len(_LAP_WORDS) else str(laps)
+    return f"Atenção, combustível baixo. Menos de {amount} {'volta' if laps == 1 else 'voltas'}."
 
 
 @dataclass(slots=True)
@@ -84,6 +96,8 @@ class RulesEngine:
         self._cars_in_pit: set[int] = set()
         self._fuel_low_fired: bool = False
         self._fuel_critical_fired: bool = False
+        self._lowest_fuel_l: float | None = None
+        self._yellow_unspoken: bool = False
         self._last_flags: set[str] = set()
         self._abs_samples: deque[bool] = deque(maxlen=self.config.abs_window_ticks)
         self._last_rejoin_status: str = "inactive"
@@ -109,13 +123,15 @@ class RulesEngine:
         self._cars_in_pit.clear()
         self._fuel_low_fired = False
         self._fuel_critical_fired = False
+        self._lowest_fuel_l = None
+        self._yellow_unspoken = False
         self._last_flags.clear()
         self._abs_samples.clear()
         self._last_rejoin_status = "inactive"
         self._rejoin_active_since = None
         self._pit_limiter_warned = False
 
-    def _emit(self, events: list[RuleEvent], alert_id: str, reason: str) -> None:
+    def _emit(self, events: list[RuleEvent], alert_id: str, reason: str, text: str | None = None) -> None:
         if not self.is_rule_enabled(alert_id):
             return
         alert = FIXED_ALERTS[alert_id]
@@ -127,7 +143,7 @@ class RulesEngine:
         )
         events.append(ev)
         if self._audio is not None:
-            self._audio.enqueue_alert(alert_id)
+            self._audio.enqueue_alert(alert_id, text=text)
 
     def evaluate(self, state: RaceState) -> list[RuleEvent]:
         """Avalia um RaceState e dispara alertas deterministicos aplicaveis."""
@@ -165,22 +181,8 @@ class RulesEngine:
         is_driving = state.is_on_track and not state.pit.on_pit_road and state.speed_kph >= 25.0
         is_race_session = state.session_type.strip().lower() == "race"
 
-        laps_rem = state.fuel.laps_remaining
-        if on_track and laps_rem is not None:
-            if laps_rem <= self.config.low_fuel_laps_warning and fuel_lasts_to_finish(state):
-                pass  # Tanque chega a bandeirada: nao arma o alerta, que ainda dispara se a conta mudar
-            elif laps_rem <= self.config.low_fuel_laps_critical:
-                if not self._fuel_critical_fired:
-                    self._fuel_critical_fired = True
-                    self._fuel_low_fired = True
-                    self._emit(events, "fuel_critical", f"Autonomia critica: {laps_rem:.2f} voltas")
-            elif laps_rem <= self.config.low_fuel_laps_warning:
-                if not self._fuel_low_fired:
-                    self._fuel_low_fired = True
-                    self._emit(events, "fuel_low", f"Autonomia baixa: {laps_rem:.2f} voltas")
-            elif laps_rem > (self.config.low_fuel_laps_warning + 1.0):
-                self._fuel_low_fired = False
-                self._fuel_critical_fired = False
+        if on_track:
+            self._check_fuel(state, events)
 
         best = state.timing.best_lap_time_sec
         if best is not None and best > 0:
@@ -191,7 +193,8 @@ class RulesEngine:
         inc = state.incidents.my_incident_count
         if state.is_on_track and inc >= self._last_incidents + self.config.incident_warning_delta:
             limit = state.incidents.incident_limit
-            if limit is not None and (limit - inc) <= self.config.incident_near_limit_margin:
+            near_limit = limit is not None and (limit - inc) <= self.config.incident_near_limit_margin
+            if near_limit and self.is_rule_enabled("incident_near_limit"):
                 self._emit(events, "incident_near_limit", f"Incidentes: {inc}/{limit}x")
             else:
                 self._emit(events, "incident_warning", f"Incidentes subiram para {inc}x")
@@ -252,8 +255,14 @@ class RulesEngine:
 
         new_flags = cur_flags - self._last_flags
         blue_gate_open = not is_race_session or state.timing.laps_completed >= 1
+        new_yellow = bool(new_flags & _YELLOW_FLAGS)
+        if not cur_flags & _YELLOW_FLAGS:
+            self._yellow_unspoken = False
+        elif new_yellow and (state.pit.on_pit_road or not state.is_on_track):
+            self._yellow_unspoken = True
         if is_driving:
-            if new_flags & {"yellow", "yellow_waving", "caution", "caution_waving"}:
+            if new_yellow or self._yellow_unspoken:
+                self._yellow_unspoken = False
                 self._emit(events, "yellow_flag", "Bandeira amarela na pista")
             if "blue" in new_flags and blue_gate_open:
                 self._emit(events, "blue_flag", "Bandeira azul ativa")
@@ -333,6 +342,32 @@ class RulesEngine:
             self._last_rejoin_status = cur_rejoin
 
         return events
+
+    def _check_fuel(self, state: RaceState, events: list[RuleEvent]) -> None:
+        cfg = self.config
+        level = state.fuel.level_l
+        if self._lowest_fuel_l is not None and level > self._lowest_fuel_l + _REFUEL_MIN_L:
+            self._fuel_low_fired = self._fuel_critical_fired = False
+            self._lowest_fuel_l = level
+        self._lowest_fuel_l = level if self._lowest_fuel_l is None else min(self._lowest_fuel_l, level)
+
+        laps_rem = state.fuel.laps_remaining
+        if laps_rem is None:
+            return
+        if laps_rem > cfg.low_fuel_laps_warning:
+            if laps_rem > cfg.low_fuel_laps_warning + 1.0:
+                self._fuel_low_fired = self._fuel_critical_fired = False
+            return
+        if fuel_lasts_to_finish(state):
+            return  # Tanque chega a bandeirada: nao arma o alerta, que ainda dispara se a conta mudar
+
+        if laps_rem <= cfg.low_fuel_laps_critical and self.is_rule_enabled("fuel_critical"):
+            if not self._fuel_critical_fired:
+                self._fuel_critical_fired = self._fuel_low_fired = True
+                self._emit(events, "fuel_critical", f"Autonomia critica: {laps_rem:.2f} voltas")
+        elif not self._fuel_low_fired:
+            self._fuel_low_fired = True
+            self._emit(events, "fuel_low", f"Autonomia baixa: {laps_rem:.2f} voltas", low_fuel_text(laps_rem))
 
     @staticmethod
     def estimate_stint_status(state: RaceState) -> StintEstimate:

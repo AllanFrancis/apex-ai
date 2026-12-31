@@ -34,6 +34,7 @@ alerts:
     blue_flag: true
     white_flag: false
     black_flag: true
+    pit_limiter_off: true
     corner_coaching: true
     rejoin_voice: true
 coaching:

@@ -9,7 +9,7 @@
 - **ordem-da-fila** — A fila toca por prioridade (CRITICAL, HIGH, NORMAL, LOW) e, no empate, por ordem de chegada; um item CRITICAL passa à frente dos que esperam, mas não corta a fala que já está tocando.
 - **cooldown-global** — Depois de uma fala, itens NORMAL e LOW são recusados por 4 s (`alerts.global_cooldown_sec`), exceto texto de categoria `ai` e itens com cooldown próprio zero; CRITICAL e HIGH só respeitam o cooldown da própria chave.
 - **chave-sem-repeticao** — Um item é recusado se outro com a mesma chave está na fila ou tocando, qualquer que seja a prioridade.
-- **interrupcao-da-fala** — Interromper corta na hora a fala atual, mesmo CRITICAL, e descarta o que espera na fila, exceto os itens CRITICAL, que tocam em seguida.
+- **interrupcao-da-fala** — Interromper corta na hora a fala atual, mesmo CRITICAL, e descarta o que espera na fila, exceto os itens CRITICAL, que tocam em seguida, e os avisos que só disparam uma vez, que voltam para a fila 6 s depois. (SPEC-20261231-1422)
 - **surdo-sem-simulador** — Sem sessão conectada no iRacing, o áudio do microfone é descartado e o Push-to-Talk não grava, mesmo com a voz ligada.
 - **palavra-de-chamada** — Fora do Push-to-Talk, só vale o que vem depois da palavra de chamada, em qualquer ponto da frase; havendo mais de uma, conta a primeira dita, e as variações de som ("ápice", "alex") só contam se nenhuma palavra exata aparecer (suposto); dita sozinha, ela abre 8,5 s para falar o comando sem repeti-la. (SPEC-20261231-1414)
 - **chamada-durante-a-fala** — Enquanto o engenheiro fala, só a palavra de chamada o interrompe, mesmo dentro da janela de 8,5 s; transcrição de duas ou mais palavras contida no texto que ele está falando é tratada como eco e ignorada.

@@ -12,6 +12,7 @@ from typing import Any
 from src.telemetry.base import TelemetryClient
 from src.telemetry.irating_calc import (
     compute_live_irating_deltas,
+    REJOIN_SLOW_KPH,
     compute_rejoin_status,
     compute_sof,
     parse_license_compact,
@@ -184,6 +185,7 @@ class IRacingClient(TelemetryClient):
         self._car_live_progress: dict[int, float] = {}
         self._start_pos_by_idx: dict[int, int] = {}
         self._grid_by_idx: dict[int, int] = {}  # grid de largada; vazio fora de corrida
+        self._left_the_grid = False  # ja andou com a corrida em verde
         self._car_stint_laps: dict[int, int] = {}
         self._car_last_lap: dict[int, int] = {}
         self._car_was_in_pit: dict[int, bool] = {}
@@ -266,6 +268,7 @@ class IRacingClient(TelemetryClient):
         self._drivers_by_idx.clear()
         self._start_pos_by_idx.clear()
         self._grid_by_idx = {}
+        self._left_the_grid = False
         self._car_live_progress.clear()
         self._car_est_lap_time = 0.0
         self._car_stint_laps.clear()
@@ -1106,16 +1109,24 @@ class IRacingClient(TelemetryClient):
         car_left_right = int(self._get("CarLeftRight", 0) or 0)
         track_surface = TrackSurface.from_raw(self._get("PlayerTrackSurface"))
 
-        # Rejoin Helper (ativo quando fora da pista ou parado/muito lento na pista)
+        # Rejoin Helper (ativo quando fora da pista ou parado/muito lento na pista).
+        # No grid o carro esta parado com outro logo atras, e segue parado no instante da luz verde.
+        is_race = "race" in self._session_type.lower()
+        if session_state < 4:
+            self._left_the_grid = False
+        elif speed_kph >= REJOIN_SLOW_KPH:
+            self._left_the_grid = True
+        gridding = is_race and session_state <= 2
         other_cars_for_rejoin = [(r.lap_dist_pct, r.on_pit_road, 1.0) for r in relative if not r.is_player]
         rejoin_active, rejoin_gap, rejoin_cnt, rejoin_status = compute_rejoin_status(
             player_lap_dist_pct=lap_dist_pct,
             player_speed_kph=speed_kph,
             player_off_track=(track_surface == TrackSurface.OFF_TRACK),
             player_on_pit_road=(on_pit_road or in_pit_stall),
-            player_in_world=(track_surface != TrackSurface.NOT_IN_WORLD),
+            player_in_world=(track_surface != TrackSurface.NOT_IN_WORLD and not gridding),
             other_cars=other_cars_for_rejoin,
             ref_lap_time_sec=ref_lap_time,
+            slow_on_track_counts=(self._left_the_grid or not is_race),
         )
 
         def _opt_float(key: str, min_val: float = -1e9, max_val: float = 1e9) -> float | None:

@@ -227,6 +227,9 @@ def format_irating_k(irating: int | None) -> str:
     return f"{irating / 1000.0:.1f}k"
 
 
+REJOIN_SLOW_KPH = 22.0
+
+
 def compute_rejoin_status(
     player_lap_dist_pct: float,
     player_speed_kph: float,
@@ -235,10 +238,12 @@ def compute_rejoin_status(
     player_in_world: bool,
     other_cars: list[tuple[float, bool, float]],
     ref_lap_time_sec: float,
+    slow_on_track_counts: bool = True,
 ) -> tuple[bool, float | None, int, str]:
     """Calcula status do Rejoin Helper (ativo quando parado ou fora da pista).
 
     Args:
+        slow_on_track_counts: False enquanto parar no tracado e esperado (grid, apresentacao, arrancada)
         other_cars: lista de (lap_dist_pct, on_pit_road, speed_est_factor)
 
     Returns:
@@ -248,7 +253,7 @@ def compute_rejoin_status(
     if not player_in_world or player_on_pit_road:
         return False, None, 0, "inactive"
 
-    is_stopped_or_slow = player_speed_kph < 22.0
+    is_stopped_or_slow = slow_on_track_counts and player_speed_kph < REJOIN_SLOW_KPH
     active = player_off_track or is_stopped_or_slow
     if not active:
         return False, None, 0, "inactive"

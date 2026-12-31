@@ -19,7 +19,7 @@
 - **azul-na-primeira-volta** — Em corrida, a azul fica calada até o piloto completar 1 volta; se continuar ativa quando a volta fecha, é anunciada nesse momento.
 - **limitador-de-box** — Aviso crítico ao passar mais de 2 km/h do limite no pit lane sem limitador, uma vez por passagem; rearma ao sair do pit lane, ligar o limitador ou parar na vaga. Sem limite de velocidade conhecido, não avisa.
 - **abs-excessivo** — Avisa quando o ABS aparece em 35% ou mais das últimas 20 avaliações na pista e recomeça a contagem depois de avisar.
-- **rejoin-quando-fala** — O Rejoin por voz só começa com o carro abaixo de 65 km/h ou depois de 0,7 s seguidos ativo, para não falar ao passar rápido pela zebra; fica ativo com o carro fora da pista ou abaixo de 22 km/h, e nunca no box.
+- **rejoin-quando-fala** — O Rejoin fica ativo com o carro fora da pista ou abaixo de 22 km/h, e nunca no box. Em corrida, ele fica inativo enquanto o grid se forma (`SessionState` até 2), e andar devagar ou parado no traçado só conta depois que o carro passou de 22 km/h com a corrida em verde: esperar a largada, a volta de apresentação e arrancar do grid não ativam (suposto: quem trava no grid e nunca arranca também fica sem aviso). Por voz, só começa abaixo de 65 km/h ou depois de 0,7 s seguidos ativo, para não falar ao passar rápido pela zebra. (SPEC-20261231-1324)
 - **rejoin-frases** — "Aguarde" (crítica) sai com carro chegando em menos de 2,5 s; "atenção" (alta), de 2,5 a menos de 5 s e só se o Rejoin acabou de ficar ativo; "pista livre" (alta), só ao vir de um desses dois estados. Passar de "aguarde" ou de "livre" para "atenção" não fala.
 - **cooldown-global** — Alertas normais e baixos são descartados, e não adiados, se qualquer fala terminou há menos de 4 s (`alerts.global_cooldown_sec`); críticos e altos ignoram esse intervalo.
 - **cooldown-por-alerta** — Todo alerta, inclusive crítico, é descartado se a mesma chave já está na fila ou foi tocada dentro do cooldown dela (de 5 a 120 s, em `FIXED_ALERTS`); o tempo conta do fim da fala, mesmo que ela tenha sido interrompida.
@@ -33,6 +33,7 @@
 - **regras-sem-ia** — Os alertas são decididos por código local e usam frases fixas (o Rejoin só encaixa os segundos), sem chamar IA. Trade-off: latência e custo de API zero, mas a frase não se adapta à situação.
 - **altos-furam-cooldown-global** — Alertas críticos e altos disparam uma única vez nas regras, então descartá-los no cooldown global os perderia de vez. Trade-off: podem sair colados em outra fala.
 - **disparo-por-mudanca** — As regras comparam a leitura com a anterior e falam na mudança, em vez de repetir enquanto a condição dura. Trade-off: aviso perdido ou descartado não volta sozinho.
+- **rejoin-cala-na-telemetria** — A trava do grid fica em `read_state` (`_left_the_grid`), não na regra de voz, para o overlay, o OBS e o texto da tela também não mostrarem "aguarde" no grid. Com isso, app aberto com o carro já parado na pista em plena corrida só passa a avisar por lentidão depois de ele andar. (SPEC-20261231-1324)
 
 ## Gotchas
 
@@ -45,6 +46,7 @@
 - **limites-fora-da-configuracao** — Só os limites de combustível, o delta de incidentes e o cooldown global vêm do arquivo; margem de 3 incidentes, limites do ABS, do Rejoin e do box estão no código.
 - **wav-em-cache-vence-o-texto** — Se existir um `.wav` do alerta em `cache/audio` para a voz ativa, ele toca no lugar do texto do catálogo; mudar a frase em `FIXED_ALERTS` não muda esse áudio.
 - **primeiro-evaluate-nos-testes** — Todo teste do `RulesEngine` precisa de uma chamada inicial a `evaluate`, porque a primeira nunca devolve evento.
+- **verde-com-carro-parado** — Olhar só o `SessionState` não resolve: na largada parada ele vira 4 com o carro ainda a 0 km/h e outro logo atrás. (SPEC-20261231-1324)
 
 ## Alternativas consideradas e rejeitadas
 

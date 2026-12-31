@@ -655,6 +655,8 @@ def decode_session_flags(raw_flags: int) -> list[str]:
 
 # Volta vista pela primeira vez depois deste ponto da pista e um pedaco: o consumo dela nao serve de media
 LAP_START_MAX_PCT = 0.02
+# Folga para o proprio lider (ou quem anda colado nele) nao ganhar uma volta por ruido de leitura
+LEADER_AHEAD_MIN_PCT = 0.01
 
 
 def _laps_until_time_ends(state: RaceState, ref_lap: float) -> float:
@@ -667,7 +669,9 @@ def _laps_until_time_ends(state: RaceState, ref_lap: float) -> float:
     leader_time_to_sf = max(0.0, 1.0 - leader_dist) * ref_lap
     time_after_sf = max(0.0, float(state.session_time_remain_sec or 0.0) - leader_time_to_sf)
     full_laps_after = math.ceil(time_after_sf / ref_lap) if time_after_sf > 0.05 else 0
-    return max(0.0, 1.0 - player_dist) + full_laps_after
+    # O lider recebe a bandeirada; quem esta a frente dele na volta cruza antes e da mais uma
+    extra_lap = 1 if player_dist - leader_dist > LEADER_AHEAD_MIN_PCT else 0
+    return max(0.0, 1.0 - player_dist) + full_laps_after + extra_lap
 
 
 def compute_fuel_strategy(state: RaceState, extra_laps_margin: float = 0.8) -> dict[str, Any]:

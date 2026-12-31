@@ -192,6 +192,8 @@ class IRacingClient(TelemetryClient):
         self._car_last_lap: dict[int, int] = {}
         self._car_was_in_pit: dict[int, bool] = {}
         self._car_out_lap: dict[int, bool] = {}
+        self._cars_seen_after_checkered: set[int] = set()
+        self._left_pit_road_this_session: bool = False
 
         self._last_lap_seen: int = -1
         self._last_player_dist_pct: float = 0.0
@@ -277,6 +279,8 @@ class IRacingClient(TelemetryClient):
         self._car_last_lap.clear()
         self._car_was_in_pit.clear()
         self._car_out_lap.clear()
+        self._cars_seen_after_checkered.clear()
+        self._left_pit_road_this_session = False
         self._last_lap_seen = -1
         self._last_player_dist_pct = 0.0
         self._lap_start_fuel_l = None
@@ -335,6 +339,15 @@ class IRacingClient(TelemetryClient):
             self._lap_fuel_history.clear()
             self._lap_start_fuel_l = None
             self._current_lap_dirty_fuel = False
+            self._last_lap_fuel_used = None
+            self._last_recorded_lap_time = None
+            self._recent_lap_times.clear()
+            self._car_stint_laps.clear()
+            self._car_last_lap.clear()
+            self._car_was_in_pit.clear()
+            self._car_out_lap.clear()
+            self._cars_seen_after_checkered.clear()
+            self._left_pit_road_this_session = False
         self._last_session_num = session_num
 
         driver_info = self._get("DriverInfo") or {}
@@ -482,8 +495,11 @@ class IRacingClient(TelemetryClient):
         session_state: int | None = None,
         raw_flags: int = 0,
     ) -> None:
+        if not on_pit_road and not in_pit_stall:
+            self._left_pit_road_this_session = True
         if in_pit_stall and not self._was_in_pit_stall:
-            self._pit_stops_count += 1
+            if self._left_pit_road_this_session:
+                self._pit_stops_count += 1
             self._stint_laps = 0
             self._lap_start_fuel_l = fuel_level_l
             self._current_lap_dirty_fuel = True
@@ -639,7 +655,12 @@ class IRacingClient(TelemetryClient):
                 live_prog = None
                 self._car_live_progress.pop(idx, None)
 
-            is_finished = session_state == 5 and (bool(c_flg & 0x0001) or (pos > 0 and surf == -1))
+            # Quem ja estava fora do mundo quando a bandeirada saiu abandonou: nao terminou
+            if session_state == 5 and (c_flg & 0x0001 or surf != -1):
+                self._cars_seen_after_checkered.add(idx)
+            is_finished = session_state == 5 and (
+                bool(c_flg & 0x0001) or (pos > 0 and surf == -1 and idx in self._cars_seen_after_checkered)
+            )
             live_meta[idx] = (pos, live_prog, est_sec, is_finished, lap_c)
 
             prev_pit = self._car_was_in_pit.get(idx, False)

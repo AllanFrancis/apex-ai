@@ -20,9 +20,9 @@ UNAVAILABLE_SUFFIX = "(indisponível)"
 
 
 def device_items(devices: list[dict[str, Any]], saved: Any, default_label: str) -> list[tuple[str, Any]]:
-    """Itens (rotulo, valor) do seletor de dispositivo; o salvo que sumiu da lista entra como indisponivel."""
+    """Itens (rotulo, valor) do seletor de dispositivo, pelo nome; o salvo que sumiu entra como indisponivel."""
     items: list[tuple[str, Any]] = [(default_label, None)]
-    items += [(f"[{dev['index']}] {dev['name']}", dev["index"]) for dev in devices]
+    items += [(str(dev["name"]), dev["name"]) for dev in devices]
     if saved is not None and all(value != saved for _label, value in items):
         items.append((f"{saved} {UNAVAILABLE_SUFFIX}", saved))
     return items

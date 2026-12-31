@@ -11,11 +11,13 @@ import queue
 import re
 import threading
 import time
+from typing import Any
 import wave
 
 import numpy as np
 
 from src.audio.alerts import AlertPriority, FIXED_ALERTS, PHRASE_BOOK, FixedAlert
+from src.audio.devices import PORTAUDIO_LOCK, list_devices, migrate_saved_device, resolve_device_index
 from src.audio.radio_fx import apply_radio_filter, make_squelch_click
 from src.audio.tts_client import BaseTTSClient, PiperTTSClient
 
@@ -31,18 +33,15 @@ except ImportError:  # pragma: no cover
 
 logger = logging.getLogger(__name__)
 
-# PortAudio nao e thread-safe para abrir/fechar streams e consultar dispositivos em paralelo no Windows.
 ONLINE_VOICE_RETRY_SEC = 30.0  # depois de uma falha, quanto tempo falar pela reserva sem tentar a rede
 HELD_ALERT_DELAY_SEC = 6.0  # tempo para o piloto falar antes de os avisos adiados voltarem a fila
-PORTAUDIO_LOCK = threading.Lock()
-
 
 # Depois de silenciar, por quanto tempo a confirmacao do pedido ainda pode tocar no volume anterior.
 FAREWELL_WINDOW_SEC = 10.0
 
 
 class _OutputDeviceUnavailable(RuntimeError):
-    """O dispositivo de saida escolhido nao abriu (sumiu, foi desligado ou mudou de indice)."""
+    """O dispositivo de saida escolhido nao esta entre os dispositivos ou nao abriu."""
 
 
 @dataclass(order=True)
@@ -115,26 +114,17 @@ class AudioPlayer:
         self._speech_gen: int = 0
         self._active_cancel_event: threading.Event | None = None
         self._current_text: str = ""
-        self._directsound_active: bool = False
         self._played_log: list[tuple[float, str, AlertPriority]] = []
 
     @staticmethod
     def list_output_devices() -> list[dict[str, object]]:
-        if sd is None:
-            return []
-        devices = []
-        with PORTAUDIO_LOCK:
-            raw_devices = list(sd.query_devices())
-        for idx, dev in enumerate(raw_devices):
-            if dev.get("max_output_channels", 0) > 0:
-                devices.append(
-                    {
-                        "index": idx,
-                        "name": dev["name"],
-                        "default_samplerate": dev["default_samplerate"],
-                    }
-                )
-        return devices
+        """Saidas de audio pelo nome (voz/dispositivo-pelo-nome)."""
+        return list_devices(sd, "output")
+
+    @staticmethod
+    def saved_output_name(saved: Any) -> tuple[str | None, bool]:
+        """Valor salvo de `audio.output_device` -> (nome, mudou?); indice antigo vira nome."""
+        return migrate_saved_device(sd, saved, "output")
 
     @property
     def is_speaking(self) -> bool:
@@ -257,11 +247,6 @@ class AudioPlayer:
                     self._schedule_held_alerts()
 
         self._output_rms = 0.0
-        if sd is not None and not self.dry_run and self._directsound_active:
-            try:
-                sd.stop()
-            except Exception:
-                pass
         return was_active
 
     def _drop_or_hold(self, item: _QueuedAudio) -> None:
@@ -303,11 +288,6 @@ class AudioPlayer:
             self._speech_gen += 1
             if self._active_cancel_event is not None:
                 self._active_cancel_event.set()
-        if sd is not None and not self.dry_run and self._directsound_active:
-            try:
-                sd.stop()
-            except Exception:
-                pass
         self._queue.put(
             _QueuedAudio(
                 priority=-999,
@@ -724,10 +704,17 @@ class AudioPlayer:
             return None
         return None
 
-    def _effective_device(self) -> int | str | None:
-        if self.output_device is not None:
-            return self.output_device
-        return self.resolve_default_output_device()
+    def _effective_device(self) -> int | None:
+        """Indice do PortAudio da saida escolhida; o nome salvo e resolvido a cada fala."""
+        chosen = self.output_device
+        if chosen is None:
+            return self.resolve_default_output_device()
+        if isinstance(chosen, int):
+            return chosen
+        index = resolve_device_index(sd, chosen, "output")
+        if index is None:
+            raise _OutputDeviceUnavailable(f"'{chosen}' nao esta entre os dispositivos de saida")
+        return index
 
     @staticmethod
     def _resolve_playback_rate(device: int | str | None, source_rate: int, channels: int = 1) -> int:
@@ -859,18 +846,8 @@ class AudioPlayer:
             raise _OutputDeviceUnavailable(str(exc)) from exc
         resampled = self._resample_int16(audio, sample_rate, out_rate)
         if self._is_directsound_device(device):
-            # PortAudio DirectSound nao bloqueia corretamente em Pa_WriteStream; usa play() serializado.
-            if self._is_aborted(cancel_ev):
-                return
-            self._output_rms = self._calc_rms(resampled)
-            self._directsound_active = True
-            try:
-                sd.play(resampled, samplerate=out_rate, device=device, blocking=True)
-            except sd.PortAudioError as exc:
-                raise _OutputDeviceUnavailable(str(exc)) from exc
-            finally:
-                self._directsound_active = False
-                self._output_rms = 0.0
+            # PortAudio DirectSound nao bloqueia corretamente em Pa_WriteStream; a fala vai por callback.
+            self._play_portaudio_callback(resampled, out_rate, channels, device, cancel_ev)
             return
 
         frames = np.ascontiguousarray(resampled.reshape(-1, channels), dtype=np.int16)
@@ -901,6 +878,63 @@ class AudioPlayer:
                 finally:
                     stream.close()
 
+    def _play_portaudio_callback(
+        self,
+        audio: np.ndarray,
+        out_rate: int,
+        channels: int,
+        device: int | str | None,
+        cancel_ev: threading.Event | None,
+    ) -> None:
+        """Toca por callback; a interrupcao e vista a cada 20 ms, mesmo se chegou antes de o stream existir."""
+        assert sd is not None
+        frames = np.ascontiguousarray(audio.reshape(-1, channels), dtype=np.int16)
+        done = threading.Event()
+        pos = 0
+
+        def feed(outdata: Any, n_frames: int, _time: Any, _status: Any) -> None:
+            nonlocal pos
+            if self._is_aborted(cancel_ev):
+                raise sd.CallbackAbort
+            blk = frames[pos : pos + n_frames]
+            pos += len(blk)
+            outdata[: len(blk)] = blk
+            if len(blk) < n_frames:
+                outdata[len(blk) :] = 0
+                raise sd.CallbackStop
+
+        with PORTAUDIO_LOCK:
+            stream = None
+            try:
+                stream = sd.OutputStream(
+                    samplerate=out_rate,
+                    channels=channels,
+                    dtype="int16",
+                    device=device,
+                    callback=feed,
+                    finished_callback=done.set,
+                )
+                stream.start()
+            except Exception as exc:
+                if stream is not None:
+                    stream.close()
+                raise _OutputDeviceUnavailable(str(exc)) from exc
+        self._output_rms = self._calc_rms(audio)
+        deadline = time.monotonic() + len(frames) / max(1, out_rate) + 2.0  # folga se o fim nao for avisado
+        try:
+            while not done.is_set() and not self._is_aborted(cancel_ev) and time.monotonic() < deadline:
+                done.wait(0.02)
+        finally:
+            self._output_rms = 0.0
+            with PORTAUDIO_LOCK:
+                try:
+                    if self._is_aborted(cancel_ev):
+                        stream.abort()
+                    else:
+                        stream.stop()
+                finally:
+                    stream.close()
+
     def _play_audio_array(
         self,
         audio: np.ndarray,
@@ -920,15 +954,16 @@ class AudioPlayer:
         if self.output_device is None and winsound is not None:
             self._play_winsound(scaled, sample_rate=sample_rate, channels=channels, cancel_ev=cancel_ev)
             return
-        device = self._effective_device()
+        chosen = self.output_device
         try:
+            device = self._effective_device()
             self._play_portaudio(scaled, sample_rate=sample_rate, channels=channels, device=device, cancel_ev=cancel_ev)
         except _OutputDeviceUnavailable as exc:
-            if self.output_device is None or winsound is None:
+            if chosen is None or winsound is None:
                 raise
-            if device not in self._warned_output_devices:
-                self._warned_output_devices.add(device)
-                logger.warning("Saida de audio %r nao abriu (%s); falando pelo som padrao do Windows.", device, exc)
+            if chosen not in self._warned_output_devices:
+                self._warned_output_devices.add(chosen)
+                logger.warning("Saida de audio %r nao abriu (%s); falando pelo som padrao do Windows.", chosen, exc)
             self._play_winsound(scaled, sample_rate=sample_rate, channels=channels, cancel_ev=cancel_ev)
 
     @staticmethod

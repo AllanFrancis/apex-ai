@@ -7,13 +7,14 @@ import queue
 import re
 import threading
 import time
+from typing import Any
 import unicodedata
 
 import numpy as np
 
 from src.audio.local_stt import GroqWhisperSTT, LocalWhisperSTT, SileroVADDetector
 from src.audio.model_paths import DEFAULT_WHISPER_MODEL
-from src.audio.player import PORTAUDIO_LOCK
+from src.audio.devices import PORTAUDIO_LOCK, list_devices, migrate_saved_device, resolve_device_index
 
 try:
     import sounddevice as sd
@@ -93,6 +94,7 @@ class WakeWordVoiceListener:
         self.on_command = on_command
         self.on_status = on_status
         self.mic_device = mic_device
+        self._missing_mic_warned: str | None = None
         self.energy_threshold = max(0.002, float(energy_threshold))
         self.language = language
         self.sample_rate = sample_rate
@@ -139,21 +141,24 @@ class WakeWordVoiceListener:
 
     @staticmethod
     def list_input_devices() -> list[dict[str, object]]:
-        if sd is None:
-            return []
-        devices = []
-        with PORTAUDIO_LOCK:
-            raw_devices = list(sd.query_devices())
-        for idx, dev in enumerate(raw_devices):
-            if dev.get("max_input_channels", 0) > 0:
-                devices.append(
-                    {
-                        "index": idx,
-                        "name": dev["name"],
-                        "default_samplerate": dev["default_samplerate"],
-                    }
-                )
-        return devices
+        """Microfones pelo nome (voz/dispositivo-pelo-nome)."""
+        return list_devices(sd, "input")
+
+    @staticmethod
+    def saved_mic_name(saved: Any) -> tuple[str | None, bool]:
+        """Valor salvo de `voice.mic_device` -> (nome, mudou?); indice antigo vira nome."""
+        return migrate_saved_device(sd, saved, "input")
+
+    def _mic_target(self) -> int | None:
+        """Indice do PortAudio do microfone escolhido; nome que nao esta na lista cai no padrao do Windows."""
+        chosen = self.mic_device
+        if chosen is None or isinstance(chosen, int):
+            return chosen
+        index = resolve_device_index(sd, chosen, "input")
+        if index is None and self._missing_mic_warned != chosen:
+            self._missing_mic_warned = chosen
+            logger.warning("Microfone %r nao esta entre os dispositivos; ouvindo pelo padrao do Windows.", chosen)
+        return index
 
     def _get_valid_groq_key(self) -> str:
         if self.get_groq_api_key is None:
@@ -433,7 +438,7 @@ class WakeWordVoiceListener:
 
         while not stop_event.is_set():
             stream = None
-            target_device = None if use_default_fallback else self.mic_device
+            target_device = None if use_default_fallback else self._mic_target()
             try:
                 with PORTAUDIO_LOCK:
                     stream = sd.InputStream(

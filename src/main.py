@@ -46,6 +46,7 @@ from src.audio.alerts import (
     player_first_name,
     scrub_driver_name,
 )
+from src.audio.devices import MAX_DEVICE_NAME, check_device_value
 from src.audio.model_paths import (
     DEFAULT_PIPER_VOICE,
     DEFAULT_WHISPER_MODEL,
@@ -307,6 +308,9 @@ def _check_settings_patch(patch: Any) -> None:
     style = patch.get("audio", {}).get("engineer_style")
     if "engineer_style" in patch.get("audio", {}) and (not isinstance(style, str) or style not in ENGINEER_STYLE_LABELS):
         refuse("'audio.engineer_style' deve ser " + ", ".join(f"'{s}'" for s in ENGINEER_STYLE_LABELS))
+    for section, field in (("voice", "mic_device"), ("audio", "output_device")):
+        if field in patch.get(section, {}) and not check_device_value(patch[section][field]):
+            refuse(f"'{section}.{field}' deve ser o nome do dispositivo (texto de até {MAX_DEVICE_NAME} caracteres) ou nulo")
     alerts = patch.get("alerts", {})
     if "rules" in alerts and not isinstance(alerts["rules"], dict):
         refuse("'alerts.rules' deve ser um objeto")
@@ -319,6 +323,21 @@ def _check_settings_patch(patch: Any) -> None:
         if oid in patch.get("overlays", {}) and not isinstance(patch["overlays"][oid], dict):
             refuse(f"'overlays.{oid}' deve ser um objeto")
     _check_ai_keys_patch(patch.get("ai", {}))
+
+
+def migrate_device_settings(settings: dict[str, Any]) -> bool:
+    """Troca o indice salvo de microfone e saida pelo nome do dispositivo; True se algo mudou."""
+    changed = False
+    for section, field, migrate in (
+        ("voice", "mic_device", WakeWordVoiceListener.saved_mic_name),
+        ("audio", "output_device", AudioPlayer.saved_output_name),
+    ):
+        cfg = settings.get(section)
+        if not isinstance(cfg, dict) or cfg.get(field) is None:
+            continue
+        cfg[field], field_changed = migrate(cfg[field])
+        changed = changed or field_changed
+    return changed
 
 
 class RaceEngineerApp:
@@ -350,6 +369,7 @@ class RaceEngineerApp:
         audio_cfg = settings.get("audio", {})
         ai_cfg = settings.get("ai", {})
         voice_cfg = settings.get("voice", {})
+        devices_migrated = migrate_device_settings(settings)
 
         # Estilo do engenheiro: frases fixas, prompt da IA e voz Gemini leem de PHRASE_BOOK.
         PHRASE_BOOK.style = normalize_style(audio_cfg.get("engineer_style"))
@@ -473,6 +493,8 @@ class RaceEngineerApp:
         self.last_settings_warning: str | None = None  # o que o ultimo salvamento nao conseguiu gravar
         self._settings_save_seq = 0  # numerado sob _settings_lock, na ordem em que as mudancas foram aplicadas
         self._settings_written_seq = 0  # ultimo numero gravado; protegido por _config_file_lock
+        if devices_migrated:
+            self._save_migrated_devices()
         self._latest_state: RaceState = RaceState()
         self._stop_event = threading.Event()
         self._loop_thread: threading.Thread | None = None
@@ -1712,6 +1734,14 @@ class RaceEngineerApp:
             self._add_feed("pit", "CONFIG", "Configurações atualizadas e salvas.")
             self.add_race_control_event("CONFIGURAÇÕES ATUALIZADAS")
         return self.get_public_settings()
+
+    def _save_migrated_devices(self) -> None:
+        """Grava o settings.yaml com os nomes no lugar dos indices; falha de disco nao impede o app de abrir."""
+        try:
+            yaml_text = yaml.safe_dump(self.settings, sort_keys=False, allow_unicode=True)
+            self._write_config_atomic(self.config_path, yaml_text, self._config_file_lock)
+        except Exception as exc:
+            print(f"[AVISO] Falha ao gravar os nomes dos dispositivos de audio em {self.config_path}: {exc}")
 
     @contextmanager
     def _settings_lock_released(self) -> Iterator[None]:

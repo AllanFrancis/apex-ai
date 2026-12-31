@@ -35,7 +35,7 @@ import {
   withoutSentKeys,
   type AiDraft,
 } from '../config/settingsDraft';
-import { isSettingsPayload, readSaveResult, readSettingsLoad, saveWarningOf } from '../config/uiGuards';
+import { deviceOptions, isSettingsPayload, readSaveResult, readSettingsLoad, saveWarningOf } from '../config/uiGuards';
 
 interface CompanionInfo {
   enabled: boolean;
@@ -54,7 +54,6 @@ interface CompanionInfo {
 }
 
 interface AudioDev {
-  index: number;
   name: string;
 }
 
@@ -1138,15 +1137,12 @@ export const SettingsView: React.FC<{
             <span className="text-[11px] text-app-muted">Microfone</span>
             <select
               value={cfg.voice.mic_device ?? ''}
-              onChange={(e) =>
-                updateSection('voice', { mic_device: e.target.value === '' ? null : Number(e.target.value) })
-              }
+              onChange={(e) => updateSection('voice', { mic_device: e.target.value === '' ? null : e.target.value })}
               className="input-field w-full rounded-lg"
             >
-              <option value="">Padrão do Windows</option>
-              {inputs.map((d) => (
-                <option key={d.index} value={d.index}>
-                  [{d.index}] {d.name}
+              {deviceOptions(inputs, cfg.voice.mic_device, 'Padrão do Windows').map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
                 </option>
               ))}
             </select>
@@ -1299,14 +1295,13 @@ export const SettingsView: React.FC<{
             <select
               value={cfg.audio.output_device ?? ''}
               onChange={(e) =>
-                updateSection('audio', { output_device: e.target.value === '' ? null : Number(e.target.value) })
+                updateSection('audio', { output_device: e.target.value === '' ? null : e.target.value })
               }
               className="input-field w-full rounded-lg"
             >
-              <option value="">Padrão dinâmico do Windows</option>
-              {outputs.map((d) => (
-                <option key={d.index} value={d.index}>
-                  [{d.index}] {d.name}
+              {deviceOptions(outputs, cfg.audio.output_device, 'Padrão dinâmico do Windows').map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
                 </option>
               ))}
             </select>

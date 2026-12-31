@@ -66,6 +66,23 @@ export function readSettingsLoad(
   return { kind: 'ok', data: { settings: settings as Dict, devices } };
 }
 
+export type DeviceOption = { value: string; label: string };
+
+/** Itens do seletor de microfone ou saída, pelo nome; o salvo que não está na lista entra como indisponível. */
+export function deviceOptions(devices: unknown, saved: unknown, defaultLabel: string): DeviceOption[] {
+  const names = (Array.isArray(devices) ? devices : [])
+    .map((d) => (isDict(d) && typeof d.name === 'string' ? d.name : ''))
+    .filter((name) => name !== '');
+  const options: DeviceOption[] = [{ value: '', label: defaultLabel }];
+  for (const name of names) {
+    if (!options.some((o) => o.value === name)) options.push({ value: name, label: name });
+  }
+  if (saved !== null && saved !== undefined && saved !== '' && !names.includes(String(saved))) {
+    options.push({ value: String(saved), label: `${String(saved)} (indisponível)` });
+  }
+  return options;
+}
+
 /** O app confirmou a gravação: devolveu as configurações já aplicadas. */
 /** Aviso de salvamento parcial (ex.: as chaves de IA não foram gravadas): as chaves digitadas ficam na tela. */
 export function saveWarningOf(res: unknown): string {

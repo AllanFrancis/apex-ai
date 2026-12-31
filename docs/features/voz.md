@@ -1,7 +1,7 @@
 # Feature: voz
 
 **Keywords:** voz, microfone, escuta, palavra de chamada, wake word, apex, push-to-talk, ptt, volante, transcrição, whisper, groq, silero, vad, tts, piper, edge, fila de áudio, interrupção, barge-in, rádio, volume, velocidade de fala
-**Arquivos principais:** src/audio/player.py, src/audio/tts_client.py, src/audio/voice_listener.py, src/audio/local_stt.py, src/audio/model_paths.py, src/audio/radio_fx.py, src/input/**, tests/test_ptt.py, tests/test_interrupcao_fala_windows.py
+**Arquivos principais:** src/audio/player.py, src/audio/tts_client.py, src/audio/voice_listener.py, src/audio/local_stt.py, src/audio/model_paths.py, src/audio/radio_fx.py, src/input/**, tests/test_ptt.py, tests/test_interrupcao_fala_windows.py, src/audio/devices.py
 **Resumo:** Tudo entre o microfone e a caixa de som: escuta por palavra de chamada ou Push-to-Talk, transcrição, síntese da voz do engenheiro e fila de reprodução com prioridade e interrupção.
 
 ## Regras vigentes
@@ -34,13 +34,17 @@
 - **voz-desligada-fica-desligada** — Transcrição que termina depois de a voz ser desligada não volta a mostrar a escuta como ativa. (SPEC-20261231-1414)
 - **tecla-mais-no-atalho** — A tecla "+" funciona como Push-to-Talk, sozinha ou num atalho combinado, e a gravação termina ao soltá-la mesmo que o Shift tenha sido solto antes. (SPEC-20261231-1414)
 - **transcricao-google-com-prazo** — A transcrição pelo Google tem prazo de 8 s; estourou, a fala é descartada e a escuta segue viva. (SPEC-20261231-1522)
-- **saida-que-sumiu-cai-no-padrao** — Se o dispositivo de saída escolhido falha ao abrir, a fala toca pelo som padrão do Windows e o aviso sai uma vez só. (SPEC-20261231-1522)
+- **saida-que-sumiu-cai-no-padrao** — Se o dispositivo de saída escolhido não está entre os dispositivos ou falha ao abrir, a fala toca pelo som padrão do Windows e o aviso sai uma vez só; o valor salvo não muda. (SPEC-20261231-1914)
 - **audio-religa-limpo** — Parar o player com fala em andamento e ligar de novo deixa o worker vivo; liberar os alertas retidos libera também as chaves pendentes deles; cliente de voz Edge descartado encerra o laço e a thread dele; bloco PCM de tamanho ímpar na voz em streaming guarda o byte que sobra para o bloco seguinte. (SPEC-20261231-1522)
 - **ptt-hid-leitura-que-falha** — No Push-to-Talk por HID, relatório cujos botões não puderam ser lidos não muda o estado do botão; só leitura bem-sucedida aperta ou solta. (SPEC-20261231-1522)
 - **instrucao-de-estilo-gemini** — A instrução de estilo enviada à voz Gemini acompanha o estilo do engenheiro no momento de cada fala: "serio" guarda a de antes (firme, ágil, clara e objetiva), "parceiro" pede tom próximo e descontraído e "resenha" tom solto e bem-humorado, sem gritar; instrução passada explicitamente ao cliente continua valendo no lugar delas (SPEC-20261231-1741)
 - **simbolos-lidos-por-extenso** — Antes de a Piper falar, `normalize_ptbr_for_tts` troca "P5" por "pê 5", "4/17" por "4 de 17", "~" por "cerca de", "%" por "por cento", "1,3x" por "1,3 vezes" e LF, RF, LR e RR pela roda por extenso (SPEC-20261231-1810)
 - **retorno-quando-nao-entende** — Quando o piloto fala e a transcrição vem vazia ou falha, o engenheiro responde curto, no estilo escolhido ("Não peguei, repete?"): sempre que o Push-to-Talk gravou, e na janela de 8,5 s aberta pela palavra de chamada, uma vez por chamada, reabrindo a janela. Fora do Push-to-Talk e da janela, áudio sem palavra de chamada, eco e ruído não ganham fala: o motivo do descarte e o texto ouvido ficam como dado em `last_discard` da escuta (`sem_palavra_de_chamada`, `audio_curto`, `transcricao_vazia`, `eco`). O mesmo retorno sai no máximo uma vez a cada 4 s (SPEC-20261231-1846)
 - **chamada-sozinha-responde** — Dita sozinha, a palavra de chamada ganha resposta falada com o primeiro nome do piloto ou "piloto" ("Fala, piloto."), no máximo uma a cada 5 s (SPEC-20261231-1846)
+- **dispositivo-pelo-nome** — Microfone e saída escolhidos são guardados pelo nome do dispositivo (texto), e o nome vira índice do PortAudio a cada abertura de stream. O nome é procurado por igualdade nas host APIs na ordem MME, DirectSound, WASAPI e depois as demais, e vale o primeiro dispositivo com canais do tipo pedido; a lista oferecida nas Configurações traz só os dispositivos da primeira host API dessa ordem que tiver algum, um por nome (no MME o nome vem cortado em 31 caracteres e é esse o texto guardado) (SPEC-20261231-1914)
+- **indice-salvo-vira-nome** — Ao abrir o app, número salvo em `voice.mic_device` ou `audio.output_device` é trocado pelo nome do dispositivo daquele índice e o `settings.yaml` é regravado; se o nome vem de outra host API e um dispositivo da lista começa igual (um é o começo do outro, com 31 caracteres ou mais), guarda-se o nome da lista. Índice que não existe, sem canais do tipo, ou lista que não pôde ser consultada vira `null` (padrão do Windows), também regravado, e o app abre normalmente (SPEC-20261231-1914)
+- **microfone-salvo-ausente** — Microfone salvo cujo nome não está entre os dispositivos não espera as tentativas de reconexão: a escuta abre na hora no microfone padrão do Windows, com um aviso no log por microfone escolhido, e o valor salvo não muda (SPEC-20261231-1914)
+- **directsound-interrompe-sempre** — Em saída DirectSound a fala é entregue por callback num stream que abre, para e fecha dentro do `PORTAUDIO_LOCK`; interrupção ou parada do player corta a fala em até 20 ms, em qualquer momento, inclusive se chegar antes de o stream existir. (SPEC-20261231-1914)
 
 ## Decisões arquiteturais ativas
 
@@ -59,6 +63,9 @@
 - **retorno-pela-fila-com-chave-propria** — os retornos ao piloto ("Não peguei", "Fala, piloto", sem simulador, sem IA) saem por `enqueue_tts` com categoria `ai` e chave `feedback_*` com cooldown próprio (4 s, 5 s, 30 s, 300 s); assim não esperam o cooldown global, mas a mesma fala não se repete. Perde-se: retorno recusado pelo limite fica sem som nenhum, e as chaves `feedback_*` ficam fora do contexto da IA. (SPEC-20261231-1846)
 - **descarte-so-como-dado** — áudio sem palavra de chamada fora da janela e do Push-to-Talk não ganha fala, só `last_discard` na escuta (motivo, texto, hora); quem for mostrar no feed (interface-feed-radio) lê dali. Perde-se o aviso sonoro para quem esqueceu a palavra de chamada. (SPEC-20261231-1846)
 - **mudo-com-despedida-no-player** — ao silenciar por pedido, o volume já vale zero na tela e no arquivo, e o player toca só a próxima fala de categoria `ai`, nos 10 s seguintes, no volume anterior (`allow_farewell`). Mudo pelo controle da interface não tem despedida. (SPEC-20261231-1846)
+- **nome-pela-ordem-de-host-api** — o nome salvo identifica um dispositivo pela ordem MME, DirectSound, WASAPI, demais, e a lista das Configurações mostra só a primeira com dispositivos; o MME converte a taxa de amostragem (a escuta abre a 16 kHz) e é o caminho de saída já usado, mas corta o nome em 31 caracteres: dois aparelhos iguais nos primeiros 31 caracteres não se distinguem. (SPEC-20261231-1914)
+- **indice-direto-so-por-codigo** — player e escuta ainda aceitam inteiro como índice direto do PortAudio, para testes e uso programático; pelo arquivo (migração ao abrir) e pela interface (`_check_settings_patch`) só entra nome ou `null`. (SPEC-20261231-1914)
+- **directsound-por-callback** — a saída DirectSound usa stream próprio com callback, aberto e fechado no `PORTAUDIO_LOCK`, e o laço confere o cancelamento a cada 20 ms; `sd.play`/`sd.stop` e o sinal `_directsound_active` saíram, porque a interrupção entre ligar o sinal e o stream existir se perdia e a fala tocava inteira. (SPEC-20261231-1914)
 
 ## Gotchas
 
@@ -80,6 +87,9 @@
 - **simbolos-so-na-piper** — `normalize_ptbr_for_tts` só roda na Piper e pega também a fala da IA; a barra só vira "de" entre inteiros diferentes ("50/50" e "1,8/1,9" ficam) e a sigla de roda não é trocada antes de palavra com maiúscula ("RR Racing"); "4x" vira "4 vezes" (SPEC-20261231-1810)
 - **fala-piloto-cai-em-cima-do-comando** — a resposta à chamada toca enquanto o piloto já começa o comando, e a gravação sai marcada como "durante a fala"; sem a folga de 6 s (`ACK_GRACE_SEC`) esse comando seria descartado por falta da palavra de chamada. O eco dela é reconhecido pelas palavras do texto que a fila aceitou, inclusive com uma palavra só. (SPEC-20261231-1846)
 - **nao-peguei-uma-vez-por-chamada** — na janela da chamada o "Não peguei" sai uma vez e reabre 8,5 s; sem esse limite (`_retry_used`), ruído de motor na janela viraria conversa sem fim. (SPEC-20261231-1846)
+- **lista-do-portaudio-e-da-abertura** — o PortAudio só relê os dispositivos ao reiniciar; headset plugado com o app aberto não entra na lista, e o nome salvo dele segue caindo no padrão do Windows até reabrir o app. (SPEC-20261231-1914)
+- **nome-de-outra-host-api-parece-ausente** — nome salvo que só existe fora da host API listada (WDM-KS, ou nome inteiro escrito à mão no YAML) abre normalmente, mas as telas o mostram como "(indisponível)", porque a comparação com a lista é por igualdade. (SPEC-20261231-1914)
+- **devices-recebe-o-sd-de-quem-chama** — as funções de `src/audio/devices.py` recebem o módulo `sounddevice` como argumento e pegam o `PORTAUDIO_LOCK` sozinhas; chamar uma delas já segurando o lock trava (ele não é reentrante), e teste troca `player_mod.sd` ou `vl_mod.sd`, não o de `devices`. (SPEC-20261231-1914)
 
 ## Alternativas consideradas e rejeitadas
 
@@ -90,3 +100,5 @@
 - **tirar-apice-dos-apelidos** — "ápice" é como a transcrição costuma ouvir "Apex"; tirá-lo dos apelidos faria a chamada falhar fora do Push-to-Talk. (SPEC-20261231-1414)
 - **ack-no-push-to-talk** — responder "Fala, piloto" a "Apex" dito sozinho no botão quebraria voz/ptt-dispensa-chamada (a frase inteira é o comando); no botão quem responde continua sendo o engenheiro. (SPEC-20261231-1846)
 - **adiar-o-zero-do-volume** — zerar o volume só depois de a confirmação tocar deixaria tela, arquivo e fotografia do desfazer com o volume antigo por alguns segundos. (SPEC-20261231-1846)
+- **igualdade-por-prefixo-na-abertura** — aceitar nome cortado por prefixo ao abrir o stream faria a tela e a abertura discordarem sobre o que está presente; o prefixo de 31 caracteres vale só na migração do índice, para gravar o nome da lista. (SPEC-20261231-1914)
+- **guardar-nome-mais-host-api** — gravar "nome, host API" manteria a escolha de WASAPI de quem tinha índice antigo, mas exigiria mostrar o mesmo aparelho três vezes na lista; ficou uma host API só. (SPEC-20261231-1914)

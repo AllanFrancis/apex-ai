@@ -21,8 +21,8 @@ from src.ui.desktop.overlays import OverlayManager
 from src.ui.desktop.settings_dialog import LEGACY_OVERLAY_LABELS, RULE_LABELS, SettingsDialog
 from src.ui.desktop.settings_diff import FIELD_RANGES, device_items, diff_settings
 
-MICS = [{"index": 1, "name": "Headset"}, {"index": 4, "name": "Webcam"}]
-OUTS = [{"index": 2, "name": "Fones"}]
+MICS = [{"name": "Headset"}, {"name": "Webcam"}]
+OUTS = [{"name": "Fones"}]
 
 
 def _cfg() -> dict[str, Any]:
@@ -34,7 +34,7 @@ def _cfg() -> dict[str, Any]:
             "stt_provider": "whisper",
             "ptt_binding": "joy:0:5",
             "wake_words": ["apex", "engenheiro"],
-            "mic_device": 1,
+            "mic_device": "Headset",
             "energy_threshold": 0.015,
         },
         "audio": {
@@ -43,7 +43,7 @@ def _cfg() -> dict[str, Any]:
             "tts_provider": "piper",
             "piper_speed": 1.18,
             "edge_rate": "+40%",
-            "output_device": 2,
+            "output_device": "Fones",
         },
         "alerts": {"rules": {rule_id: True for rule_id in RULE_LABELS}},
         "overlays": {
@@ -119,10 +119,10 @@ def test_diff_keeps_only_the_keys_that_changed() -> None:
 
 def test_device_items_add_the_saved_device_that_is_missing() -> None:
     """interface/antiga-dispositivo-indisponivel: o salvo fora da lista vira item proprio, com o valor salvo."""
-    base = [("Padrão", None), ("[1] Headset", 1), ("[4] Webcam", 4)]
+    base = [("Padrão", None), ("Headset", "Headset"), ("Webcam", "Webcam")]
     assert device_items(MICS, None, "Padrão") == base
-    assert device_items(MICS, 4, "Padrão") == base  # presente: nada a mais
-    assert device_items(MICS, 7, "Padrão") == base + [("7 (indisponível)", 7)]
+    assert device_items(MICS, "Webcam", "Padrão") == base  # presente: nada a mais
+    assert device_items(MICS, "Mesa USB", "Padrão") == base + [("Mesa USB (indisponível)", "Mesa USB")]
     assert device_items([], "Fones USB", "Padrão") == [("Padrão", None), ("Fones USB (indisponível)", "Fones USB")]
 
 
@@ -198,8 +198,8 @@ def test_missing_devices_show_as_unavailable_and_are_kept(devices) -> None:
     """interface/antiga-dispositivo-indisponivel: microfone e saida ausentes nao viram None ao salvar."""
     devices["mics"], devices["outs"] = [], []
     dlg, app = _dialog()
-    assert dlg.cb_mic.currentText() == "1 (indisponível)" and dlg.cb_mic.currentData() == 1
-    assert dlg.cb_out.currentText() == "2 (indisponível)" and dlg.cb_out.currentData() == 2
+    assert dlg.cb_mic.currentText() == "Headset (indisponível)" and dlg.cb_mic.currentData() == "Headset"
+    assert dlg.cb_out.currentText() == "Fones (indisponível)" and dlg.cb_out.currentData() == "Fones"
     dlg.chk_radio.setChecked(False)
     dlg._save()
     assert app.patches == [{"audio": {"radio_filter": False}}]
@@ -208,8 +208,8 @@ def test_missing_devices_show_as_unavailable_and_are_kept(devices) -> None:
 def test_present_devices_have_no_unavailable_item(devices) -> None:
     """interface/antiga-dispositivo-indisponivel: com o dispositivo presente, a lista e so a do sistema."""
     dlg, _app = _dialog()
-    assert [dlg.cb_mic.itemText(i) for i in range(dlg.cb_mic.count())] == ["Padrão do Windows", "[1] Headset", "[4] Webcam"]
-    assert dlg.cb_mic.currentData() == 1 and dlg.cb_out.currentData() == 2
+    assert [dlg.cb_mic.itemText(i) for i in range(dlg.cb_mic.count())] == ["Padrão do Windows", "Headset", "Webcam"]
+    assert dlg.cb_mic.currentData() == "Headset" and dlg.cb_out.currentData() == "Fones"
     assert dlg.cb_out.count() == 2
 
 
@@ -223,11 +223,11 @@ def test_choosing_the_default_device_is_the_only_way_to_none(devices) -> None:
 
     devices["mics"] = list(MICS)
     cfg = _cfg()
-    cfg["voice"]["mic_device"] = 9
+    cfg["voice"]["mic_device"] = "Mesa USB"
     dlg, app = _dialog(cfg)
-    dlg._select_combo(dlg.cb_mic, 4)
+    dlg._select_combo(dlg.cb_mic, "Webcam")
     dlg._save()
-    assert app.patches == [{"voice": {"mic_device": 4}}]
+    assert app.patches == [{"voice": {"mic_device": "Webcam"}}]
 
 
 def test_dialog_fields_use_the_shared_ranges(devices) -> None:

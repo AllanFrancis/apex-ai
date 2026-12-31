@@ -27,8 +27,14 @@
 - **liga-desliga-por-regra** — Cada aviso tem chave em `alerts.rules`, vale na hora ao salvar as configurações, e `rejoin_voice` liga ou desliga as três frases do Rejoin juntas; regra ausente do arquivo segue `DEFAULT_ENABLED_RULES`, que traz os mesmos valores de `config/settings.default.yaml`, com ABS e bandeira azul ligados (suposto). (SPEC-20261231-1422)
 - **economia-mantem-alertas** — O modo economia desliga só o coach de curvas; as regras de alerta continuam rodando.
 - **desgaste-estimado** — O nível de pneu soma as voltas do stint, mais 4 com pista a 38 °C ou mais e mais 6 com queda de ritmo de 0,8 s ou mais: a partir de 10 é moderado, a partir de 18 é alto. É estimativa, porque a SDK não informa desgaste ao vivo.
-- **combustivel-baixo-diz-a-autonomia** — A frase de combustível baixo diz a autonomia do momento, arredondada para cima ("menos de duas voltas"), e é sintetizada na hora; um áudio gravado em cache só toca se não houver voz configurada. (SPEC-20261231-1422)
+- **combustivel-baixo-diz-a-autonomia** — Toda versão da frase de combustível baixo diz a autonomia do momento, arredondada para cima ("menos de duas voltas"), e é sintetizada na hora; um áudio gravado em cache só toca se não houver voz configurada. (SPEC-20261231-1701)
 - **aviso-unico-volta-depois** — Alerta que só dispara uma vez e estava na fila quando o piloto interrompeu toca 6 s depois da última interrupção (suposto), para não falar por cima dele. (SPEC-20261231-1422)
+- **frases-com-versoes** — Cada alerta fixo, cada frase do Rejoin e cada frase do coach de curvas tem de 3 a 4 versões em cada estilo sorteado (todos menos o "serio", que guarda a frase única de antes); a sorteada nunca repete a última versão daquela mesma fala que entrou na fila do player (no coach, a última sorteada), e é a versão sorteada que vai para o feed e para o contexto da IA. (SPEC-20261231-1701)
+- **critico-abre-com-palavra-chave** — Nos alertas críticos (combustível crítico, limite de incidentes, bandeira preta, limitador de box e o "aguarde" do Rejoin) toda versão dos estilos sorteados abre com a palavra-chave do alerta ("Box", "Tanque" ou "Combustível"; "Incidentes" ou "Limite"; "Bandeira preta"; "Limitador"; "Aguarde", "Segura" ou "Espera") e tem no máximo 8 palavras; o estilo "serio" guarda as frases de antes, que não seguem isso (SPEC-20261231-1701)
+- **giria-sem-ofensa** — Nenhuma versão de fala tem palavrão, ofensa ou deboche do piloto; a gíria é leve ("senta a bota", "segura a onda", "voltaça"). (SPEC-20261231-1701)
+- **estilo-parceiro-de-fabrica** — As versões são guardadas por estilo: "serio" traz a frase única de antes e "parceiro", com gíria leve, é o de fábrica enquanto não houver configuração de estilo; estilo que não tem versões para uma fala usa as do "parceiro" e, na falta delas, a do "serio" (SPEC-20261231-1701)
+- **versao-sorteada-sintetizada-na-hora** — Com voz configurada, todo alerta é sintetizado na hora com a versão sorteada, e o `.wav` de `cache/audio` não toca; sem voz configurada toca o `.wav`, e o feed mostra a frase do estilo "serio", que é a que ele diz (SPEC-20261231-1701)
+- **rejoin-sem-medida-diz-perto** — Sem a medida do carro que vem, as frases "aguarde" e "atenção" do Rejoin e o registro delas no controle de corrida dizem "perto" no lugar do tempo (SPEC-20261231-1701)
 
 ## Decisões arquiteturais ativas
 
@@ -38,6 +44,7 @@
 - **rejoin-cala-na-telemetria** — A trava do grid fica em `read_state` (`_left_the_grid`), não na regra de voz, para o overlay, o OBS e o texto da tela também não mostrarem "aguarde" no grid. Com isso, app aberto com o carro já parado na pista em plena corrida só passa a avisar por lentidão depois de ele andar. (SPEC-20261231-1324)
 - **padrao-do-arquivo-vale** — `abs_heavy` e `blue_flag` ficaram ligadas no código porque é o que toda instalação já usa, vindo do arquivo; quem quiser silêncio desliga nas configurações. (SPEC-20261231-1422)
 - **adiar-em-vez-de-repetir** — o aviso interrompido espera no player com a chave pendente, e as regras seguem disparando só na mudança; perde-se o aviso que já tinha começado a tocar. (SPEC-20261231-1422)
+- **sintetiza-em-vez-de-cache-por-versao** — as versões são sintetizadas na hora e o .wav só toca sem voz configurada; perde-se a fala instantânea e offline do cache gerado por `tts_client --generate-cache`, que nenhuma parte do app gera sozinha. (SPEC-20261231-1701)
 
 ## Gotchas
 
@@ -48,10 +55,16 @@
 - **janelas-em-avaliacoes** — As regras rodam em `telemetry.rules_hz` (2 por segundo), não na taxa de captura; a janela do ABS é em avaliações (20, cerca de 10 s) e muda de duração se esse valor mudar.
 - **dois-padroes-de-regras** — regra nova precisa entrar em `DEFAULT_ENABLED_RULES`, em `config/settings.default.yaml` (um teste compara os dois) e nos rótulos de `settings_dialog.py` e `SettingsView.tsx`. (SPEC-20261231-1422)
 - **limites-fora-da-configuracao** — Só os limites de combustível, o delta de incidentes e o cooldown global vêm do arquivo; margem de 3 incidentes, limites do ABS, do Rejoin e do box estão no código.
-- **wav-em-cache-vence-o-texto** — Se existir um `.wav` do alerta em `cache/audio` para a voz ativa, ele toca no lugar do texto do catálogo; mudar a frase em `FIXED_ALERTS` não muda esse áudio.
 - **primeiro-evaluate-nos-testes** — Todo teste do `RulesEngine` precisa de uma chamada inicial a `evaluate`, porque a primeira nunca devolve evento.
 - **verde-com-carro-parado** — Olhar só o `SessionState` não resolve: na largada parada ele vira 4 com o carro ainda a 0 km/h e outro logo atrás. (SPEC-20261231-1324)
+- **sem-internet-e-sem-piper-cala-o-alerta** — com voz online configurada, sem internet e sem voz Piper instalada, o alerta fixo não cai no .wav de cache: a síntese falha e a fala se perde, como em voz/reserva-sem-internet. (SPEC-20261231-1701)
+- **versao-nova-entra-em-phrases** — a frase dita vem de `PHRASES` em src/audio/alerts.py, não de `FixedAlert.text`, que é só o estilo "serio", o rótulo do .wav e a reserva quando falta o dado da lacuna; mudar `text` não muda o que o piloto ouve. (SPEC-20261231-1701)
+- **estilo-novo-precisa-de-todas-as-falas** — estilo acrescentado em `PHRASES` só numa parte das falas usa as versões do "parceiro" nas outras, sem erro; os testes de 3 a 4 versões e dos críticos percorrem todo estilo que aparece em `PHRASES`, menos o "serio". (SPEC-20261231-1701)
+- **coach-marca-ao-sortear** — a frase do coach é dada como dita quando o callout é criado, antes de a fila aceitar; se o player recusar, a versão seguinte ainda evita aquela. (SPEC-20261231-1701)
+- **ajuda-cita-frases-que-o-app-nao-diz** — as demonstrações da Ajuda (HELP_DEMO_ITEMS e DEMO_DETAILS) têm texto e mp3 próprios ("Atenção, combustível baixo. Três voltas restantes.", "Segure! Tráfego se aproximando na pista.") que não saem de `PHRASES`; já divergiam antes das versões. (SPEC-20261231-1701)
 
 ## Alternativas consideradas e rejeitadas
 
 - **spotter-por-voz** — Avisos de voz "carro ao lado" e "carro lento à frente" foram implementados e desfeitos em 30/12/2026 a pedido do usuário, que disse só que "não ficou bom"; o código não está no git. O motivo exato não foi informado: pergunte ao usuário antes de tentar de novo.
+- **cache-de-wav-por-versao** — gravar um .wav por versão e por voz pedia pré-geração e invalidação por texto que o app não tem; a voz Edge já guarda em memória o que sintetizou. (SPEC-20261231-1701)
+- **recusar-alerta-sem-o-dado-da-lacuna** — levantar erro em `enqueue_alert` sem `fields` quebrava chamadas antigas de teste com "fuel_low"; ficou a frase do catálogo. (SPEC-20261231-1701)

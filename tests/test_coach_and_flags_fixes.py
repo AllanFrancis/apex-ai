@@ -4,7 +4,7 @@ import math
 from pathlib import Path
 import time
 
-from src.audio.alerts import AlertPriority
+from src.audio.alerts import AlertPriority, phrase_versions
 from src.audio.player import AudioPlayer
 from src.rules.engine import RulesConfig, RulesEngine
 from src.telemetry.lap_analyzer import CornerPass, LapCornerAnalyzer
@@ -93,7 +93,8 @@ def test_live_coach_natural_phrase_and_outlier_baseline_filter(tmp_path: Path) -
     p_gain = CornerPass(1, 4, 4.5, 150.0, 10.0, 0.6, 0.0, 14.0, 96.0, 3, 14.5, 127.0, True)
     callout = analyzer._evaluate_live_callout(p_gain, _make_lap_frame(4, 0.17, 18.0, 127.0))
     assert callout is not None
-    assert "nessa curva" in callout.message.lower()
+    # alertas/frases-com-versoes: qualquer versao sorteada do ganho com boa saida vale
+    assert callout.message in [v.format(ganho="0.6", saida="127") for v in phrase_versions("coach_gain_exit")]
     assert "curva 1" not in callout.message.lower()
 
 

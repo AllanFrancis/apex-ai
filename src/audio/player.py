@@ -15,7 +15,7 @@ import wave
 
 import numpy as np
 
-from src.audio.alerts import AlertPriority, FIXED_ALERTS
+from src.audio.alerts import AlertPriority, FIXED_ALERTS, PHRASE_BOOK, FixedAlert
 from src.audio.radio_fx import apply_radio_filter, make_squelch_click
 from src.audio.tts_client import BaseTTSClient, PiperTTSClient
 
@@ -342,10 +342,18 @@ class AudioPlayer:
             self._pending_keys.add(key)
             return True
 
-    def enqueue_alert(self, alert_id: str, fallback_to_tts: bool = True, *, text: str | None = None) -> bool:
+    def enqueue_alert(
+        self,
+        alert_id: str,
+        fallback_to_tts: bool = True,
+        *,
+        text: str | None = None,
+        fields: dict[str, str] | None = None,
+    ) -> bool:
         """Enfileira um alerta fixo do catalogo sempre usando a voz ativa do engenheiro.
 
-        `text` troca a frase do catalogo por uma do momento, que o audio gravado em cache nao tem.
+        Sem `text`, sorteia uma versao da fala (`fields` preenche as lacunas dela; faltando, vale a frase
+        do catalogo) e so a marca como dita se a fila aceitar. O audio gravado em cache so toca sem voz configurada.
         """
         alert = FIXED_ALERTS.get(alert_id)
         if alert is None:
@@ -368,7 +376,7 @@ class AudioPlayer:
                 wav_path = legacy_wav
 
         has_voice = fallback_to_tts and self.tts_client is not None and self.tts_client.is_configured
-        if wav_path is not None and not (text and has_voice):
+        if wav_path is not None and not has_voice:
             return self.enqueue_wav(
                 wav_path=wav_path,
                 key=alert.alert_id,
@@ -380,28 +388,60 @@ class AudioPlayer:
             )
 
         if has_voice:
-            return self.enqueue_tts(
-                text=text or alert.text,
-                key=alert.alert_id,
-                priority=alert.priority,
-                cooldown_sec=alert.cooldown_sec,
-                category=alert.category,
-                one_shot=alert.one_shot,
+            return self._enqueue_alert_phrase(
+                alert,
+                text,
+                fields,
+                lambda spoken: self.enqueue_tts(
+                    text=spoken,
+                    key=alert.alert_id,
+                    priority=alert.priority,
+                    cooldown_sec=alert.cooldown_sec,
+                    category=alert.category,
+                    one_shot=alert.one_shot,
+                ),
             )
 
         if self.dry_run:
-            return self.enqueue_pcm(
-                pcm_bytes=b"",
-                key=alert.alert_id,
-                priority=alert.priority,
-                cooldown_sec=alert.cooldown_sec,
-                category=alert.category,
-                label=text or alert.text,
-                one_shot=alert.one_shot,
+            return self._enqueue_alert_phrase(
+                alert,
+                text,
+                fields,
+                lambda spoken: self.enqueue_pcm(
+                    pcm_bytes=b"",
+                    key=alert.alert_id,
+                    priority=alert.priority,
+                    cooldown_sec=alert.cooldown_sec,
+                    category=alert.category,
+                    label=spoken,
+                    one_shot=alert.one_shot,
+                ),
             )
 
         logger.warning("Cache para alerta '%s' (voz=%s) ausente e TTS nao configurado; alerta ignorado.", alert_id, active_voice or "none")
         return False
+
+    @staticmethod
+    def _enqueue_alert_phrase(
+        alert: FixedAlert,
+        text: str | None,
+        fields: dict[str, str] | None,
+        enqueue: Callable[[str], bool],
+    ) -> bool:
+        """Entrega a `enqueue` a frase do momento (`text`) ou uma versao sorteada do alerta."""
+        if text:
+            return enqueue(text)
+        version = PHRASE_BOOK.pick(alert.alert_id)
+        try:
+            spoken = version.format(**(fields or {}))
+        except (KeyError, IndexError):
+            # sem o dado da lacuna vale a frase inteira do catalogo, como antes de haver versoes;
+            # a regra de combustivel sempre manda a autonomia
+            return enqueue(alert.text)
+        accepted = enqueue(spoken)
+        if accepted:
+            PHRASE_BOOK.mark(alert.alert_id, version)
+        return accepted
 
     def enqueue_wav(
         self,

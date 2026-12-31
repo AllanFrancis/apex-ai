@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 import math
 import time
 
-from src.audio.alerts import AlertPriority, FIXED_ALERTS
+from src.audio.alerts import AlertPriority, FIXED_ALERTS, PHRASE_BOOK
 from src.audio.player import AudioPlayer
 from src.telemetry.state import RaceState, TrackSurface, TrackWetness, fuel_lasts_to_finish
 
@@ -37,10 +37,16 @@ _REFUEL_MIN_L = 0.5
 _LAP_WORDS = ("zero", "uma", "duas", "três", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez")
 
 
-def low_fuel_text(laps_remaining: float) -> str:
+def _arrival(gap_sec: float | None) -> str:
+    """Lacuna {chegada} das frases do Rejoin: "em 2.3 segundos" ou, sem a medida, "perto"."""
+    return f"em {gap_sec:.1f} segundos" if gap_sec is not None else "perto"
+
+
+def low_fuel_laps(laps_remaining: float) -> str:
+    """Autonomia arredondada para cima, por extenso: a lacuna {voltas} das versoes de combustivel baixo."""
     laps = max(1, math.ceil(laps_remaining))
     amount = _LAP_WORDS[laps] if laps < len(_LAP_WORDS) else str(laps)
-    return f"Atenção, combustível baixo. Menos de {amount} {'volta' if laps == 1 else 'voltas'}."
+    return f"{amount} {'volta' if laps == 1 else 'voltas'}"
 
 
 @dataclass(slots=True)
@@ -131,7 +137,7 @@ class RulesEngine:
         self._rejoin_active_since = None
         self._pit_limiter_warned = False
 
-    def _emit(self, events: list[RuleEvent], alert_id: str, reason: str, text: str | None = None) -> None:
+    def _emit(self, events: list[RuleEvent], alert_id: str, reason: str, fields: dict[str, str] | None = None) -> None:
         if not self.is_rule_enabled(alert_id):
             return
         alert = FIXED_ALERTS[alert_id]
@@ -143,7 +149,17 @@ class RulesEngine:
         )
         events.append(ev)
         if self._audio is not None:
-            self._audio.enqueue_alert(alert_id, text=text)
+            self._audio.enqueue_alert(alert_id, fields=fields)
+
+    def _say_rejoin(self, key: str, priority: AlertPriority, cooldown_sec: float, **fields: str) -> None:
+        if self._audio is None:
+            return
+        audio = self._audio
+        PHRASE_BOOK.say(
+            key,
+            lambda text: audio.enqueue_tts(text, key=key, priority=priority, cooldown_sec=cooldown_sec, category="rejoin"),
+            **fields,
+        )
 
     def evaluate(self, state: RaceState) -> list[RuleEvent]:
         """Avalia um RaceState e dispara alertas deterministicos aplicaveis."""
@@ -323,22 +339,16 @@ class RulesEngine:
         if cur_rejoin != self._last_rejoin_status:
             if self.is_rule_enabled("rejoin_voice") and cur_rejoin != "inactive":
                 if cur_rejoin == "hold":
-                    gap_s = f"{state.rejoin_gap_sec:.1f} segundos" if state.rejoin_gap_sec is not None else "perto"
-                    msg = f"Aguarde! Tráfego chegando em {gap_s}. Segure fora da pista."
-                    events.append(RuleEvent("rejoin_hold", AlertPriority.CRITICAL, f"REJOIN HOLD · tráfego em {gap_s}", time.time()))
-                    if self._audio is not None:
-                        self._audio.enqueue_tts(msg, key="rejoin_hold", priority=AlertPriority.CRITICAL, cooldown_sec=5.0, category="rejoin")
+                    arrival = _arrival(state.rejoin_gap_sec)
+                    events.append(RuleEvent("rejoin_hold", AlertPriority.CRITICAL, f"REJOIN HOLD · tráfego {arrival}", time.time()))
+                    self._say_rejoin("rejoin_hold", AlertPriority.CRITICAL, 5.0, chegada=arrival)
                 elif cur_rejoin == "caution" and self._last_rejoin_status == "inactive":
-                    gap_s = f"{state.rejoin_gap_sec:.1f} segundos" if state.rejoin_gap_sec is not None else "aproximando"
-                    msg = f"Atenção ao retornar, carro chegando em {gap_s}."
-                    events.append(RuleEvent("rejoin_caution", AlertPriority.HIGH, f"REJOIN CAUTION · carro em {gap_s}", time.time()))
-                    if self._audio is not None:
-                        self._audio.enqueue_tts(msg, key="rejoin_caution", priority=AlertPriority.HIGH, cooldown_sec=6.0, category="rejoin")
+                    arrival = _arrival(state.rejoin_gap_sec)
+                    events.append(RuleEvent("rejoin_caution", AlertPriority.HIGH, f"REJOIN CAUTION · carro {arrival}", time.time()))
+                    self._say_rejoin("rejoin_caution", AlertPriority.HIGH, 6.0, chegada=arrival)
                 elif cur_rejoin == "clear" and self._last_rejoin_status in ("hold", "caution"):
-                    msg = "Pista livre, pode retornar com segurança."
                     events.append(RuleEvent("rejoin_clear", AlertPriority.HIGH, "REJOIN CLEAR · pista livre para retorno", time.time()))
-                    if self._audio is not None:
-                        self._audio.enqueue_tts(msg, key="rejoin_clear", priority=AlertPriority.HIGH, cooldown_sec=5.0, category="rejoin")
+                    self._say_rejoin("rejoin_clear", AlertPriority.HIGH, 5.0)
             self._last_rejoin_status = cur_rejoin
 
         return events
@@ -367,7 +377,7 @@ class RulesEngine:
                 self._emit(events, "fuel_critical", f"Autonomia critica: {laps_rem:.2f} voltas")
         elif not self._fuel_low_fired:
             self._fuel_low_fired = True
-            self._emit(events, "fuel_low", f"Autonomia baixa: {laps_rem:.2f} voltas", low_fuel_text(laps_rem))
+            self._emit(events, "fuel_low", f"Autonomia baixa: {laps_rem:.2f} voltas", {"voltas": low_fuel_laps(laps_rem)})
 
     @staticmethod
     def estimate_stint_status(state: RaceState) -> StintEstimate:

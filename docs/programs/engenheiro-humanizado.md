@@ -2,7 +2,7 @@
 
 <!-- sdd:programa: lista refeita pelo specctl; escreva fora das marcas -->
 
-- [ ] voz-frases-variacao
+- [x] voz-frases-variacao · SPEC-20261231-1701
   O que é: os alertas e as confirmações do engenheiro passam a ter 3 ou 4 versões cada, sorteadas sem repetir a…
 - [ ] voz-personalidade-apelido
   O que é: o piloto escolhe o estilo do engenheiro ("Sério", "Parceiro" ou "Resenha"), e o engenheiro passa a c…

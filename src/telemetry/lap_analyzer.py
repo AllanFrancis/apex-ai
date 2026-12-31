@@ -9,6 +9,7 @@ import threading
 import time
 from typing import Any
 
+from src.audio.alerts import PHRASE_BOOK
 from src.telemetry.session_store import SessionStore, _write_json
 from src.telemetry.state import LAP_START_MAX_PCT, RaceState, TrackSurface
 
@@ -73,6 +74,11 @@ class LapRecord:
     abs_ratio: float
     fuel_used_l: float | None
     corners: list[CornerPass] = field(default_factory=list)
+
+
+def _coach_phrase(key: str, **fields: str) -> str:
+    """Sorteia a versao da fala do coach; o callout criado e dado como dito."""
+    return PHRASE_BOOK.say(key, lambda _text: True, **fields)
 
 
 def _lap_start_fuel(state: RaceState) -> float | None:
@@ -792,22 +798,23 @@ class LapCornerAnalyzer:
             return None
 
         if delta <= self.gain_threshold_sec or (cpass.exit_speed_kph >= base_exit + 6.0 and delta <= -0.15):
-            dec = abs(delta)
+            gain = f"{abs(delta):.1f}"
             if cpass.exit_speed_kph >= base_exit + 4.0:
-                msg = f"Ótima passagem nessa curva! Ganhou {dec:.1f} segundos saindo a {cpass.exit_speed_kph:.0f} por hora."
+                msg = _coach_phrase("coach_gain_exit", ganho=gain, saida=f"{cpass.exit_speed_kph:.0f}")
             else:
-                msg = f"Boa passagem nessa curva! {dec:.1f} segundos mais rápido que o seu padrão."
+                msg = _coach_phrase("coach_gain", ganho=gain)
             callout = CoachingCallout(cpass.corner_id, "gain", delta, msg, time.time())
 
         elif self.loss_threshold_sec <= delta <= self.max_loss_callout_sec and not in_close_traffic:
+            loss = f"{delta:.1f}"
             if cpass.abs_ratio >= 0.25:
-                msg = f"Nessa última curva perdeu {delta:.1f} segundos, entrou forte no ABS na freada."
+                msg = _coach_phrase("coach_loss_abs", perda=loss)
             elif cpass.apex_speed_kph <= base_apex - 7.0:
-                msg = f"Nessa última curva perdeu {delta:.1f} segundos no apex, dá para carregar mais velocidade."
+                msg = _coach_phrase("coach_loss_apex", perda=loss)
             elif cpass.exit_speed_kph <= base_exit - 6.0:
-                msg = f"Nessa última curva perdeu {delta:.1f} segundos na saída, atrase menos o acelerador."
+                msg = _coach_phrase("coach_loss_exit", perda=loss)
             else:
-                msg = f"Nessa última curva saiu do seu padrão, perdeu {delta:.1f} segundos."
+                msg = _coach_phrase("coach_loss", perda=loss)
             callout = CoachingCallout(cpass.corner_id, "loss", delta, msg, time.time())
 
         if callout is not None:

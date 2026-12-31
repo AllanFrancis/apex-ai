@@ -9,9 +9,9 @@ import pytest
 import yaml
 
 from src.audio import player as player_mod
-from src.audio.alerts import AlertPriority, FIXED_ALERTS
+from src.audio.alerts import AlertPriority, FIXED_ALERTS, phrase_versions
 from src.audio.player import AudioPlayer
-from src.rules.engine import DEFAULT_ENABLED_RULES, RulesConfig, RulesEngine, low_fuel_text
+from src.rules.engine import DEFAULT_ENABLED_RULES, RulesConfig, RulesEngine, low_fuel_laps
 from src.telemetry.state import RaceState, TrackSurface
 
 
@@ -84,8 +84,11 @@ def test_critical_off_falls_back_to_low_fuel() -> None:
      (10.0, "dez voltas"), (10.5, "11 voltas")],
 )
 def test_low_fuel_text_says_the_current_range(laps: float, amount: str) -> None:
-    """alertas/combustivel-baixo-diz-a-autonomia"""
-    assert low_fuel_text(laps) == f"Atenção, combustível baixo. Menos de {amount}."
+    """alertas/combustivel-baixo-diz-a-autonomia: toda versao diz a autonomia arredondada para cima."""
+    assert low_fuel_laps(laps) == amount
+    for style in ("serio", "parceiro"):
+        for version in phrase_versions("fuel_low", style):
+            assert f"menos de {amount}" in version.format(voltas=low_fuel_laps(laps)).lower()
 
 
 class _Voice:
@@ -104,8 +107,10 @@ def test_low_fuel_text_beats_the_recorded_audio(tmp_path: Path) -> None:
     engine.evaluate(_state(1.9))
     engine.evaluate(_state(1.4))
     items = {i.key: i for i in player._queue.queue}
-    assert (items["fuel_low"].kind, items["fuel_low"].text) == ("tts_stream", low_fuel_text(1.9))
-    assert items["fuel_critical"].kind == "wav"
+    assert items["fuel_low"].kind == "tts_stream"
+    assert items["fuel_low"].text in [v.format(voltas="duas voltas") for v in phrase_versions("fuel_low")]
+    # alertas/versao-sorteada-sintetizada-na-hora: com voz, nem o critico toca a gravacao
+    assert items["fuel_critical"].kind == "tts_stream"
 
     mute = AudioPlayer(cache_dir=tmp_path, tts_client=_Voice(), dry_run=True)
     mute.tts_client.is_configured = False

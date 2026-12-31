@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+import ctypes
 from dataclasses import dataclass, field
 import io
 import itertools
@@ -195,11 +196,6 @@ class AudioPlayer:
                     self._queue.put(k_item)
 
         self._output_rms = 0.0
-        if winsound is not None and not self.dry_run:
-            try:
-                winsound.PlaySound(None, 0)
-            except Exception:
-                pass
         if sd is not None and not self.dry_run and self._directsound_active:
             try:
                 sd.stop()
@@ -213,11 +209,6 @@ class AudioPlayer:
             self._speech_gen += 1
             if self._active_cancel_event is not None:
                 self._active_cancel_event.set()
-        if winsound is not None and not self.dry_run:
-            try:
-                winsound.PlaySound(None, 0)
-            except Exception:
-                pass
         if sd is not None and not self.dry_run and self._directsound_active:
             try:
                 sd.stop()
@@ -619,11 +610,36 @@ class AudioPlayer:
         try:
             if self._is_aborted(cancel_ev):
                 return
-            winsound.PlaySound(buf.getvalue(), winsound.SND_MEMORY)
+            self._play_winmm_cancellable(buf.getvalue(), len(flat) / sample_rate, cancel_ev)
         finally:
             done.set()
             env_thread.join(timeout=0.3)
             self._output_rms = 0.0
+
+    def _play_winmm_cancellable(
+        self,
+        wav_bytes: bytes,
+        duration_sec: float,
+        cancel_ev: threading.Event | None = None,
+    ) -> None:
+        """Toca o WAV de forma assincrona e corta na hora se a fala for cancelada.
+
+        O winsound sincrono so devolve o controle no fim do audio (nem PlaySound(None) o interrompe) e o
+        modulo nao aceita SND_MEMORY com SND_ASYNC; por isso a chamada direta ao WinMM.
+        """
+        play = ctypes.WinDLL("winmm").PlaySoundW
+        play.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
+        play.restype = ctypes.c_int
+        wav_buf = ctypes.create_string_buffer(wav_bytes, len(wav_bytes))  # precisa existir ate o som parar
+        flags = winsound.SND_MEMORY | winsound.SND_ASYNC | winsound.SND_NODEFAULT
+        if not play(ctypes.addressof(wav_buf), None, flags):
+            raise RuntimeError("Falha ao iniciar a reproducao de audio (WinMM).")
+        try:
+            end = time.monotonic() + duration_sec + 0.08  # folga para o dispositivo esvaziar o buffer
+            while not self._is_aborted(cancel_ev) and (left := end - time.monotonic()) > 0:
+                (cancel_ev or self._stop_event).wait(min(left, 0.02))
+        finally:
+            play(None, None, 0)
 
     @staticmethod
     def _is_directsound_device(device: int | str | None) -> bool:

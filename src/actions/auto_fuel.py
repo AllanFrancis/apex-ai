@@ -9,6 +9,8 @@ from typing import Literal
 from src.actions.pit_controller import PitController
 from src.telemetry.state import RaceState
 
+_PILOT_CHANGE_MIN_SEC = 0.5  # desfazer limpa e remarca o box: o zero de passagem nao e o piloto
+
 TriggerMode = Literal["on_pit_entry", "continuous"]
 
 
@@ -45,6 +47,13 @@ class AutoFuelController:
         self._last_sent_needed: float | None = None
         self._last_sent_at: float = 0.0
         self._last_continuous_lap: int = -1
+        self._forget_scheduled()
+
+    def _forget_scheduled(self) -> None:
+        """Recomeca do valor que estiver marcado: ainda nao se sabe se foi o piloto."""
+        self._start_liters: int | None = None
+        self._start_at: float = 0.0
+        self._differs_since: float | None = None
 
     @property
     def config(self) -> AutoFuelConfig:
@@ -83,6 +92,7 @@ class AutoFuelController:
                 self._last_sent_liters = None
                 self._last_sent_needed = None
                 self._last_continuous_lap = -1
+                self._forget_scheduled()
             elif self._config.safety_margin_laps != prev_margin or self._config.trigger_mode != prev_mode:
                 self._last_continuous_lap = -1
                 self._last_sent_needed = None
@@ -107,10 +117,36 @@ class AutoFuelController:
             self._last_sent_needed = None
             self._last_sent_at = 0.0
             self._last_continuous_lap = -1
+            self._forget_scheduled()
+
+    def _pilot_changed_fuel(self, state: RaceState, scheduled: int, entered_pit: bool, now: float) -> bool:
+        """Diz se o combustivel marcado mudou sem ter sido o Auto-Fuel (edicao no F4 do iRacing)."""
+        if self._last_sent_liters is not None:
+            expected, since = self._last_sent_liters, self._last_sent_at
+        else:
+            if self._start_liters is None:
+                self._start_at = now
+            if self._start_liters is None or now - self._start_at < self._sdk_sync_grace_sec:
+                self._start_liters = scheduled
+            expected, since = self._start_liters, self._start_at
+
+        if state.pit.sim_autofuel_active:
+            self._start_liters = scheduled
+            self._differs_since = None
+            return False
+        if scheduled == expected or now - since < self._sdk_sync_grace_sec:
+            self._differs_since = None
+            return False
+        if self._differs_since is None:
+            self._differs_since = now
+        wait = min(_PILOT_CHANGE_MIN_SEC, self._sdk_sync_grace_sec)
+        return entered_pit or now - self._differs_since >= wait
 
     def evaluate(self, state: RaceState) -> float | None:
         """Avalia o estado atual e retorna litros enviados (ou None se nenhuma acao ocorreu)."""
         if not state.connected or not state.is_on_track:
+            with self._lock:
+                self._forget_scheduled()
             return None
         if "race" not in (state.session_type or "").strip().lower():
             return None
@@ -129,18 +165,14 @@ class AutoFuelController:
                 self._last_sent_liters = None
                 self._last_sent_needed = None
                 self._last_continuous_lap = -1
+                self._forget_scheduled()
 
             cfg = self._config
             if not cfg.enabled or self._manual_override:
                 return None
 
             current_scheduled = int(round(state.pit.pit_sv_fuel_l)) if (state.pit.pit_sv_flags & 0x10) else 0
-            # Detecta alteracao manual feita diretamente no F4 Black Box do iRacing
-            if (
-                self._last_sent_liters is not None
-                and (now - self._last_sent_at) >= self._sdk_sync_grace_sec
-                and current_scheduled != self._last_sent_liters
-            ):
+            if self._pilot_changed_fuel(state, current_scheduled, entered_pit, now):
                 self._manual_override = True
                 return None
 

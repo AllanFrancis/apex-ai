@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 import ctypes
 from dataclasses import dataclass
 import logging
@@ -115,6 +116,31 @@ class PitCommandRecord:
     action: str
     value: int
     sent_to_sim: bool
+
+
+_PLAN_FLAGS = {"lf": 0x01, "rf": 0x02, "lr": 0x04, "rr": 0x08, "fuel": 0x10, "ws": 0x20, "fr": 0x40}
+
+
+def plan_after_commands(
+    flags: int, fuel_l: float, tire_compound: int | None, records: Iterable[PitCommandRecord]
+) -> tuple[int, float, int | None]:
+    """Plano de box que resulta de aplicar os comandos enviados sobre um plano anterior."""
+    for rec in records:
+        if rec.command_type != "pit":
+            continue
+        if rec.action == "clear":
+            flags, fuel_l = 0, 0.0
+        elif rec.action == "clear_tires":
+            flags &= ~0x0F
+        elif rec.action.startswith("clear_"):
+            flags &= ~_PLAN_FLAGS[rec.action.removeprefix("clear_")]
+        elif rec.action == "tc":
+            tire_compound = rec.value
+        else:
+            flags |= _PLAN_FLAGS[rec.action]
+            if rec.action == "fuel":
+                fuel_l = float(rec.value)
+    return flags, fuel_l, tire_compound
 
 
 class PitController:

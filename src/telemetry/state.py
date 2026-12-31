@@ -128,6 +128,7 @@ class PitState:
     fast_repairs_remaining: int = 0
     pit_sv_flags: int = 0
     pit_sv_fuel_l: float = 0.0
+    sim_autofuel_active: bool = False  # abastecimento automatico do proprio iRacing
     pit_sv_tire_compound: int | None = None  # 0=Dry/Soft, 1=Wet/Medium (conforme carro)
     pit_speed_limit_kph: float | None = None
     pit_limiter_on: bool = False

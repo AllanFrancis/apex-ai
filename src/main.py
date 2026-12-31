@@ -14,7 +14,7 @@ import secrets
 import sys
 import threading
 import time
-from typing import Any
+from typing import Any, TypeVar
 import uuid
 
 from dotenv import load_dotenv
@@ -22,7 +22,7 @@ import yaml
 
 from src.actions.auto_fuel import AutoFuelConfig, AutoFuelController
 from src.actions.command_router import CommandAction, REVERSIBLE_ACTION_DOMAINS, UI_TAB_LABELS
-from src.actions.pit_controller import PitController
+from src.actions.pit_controller import PitCommandRecord, PitController, plan_after_commands
 from src.ai.env_config import api_key_id, normalize_api_key, normalize_api_keys, save_env_api_keys
 from src.ai.providers import PROVIDER_MAP, normalize_provider_priority, validate_ollama_base_url
 from src.ai.strategist import RaceStrategist
@@ -60,6 +60,8 @@ from src.telemetry.session_store import SessionStore
 from src.telemetry.state import RaceState
 from src.version import get_resource_path, get_user_data_dir, is_frozen
 
+
+_T = TypeVar("_T")
 
 SETTINGS_SCHEMA_VERSION = 2
 
@@ -698,6 +700,23 @@ class RaceEngineerApp:
     def _clear_undo_stack(self) -> None:
         with self._undo_lock:
             self._undo_stack.clear()
+
+    def run_direct_pit_change(self, change: Callable[[], _T]) -> _T:
+        """Executa um ajuste de box feito por botao ou /pit; desfazer a ultima fala nao o apaga."""
+        start = len(self.pit.history)
+        try:
+            return change()
+        finally:
+            self._keep_on_undo(self.pit.history[start:])
+
+    def _keep_on_undo(self, records: list[PitCommandRecord]) -> None:
+        with self._undo_lock:
+            for entry in self._undo_stack:
+                plan = entry["domains"].get("pit")
+                if plan is not None:
+                    plan["flags"], plan["fuel_l"], plan["tire_compound"] = plan_after_commands(
+                        plan["flags"], plan["fuel_l"], plan["tire_compound"], records
+                    )
 
     def _begin_reversible_action_batch(
         self,
@@ -1593,6 +1612,7 @@ class RaceEngineerApp:
 
                 af_liters = self.auto_fuel.evaluate(state)
                 if af_liters is not None:
+                    self._keep_on_undo(self.pit.history[-1:])
                     self._add_feed("pit", "AUTO-FUEL", f"Combustível automático enviado ao box: {af_liters:.0f} L.")
                     self.add_race_control_event(f"AUTO-FUEL · {af_liters:.0f} L")
 
@@ -1676,7 +1696,7 @@ class RaceEngineerApp:
             self.audio.interrupt_speech(clear_pending=True)
 
         if low.startswith("/pit"):
-            self._handle_pit_command(cmd, state)
+            self.run_direct_pit_change(lambda: self._handle_pit_command(cmd, state))
             return True
 
         if low.startswith("/chat"):

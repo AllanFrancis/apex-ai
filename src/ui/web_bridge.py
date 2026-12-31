@@ -959,7 +959,7 @@ class WebUIBridge:
 
         loop = asyncio.get_running_loop()
         try:
-            msg = await loop.run_in_executor(None, _exec)
+            msg = await loop.run_in_executor(None, lambda: self.app.run_direct_pit_change(_exec))
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         self.app._add_feed("pit", "PIT", msg)

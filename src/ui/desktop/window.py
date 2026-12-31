@@ -1293,10 +1293,15 @@ class PitWallWindow(QMainWindow):
                 state = self.app.latest_state
                 if not state.connected:
                     return
-                liters = self.app.pit.set_fuel_to_finish(state)
-                if liters is not None:
-                    self.app.auto_fuel.notify_manual_override()
-                self.app.pit.change_all_tires()
+
+                def _mark_box() -> float | None:
+                    liters = self.app.pit.set_fuel_to_finish(state)
+                    if liters is not None:
+                        self.app.auto_fuel.notify_manual_override()
+                    self.app.pit.change_all_tires()
+                    return liters
+
+                liters = self.app.run_direct_pit_change(_mark_box)
                 self.app.pit.send_chat_macro(1)
                 liters_txt = f"{liters:.0f} litros" if liters is not None else "combustível padrão"
                 confirm_msg = f"Box nesta volta confirmado! {liters_txt} e troca dos quatro pneus selecionados."

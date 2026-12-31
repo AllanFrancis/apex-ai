@@ -1301,6 +1301,7 @@ class IRacingClient(TelemetryClient):
                 fast_repairs_remaining=int(self._get("FastRepairAvailable", 0)),
                 pit_sv_flags=int(self._get("PitSvFlags", 0)),
                 pit_sv_fuel_l=float(self._get("PitSvFuel", 0.0)),
+                sim_autofuel_active=bool(self._get("dpFuelAutoFillActive", False)),
                 pit_sv_tire_compound=(
                     int(self._get("PitSvTireCompound", -1))
                     if int(self._get("PitSvTireCompound", -1)) >= 0

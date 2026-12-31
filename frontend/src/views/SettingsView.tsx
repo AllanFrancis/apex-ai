@@ -23,6 +23,8 @@ import type { AIProviderState, ThemeMode, VoiceOption } from '../types/telemetry
 import {
   AUTOSAVE_DELAY_MS,
   DEFAULT_AI_PRIORITY,
+  DEFAULT_ENGINEER_STYLE,
+  ENGINEER_STYLES,
   aiDraftOf,
   autosaveStep,
   buildAiPatch,
@@ -89,6 +91,7 @@ const buildSettingsPayload = (cfg: any, wakeWords: string[]) => ({
   },
   audio: {
     radio_filter: Boolean(cfg.audio.radio_filter),
+    engineer_style: cfg.audio.engineer_style ?? DEFAULT_ENGINEER_STYLE,
     volume: Number(cfg.audio.volume ?? 100),
     tts_provider: cfg.audio.tts_provider,
     piper_speed: Number(cfg.audio.piper_speed ?? 1.18),
@@ -1242,6 +1245,20 @@ export const SettingsView: React.FC<{
               onChange={(e) => updateSection('audio', { volume: Number(e.target.value) })}
               className="w-full h-9 accent-sky-500"
             />
+          </label>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[11px] text-app-muted">Estilo do engenheiro</span>
+            <select
+              value={cfg.audio.engineer_style ?? DEFAULT_ENGINEER_STYLE}
+              onChange={(e) => updateSection('audio', { engineer_style: e.target.value })}
+              className="input-field w-full rounded-lg"
+            >
+              {ENGINEER_STYLES.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
           </label>
           <label className="flex flex-col gap-1.5">
             <span className="text-[11px] text-app-muted">Motor TTS</span>

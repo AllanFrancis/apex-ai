@@ -41,7 +41,14 @@ from src.ai.providers import (
     read_partial_reply,
     validate_ollama_base_url,
 )
-from src.audio.alerts import AlertPriority
+from src.audio.alerts import (
+    PHRASE_BOOK,
+    STYLE_BANTER,
+    STYLE_PARTNER,
+    STYLE_SERIOUS,
+    AlertPriority,
+    normalize_style,
+)
 from src.audio.player import AudioPlayer
 from src.audio.tts_client import PiperTTSClient
 from src.rules.engine import RulesEngine
@@ -162,6 +169,42 @@ REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
   - {"name": "revert_last_action", "params": {}}
 - Para perguntas puramente informativas ou estratégicas, mantenha "actions": [].
 """
+
+_STYLE_PROMPTS: dict[str, str] = {
+    STYLE_SERIOUS: "ESTILO SÉRIO: tom profissional, direto e objetivo, sem gíria e sem piada.",
+    STYLE_PARTNER: (
+        "ESTILO PARCEIRO: tom próximo e descontraído, de parceiro de equipe, com gíria leve do automobilismo "
+        'brasileiro (como "senta a bota", "segura a onda", "voltaça"), sem exagero.'
+    ),
+    STYLE_BANTER: (
+        "ESTILO RESENHA: tom bem solto e bem-humorado, de amigo no rádio, com gíria e brincadeira leve sobre a "
+        "corrida; a informação pedida vem primeiro e continua exata."
+    ),
+}
+
+
+def engineer_system_prompt(style: str | None = None, driver_name: str | None = None) -> str:
+    """Prompt de sistema com o estilo e o nome do piloto; sem argumentos, os do engenheiro agora."""
+    chosen = normalize_style(PHRASE_BOOK.style if style is None else style)
+    name = PHRASE_BOOK.driver_name if driver_name is None else driver_name
+    if name:
+        call = (
+            f'- O primeiro nome do piloto é "{name}". Chame-o pelo nome só em parte das respostas, '
+            'não em todas, e trate-o por "você".'
+        )
+    else:
+        call = (
+            '- Você não sabe o nome do piloto: quando for chamá-lo, diga "piloto", só em parte das respostas; '
+            'NUNCA invente um nome. Trate-o por "você".'
+        )
+    return (
+        f"{ENGINEER_SYSTEM_PROMPT}"
+        'ESTILO DE FALA E TRATAMENTO (valem só para o texto de "reply"; não mudam o formato JSON, as ações, '
+        "os números da telemetria nem o limite de 2 frases curtas e até 35 palavras):\n"
+        f"- {_STYLE_PROMPTS[chosen]}\n"
+        f"{call}\n"
+        "- NUNCA use palavrão, ofensa nem deboche do piloto, em nenhum estilo.\n"
+    )
 
 
 # Resposta sem IA: "temp", "sof" e "bar" soltos casavam com "tempo", "sofrendo" e "barulho"
@@ -993,7 +1036,7 @@ class RaceStrategist:
                             base_url=str(cfg.get("base_url") or spec.base_url),
                             api_key=slot.key,
                             model=slot.model,
-                            system_prompt=ENGINEER_SYSTEM_PROMPT,
+                            system_prompt=engineer_system_prompt(),
                             user_prompt=prompt,
                             temperature=self.temperature,
                             max_tokens=300,
@@ -1128,7 +1171,7 @@ class RaceStrategist:
         prompt = self._build_gemini_prompt(question, context_json)
         t_cfg = self._build_thinking_config()
         cfg_kwargs: dict[str, Any] = {
-            "system_instruction": ENGINEER_SYSTEM_PROMPT,
+            "system_instruction": engineer_system_prompt(),
             "temperature": self.temperature,
             "max_output_tokens": 220,
             "response_mime_type": "application/json",

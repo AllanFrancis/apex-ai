@@ -35,6 +35,7 @@
 - **env-gravado-inteiro** — O `.env` é escrito em arquivo temporário e trocado de uma vez; se a gravação dele falha, o erro é avisado e o restante das configurações ainda é salvo. (SPEC-20261231-1522)
 - **ollama-endereco-preservado** — Atualizar o Ollama sem mandar `base_url` mantém o endereço configurado. (SPEC-20261231-1522)
 - **resposta-de-sessao-anterior** — Pergunta que começou antes da troca de sessão não grava turno no histórico nem lote no desfazer da sessão nova. (SPEC-20261231-1522)
+- **estilo-e-nome-no-prompt** — O prompt de sistema enviado a todo provedor leva o estilo escolhido e o primeiro nome do piloto (ou a ordem de dizer "piloto", sem inventar nome), pede o nome só em parte das respostas e proíbe palavrão, ofensa e deboche; o limite de 2 frases curtas e 35 palavras e o formato JSON continuam os mesmos nos três estilos (SPEC-20261231-1741)
 
 ## Decisões arquiteturais ativas
 
@@ -46,6 +47,7 @@
 - **acao-fora-do-rodizio** — A ação roda depois do laço de provedores, não dentro dele; assim um erro nela não bloqueia chave nem repete a ação, e em troca a pergunta não é refeita em outro provedor. (SPEC-20261231-1331)
 - **fala-factual-no-lugar-da-ia** — Se algo saiu diferente do pedido, a fala da IA inteira é trocada pelos fatos, mesmo que trouxesse informação útil junto; misturar as duas deixaria confirmação e recusa na mesma resposta. (SPEC-20261231-1331)
 - **chave-ruim-recusa-o-pedido** — uma chave com espaço ou quebra de linha recusa o salvamento inteiro, inclusive as outras chaves válidas do mesmo pedido; e se o `.env` não grava, a chave também não vale em memória. (SPEC-20261231-1522)
+- **prompt-montado-a-cada-pedido** — `engineer_system_prompt()` acrescenta estilo e nome ao fim de `ENGINEER_SYSTEM_PROMPT`, que fica intacto (os testes antigos o leem); os dois caminhos, OpenAI-compatível e Gemini, chamam a função a cada pedido. Respostas locais do roteador e o debriefing não levam estilo nem nome. (SPEC-20261231-1741)
 
 ## Gotchas
 

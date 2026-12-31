@@ -36,7 +36,14 @@ from src.ai.env_config import (
 )
 from src.ai.providers import PROVIDER_MAP, normalize_provider_priority, validate_ollama_base_url
 from src.ai.strategist import RaceStrategist
-from src.audio.alerts import AlertPriority
+from src.audio.alerts import (
+    ENGINEER_STYLE_LABELS,
+    PHRASE_BOOK,
+    AlertPriority,
+    normalize_style,
+    player_first_name,
+    scrub_driver_name,
+)
 from src.audio.model_paths import (
     DEFAULT_PIPER_VOICE,
     DEFAULT_WHISPER_MODEL,
@@ -290,6 +297,9 @@ def _check_settings_patch(patch: Any) -> None:
     reset_done = patch.get("_overlays_reset_done")
     if reset_done is not None and _finite_number(reset_done) is None:
         refuse("'_overlays_reset_done' deve ser um número finito")
+    style = patch.get("audio", {}).get("engineer_style")
+    if "engineer_style" in patch.get("audio", {}) and (not isinstance(style, str) or style not in ENGINEER_STYLE_LABELS):
+        refuse("'audio.engineer_style' deve ser " + ", ".join(f"'{s}'" for s in ENGINEER_STYLE_LABELS))
     alerts = patch.get("alerts", {})
     if "rules" in alerts and not isinstance(alerts["rules"], dict):
         refuse("'alerts.rules' deve ser um objeto")
@@ -333,6 +343,10 @@ class RaceEngineerApp:
         audio_cfg = settings.get("audio", {})
         ai_cfg = settings.get("ai", {})
         voice_cfg = settings.get("voice", {})
+
+        # Estilo do engenheiro: frases fixas, prompt da IA e voz Gemini leem de PHRASE_BOOK.
+        PHRASE_BOOK.style = normalize_style(audio_cfg.get("engineer_style"))
+        PHRASE_BOOK.driver_name = ""  # sem nome ate a telemetria trazer o do piloto: vale "piloto"
 
         self.capture_hz = float(tel_cfg.get("capture_hz", 60))
         self.rules_hz = float(tel_cfg.get("rules_hz", 2))
@@ -745,7 +759,9 @@ class RaceEngineerApp:
                 path = self._current_radio_log_path()
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with path.open("a", encoding="utf-8") as fh:
-                    fh.write(json.dumps({"ts": datetime.now().isoformat(timespec="seconds"), **record}, ensure_ascii=False) + "\n")
+                    # alertas/nome-fora-do-disco: no arquivo, o primeiro nome do piloto vira "piloto"
+                    safe = {k: scrub_driver_name(v) if isinstance(v, str) else v for k, v in record.items()}
+                    fh.write(json.dumps({"ts": datetime.now().isoformat(timespec="seconds"), **safe}, ensure_ascii=False) + "\n")
         except Exception:
             pass
 
@@ -811,7 +827,8 @@ class RaceEngineerApp:
             return list(self._rc_log)
 
     def _on_radio_play(self, key: str, text: str) -> None:
-        print(f"\n[RADIO] ({key}) {text}", flush=True)
+        # alertas/nome-fora-do-disco: no app instalado a saida padrao e um arquivo de log
+        print(f"\n[RADIO] ({key}) {scrub_driver_name(text)}", flush=True)
         self._add_feed("radio", f"RÁDIO · {key}", text)
         if key and not key.startswith("ai_reply_") and not key.startswith("voice_sample_"):
             self.strategist.record_radio_callout(self.latest_state, key, text)
@@ -1124,6 +1141,7 @@ class RaceEngineerApp:
                 "piper_speed": self.tts.speed if isinstance(self.tts, PiperTTSClient) else float(audio_raw.get("piper_speed", 1.18)),
                 "edge_rate": self.tts.rate if isinstance(self.tts, EdgeTTSClient) else str(audio_raw.get("edge_rate") or "+40%"),
                 "output_device": self.audio.output_device,
+                "engineer_style": PHRASE_BOOK.style,
             },
             "alerts": {
                 "rules": dict(self.rules.config.enabled_rules),
@@ -1187,6 +1205,9 @@ class RaceEngineerApp:
                     self.settings.setdefault("audio", {})["volume"] = vol_pct
                 except (TypeError, ValueError):
                     pass
+            if "engineer_style" in audio_patch:
+                PHRASE_BOOK.style = str(audio_patch["engineer_style"])
+                self.settings.setdefault("audio", {})["engineer_style"] = PHRASE_BOOK.style
             if "radio_filter" in audio_patch:
                 self.audio.radio_filter = bool(audio_patch["radio_filter"])
                 self.settings.setdefault("audio", {})["radio_filter"] = self.audio.radio_filter
@@ -1750,6 +1771,9 @@ class RaceEngineerApp:
             self._run_stage("mapa", lambda: self._track_map_stage(state))
         with self._state_lock:
             self._latest_state = state
+        # alertas/nome-do-piloto: o primeiro nome vem do iRacing; sem sessao ou sem nome, fica ""
+        # (o carro do jogador some da classificacao por instantes: conectado, vale o ultimo nome lido)
+        PHRASE_BOOK.driver_name = player_first_name(state) or (PHRASE_BOOK.driver_name if state.connected else "") or ""
         self._run_stage("sessao", lambda: self._session_stage(loop, state, now))
 
         if not state.connected:
@@ -1976,7 +2000,7 @@ class RaceEngineerApp:
         finally:
             del self._turn_local.undo_epoch
         resp_holder.append(resp)
-        print(f"[ENGENHEIRO | {resp.source} | {resp.latency_ms} ms | {resp.context_bytes} B]: {resp.text}")
+        print(f"[ENGENHEIRO | {resp.source} | {resp.latency_ms} ms | {resp.context_bytes} B]: {scrub_driver_name(resp.text)}")
         if not audio_running:
             _write_audit(None)
         elif ready_ready.is_set() and deferred_tts_ms:

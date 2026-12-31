@@ -37,6 +37,7 @@
 - **saida-que-sumiu-cai-no-padrao** — Se o dispositivo de saída escolhido falha ao abrir, a fala toca pelo som padrão do Windows e o aviso sai uma vez só. (SPEC-20261231-1522)
 - **audio-religa-limpo** — Parar o player com fala em andamento e ligar de novo deixa o worker vivo; liberar os alertas retidos libera também as chaves pendentes deles; cliente de voz Edge descartado encerra o laço e a thread dele; bloco PCM de tamanho ímpar na voz em streaming guarda o byte que sobra para o bloco seguinte. (SPEC-20261231-1522)
 - **ptt-hid-leitura-que-falha** — No Push-to-Talk por HID, relatório cujos botões não puderam ser lidos não muda o estado do botão; só leitura bem-sucedida aperta ou solta. (SPEC-20261231-1522)
+- **instrucao-de-estilo-gemini** — A instrução de estilo enviada à voz Gemini acompanha o estilo do engenheiro no momento de cada fala: "serio" guarda a de antes (firme, ágil, clara e objetiva), "parceiro" pede tom próximo e descontraído e "resenha" tom solto e bem-humorado, sem gritar; instrução passada explicitamente ao cliente continua valendo no lugar delas (SPEC-20261231-1741)
 
 ## Decisões arquiteturais ativas
 
@@ -50,6 +51,7 @@
 - **mais-no-texto-do-atalho** — o atalho continua salvo como texto separado por "+", e "key:+" é lido como a própria tecla; não foi preciso converter atalhos já gravados. (SPEC-20261231-1414)
 - **queda-so-na-abertura** — a fala só cai para o som padrão quando a saída escolhida falha ao abrir; falha no meio da fala não repete do início. (SPEC-20261231-1522)
 - **worker-com-geracao** — o worker do player tem geração; religar com fala em andamento cria um novo e o antigo sai ao terminar a fala. Os avisos retidos são descartados no `stop()`. (SPEC-20261231-1522)
+- **instrucao-lida-na-fala** — `GeminiTTSClient.style_instruction` nasce None e `_format_prompt` lê a instrução do estilo do momento; trocar o estilo não recria o cliente de voz. Edge e Piper não têm instrução de estilo: neles o estilo só muda o texto. (SPEC-20261231-1741)
 
 ## Gotchas
 

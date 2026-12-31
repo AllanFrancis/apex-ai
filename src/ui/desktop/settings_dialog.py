@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from src.ai.env_config import GEMINI_STUDIO_URL
+from src.audio.alerts import DEFAULT_STYLE, ENGINEER_STYLE_LABELS
 from src.audio.player import AudioPlayer
 from src.audio.voice_listener import WakeWordVoiceListener
 from src.input.ptt import capture_next_ptt_binding, format_ptt_binding
@@ -261,6 +262,13 @@ class SettingsDialog(QDialog):
         self.chk_radio = QCheckBox("Filtro de Rádio de Equipe (300–3400 Hz + squelch)")
         self.chk_radio.setChecked(bool(cfg["audio"]["radio_filter"]))
         lay.addWidget(self.chk_radio)
+
+        lay.addWidget(self._lbl("Estilo do engenheiro:"))
+        self.cb_engineer_style = QComboBox()
+        for style_id, style_label in ENGINEER_STYLE_LABELS.items():
+            self.cb_engineer_style.addItem(style_label, style_id)
+        self._select_combo(self.cb_engineer_style, cfg["audio"].get("engineer_style", DEFAULT_STYLE))
+        lay.addWidget(self.cb_engineer_style)
 
         lay.addWidget(self._lbl("Motor de voz do engenheiro (TTS):"))
         self.cb_tts_provider = QComboBox()
@@ -631,6 +639,7 @@ class SettingsDialog(QDialog):
             },
             "audio": {
                 "radio_filter": self.chk_radio.isChecked(),
+                "engineer_style": self.cb_engineer_style.currentData() or DEFAULT_STYLE,
                 "tts_provider": self.cb_tts_provider.currentData(),
                 "piper_speed": round(self.sp_piper_speed.value(), 2),
                 "edge_rate": self.ed_rate.text().strip() or "+40%",

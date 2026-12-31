@@ -33,6 +33,7 @@
 - **bandeja-que-falha-mostra-a-janela** — Com "iniciar minimizado" ligado, se o ícone da bandeja não pôde ser criado a janela aparece. (SPEC-20261231-1522)
 - **estado-do-salvamento** — O cabeçalho de Configurações mostra "Alterações pendentes", "Salvando..." e "Salvo", este só com a confirmação do app. Recusa ou falha de rede mostra o motivo com "Tentar de novo", mantém o que foi digitado (chaves de IA também) e não reenvia sozinha a mesma mudança; valor que o app ajustou ao limite aparece ajustado depois de salvo. (SPEC-20261231-1717)
 - **falha-de-chamada-aparece** — Chamada ao app que falha fora do salvamento de Configurações mostra mensagem em cor de erro e como tentar de novo: gravação feita por outra tela (tema, fonte, volume, overlays, OBS, boas-vindas) vira aviso no topo com o motivo e "Tentar de novo", que reenvia o mesmo pedido; áudio da Ajuda, botão "Colar" da chave, lista de controles, atalho Push-to-Talk, novo PIN, troca de voz, prévia do OBS, cópia de link e reset de overlays avisam no próprio lugar. (SPEC-20261231-1717)
+- **seletor-de-estilo** — As Configurações têm o seletor "Estilo do engenheiro" com "Sério", "Parceiro" e "Resenha", na tela React (grava sozinho, como os outros seletores) e na interface antiga em PySide6; os rótulos e valores das duas telas vêm da mesma lista do Python e um teste compara as três (SPEC-20261231-1741)
 
 ## Decisões arquiteturais ativas
 
@@ -46,6 +47,7 @@
 - **tudo-salva-na-hora** — Configurações não tem botão; o pedido é sempre a diferença entre a tela e o último valor do app, gravada 0,6 s depois da mudança ou ao sair do campo de texto. Perde-se o "desistir sem salvar": remover uma chave de IA ou trocar a porta vale na hora, sem confirmação. (SPEC-20261231-1717)
 - **ponte-nunca-rejeita** — `patchSettings` devolve sempre uma resposta, e recusa ou falha de rede vira `{ ok: false, error }`. Sem `quiet`, a falha vai para o aviso do topo, que guarda o pedido para o "Tentar de novo"; a tela de Configurações usa `quiet` e mostra a sua no cabeçalho. (SPEC-20261231-1717)
 - **recusa-bloqueia-o-reenvio** — a mudança que o app recusou (ou que voltou com aviso de salvamento parcial) fica na tela e não é reenviada sozinha; só nova edição ou "Tentar de novo" destrava. Sem isso o mesmo erro voltaria a cada 0,6 s. (SPEC-20261231-1717)
+- **estilo-em-audio** — a chave é `audio.engineer_style` (seção que a tela de voz já grava), e não uma seção nova; a lista de rótulos é `ENGINEER_STYLE_LABELS` no Python, usada direto pela PySide6, com cópia em `ENGINEER_STYLES` de `frontend/src/config/settingsDraft.ts` conferida por teste. (SPEC-20261231-1741)
 
 ## Gotchas
 

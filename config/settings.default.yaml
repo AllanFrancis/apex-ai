@@ -46,6 +46,7 @@ audio:
   sample_rate: 24000
   volume: 100
   radio_filter: true
+  engineer_style: parceiro
   cache_dir: cache/audio
   tts_provider: piper
   piper_voice: pt_BR-faber-medium

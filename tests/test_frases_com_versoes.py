@@ -78,7 +78,7 @@ class _Radio:
 @pytest.mark.parametrize("key", ALL_KEYS)
 def test_every_phrase_has_three_or_four_versions(key: str) -> None:
     """alertas/frases-com-versoes: de 3 a 4 versoes, todas diferentes, em cada fala e estilo sorteado."""
-    assert DRAWN_STYLES == ["parceiro"]
+    assert DRAWN_STYLES == ["parceiro", "resenha"]
     for style in DRAWN_STYLES:
         versions = PHRASES[key][style]
         assert 3 <= len(versions) <= 4, (key, style)
@@ -236,12 +236,14 @@ _OFFENSIVE = re.compile(
 
 def test_no_version_has_swearing_offense_or_mockery() -> None:
     """alertas/giria-sem-ofensa: nenhuma versao, de nenhum estilo, ofende ou debocha do piloto."""
-    texts = [v for key in ALL_KEYS for style in ("serio", "parceiro") for v in phrase_versions(key, style)]
+    texts = [v for key in ALL_KEYS for style in ("serio", *DRAWN_STYLES) for v in phrase_versions(key, style)]
     assert len(texts) > 100
     assert [t for t in texts if _OFFENSIVE.search(t)] == []
     assert _OFFENSIVE.search("Que volta ruim") and _OFFENSIVE.search("Aprende a frear")
     slang = " ".join(texts).lower()
     assert all(term in slang for term in ("senta a bota", "segura a onda", "voltaça"))
+    banter = " ".join(v for key in ALL_KEYS for v in PHRASES[key]["resenha"]).lower()
+    assert all(term in banter for term in ("pau na máquina", "tá voando baixo"))
 
 
 def test_partner_is_the_factory_style_and_keeps_the_approved_examples() -> None:
@@ -266,7 +268,8 @@ def test_serious_style_keeps_the_old_single_phrase() -> None:
 
 def test_style_without_versions_falls_to_partner_then_serious(monkeypatch: pytest.MonkeyPatch) -> None:
     """alertas/estilo-parceiro-de-fabrica: estilo sem versoes usa o parceiro e, na falta, o serio."""
-    assert phrase_versions("best_lap", "resenha") == phrase_versions("best_lap", "parceiro")
+    assert phrase_versions("best_lap", "estilo-sem-versoes") == phrase_versions("best_lap", "parceiro")
+    assert phrase_versions("best_lap", "resenha") == PHRASES["best_lap"]["resenha"] != phrase_versions("best_lap", "parceiro")
     monkeypatch.setitem(PHRASES, "best_lap", {"resenha": ("Voou!",)})
     assert phrase_versions("best_lap", "resenha") == ("Voou!",)
     assert phrase_versions("best_lap", "parceiro") == (FIXED_ALERTS["best_lap"].text,)

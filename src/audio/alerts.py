@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import IntEnum
 import random
+import re
 
 
 class AlertPriority(IntEnum):
@@ -163,7 +164,18 @@ FIXED_ALERTS: dict[str, FixedAlert] = {
 
 STYLE_SERIOUS = "serio"
 STYLE_PARTNER = "parceiro"
+STYLE_BANTER = "resenha"
 DEFAULT_STYLE = STYLE_PARTNER
+# Valor de `audio.engineer_style` -> rotulo das telas (a lista do TypeScript e conferida contra esta).
+ENGINEER_STYLE_LABELS: dict[str, str] = {
+    STYLE_SERIOUS: "Sério",
+    STYLE_PARTNER: "Parceiro",
+    STYLE_BANTER: "Resenha",
+}
+# Sem nome na telemetria o engenheiro diz "piloto". O nome abre uma de cada tres falas, em media:
+# como nunca sai em duas seguidas, a chance por fala e 1/2 (media = p / (1 + p) = 1/3).
+DRIVER_FALLBACK = "piloto"
+NAME_CHANCE = 0.5
 
 # Palavra-chave que abre toda versao sorteada de um alerta critico, e o tamanho maximo dela.
 # O estilo "serio" fica de fora: guarda a frase unica de antes.
@@ -385,6 +397,195 @@ PHRASES: dict[str, dict[str, tuple[str, ...]]] = {
 }
 
 
+# Estilo "resenha": o mais solto. Brinca com a corrida, nunca com o piloto.
+_BANTER_PHRASES: dict[str, tuple[str, ...]] = {
+    "fuel_low": (
+        "Ó o tanque baixando: menos de {voltas}.",
+        "Gasolina tá indo embora. Dá pra menos de {voltas}.",
+        "Tanque pedindo socorro: menos de {voltas}.",
+    ),
+    "fuel_critical": (
+        "Box, box! Tá no cheiro da gasolina.",
+        "Tanque na reserva da reserva! Box agora.",
+        "Combustível acabando! Vem pro box já.",
+        "Box nesta volta! Secou o tanque.",
+    ),
+    "best_lap": (
+        "Tá voando baixo! Melhor volta sua.",
+        "Que volta foi essa? Melhor tempo seu!",
+        "Tá inspirado! Cravou a sua melhor volta.",
+        "Pau na máquina! Melhor volta pessoal.",
+    ),
+    "incident_warning": (
+        "Eita, mais um incidente. Respira e segue.",
+        "Pintou mais um incidente. Cabeça fria aí.",
+        "Mais um incidente no placar. Bora de pista limpa.",
+    ),
+    "incident_near_limit": (
+        "Incidentes no talo! Zero toque agora.",
+        "Limite de incidentes na porta! Vai de boa.",
+        "Incidentes quase estourando! Pista limpa, hein.",
+    ),
+    "rain_starting": (
+        "Ih, começou a pingar. Olho na aderência.",
+        "O céu abriu a torneira. Cuidado com a aderência.",
+        "Garoa na área. Vai sentindo o grip com carinho.",
+    ),
+    "track_wet": (
+        "Pista virando sabão. Pensa no pneu de chuva.",
+        "Molhou de vez. Pneu de chuva tá pedindo passagem.",
+        "Pista ensopando. Bota o pneu de chuva na conta.",
+    ),
+    "track_drying": (
+        "Pista secando. Já já é hora do slick.",
+        "A pista tá enxugando. Vai pensando no slick.",
+        "Secando a pista. Fica esperto na hora do slick.",
+    ),
+    "rival_ahead_pit": (
+        "O da frente foi pro box. Pista livre, pau na máquina!",
+        "Carro da frente parou. Ar limpo, desce a lenha!",
+        "O da frente entrou no box. Agora é sentar o pé!",
+    ),
+    "rival_behind_pit": (
+        "O de trás foi tomar um café no box.",
+        "O de trás encostou no box. Menos um no retrovisor.",
+        "Carro de trás parou no box. Sossego no espelho.",
+    ),
+    "pit_confirmed": (
+        "Box no esquema.",
+        "Fechou, box tá na mão.",
+        "Box redondinho, pode vir.",
+        "Tá na mão, box confirmado.",
+    ),
+    "pit_cleared": (
+        "Box zerado, tudo desmarcado.",
+        "Limpei geral no box.",
+        "Pronto, box sem nada marcado.",
+    ),
+    "abs_heavy": (
+        "O ABS tá fazendo hora extra. Poupa os pneus da frente.",
+        "Tá pendurando no ABS. Alivia a freada um tiquinho.",
+        "ABS trabalhando dobrado. Cuida dos dianteiros aí.",
+    ),
+    "yellow_flag": (
+        "Amarela à frente. Fica esperto que tem confusão.",
+        "Bandeira amarela. Olho vivo aí na frente.",
+        "Deu amarela à frente. Vai com jeito.",
+    ),
+    "blue_flag": (
+        "Bandeira azul. Vem um foguete atrás.",
+        "Azul pra você. Tem carro rápido colando.",
+        "Bandeira azul. Deixa o apressado passar.",
+    ),
+    "white_flag": (
+        "Última volta! Traz essa belezinha pra casa.",
+        "Última volta! Capricha que o churrasco tá perto.",
+        "Última volta! Segura tudo até a bandeirada.",
+    ),
+    "black_flag": (
+        "Bandeira preta! Dá uma olhada na punição.",
+        "Bandeira preta pra você! Confere a penalidade aí.",
+        "Bandeira preta! Vê o que pediram.",
+    ),
+    "pit_limiter_off": (
+        "Limitador! Tira o pé já!",
+        "Limitador desligado! Segura esse carro!",
+        "Limitador! Olha o radar do box!",
+    ),
+    "rejoin_hold": (
+        "Segura a onda! Vem carro {chegada}.",
+        "Espera aí! Carro vindo {chegada}.",
+        "Aguarde! Tem carro chegando {chegada}.",
+    ),
+    "rejoin_caution": (
+        "Volta na manha, vem carro {chegada}.",
+        "Cuidado na volta, tem carro {chegada}.",
+        "Vai com jeito pra pista, carro chegando {chegada}.",
+    ),
+    "rejoin_clear": (
+        "Pista livre, pode voltar pro jogo.",
+        "Limpou geral, volta pra pista.",
+        "Tá livre. Bora de volta.",
+    ),
+    "coach_gain_exit": (
+        "Que curva linda! Ganhou {ganho} segundos saindo a {saida} por hora.",
+        "Passou voando! {ganho} segundos mais rápido, saída a {saida} por hora.",
+        "Curva de cinema! Ganhou {ganho} segundos, saindo a {saida} por hora.",
+    ),
+    "coach_gain": (
+        "Curvaça! {ganho} segundos melhor que o seu padrão.",
+        "Tá inspirado! Ganhou {ganho} segundos nessa curva.",
+        "Que capricho! {ganho} segundos abaixo do seu padrão.",
+    ),
+    "coach_loss_abs": (
+        "Ficaram {perda} segundos nessa curva, o ABS trabalhou demais na freada.",
+        "Escaparam {perda} segundos ali. Entrou pendurado no ABS.",
+        "Foram {perda} segundos nessa curva, freada com ABS de sobra.",
+    ),
+    "coach_loss_apex": (
+        "Ficaram {perda} segundos no apex, cabe mais velocidade aí.",
+        "Escaparam {perda} segundos no apex. Pode levar mais embalo.",
+        "Foram {perda} segundos no apex, dá pra entrar mais solto.",
+    ),
+    "coach_loss_exit": (
+        "Ficaram {perda} segundos na saída, pé embaixo mais cedo.",
+        "Escaparam {perda} segundos na saída. Acelera antes, sem dó.",
+        "Foram {perda} segundos na saída, dá pra pisar mais cedo.",
+    ),
+    "coach_loss": (
+        "Ficaram {perda} segundos nessa curva. Acontece, bola pra frente.",
+        "Escaparam {perda} segundos ali, fugiu do seu padrão.",
+        "Foram {perda} segundos nessa curva. Na próxima você busca.",
+    ),
+}
+for _key, _versions in _BANTER_PHRASES.items():
+    PHRASES[_key][STYLE_BANTER] = _versions
+
+
+def normalize_style(value: object) -> str:
+    """O estilo pedido, ou o de fabrica quando o valor nao e um dos tres."""
+    style = str(value or "").strip().lower()
+    return style if style in ENGINEER_STYLE_LABELS else DEFAULT_STYLE
+
+
+_NAME_TOKEN_RE = re.compile(r"[^\W\d_]+(?:[-'][^\W\d_]+)*")
+
+
+def first_name(full_name: object) -> str:
+    """Primeiro nome para a fala; "" quando nao ha nome de gente (vazio, "Car #12", so numeros)."""
+    text = str(full_name or "").strip()
+    if not text or "#" in text:
+        return ""
+    token = text.split()[0]
+    if not 2 <= len(token) <= 20 or not _NAME_TOKEN_RE.fullmatch(token):
+        return ""
+    if token.isupper() or token.islower():  # "JEAN-LUC" -> "Jean-Luc"; "McQueen" fica como veio
+        return re.sub(r"[^\W\d_]+", lambda part: part.group().capitalize(), token)
+    return token
+
+
+def player_first_name(state: object) -> str:
+    """Primeiro nome do carro do jogador na telemetria (classificacao e, na falta, o relativo)."""
+    for entries in (getattr(state, "standings", None), getattr(state, "relative", None)):
+        for entry in entries or ():
+            if getattr(entry, "is_player", False):
+                return first_name(getattr(entry, "driver_name", ""))
+    return ""
+
+
+def is_critical_phrase(key: str) -> bool:
+    alert = FIXED_ALERTS.get(key)
+    return key in CRITICAL_KEYWORDS or (alert is not None and alert.priority == AlertPriority.CRITICAL)
+
+
+def _lower_first(text: str) -> str:
+    """Minuscula no comeco para a frase seguir o nome; sigla ("ABS") fica como esta."""
+    first_word = text.split(maxsplit=1)[0] if text.strip() else ""
+    if len(first_word) > 1 and first_word.isupper():
+        return text
+    return text[:1].lower() + text[1:]
+
+
 def phrase_versions(key: str, style: str = DEFAULT_STYLE) -> tuple[str, ...]:
     """Versoes de uma fala no estilo pedido; sem elas, as do parceiro e, por fim, a do serio."""
     by_style = PHRASES.get(key, {})
@@ -398,28 +599,77 @@ def phrase_versions(key: str, style: str = DEFAULT_STYLE) -> tuple[str, ...]:
 
 
 class PhraseBook:
-    """Sorteia a versao de cada fala sem repetir a ultima que foi marcada como dita."""
+    """Sorteia a versao de cada fala sem repetir a ultima que foi marcada como dita.
+
+    Guarda tambem o estilo do engenheiro e o primeiro nome do piloto: e daqui que as frases
+    fixas, o prompt da IA e a voz Gemini leem os dois.
+    """
 
     def __init__(self, style: str = DEFAULT_STYLE, rng: random.Random | None = None) -> None:
         self.style = style
+        # None: ninguem informou o piloto, e as frases saem sem tratamento. O app informa a cada
+        # leitura da telemetria, com "" quando nao ha nome; ai vale "piloto".
+        self._driver_name: str | None = None
+        # todo nome ja informado: o que vai para arquivo e limpo de todos, nao so do piloto de agora
+        self.known_names: set[str] = set()
         self._rng = rng or random.Random()
         self._last: dict[str, str] = {}
+        self._named_last = False
+
+    @property
+    def driver_name(self) -> str | None:
+        return self._driver_name
+
+    @driver_name.setter
+    def driver_name(self, name: str | None) -> None:
+        self._driver_name = name
+        if name:
+            self.known_names.add(name)
+
+    @property
+    def driver_call(self) -> str:
+        """Como chamar o piloto: o primeiro nome ou "piloto"."""
+        return self.driver_name or DRIVER_FALLBACK
 
     def pick(self, key: str) -> str:
         versions = phrase_versions(key, self.style)
         fresh = [v for v in versions if v != self._last.get(key)]
         return self._rng.choice(fresh or list(versions))
 
-    def mark(self, key: str, version: str) -> None:
+    def mark(self, key: str, version: str, named: bool = False) -> None:
+        """A fila aceitou: guarda a versao dita e se ela levou o nome (fala recusada nao conta)."""
         self._last[key] = version
+        self._named_last = named
+
+    def address(self, key: str, text: str) -> str:
+        """Poe o nome na frente de parte das falas: nunca no critico, no "serio" ou em duas seguidas.
+
+        So decide; quem entrega a fala avisa em `mark(..., named=)` se ela entrou na fila.
+        """
+        if self.driver_name is None or self.style == STYLE_SERIOUS or is_critical_phrase(key):
+            return text
+        if self._named_last or self._rng.random() >= NAME_CHANCE:
+            return text
+        call = self.driver_call
+        return f"{call[:1].upper()}{call[1:]}, {_lower_first(text)}"
 
     def say(self, key: str, enqueue: Callable[[str], bool], **fields: str) -> str:
         """Sorteia, preenche as lacunas e entrega a `enqueue`; so marca como dita se a fila aceitou."""
         version = self.pick(key)
-        text = version.format(**fields)
+        plain = version.format(**fields)
+        text = self.address(key, plain)
         if enqueue(text):
-            self.mark(key, version)
+            self.mark(key, version, named=text != plain)
         return text
 
 
 PHRASE_BOOK = PhraseBook()
+
+
+def scrub_driver_name(text: str) -> str:
+    """Troca o primeiro nome do piloto por "piloto" no que vai para arquivo (dado pessoal)."""
+    # Todos os nomes ja vistos (a fala pode ser gravada depois de a sessao cair) e com a grafia
+    # exata: sem isso, piloto "Max" trocaria o `max(a, b)` de um traceback.
+    for name in sorted(PHRASE_BOOK.known_names, key=len, reverse=True):
+        text = re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", DRIVER_FALLBACK, text)
+    return text

@@ -13,6 +13,8 @@ import traceback
 from types import TracebackType
 from urllib.parse import urlencode
 
+from src.audio.alerts import scrub_driver_name
+
 GITHUB_REPO_URL = "https://github.com/ErikPervious/apex-ai"
 GITHUB_NEW_ISSUE_URL = f"{GITHUB_REPO_URL}/issues/new"
 DISCORD_INVITE_URL = "https://discord.gg/dFawEuKMbr"
@@ -32,14 +34,15 @@ _ENV_KEY_RE = re.compile(r"((?:GEMINI|GROQ|OPENROUTER|XAI|OPENAI|CUSTOM_AI)_API_
 
 
 def sanitize_text(text: str) -> str:
-    """Remove nome de usuario local e possiveis chaves de API antes de gerar relatorios/URLs."""
+    """Remove nome de usuario local, primeiro nome do piloto e possiveis chaves de API antes de gerar relatorios/URLs."""
     # O nome real desta maquina primeiro: e o unico jeito de saber onde ele acaba no meio de uma frase
     own_name = re.escape(Path.home().name)
     clean = re.sub(_USERS_DIR + own_name + r"(?!\w)", r"\1<USER>", text, flags=re.IGNORECASE) if own_name else text
     clean = _USER_PATH_RE.sub(r"\1<USER>", clean)
     clean = _API_KEY_RE.sub("[REDACTED_KEY]", clean)
     clean = _ENV_KEY_RE.sub(r"\1[REDACTED]", clean)
-    return clean
+    # alertas/nome-fora-do-disco: o primeiro nome do piloto nao sai no relatorio
+    return scrub_driver_name(clean)
 
 
 def _extract_location(exc_tb: TracebackType | None) -> str:

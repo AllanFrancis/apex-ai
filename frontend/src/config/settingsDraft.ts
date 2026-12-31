@@ -37,6 +37,14 @@ export function onlyChanges(payload: Dict, base: Dict): Dict {
 /** Espera depois da última mudança em caixa, seletor, slider ou botão antes de gravar. */
 export const AUTOSAVE_DELAY_MS = 600;
 
+/** Estilos do engenheiro (`audio.engineer_style`); a mesma lista de `ENGINEER_STYLE_LABELS` no Python. */
+export const ENGINEER_STYLES = [
+  { value: 'serio', label: 'Sério' },
+  { value: 'parceiro', label: 'Parceiro' },
+  { value: 'resenha', label: 'Resenha' },
+] as const;
+export const DEFAULT_ENGINEER_STYLE = 'parceiro';
+
 export const DEFAULT_AI_PRIORITY = ['groq', 'gemini', 'openrouter', 'xai', 'openai', 'ollama'];
 
 /** Campo em que se digita: grava ao sair dele ou no Enter, nunca a cada tecla. */

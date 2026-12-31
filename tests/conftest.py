@@ -74,6 +74,18 @@ def _guarded_connect(self: socket.socket, address: Any) -> Any:
 
 
 @pytest.fixture(autouse=True)
+def _restore_engineer_persona() -> Iterator[None]:
+    """O estilo e o nome do piloto ficam em PHRASE_BOOK, que e unico: o app os muda ao abrir."""
+    from src.audio.alerts import PHRASE_BOOK
+
+    saved = (PHRASE_BOOK.style, PHRASE_BOOK.driver_name, PHRASE_BOOK._named_last)
+    known = set(PHRASE_BOOK.known_names)
+    yield
+    PHRASE_BOOK.style, PHRASE_BOOK.driver_name, PHRASE_BOOK._named_last = saved
+    PHRASE_BOOK.known_names = known
+
+
+@pytest.fixture(autouse=True)
 def _isolate_credentials_and_network(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     saved = {name: value for name, value in os.environ.items() if _KEY_RE.fullmatch(name)}
     for name in saved:

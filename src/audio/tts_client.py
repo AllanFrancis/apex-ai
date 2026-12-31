@@ -20,7 +20,14 @@ import wave
 
 from dotenv import load_dotenv
 
-from src.audio.alerts import FIXED_ALERTS
+from src.audio.alerts import (
+    FIXED_ALERTS,
+    PHRASE_BOOK,
+    STYLE_BANTER,
+    STYLE_PARTNER,
+    STYLE_SERIOUS,
+    normalize_style,
+)
 from src.audio.model_paths import (
     DEFAULT_PIPER_VOICE,
     configure_espeak_data_env,
@@ -211,6 +218,25 @@ DEFAULT_STYLE_INSTRUCTION = (
     "de engenheiro de corrida falando pelo rádio de equipe com o piloto na pista. "
     "Sem teatralidade exagerada, ritmo natural de rádio de corrida:"
 )
+# Instrucao da voz Gemini por estilo do engenheiro; o "serio" guarda a de antes.
+STYLE_INSTRUCTIONS: dict[str, str] = {
+    STYLE_SERIOUS: DEFAULT_STYLE_INSTRUCTION,
+    STYLE_PARTNER: (
+        "Fale em Português do Brasil com voz firme, ágil e clara, em tom próximo e descontraído "
+        "de engenheiro de corrida parceiro do piloto, falando pelo rádio de equipe com ele na pista. "
+        "Sem teatralidade exagerada, ritmo natural de rádio de corrida:"
+    ),
+    STYLE_BANTER: (
+        "Fale em Português do Brasil com voz ágil e clara, em tom solto, animado e bem-humorado "
+        "de engenheiro de corrida amigo do piloto, falando pelo rádio de equipe com ele na pista. "
+        "Sem gritar e sem teatralidade exagerada, ritmo natural de rádio de corrida:"
+    ),
+}
+
+
+def gemini_style_instruction(style: str | None = None) -> str:
+    """Instrucao de estilo da voz Gemini para o estilo pedido ou, sem ele, o do engenheiro agora."""
+    return STYLE_INSTRUCTIONS[normalize_style(style if style is not None else PHRASE_BOOK.style)]
 
 
 class BaseTTSClient(ABC):
@@ -435,7 +461,7 @@ class GeminiTTSClient(BaseTTSClient):
         model: str = "gemini-2.5-flash-preview-tts",
         voice_name: str = "Orus",
         sample_rate: int = 24000,
-        style_instruction: str = DEFAULT_STYLE_INSTRUCTION,
+        style_instruction: str | None = None,
     ) -> None:
         super().__init__(voice_name=voice_name, sample_rate=sample_rate)
         load_dotenv()
@@ -482,7 +508,8 @@ class GeminiTTSClient(BaseTTSClient):
         )
 
     def _format_prompt(self, text: str) -> str:
-        return f"{self.style_instruction}\n\n{text.strip()}"
+        # sem instrucao propria, vale a do estilo do engenheiro no momento da fala
+        return f"{self.style_instruction or gemini_style_instruction()}\n\n{text.strip()}"
 
     @staticmethod
     def _extract_audio_bytes(response) -> bytes:

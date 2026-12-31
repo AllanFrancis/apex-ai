@@ -433,14 +433,15 @@ class AudioPlayer:
             return enqueue(text)
         version = PHRASE_BOOK.pick(alert.alert_id)
         try:
-            spoken = version.format(**(fields or {}))
+            plain = version.format(**(fields or {}))
         except (KeyError, IndexError):
             # sem o dado da lacuna vale a frase inteira do catalogo, como antes de haver versoes;
             # a regra de combustivel sempre manda a autonomia
             return enqueue(alert.text)
+        spoken = PHRASE_BOOK.address(alert.alert_id, plain)
         accepted = enqueue(spoken)
         if accepted:
-            PHRASE_BOOK.mark(alert.alert_id, version)
+            PHRASE_BOOK.mark(alert.alert_id, version, named=spoken != plain)
         return accepted
 
     def enqueue_wav(

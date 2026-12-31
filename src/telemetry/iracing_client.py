@@ -18,6 +18,7 @@ from src.telemetry.irating_calc import (
     parse_license_compact,
     resolve_country_iso,
 )
+from src.telemetry.session_store import compose_track_name
 from src.telemetry.state import (
     LAP_START_MAX_PCT,
     CarDiagnosticsState,
@@ -340,7 +341,8 @@ class IRacingClient(TelemetryClient):
         weekend_info = self._get("WeekendInfo") or {}
         session_info = self._get("SessionInfo") or {}
 
-        self._track_name = str(weekend_info.get("TrackDisplayName") or weekend_info.get("TrackName") or "Unknown")
+        display_name = str(weekend_info.get("TrackDisplayName") or weekend_info.get("TrackName") or "Unknown")
+        self._track_name = compose_track_name(display_name, weekend_info.get("TrackConfigName"))
         self._pit_speed_limit_kph = parse_pit_speed_limit_kph(weekend_info.get("TrackPitSpeedLimit"))
         raw_rubber = (weekend_info.get("WeekendOptions") or {}).get("TrackRubberState") or None
         self._track_rubber_state = str(raw_rubber).strip() if raw_rubber else None

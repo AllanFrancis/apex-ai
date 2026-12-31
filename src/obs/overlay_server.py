@@ -1047,7 +1047,8 @@ const cv = document.getElementById('c'), ctx = cv.getContext('2d');
 let trackPts = [], lastTrack = '', isPreset = false, lastFetchTs = 0;
 async function ensureMap(trackName) {{
   const now = Date.now();
-  const need = trackName !== lastTrack || trackPts.length < 20 || isPreset;
+  // O mapa gravado na 1a volta substitui o desenho provisorio: confere de novo a cada 30 s
+  const need = trackName !== lastTrack || trackPts.length < 20 || isPreset || (now - lastFetchTs) > 30000;
   if (!need || (now - lastFetchTs) < 1500) return;
   lastFetchTs = now;
   lastTrack = trackName || '';

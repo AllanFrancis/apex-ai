@@ -8,7 +8,7 @@ from pathlib import Path
 import threading
 from typing import Any
 
-from src.telemetry.session_store import slugify
+from src.telemetry.session_store import slugify, split_track_name, track_slug
 from src.telemetry.state import RaceState
 from src.version import get_user_data_dir
 
@@ -195,8 +195,9 @@ _PRESET_CATALOG = _build_preset_catalog()
 
 
 def find_track_preset(track_name: str) -> list[tuple[float, float]] | None:
-    low = (track_name or "").lower()
-    slug = slugify(track_name or "")
+    base = split_track_name(track_name)[0]  # palavra do tracado nao pode casar com o nome de outra pista
+    low = base.lower()
+    slug = slugify(base)
     for keywords, pts in _PRESET_CATALOG:
         if any(k in low or slugify(k) in slug for k in keywords):
             return list(pts)
@@ -313,32 +314,20 @@ class TrackMapBuilder:
             return max(0, min(99, int(round(self._covered_pct * 100.0))))
 
     def get_pit_loss_sec(self, track_name: str) -> float:
-        slug = slugify(track_name or "unknown")
+        slug = track_slug(track_name or "unknown")
         with self._lock:
             return self._measured_pit_loss.get(slug, self._default_pit_loss_sec)
 
     def get_map(self, track_name: str) -> TrackMapData | None:
-        slug = slugify(track_name or "unknown")
+        slug = track_slug(track_name or "unknown")
         with self._lock:
             if slug in self._maps_cache:
                 return self._maps_cache[slug]
 
-            fpath = self.cache_dir / f"{slug}.json"
-            if fpath.is_file():
-                try:
-                    raw = json.loads(fpath.read_text(encoding="utf-8"))
-                    pts = [(float(p[0]), float(p[1])) for p in raw.get("points", []) if len(p) == 2]
-                    if len(pts) >= 50 and all(math.isfinite(x) and math.isfinite(y) for x, y in pts):
-                        data = TrackMapData(
-                            track_name=str(raw.get("track_name") or track_name),
-                            track_slug=slug,
-                            points=pts,
-                            is_preset=False,
-                        )
-                        self._maps_cache[slug] = data
-                        return data
-                except Exception:
-                    pass
+            data = self._load_saved_map(slug, track_name)
+            if data is not None:
+                self._maps_cache[slug] = data
+                return data
 
             preset_pts = find_track_preset(track_name)
             if preset_pts is not None:
@@ -350,6 +339,22 @@ class TrackMapBuilder:
                 )
             return None
 
+    def _load_saved_map(self, slug: str, track_name: str) -> TrackMapData | None:
+        """Mapa gravado deste tracado ou, na falta dele, o da pista de quando o app nao lia o tracado."""
+        base, layout = split_track_name(track_name)
+        for file_slug in (slug, track_slug(base)) if layout else (slug,):
+            try:
+                raw = json.loads((self.cache_dir / f"{file_slug}.json").read_text(encoding="utf-8"))
+                if file_slug != slug and "layout" in raw:
+                    continue  # gravado ja sabendo o tracado: e de outro
+                pts = [(float(p[0]), float(p[1])) for p in raw.get("points", []) if len(p) == 2]
+            except (OSError, ValueError, TypeError, AttributeError, KeyError):
+                continue
+            if len(pts) >= 50 and all(math.isfinite(x) and math.isfinite(y) for x, y in pts):
+                # O mapa antigo pode ser de outro tracado: vale como desenho pronto, que a primeira volta substitui
+                return TrackMapData(track_name=track_name, track_slug=slug, points=pts, is_preset=file_slug != slug)
+        return None
+
     def _save_map(self, data: TrackMapData) -> None:
         self._maps_cache[data.track_slug] = data
         try:
@@ -359,6 +364,7 @@ class TrackMapBuilder:
             payload = {
                 "track_name": data.track_name,
                 "track_slug": data.track_slug,
+                "layout": split_track_name(data.track_name)[1],
                 "points": [[round(x, 4), round(y, 4)] for x, y in data.points],
             }
             tmp_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -371,7 +377,7 @@ class TrackMapBuilder:
         if not state.connected or not state.track_name or state.track_name == "Unknown":
             return None
 
-        slug = slugify(state.track_name)
+        slug = track_slug(state.track_name)
         with self._lock:
             if slug != self._active_track_slug:
                 self._active_track_slug = slug

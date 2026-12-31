@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -21,6 +22,36 @@ def slugify(text: str, max_len: int = 48) -> str:
     ascii_txt = "".join(ch for ch in nfkd if not unicodedata.combining(ch))
     slug = re.sub(r"[^a-z0-9]+", "_", ascii_txt).strip("_")
     return (slug[:max_len].strip("_")) or "unknown"
+
+
+logger = logging.getLogger(__name__)
+
+_LAYOUT_SEP = " · "
+_MAX_SESSIONS = 100
+
+
+def _write_json(path: Path, data: dict[str, Any]) -> None:
+    tmp_path = path.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp_path, path)
+
+
+def compose_track_name(display_name: str, config_name: Any) -> str:
+    """Nome que identifica a pista no app inteiro: a SDK da o tracado em um campo separado."""
+    layout = str(config_name or "").strip()
+    return f"{display_name}{_LAYOUT_SEP}{layout}" if layout else display_name
+
+
+def split_track_name(track_name: str) -> tuple[str, str]:
+    """(pista, tracado); o tracado e vazio quando a pista so tem um."""
+    base, _, layout = (track_name or "").partition(_LAYOUT_SEP)
+    return base, layout
+
+
+def track_slug(track_name: str) -> str:
+    """Slug da pista com o tracado. Cada parte tem o proprio corte: nome longo nao pode engolir o tracado."""
+    base, layout = split_track_name(track_name)
+    return f"{slugify(base)}_{slugify(layout)}" if layout else slugify(base)
 
 
 class SessionStore:
@@ -48,7 +79,26 @@ class SessionStore:
         return self.mock_dir if environment == "mock" else self.base_dir
 
     def car_track_dir(self, car_name: str, track_name: str, environment: str = "offline") -> Path:
-        return self._root_for(environment) / slugify(car_name) / slugify(track_name)
+        folder = self._root_for(environment) / slugify(car_name) / track_slug(track_name)
+        if split_track_name(track_name)[1] and not folder.exists():
+            self._adopt_legacy_history(folder, track_name)
+        return folder
+
+    @staticmethod
+    def _adopt_legacy_history(folder: Path, track_name: str) -> None:
+        """Passa para este tracado o historico do carro gravado quando o app so conhecia o nome da pista."""
+        legacy = folder.parent / track_slug(split_track_name(track_name)[0])
+        try:
+            profile = json.loads((legacy / "profile.json").read_text(encoding="utf-8"))
+            if not isinstance(profile, dict) or "layout" in profile:
+                return  # gravado ja sabendo o tracado: e o historico de outro
+            os.replace(legacy, folder)
+            profile["track"], profile["layout"] = track_name, split_track_name(track_name)[1]
+            _write_json(folder / "profile.json", profile)
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError):
+            logger.warning("Nao consegui passar o historico antigo de %s para o tracado atual.", legacy.name, exc_info=True)
 
     def env_dir(self, car_name: str, track_name: str, environment: str) -> Path:
         env = environment if environment in VALID_ENVS else "offline"
@@ -127,6 +177,7 @@ class SessionStore:
         profile = self.load_profile(car_name, track_name, env)
         profile["car"] = car_name
         profile["track"] = track_name
+        profile["layout"] = split_track_name(track_name)[1]
         profile["updated_at"] = datetime.now().isoformat(timespec="seconds")
 
         clean_laps = [l for l in laps if l.get("clean") and l.get("lap_time_sec")]
@@ -172,15 +223,22 @@ class SessionStore:
         sessions = [s for s in profile.get("sessions", []) if s.get("file") != rel_key]
         sessions.append(session_entry)
         sessions.sort(key=lambda s: s.get("date", ""))
-        profile["sessions"] = sessions[-100:]
+        profile["sessions"] = sessions[-_MAX_SESSIONS:]
+        # O recorde sobrevive a sessao que sai da lista
+        archived = profile.setdefault("archived_best_sec", {})
+        for old in sessions[:-_MAX_SESSIONS]:
+            if old.get("best_lap_sec"):
+                old_env = str(old.get("environment") or "offline")
+                archived[old_env] = min(float(old["best_lap_sec"]), archived.get(old_env) or float("inf"))
 
         buckets = profile.setdefault("buckets", {})
         for b_name in ("online_official", "online_unofficial", "offline"):
             b_sessions = [s for s in profile["sessions"] if s.get("environment") == b_name]
             if not b_sessions:
-                buckets[b_name] = self._empty_bucket()
+                buckets[b_name] = {**self._empty_bucket(), "best_lap_sec": archived.get(b_name)}
                 continue
             b_bests = [s["best_lap_sec"] for s in b_sessions if s.get("best_lap_sec")]
+            b_bests += [archived[b_name]] if archived.get(b_name) else []
             b_avgs = [s["avg_clean_lap_sec"] for s in b_sessions if s.get("avg_clean_lap_sec")]
             b_abs = [s["avg_abs_pct"] for s in b_sessions if s.get("avg_abs_pct") is not None]
             b_fuel = [s["avg_fuel_per_lap_l"] for s in b_sessions if s.get("avg_fuel_per_lap_l")]
@@ -209,9 +267,7 @@ class SessionStore:
         if corner_summary:
             profile["latest_corner_summary"] = corner_summary
 
-        tmp_path = p_path.with_suffix(".json.tmp")
-        tmp_path.write_text(json.dumps(profile, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp_path, p_path)
+        _write_json(p_path, profile)
         return p_path
 
     def get_recent_avg_fuel(self, car_name: str, track_name: str, environment: str) -> float | None:
@@ -240,14 +296,13 @@ class SessionStore:
         if state.session_environment != "mock" and "Unknown" not in (state.car_name, state.track_name):
             profile = self.load_profile(state.car_name, state.track_name, state.session_environment)
             current_key = f"{session_file.parent.name}/{session_file.name}" if session_file is not None else None
-            previous = min(
-                (
-                    float(s["best_lap_sec"])
-                    for s in profile.get("sessions", [])
-                    if s.get("best_lap_sec") and s.get("file") != current_key
-                ),
-                default=None,
-            )
+            saved = [
+                float(s["best_lap_sec"])
+                for s in profile.get("sessions", [])
+                if s.get("best_lap_sec") and s.get("file") != current_key
+            ]
+            saved += [float(t) for t in (profile.get("archived_best_sec") or {}).values()]
+            previous = min(saved, default=None)
 
         record = min((t for t in (previous, session_best) if t), default=None)
         if last is None and record is None:

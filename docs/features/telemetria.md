@@ -15,18 +15,20 @@
 - **sinal-do-gap** — `gap_to_player_sec` positivo é carro à frente; negativo, atrás. Em corrida multiclasse, líder, intervalo e rivais da frente e de trás são da mesma classe. Fora de corrida, os gaps da tabela são diferença entre melhores voltas, não distância na pista.
 - **ultima-volta-apos-bandeirada** — A bandeirada sai quando o líder cruza, então a volta em andamento segue gravada até o piloto cruzar a linha; a de resfriamento não é gravada. Se houver salto de posição na pista (guincho, box), a volta é descartada. A posição final guarda o último valor acima de 0, e o resultado é regravado quando muda, no máximo a cada 2 s.
 - **volta-limpa** — Volta limpa cobre a pista inteira, sem pit, sem saída de pista e sem salto de posição (mais de 2% para trás ou 8% para a frente). Com 2 voltas limpas ou mais, tempo abaixo de 65% da mediana delas também a invalida. Só volta limpa entra em recorde e ritmo médio do histórico.
-- **recorde** — O recorde é o menor tempo entre a melhor volta da sessão ao vivo e as sessões salvas do carro naquela pista, em qualquer ambiente. O arquivo da sessão em andamento fica fora do "recorde anterior". No modo simulado, sessões salvas não contam.
-- **historico-separado** — O histórico é por carro e pista, com estatísticas próprias para online oficial, online não oficial e offline. Oficial exige `SubSessionID` maior que 0 e `Official` igual a 1. Sessão simulada vai para `cache/mock_sessions`, nunca para o histórico real.
+- **recorde** — O recorde é o menor tempo entre a melhor volta da sessão ao vivo e as sessões salvas do carro naquele traçado, em qualquer ambiente, inclusive as que já saíram da lista das 100 guardadas. O arquivo da sessão em andamento fica fora do "recorde anterior". No modo simulado, sessões salvas não contam. (SPEC-20261231-1405)
+- **historico-separado** — O histórico é por carro, pista e traçado, com estatísticas próprias para online oficial, online não oficial e offline. Oficial exige `SubSessionID` maior que 0 e `Official` igual a 1. Sessão simulada vai para `cache/mock_sessions`, nunca para o histórico real. (SPEC-20261231-1405)
 - **sessao-nova** — Trocar carro, pista, tipo de sessão ou subsessão começa arquivo e lista de voltas novos. As curvas aprendidas só se perdem ao trocar carro ou pista, ou ao desconectar.
 - **coach-referencia** — O padrão de cada curva é a mediana das últimas 5 passagens sem saída de pista. Ficam fora a volta 1 da corrida e a passagem mais de 35% mais lenta que a melhor da curva.
 - **coach-aviso** — O coach só fala com 2 passagens de referência ou mais, a cada 50 s no mínimo e nunca da mesma curva duas vezes seguidas; volta 1, bandeira amarela e caution o calam. Anuncia ganho de 0,30 a 1,5 s (ou desde 0,15 s, se a saída foi 6 km/h mais rápida) e perda de 0,48 a 3 s, exceto perda com o rival da frente a menos de 1 s.
 - **sdk-congelada** — `SessionTick` parado por 2 s conta como simulador fechado: desconecta e zera o que foi acumulado na sessão. A nova tentativa de conexão respeita 2 s de intervalo.
-- **mapa-da-pista** — O traçado real é gravado ao cobrir 98,5% de uma volta contínua, fica em disco e substitui o desenho pronto; depois disso não é regravado. Entrar no pit ou sair do carro descarta a gravação parcial. O modo simulado nunca grava mapa.
+- **mapa-da-pista** — O traçado real é gravado ao cobrir 98,5% de uma volta contínua, fica em disco e substitui o desenho pronto; depois disso não é regravado. Mapa antigo, gravado sem saber o traçado, só serve de desenho provisório até a primeira volta completa em cada um. Entrar no pit ou sair do carro descarta a gravação parcial. O modo simulado nunca grava mapa. (SPEC-20261231-1405)
 - **perda-no-box** — A projeção de saída do box usa 24 s de perda até medir uma parada real, já descontado o tempo de pista. Só vale medida entre 10 e 90 s, de quem entrou no pit road andando; ela se perde ao fechar o app.
 - **modo-economia** — No Modo Economia a leitura cai para no máximo 30 Hz e nenhuma volta é gravada: não há coach, recorde novo nem histórico de consumo. Mapa e perda no box continuam sendo medidos.
 - **irating-por-classe** — O ganho ou perda estimado de iRating é calculado dentro de cada classe, pela posição ao vivo, e o SOF é o da classe do piloto. Piloto sem iRating fica fora das duas contas.
 - **modo-auto** — `auto` tenta o iRacing uma vez, na abertura; se falhar, fica no modo simulado até fechar o app. O modo `iracing` espera o simulador e nunca cai no simulado.
 - **consumo-salvo-sem-caution** — No consumo salvo da sessão também não entra volta com caution, aquecimento ou apresentação, nem a que começou a ser gravada depois de 2% da pista; a volta segue no relatório, sem consumo. A última volta, feita já com a bandeirada, conta. (SPEC-20261231-1400)
+- **pista-com-tracado** — O nome da pista leva o traçado, "<pista> · <traçado>" (`TrackDisplayName` e `TrackConfigName`); pista sem traçado fica só com o nome. Recorde, consumo salvo, perda no box e mapa seguem esse nome, então cada traçado tem os seus. (SPEC-20261231-1405)
+- **historico-antigo-herdado** — O histórico gravado antes de o app ler o traçado passa inteiro, carro por carro, para o primeiro traçado daquela pista em que o piloto entrar com o carro; o que já foi gravado sabendo o traçado, mesmo em pista sem traçado, nunca é herdado. (SPEC-20261231-1405)
 
 ## Decisões arquiteturais ativas
 
@@ -36,6 +38,9 @@
 - **gap-por-tempo-estimado** — Os gaps usam `CarIdxEstTime` e só caem para a distância quando ele falta. Em curva lenta, a distância na pista erra o tempo.
 - **marca-de-volta-parcial** — Volta parcial é a vista pela primeira vez depois de 2% da pista (`LAP_START_MAX_PCT`), porque a SDK só entrega alguns ticks junto à linha; o preço é um erro de até 2% no consumo dessa volta. (SPEC-20261231-1400)
 - **relogio-so-depois-da-largada** — O tempo restante só encurta corrida com limite de voltas em `SessionState` 4, porque antes disso não se sabe se o relógio conta a espera da largada; errar ali faria o Auto-Fuel largar com pouco combustível. (SPEC-20261231-1400)
+- **tracado-no-nome-da-pista** — O traçado entra no próprio `track_name`, separado por " · ", em vez de um campo novo; assim tudo o que já separa por pista separa por traçado, e o preço é um nome mais longo nas telas. (SPEC-20261231-1405)
+- **heranca-do-historico** — O usuário escolheu passar o histórico antigo ao primeiro traçado rodado em vez de começar do zero; se ele já misturava dois traçados, a mistura fica nesse primeiro. (SPEC-20261231-1405)
+- **mapa-antigo-provisorio** — O mapa antigo não é herdado como o histórico porque nunca seria regravado; ele vale de desenho até a primeira volta completa, que custa só um minuto ao piloto. (SPEC-20261231-1405)
 
 ## Gotchas
 
@@ -49,5 +54,7 @@
 - **falha-ao-salvar-e-silenciosa** — Erro ao gravar o relatório da sessão ou o mapa é engolido sem log.
 - **tempo-esgotado-com-dois-limites** — Quando o tempo chega a 0 numa corrida com os dois limites, a conta volta ao limite de voltas, porque 0 pode ser só ausência de limite de tempo; na última volta a autonomia pode parecer menor que o necessário. (SPEC-20261231-1400)
 - **sessoes-salvas-com-caution** — Sessões gravadas antes desta mudança seguem com caution na média salva; elas saem da conta conforme entram cinco sessões novas do mesmo carro e pista. (SPEC-20261231-1400)
+- **marca-layout** — A chave `layout` em `profile.json` e no arquivo do mapa, mesmo vazia, diz que ele foi gravado sabendo o traçado; sem ela o app o trata como antigo e o entrega a outro traçado. (SPEC-20261231-1405)
+- **tracado-nao-visto-na-sdk** — Os arquivos salvos mostram que `TrackDisplayName` não traz o traçado, mas o texto real de `TrackConfigName` ainda não foi conferido com o simulador aberto. (SPEC-20261231-1405)
 
 ## Alternativas consideradas e rejeitadas

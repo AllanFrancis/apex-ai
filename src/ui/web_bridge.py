@@ -270,7 +270,7 @@ class WebUIBridge:
         self._open_allinone_cb: Callable[[str], bool] | None = None
         self._sessions_cache: dict[str, dict[str, Any]] = {}
         self._obs_specs_cache: tuple[int, list[dict[str, Any]]] | None = None
-        self._track_map_cache: tuple[str, int, list[list[float]]] | None = None
+        self._track_map_cache: tuple[str, list[tuple[float, float]], list[list[float]]] | None = None
         self._help_audio_cache: OrderedDict[tuple[str, str, str, bool], bytes] = OrderedDict()
         self._help_audio_lock = threading.Lock()
 
@@ -388,12 +388,12 @@ class WebUIBridge:
             if (
                 self._track_map_cache is not None
                 and self._track_map_cache[0] == s.track_name
-                and self._track_map_cache[1] == len(track_pts)
+                and self._track_map_cache[1] == track_pts
             ):
                 track_pts_payload = self._track_map_cache[2]
             else:
                 track_pts_payload = [[round(x, 4), round(y, 4)] for x, y in track_pts]
-                self._track_map_cache = (s.track_name, len(track_pts), track_pts_payload)
+                self._track_map_cache = (s.track_name, track_pts, track_pts_payload)
 
         obs_port = int(self.app.obs_server.port)
         if self._obs_specs_cache is not None and self._obs_specs_cache[0] == obs_port:

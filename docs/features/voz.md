@@ -22,10 +22,14 @@
 - **troca-de-voz-na-pista** — Trocar de voz por comando só aceita voz já instalada e nunca baixa modelo; pela interface o app baixa, um download por vez e só das quatro vozes Piper da lista oficial.
 - **limites-de-velocidade** — Por comando de voz, a velocidade fica entre 0,75x e 1,65x na Piper e entre -25% e +65% na Edge; pelas configurações, a Piper aceita de 0,6x a 2,0x e a Edge não tem limite conferido.
 - **volume-e-mudo** — O volume vai de 0 a 100 e fica salvo; reativar o som volta ao último volume diferente de zero, nunca abaixo de 10%, e com volume zero as falas saem da fila sem som.
-- **modelos-em-espera** — Com o simulador desconectado por 45 s (`performance.auto_unload_standby_sec`, mínimo de 5 s), os modelos de voz e o cache de falas saem da memória, exceto se o engenheiro estiver falando; ao conectar, eles voltam a ser carregados.
+- **modelos-em-espera** — Com o simulador desconectado por 45 s (`performance.auto_unload_standby_sec`, mínimo de 5 s), os modelos de voz, inclusive a Piper de reserva, e o cache de falas saem da memória, exceto se o engenheiro estiver falando; ao conectar, eles voltam a ser carregados. (SPEC-20261231-1409)
 - **voz-no-modo-economia** — O modo economia troca a transcrição para o Google e a voz para a Edge (se instalada), e ao sair restaura os provedores que estavam em uso.
 - **atalho-combinado** — No Push-to-Talk com vários botões, a gravação começa com todos apertados e termina ao soltar qualquer um; o monitor só funciona com a voz ligada, atalho definido e modo `ptt` ou `both`.
 - **microfone-reconecta** — Se o microfone falha, a escuta tenta de novo sem desistir, com espera de 1,5 s que cresce até 10 s; havendo microfone escolhido, as tentativas alternam entre ele e o padrão do Windows.
+- **fala-sem-picote** — No dispositivo padrão, os blocos de uma fala que já chegaram tocam juntos, sem silêncio entre eles; a fala da Edge toca inteira de uma vez, e interromper continua cortando na hora. (SPEC-20261231-1409)
+- **reserva-sem-internet** — Se a voz online (Edge ou Gemini) falha ou não devolve áudio antes de começar a tocar, a mesma fala sai numa voz Piper instalada, a escolhida pelo usuário ou a primeira do catálogo em português do Brasil; sem nenhuma instalada, a fala se perde e o erro vai para o log (suposto). (SPEC-20261231-1409)
+- **pausa-da-voz-online** — Depois de uma falha da voz online, as falas dos 30 s seguintes vão direto para a Piper de reserva, para um alerta não esperar outro tempo esgotado; passado esse prazo, a voz online é tentada de novo (suposto). (SPEC-20261231-1409)
+- **limite-da-voz-gemini** — A voz Gemini desiste depois de 10,5 s sem receber dados, em vez de esperar para sempre (suposto). (SPEC-20261231-1409)
 
 ## Decisões arquiteturais ativas
 
@@ -35,6 +39,7 @@
 - **validade-da-fala** — Um item pode ter idade máxima (`max_age_sec`), conferida só ao sair da fila; a dica de curva usa 2,5 s para não falar de uma curva que já passou.
 - **portaudio-em-serie** — Abrir e fechar streams e consultar dispositivos passa pelo `PORTAUDIO_LOCK`, dividido entre player e escuta, porque o PortAudio não aceita isso em paralelo no Windows.
 - **atalho-sem-duplicata** — Um mesmo aperto pode chegar por XInput, WinMM e Raw Input HID; a captura do atalho fica com um só, nessa ordem de preferência, e usa HID para os botões acima de 32, que o WinMM não enxerga.
+- **reserva-local-na-falha** — a reserva da voz online é só a Piper, criada na primeira falha e guardada até o app ficar ocioso; perde-se a voz escolhida por pelo menos 30 s, em troca de o alerta não esperar outro tempo esgotado. (SPEC-20261231-1409)
 
 ## Gotchas
 
@@ -49,9 +54,11 @@
 - **microfone-reserva-fica** — Se a reconexão funcionou no microfone padrão, a escuta segue nele até a próxima falha ou reinício, mesmo que o escolhido volte.
 - **esc-cancela-captura** — Esc cancela a captura do atalho; por isso não pode ser escolhido como tecla de Push-to-Talk por ela.
 - **ajuda-usa-critical** — Os exemplos da tela de ajuda entram na fila como CRITICAL. Se estiverem esperando, sobrevivem a uma interrupção.
+- **folga-do-winmm** — cada chamada ao `PlaySoundW` termina com 80 ms de folga para o dispositivo esvaziar; repartir uma fala em blocos pequenos transforma essa folga em silêncio audível. (SPEC-20261231-1409)
 
 ## Alternativas consideradas e rejeitadas
 
 - **winsound-sincrono** — Só devolve o controle no fim do áudio, e nem `PlaySound(None)` o interrompe; o módulo também não aceita `SND_MEMORY` com `SND_ASYNC`.
 - **directsound-como-padrao** — Perdia áudio no dispositivo padrão do Windows; foi trocado pela reprodução nativa.
 - **reusar-conexao-da-edge** — A Microsoft encerra as conexões, e reusá-las causava picos de 3 a 7 s por tempo esgotado; cada fala abre uma nova e só o DNS fica em cache por 5 minutos.
+- **encurtar-a-folga-do-winmm** — tirar os 80 ms cortaria o fim das frases, porque o WinMM não avisa quando o dispositivo terminou. (SPEC-20261231-1409)

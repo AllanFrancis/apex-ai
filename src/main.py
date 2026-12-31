@@ -40,6 +40,7 @@ from src.audio.tts_client import (
     PiperTTSClient,
     VOICE_CATALOG,
     _is_edge_runtime_available,
+    create_offline_backup_tts,
     create_tts_client,
     list_voice_catalog,
 )
@@ -250,6 +251,7 @@ class RaceEngineerApp:
             dry_run=dry_run_audio,
             on_play_callback=self._on_radio_play,
             volume=float(audio_cfg.get("volume", 100)) / 100.0,
+            backup_tts_factory=lambda: create_offline_backup_tts(self.settings),
         )
 
         merged_rules = dict(DEFAULT_ENABLED_RULES)
@@ -897,6 +899,7 @@ class RaceEngineerApp:
         if hasattr(tts, "unload") and not self.audio.is_speaking:
             try:
                 freed = bool(tts.unload()) or freed
+                freed = self.audio.unload_backup_tts() or freed
             except Exception:
                 pass
         voice = self.voice

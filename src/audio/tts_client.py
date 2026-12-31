@@ -184,6 +184,8 @@ except ImportError:  # pragma: no cover
     aiohttp = None
 
 
+_GEMINI_TTS_TIMEOUT_MS = 10500  # o padrao do SDK e esperar para sempre
+
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
 
@@ -386,10 +388,10 @@ class EdgeTTSClient(BaseTTSClient):
         return pcm
 
     def stream_pcm(self, text: str) -> Iterator[bytes]:
+        # O audio ja chega inteiro: reparti-lo so criaria pausas entre os blocos no WinMM.
         pcm = self.synthesize_pcm(text)
-        chunk_size = self.sample_rate * 2 // 5  # blocos de ~200 ms
-        for i in range(0, len(pcm), chunk_size):
-            yield pcm[i : i + chunk_size]
+        if pcm:
+            yield pcm
 
 
 class GeminiTTSClient(BaseTTSClient):
@@ -420,7 +422,7 @@ class GeminiTTSClient(BaseTTSClient):
 
     def _get_client(self):
         try:
-            genai_mod, _types_mod = _import_genai()
+            genai_mod, types_mod = _import_genai()
         except ImportError as exc:
             raise RuntimeError("Pacote 'google-genai' nao instalado. Rode: pip install google-genai") from exc
         if not self.is_configured:
@@ -428,7 +430,10 @@ class GeminiTTSClient(BaseTTSClient):
                 "GEMINI_API_KEY nao configurada. Copie .env.example para .env e informe sua chave."
             )
         if self._client is None:
-            self._client = genai_mod.Client(api_key=self._api_key)
+            self._client = genai_mod.Client(
+                api_key=self._api_key,
+                http_options=types_mod.HttpOptions(timeout=_GEMINI_TTS_TIMEOUT_MS),
+            )
         return self._client
 
     def _build_config(self):
@@ -778,6 +783,18 @@ def create_tts_client(settings: dict[str, Any] | None = None, provider: str | No
         rate=str(audio_cfg.get("edge_rate", "+18%")),
         sample_rate=sample_rate,
     )
+
+
+def create_offline_backup_tts(settings: dict[str, Any] | None = None) -> PiperTTSClient | None:
+    """Piper instalada que assume a fala quando a voz online falha; None se nao houver nenhuma."""
+    audio_cfg = (settings or {}).get("audio", {})
+    voices = [str(audio_cfg.get("piper_voice") or DEFAULT_PIPER_VOICE)]
+    voices += [str(v["voice"]) for v in VOICE_CATALOG if v["provider"] == "piper" and v["lang"] == "pt-BR"]
+    for voice in dict.fromkeys(voices):
+        client = PiperTTSClient(voice_name=voice, speed=float(audio_cfg.get("piper_speed", 1.18)))
+        if client.is_configured:
+            return client
+    return None
 
 
 def main() -> None:

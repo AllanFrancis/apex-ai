@@ -17,7 +17,7 @@ import numpy as np
 
 from src.audio.alerts import AlertPriority, FIXED_ALERTS
 from src.audio.radio_fx import apply_radio_filter, make_squelch_click
-from src.audio.tts_client import BaseTTSClient
+from src.audio.tts_client import BaseTTSClient, PiperTTSClient
 
 try:
     import sounddevice as sd
@@ -32,6 +32,7 @@ except ImportError:  # pragma: no cover
 logger = logging.getLogger(__name__)
 
 # PortAudio nao e thread-safe para abrir/fechar streams e consultar dispositivos em paralelo no Windows.
+ONLINE_VOICE_RETRY_SEC = 30.0  # depois de uma falha, quanto tempo falar pela reserva sem tentar a rede
 PORTAUDIO_LOCK = threading.Lock()
 
 
@@ -67,12 +68,16 @@ class AudioPlayer:
         dry_run: bool = False,
         on_play_callback: Callable[[str, str], None] | None = None,
         volume: float = 1.0,
+        backup_tts_factory: Callable[[], PiperTTSClient | None] | None = None,
     ) -> None:
         self.output_device = output_device
         self.sample_rate = sample_rate
         self.global_cooldown_sec = max(0.0, global_cooldown_sec)
         self.cache_dir = cache_dir
         self.tts_client = tts_client
+        self._backup_tts_factory = backup_tts_factory
+        self._backup_tts: PiperTTSClient | None = None
+        self._online_voice_retry_at: float = 0.0
         self.radio_filter = radio_filter
         self.dry_run = dry_run
         self.on_play_callback = on_play_callback
@@ -495,11 +500,8 @@ class AudioPlayer:
                     pass
             self._play_pcm_bytes(item.pcm_bytes, item.sample_rate, cancel_ev=cancel_ev)
         elif item.kind == "tts_stream" and item.text is not None:
-            if self.tts_client is None or not self.tts_client.is_configured:
-                raise RuntimeError("TTSClient nao configurado.")
             t_tts0 = time.monotonic()
-            chunk_iter = iter(self.tts_client.stream_pcm(item.text))
-            first_chunk = next(chunk_iter, None)
+            voice, first_chunk, chunk_iter = self._start_speech(item.text, cancel_ev)
             tts_ms = int(round((time.monotonic() - t_tts0) * 1000))
             if item.on_audio_ready is not None:
                 try:
@@ -509,8 +511,45 @@ class AudioPlayer:
             if not first_chunk or self._is_aborted(cancel_ev):
                 return
             # Le sample_rate APOS o 1o chunk (Piper carrega a taxa real do .onnx.json no primeiro synthesize)
-            effective_rate = int(getattr(self.tts_client, "sample_rate", item.sample_rate) or item.sample_rate)
+            effective_rate = int(getattr(voice, "sample_rate", item.sample_rate) or item.sample_rate)
             self._play_stream_overlapped(first_chunk, chunk_iter, effective_rate, cancel_ev=cancel_ev)
+
+    def _start_speech(
+        self, text: str, cancel_ev: threading.Event | None
+    ) -> tuple[BaseTTSClient, bytes | None, Iterator[bytes]]:
+        """Comeca a sintetizar a fala; se a voz online falhar, recomeca na Piper de reserva."""
+        voice = self.tts_client
+        if voice is None or not voice.is_configured:
+            raise RuntimeError("TTSClient nao configurado.")
+        online = not isinstance(voice, PiperTTSClient)
+        backup = self._get_backup_tts() if online and time.monotonic() < self._online_voice_retry_at else None
+        if backup is None:
+            try:
+                chunks = iter(voice.stream_pcm(text))
+                first = next(chunks, None)
+                if first or not online:
+                    return voice, first, chunks
+                raise RuntimeError("A voz online nao devolveu audio.")
+            except Exception as exc:
+                backup = self._get_backup_tts() if online else None
+                if backup is None:
+                    raise
+                logger.warning("Voz online falhou (%s); usando a Piper de reserva.", exc)
+                self._online_voice_retry_at = time.monotonic() + ONLINE_VOICE_RETRY_SEC
+        if self._is_aborted(cancel_ev):
+            return backup, None, iter(())
+        chunks = iter(backup.stream_pcm(text))
+        return backup, next(chunks, None), chunks
+
+    def _get_backup_tts(self) -> PiperTTSClient | None:
+        if self._backup_tts is None and self._backup_tts_factory is not None:
+            self._backup_tts = self._backup_tts_factory()
+        return self._backup_tts
+
+    def unload_backup_tts(self) -> bool:
+        """Solta a Piper de reserva; a proxima falha da voz online a carrega de novo."""
+        backup, self._backup_tts = self._backup_tts, None
+        return bool(backup is not None and backup.unload())
 
     @staticmethod
     def resolve_default_output_device() -> int | None:
@@ -825,10 +864,21 @@ class AudioPlayer:
                 continue
             if nxt is None:
                 break
+            # Cada reproducao no WinMM termina com uma folga: o que ja chegou vai numa so.
+            ended = False
+            while not ended:
+                try:
+                    more = chunk_q.get_nowait()
+                except queue.Empty:
+                    break
+                ended = more is None
+                nxt += more or b""
             arr = np.frombuffer(nxt, dtype=np.int16)
             if self.radio_filter:
                 arr = apply_radio_filter(arr, sample_rate=sample_rate, add_squelch=False)
             self._play_audio_array(arr, sample_rate=sample_rate, channels=1, cancel_ev=cancel_ev)
+            if ended:
+                break
 
         if self.radio_filter and not self._is_aborted(cancel_ev):
             gap = np.zeros(int(sample_rate * 0.02), dtype=np.int16)

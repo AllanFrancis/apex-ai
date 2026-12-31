@@ -157,6 +157,20 @@ def _stage_default_models(models_dir: Path, staged_dir: Path) -> Path:
     return staged_dir
 
 
+def _stage_default_settings(work_dir: Path) -> Path:
+    """Copia para o pacote so a configuracao padrao versionada; o settings.yaml da maquina nunca entra."""
+    default_cfg_src = ROOT / "config" / "settings.default.yaml"
+    if not default_cfg_src.is_file():
+        raise FileNotFoundError(
+            f"Configuracao padrao ausente em {default_cfg_src}. Sem ela a build nao tem o que empacotar: "
+            "o config/settings.yaml da maquina guarda preferencias pessoais e nao serve de reserva."
+        )
+    clean_settings = work_dir / "config" / "settings.default.yaml"
+    clean_settings.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(default_cfg_src, clean_settings)
+    return clean_settings
+
+
 def _dir_size(path: Path) -> int:
     if path.is_file():
         return path.stat().st_size
@@ -242,21 +256,7 @@ def build_release(*, local: bool = False) -> Path:
 
     staged_models = _stage_default_models(models_dir, work_dir / "models")
 
-    # Usa sempre a configuracao padrao limpa versionada (evita empacotar preferencias pessoais do dev)
-    clean_settings = work_dir / "config" / "settings.default.yaml"
-    clean_settings.parent.mkdir(parents=True, exist_ok=True)
-    default_cfg_src = ROOT / "config" / "settings.default.yaml"
-    if default_cfg_src.is_file():
-        shutil.copy2(default_cfg_src, clean_settings)
-    else:
-        try:
-            raw_cfg = subprocess.check_output(
-                ["git", "show", "HEAD:config/settings.yaml"],
-                cwd=str(ROOT),
-            )
-            clean_settings.write_bytes(raw_cfg)
-        except Exception:
-            shutil.copy2(ROOT / "config" / "settings.yaml", clean_settings)
+    clean_settings = _stage_default_settings(work_dir)
 
     frontend_dist = ROOT / "frontend" / "dist"
     if not (frontend_dist / "index.html").is_file():

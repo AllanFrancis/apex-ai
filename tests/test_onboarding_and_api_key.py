@@ -54,7 +54,7 @@ def test_offline_banner_and_settings_dialog_api_key_flow(tmp_path: Path, monkeyp
     qapp = QApplication.instance() or QApplication([])
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
 
-    cfg = load_settings(Path("config/settings.yaml"))
+    cfg = load_settings(Path("config/settings.default.yaml"))
     cfg["ui"] = {"show_discord_card": False}
     cfg["obs"] = {"enabled": False, "port": 14799}
     tmp_cfg = tmp_path / "settings.yaml"
@@ -134,7 +134,7 @@ def test_bat_launcher_runs_until_the_app_starts(tmp_path: Path, has_env: bool) -
     """Executa o .bat de verdade: um ')' sem escape dentro de um bloco if derruba o cmd antes de abrir o app."""
     for name in ("abrir_engenheiro.bat", "abrir_engenheiro_mock.bat"):
         shutil.copy(name, tmp_path / name)
-    for rel in ("src/__init__.py", "config/settings.yaml", "requirements.txt"):
+    for rel in ("src/__init__.py", "config/settings.default.yaml", "requirements.txt"):
         (tmp_path / rel).parent.mkdir(exist_ok=True)
         (tmp_path / rel).write_text("", encoding="utf-8")
     (tmp_path / "src/preflight.py").write_text("", encoding="utf-8")
@@ -161,7 +161,7 @@ def test_help_guide_dialog_pages_images_and_audio_demos(tmp_path: Path, monkeypa
     qapp = QApplication.instance() or QApplication([])
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
 
-    cfg = load_settings(Path("config/settings.yaml"))
+    cfg = load_settings(Path("config/settings.default.yaml"))
     cfg["ui"] = {"show_discord_card": False}
     cfg["obs"] = {"enabled": False, "port": 14797}
     app = RaceEngineerApp(

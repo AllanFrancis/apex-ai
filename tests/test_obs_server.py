@@ -112,7 +112,7 @@ def test_obs_server_routes_state_preview_and_assets(tmp_path: Path) -> None:
 
 
 def test_app_toggles_obs_server_and_persists_port(tmp_path: Path) -> None:
-    settings = load_settings(Path("config/settings.yaml"))
+    settings = load_settings(Path("config/settings.default.yaml"))
     settings["obs"] = {"enabled": False, "port": 14748}
     tmp_cfg = tmp_path / "settings.yaml"
     app = RaceEngineerApp(

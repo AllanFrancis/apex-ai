@@ -95,7 +95,7 @@ def test_session_store_catalog_filters_and_kpis(tmp_path: Path) -> None:
 def test_debrief_fallback_and_dialog_headless(tmp_path: Path) -> None:
     qapp = QApplication.instance() or QApplication([])
     store, on_data = _seed_store(tmp_path / "sessions")
-    cfg = load_settings(Path("config/settings.yaml"))
+    cfg = load_settings(Path("config/settings.default.yaml"))
     app = RaceEngineerApp(cfg, config_path=tmp_path / "settings.yaml", mode="mock", dry_run_audio=True, enable_voice=False)
     app.session_store = store
     app.strategist.set_api_key("")

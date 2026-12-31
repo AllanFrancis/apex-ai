@@ -66,7 +66,7 @@ from src.telemetry.iracing_client import IRacingClient
 from src.telemetry.track_map import TrackMapBuilder, compute_pit_exit_projection
 from src.telemetry.lap_analyzer import LapCornerAnalyzer
 from src.telemetry import monitor as settings_loader
-from src.telemetry.monitor import create_client, load_settings, render_plain
+from src.telemetry.monitor import create_client, ensure_settings_file, load_settings, render_plain
 from src.telemetry.session_store import SessionStore
 from src.telemetry.state import RaceState
 from src.version import get_resource_path, get_user_data_dir, is_frozen
@@ -2087,17 +2087,12 @@ def _resolve_runtime_paths(requested_config: Path | None) -> tuple[Path, Path]:
     if not is_frozen():
         cfg_path = requested_config or Path("config/settings.yaml")
         env_path = Path(".env") if cfg_path == Path("config/settings.yaml") else (cfg_path.parent / ".env")
+        ensure_settings_file(cfg_path)
         return cfg_path, env_path
 
     user_dir = get_user_data_dir()
     cfg_path = requested_config or (user_dir / "config" / "settings.yaml")
-    if not cfg_path.exists():
-        cfg_path.parent.mkdir(parents=True, exist_ok=True)
-        bundled_cfg = get_resource_path("config", "settings.default.yaml")
-        if not bundled_cfg.is_file():
-            bundled_cfg = get_resource_path("config", "settings.yaml")
-        if bundled_cfg.is_file():
-            cfg_path.write_bytes(bundled_cfg.read_bytes())
+    ensure_settings_file(cfg_path)
     env_path = user_dir / ".env"
     return cfg_path, env_path
 

@@ -89,7 +89,7 @@ Os 11 overlays flutuam diretamente sobre o iRacing (*Borderless Windowed*), fica
 │   └── fonts/              # Google Sans (SIL OFL)
 ├── config/
 │   ├── settings.default.yaml # Configuração padrão limpa versionada
-│   └── settings.yaml       # Preferências locais (nunca armazena chaves de API)
+│   └── settings.yaml       # Preferências locais, fora do Git: nasce do padrão na primeira abertura (nunca armazena chaves de API)
 ├── docs/images/            # Screenshots da UI v2 e overlays
 ├── frontend/               # Interface desktop v2 + Companion Dash (React + TypeScript + Vite + Tailwind)
 │   └── src/

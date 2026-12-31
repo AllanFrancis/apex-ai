@@ -35,7 +35,7 @@ from src.ui.desktop.window import PitWallWindow, run_desktop_app
 
 qt_app = QApplication(sys.argv)
 tmp = Path(r"{tmp_path}")
-cfg = load_settings(Path("config/settings.yaml"))
+cfg = load_settings(Path("config/settings.default.yaml"))
 cfg.setdefault("ui", {{}})["show_discord_card"] = False
 cfg["ui"]["minimize_to_tray"] = False
 cfg["ui"]["start_minimized_to_tray"] = False
@@ -85,7 +85,7 @@ from src.ui.desktop.window import PitWallWindow, run_desktop_app
 
 qt_app = QApplication(sys.argv)
 tmp = Path(r"{tmp_path}")
-cfg = load_settings(Path("config/settings.yaml"))
+cfg = load_settings(Path("config/settings.default.yaml"))
 cfg.setdefault("ui", {{}})["show_discord_card"] = False
 cfg["ui"]["minimize_to_tray"] = True
 cfg["ui"]["start_minimized_to_tray"] = False
@@ -160,7 +160,7 @@ guard = SingleInstanceGuard(lock_file=lock_file, scan_frozen_siblings=False)
 replaced = guard.acquire_and_replace_previous(mode="{mode}")
 print(f"REPLACED={{replaced}}", flush=True)
 
-cfg = load_settings(Path("config/settings.yaml"))
+cfg = load_settings(Path("config/settings.default.yaml"))
 cfg.setdefault("ui", {{}})["show_discord_card"] = False
 cfg["ui"]["minimize_to_tray"] = False
 cfg["ui"]["start_minimized_to_tray"] = False

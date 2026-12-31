@@ -81,6 +81,22 @@ def _recover_invalid_settings(config_path: Path) -> dict[str, Any]:
     return defaults
 
 
+def ensure_settings_file(config_path: Path) -> bool:
+    """Cria o arquivo de configuracao a partir de `settings.default.yaml` quando ele falta.
+
+    Devolve True so quando criou. Arquivo que ja existe nunca e substituido, e sem o padrao nada e criado.
+    """
+    if config_path.exists():
+        return False
+    default_path = get_resource_path("config", "settings.default.yaml")
+    if not default_path.is_file():
+        return False
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_bytes(default_path.read_bytes())
+    logger.info("Configuracao criada em %s a partir dos padroes.", config_path)
+    return True
+
+
 def load_settings(config_path: Path) -> dict[str, Any]:
     if yaml is None or not config_path.exists():
         return {}
@@ -256,6 +272,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    ensure_settings_file(args.config)
     settings = load_settings(args.config)
     mode = args.mode or settings.get("telemetry", {}).get("mode", "auto")
     client = create_client(mode, settings)

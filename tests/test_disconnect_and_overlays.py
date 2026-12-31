@@ -160,7 +160,7 @@ def test_ai_voice_ptt_and_ui_blocked_when_disconnected() -> None:
     from src.ui.desktop.window import PitWallWindow
 
     qapp = QApplication.instance() or QApplication([])
-    cfg = load_settings(Path("config/settings.yaml"))
+    cfg = load_settings(Path("config/settings.default.yaml"))
     for k in ("standings", "relative", "spotter_rejoin", "inputs"):
         cfg["overlays"][k]["enabled"] = False
 

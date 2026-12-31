@@ -20,7 +20,7 @@ from src.ui.desktop.window import PitWallWindow
 
 def test_voice_commands_control_overlays_end_to_end(tmp_path: Path) -> None:
     qapp = QApplication.instance() or QApplication([])
-    cfg = load_settings(Path("config/settings.yaml"))
+    cfg = load_settings(Path("config/settings.default.yaml"))
     cfg["overlays"]["locked"] = True
     cfg["overlays"]["standings"]["enabled"] = True
     cfg["overlays"]["relative"]["enabled"] = True

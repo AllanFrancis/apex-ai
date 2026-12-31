@@ -830,7 +830,7 @@ def create_offline_backup_tts(settings: dict[str, Any] | None = None) -> PiperTT
 
 
 def main() -> None:
-    from src.telemetry.monitor import load_settings
+    from src.telemetry.monitor import ensure_settings_file, load_settings
 
     parser = argparse.ArgumentParser(description="Gerador de cache e teste de voz (Piper Local / Edge / Gemini TTS)")
     parser.add_argument("--config", type=Path, default=Path("config/settings.yaml"), help="Arquivo settings.yaml")
@@ -843,6 +843,7 @@ def main() -> None:
     parser.add_argument("--say", type=str, default=None, help="Fala uma frase agora")
     args = parser.parse_args()
 
+    ensure_settings_file(args.config)
     settings = load_settings(args.config)
     audio_cfg = settings.get("audio", {})
     cache_dir = args.cache_dir or Path(audio_cfg.get("cache_dir", "cache/audio"))

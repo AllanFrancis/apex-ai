@@ -43,7 +43,7 @@ def test_edge_tts_client_uses_lru_cache_for_repeated_phrases() -> None:
 
 
 def test_qa_audit_logs_complete_e2e_latency_breakdown(tmp_path: Path) -> None:
-    settings = load_settings(Path("config/settings.yaml"))
+    settings = load_settings(Path("config/settings.default.yaml"))
     settings["obs"] = {"enabled": False, "port": 14760}
     tmp_cfg = tmp_path / "settings.yaml"
     app = RaceEngineerApp(

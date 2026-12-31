@@ -62,7 +62,7 @@ def test_strategist_classifies_401_402_403_and_ui_banner_alerts_and_clears(tmp_p
     qapp = QApplication.instance() or QApplication([])
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
 
-    cfg = load_settings(Path("config/settings.yaml"))
+    cfg = load_settings(Path("config/settings.default.yaml"))
     cfg["ui"] = {"show_discord_card": False}
     cfg["obs"] = {"enabled": False, "port": 14801}
     app = RaceEngineerApp(

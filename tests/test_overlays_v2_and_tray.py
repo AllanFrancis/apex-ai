@@ -197,7 +197,7 @@ def test_multiclass_standings_grouping() -> None:
 
 
 def test_tray_preferences_persist(tmp_path: Path) -> None:
-    cfg = load_settings(Path("config/settings.yaml"))
+    cfg = load_settings(Path("config/settings.default.yaml"))
     cfg_path = tmp_path / "settings.yaml"
     app = RaceEngineerApp(cfg, config_path=cfg_path, mode="mock", dry_run_audio=True, enable_voice=False)
     try:

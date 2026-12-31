@@ -76,7 +76,7 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
     obs_port = s.getsockname()[1]
 
 with tempfile.TemporaryDirectory(prefix="apex_gc_stress_") as tmp:
-    cfg = load_settings(Path("config/settings.yaml"))
+    cfg = load_settings(Path("config/settings.default.yaml"))
     cfg.setdefault("obs", {})["enabled"] = True
     cfg["obs"]["port"] = obs_port
     cfg.setdefault("ui", {})["show_discord_card"] = False

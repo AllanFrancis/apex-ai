@@ -233,7 +233,7 @@ def test_web_bridge_track_cars_and_overlay_host_30hz_update(tmp_path: Path) -> N
     from src.main import RaceEngineerApp
     from src.telemetry.monitor import load_settings
 
-    settings = load_settings(REPO_ROOT / "config" / "settings.yaml")
+    settings = load_settings(REPO_ROOT / "config" / "settings.default.yaml")
     settings.setdefault("obs", {})["enabled"] = False
     settings.setdefault("companion", {})["enabled"] = False
     settings.setdefault("voice", {})["enabled"] = False

@@ -8,7 +8,7 @@
 
 - **release-exige-chave** — A build oficial só começa com `.signing_keys/apex_ai_release.pem` presente; ela gera instalador, ZIP portátil, `release_manifest.json` assinado e `SHA256SUMS.txt` em `builds/v<versão>/`, e confere assinatura e hashes no fim.
 - **build-local-sem-assinatura** — `--local` dispensa a chave e gera só `ApexAI-Setup-<versão>-local.exe`, sem ZIP, manifesto nem `build_integrity.json`; o app instalado por ele se declara "Build não oficial".
-- **pacote-sem-preferencias-do-dev** — O pacote leva `config/settings.default.yaml`, não o `config/settings.yaml` da máquina, exceto quando o arquivo padrão não existe: aí a build usa o `settings.yaml` do último commit e, se o git falhar, o do disco.
+- **pacote-sem-preferencias-do-dev** — O pacote leva só `config/settings.default.yaml`; sem ele a build falha antes de empacotar, e o `settings.yaml` da máquina não entra no pacote nem como reserva (SPEC-20261231-1653)
 - **frontend-compilado-antes** — A build falha sem `frontend/dist/index.html`; ela não compila a interface nem confere se está em dia com `frontend/src`.
 - **modelos-embutidos** — O instalador leva só a voz Piper `pt_BR-faber-medium` e o Whisper `base`; se faltar um dos dois modelos, a build os baixa antes, e download menor que o mínimo (50 MB no `.onnx` da voz, 100 MB no `model.bin`) é recusado.
 - **download-so-do-github-oficial** — O atualizador só baixa por HTTPS de `github.com/<repositório de src/version.py>/releases/` ou dos três domínios de arquivos do GitHub listados em `integrity.py`; outra URL é recusada antes da conexão.
@@ -35,6 +35,8 @@
 - **download-incompleto** — Download que termina com menos bytes que o anunciado é apagado e relatado como "download incompleto, tente de novo", não como falha de segurança; o arquivo é baixado com nome provisório e renomeado no fim; instaladores de outras versões na pasta temporária são apagados antes de um novo download. (SPEC-20261231-1522)
 - **tag-fora-do-padrao** — Tag com dois números ("v2.2") vale como "2.2.0"; texto que não começa pela versão ("release-2026.12.31") não é versão e não é oferecido. (SPEC-20261231-1522)
 - **settings-invalido-nao-trava** — `settings.yaml` ilegível ou que não é um mapa é guardado como `settings.yaml.corrompido`, o app abre com os padrões e avisa. (SPEC-20261231-1522)
+- **settings-fora-do-git** — `config/settings.yaml` não é versionado e está no `.gitignore`; o repositório traz só `config/settings.default.yaml`, e nenhum teste lê o `settings.yaml` da máquina. (SPEC-20261231-1653)
+- **settings-nasce-do-padrao** — Faltando o arquivo de configuração, ele nasce como cópia de `config/settings.default.yaml` antes de o app abrir, em código-fonte e empacotado: pelo `abrir_engenheiro.bat` (menos com `--check-only`, que não cria nada), por `python -m src.main` e pelos utilitários `src.telemetry.monitor` e `src.audio.tts_client`; arquivo que já existe nunca é substituído, e o `.bat` trata a falta de `settings.default.yaml` como projeto incompleto. (SPEC-20261231-1653)
 
 ## Decisões arquiteturais ativas
 
@@ -46,6 +48,8 @@
 - **versao-quem-diz-e-a-release** — o pedido de instalar não leva versão nem endereço; o app consulta a release oficial de novo na hora, ao custo de uma consulta a mais. (SPEC-20261231-1436)
 - **erro-de-leitura-nao-e-corrupcao** — só YAML inválido ou que não é mapa troca o `settings.yaml` pelos padrões; arquivo em uso ou sem permissão, e cópia `.corrompido` que não pôde ser guardada, param a abertura sem tocar no arquivo. (SPEC-20261231-1522)
 - **limpeza-so-na-pasta-padrao** — instaladores de outras versões só são apagados em `%TEMP%\ApexAI_Update`, e só subpastas diretas; sem `Content-Length` não há conferência de tamanho, quem decide é o hash. (SPEC-20261231-1522)
+- **uma-funcao-cria-o-settings** — `ensure_settings_file` em `src/telemetry/monitor.py` atende o `src.main` (fonte e empacotado) e os dois utilitários de terminal; o `.bat` repete a cópia com `copy` só para o caso de o Python ainda não ter rodado, e os dois nunca trocam arquivo existente. (SPEC-20261231-1653)
+- **build-falha-sem-o-padrao** — sem `settings.default.yaml` a build para com erro em vez de procurar reserva; perde-se a build a partir de uma árvore sem o arquivo padrão, que não é um estado válido do repositório. (SPEC-20261231-1653)
 
 ## Gotchas
 
@@ -55,7 +59,11 @@
 - **diretorio-atual-trava-app** — Um instalador iniciado com diretório atual dentro de `app\` impede a troca da pasta (WinError 32). Por isso `launch_verified_installer` o abre a partir da pasta do download.
 - **parenteses-e-crlf-no-bat** — Um `)` sem escape num `echo` dentro de bloco `if` faz o `cmd` encerrar antes de abrir o app, e os testes exigem quebra de linha CRLF em `abrir_engenheiro.bat`.
 - **sem-console-no-empacotado** — O `.exe` não tem stdout nem stderr. O que seria impresso vai para `user_data\logs\apex_ai_runtime.log`, e falha nativa (access violation) para `apex_ai_native_crash.log`, que não passa pela máscara de chaves e usuário.
+- **pull-apaga-o-settings** — o commit que tira `config/settings.yaml` do índice faz o git apagar o arquivo do disco de quem atravessa esse commit com `pull`, `merge` ou `checkout` (para o git ele foi removido); o app recria do padrão, mas as preferências antigas só voltam de cópia guardada antes. (SPEC-20261231-1653)
+- **settings-relativo-a-pasta-atual** — em código-fonte o caminho padrão `config/settings.yaml` é relativo à pasta de onde o Python foi chamado, e o padrão vem da raiz do repositório; rodar `python -m src.main` de outra pasta cria ali um `config/settings.yaml` novo. (SPEC-20261231-1653)
 
 ## Alternativas consideradas e rejeitadas
 
 - **instalador-pyinstaller-onefile** — O instalador em PyInstaller `--onefile` com PowerShell causava falso positivo heurístico em antivírus; foi trocado pelo Inno Setup 6.
+- **reserva-do-settings-na-build** — manter `git show HEAD:config/settings.yaml` ou o arquivo do disco como reserva; o primeiro deixa de existir no commit e o segundo empacotaria as preferências pessoais de quem gera a build. (SPEC-20261231-1653)
+- **criar-com-check-only** — fazer o `.bat` criar o arquivo também com `--check-only`; a regra `distribuicao/codigos-do-preflight` diz que esse modo não cria nada. (SPEC-20261231-1653)

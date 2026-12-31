@@ -32,7 +32,7 @@ echo ============================================================
 
 :: 1. Verificar arquivos essenciais do projeto
 if not exist "src\main.py" goto missing_project
-if not exist "config\settings.yaml" goto missing_project
+if not exist "config\settings.default.yaml" goto missing_project
 if not exist "requirements.txt" goto missing_project
 
 :: 2. Verificar ambiente virtual (.venv)
@@ -105,6 +105,14 @@ if errorlevel 1 (
 )
 
 :check_env
+:: Preferencias do usuario nascem do padrao e ficam fora do Git; --check-only nao cria nada
+if "%CHECK_ONLY%"=="1" goto after_settings
+if exist "config\settings.yaml" goto after_settings
+copy /y "config\settings.default.yaml" "config\settings.yaml" >nul
+if errorlevel 1 goto settings_copy_failed
+echo [INFO] Configuracao criada em config\settings.yaml a partir do padrao.
+
+:after_settings
 if not exist ".env" (
     echo [INFO] Nenhuma chave de IA configurada ainda.
     echo        O app abrira normalmente em modo offline — voce pode cadastrar uma ou mais
@@ -161,6 +169,14 @@ choice /c SN /m "Deseja abrir o site oficial do Python para baixar a versao mais
 if not errorlevel 2 (
     start "" "https://www.python.org/downloads/windows/"
 )
+pause
+exit /b 1
+
+:settings_copy_failed
+echo.
+echo [ERRO] Nao consegui criar config\settings.yaml a partir de config\settings.default.yaml.
+echo        Verifique se a pasta do Apex AI permite gravacao e tente novamente.
+echo.
 pause
 exit /b 1
 

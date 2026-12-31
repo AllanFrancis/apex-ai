@@ -84,7 +84,7 @@ def test_global_crash_manager_captures_thread_exception_with_debounce(tmp_path: 
 
 
 def test_discord_welcome_preference_persists(tmp_path: Path) -> None:
-    settings = load_settings(Path("config/settings.yaml"))
+    settings = load_settings(Path("config/settings.default.yaml"))
     settings["obs"] = {"enabled": False, "port": 14755}
     settings["ui"] = {"show_discord_card": True}
     tmp_cfg = tmp_path / "settings.yaml"

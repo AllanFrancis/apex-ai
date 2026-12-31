@@ -64,6 +64,18 @@ def parse_pit_speed_limit_kph(raw: Any) -> float | None:
     return round(val, 1) if 10.0 <= val <= 200.0 else None
 
 
+def parse_starting_grid(qualify_results_info: Any) -> dict[int, int]:
+    """Le o grid de largada de QualifyResultsInfo (Position conta a partir de 0) como {CarIdx: posicao a partir de 1}."""
+    rows = qualify_results_info.get("Results") if isinstance(qualify_results_info, dict) else None
+    grid: dict[int, int] = {}
+    for row in rows or []:
+        c_idx = row.get("CarIdx")
+        c_pos = row.get("Position")
+        if c_idx is not None and c_pos is not None and int(c_idx) >= 0 and int(c_pos) >= 0:
+            grid[int(c_idx)] = int(c_pos) + 1
+    return grid
+
+
 def compute_live_race_progress(
     *,
     lap: int,
@@ -153,6 +165,7 @@ class IRacingClient(TelemetryClient):
         self._stale_tick_timeout_sec: float = 2.0
 
         self._last_session_info_update: int = -1
+        self._last_yaml_update: int = -1
         self._last_session_num: int = -1
         self._drivers_by_idx: dict[int, dict[str, Any]] = {}
         self._track_name: str = "Unknown"
@@ -170,6 +183,7 @@ class IRacingClient(TelemetryClient):
         self._car_est_lap_time: float = 0.0
         self._car_live_progress: dict[int, float] = {}
         self._start_pos_by_idx: dict[int, int] = {}
+        self._grid_by_idx: dict[int, int] = {}  # grid de largada; vazio fora de corrida
         self._car_stint_laps: dict[int, int] = {}
         self._car_last_lap: dict[int, int] = {}
         self._car_was_in_pit: dict[int, bool] = {}
@@ -245,11 +259,13 @@ class IRacingClient(TelemetryClient):
 
     def _reset_session_tracking(self) -> None:
         self._last_session_info_update = -1
+        self._last_yaml_update = -1
         self._last_session_num = -1
         self._pit_speed_limit_kph = None
         self._track_rubber_state = None
         self._drivers_by_idx.clear()
         self._start_pos_by_idx.clear()
+        self._grid_by_idx = {}
         self._car_live_progress.clear()
         self._car_est_lap_time = 0.0
         self._car_stint_laps.clear()
@@ -286,6 +302,12 @@ class IRacingClient(TelemetryClient):
 
         session_num = int(self._get("SessionNum", 0) or 0)
         session_num_changed = session_num != self._last_session_num
+        yaml_update = getattr(self._ir, "session_info_update", None)
+        if yaml_update is not None and yaml_update != self._last_yaml_update:
+            self._last_yaml_update = yaml_update
+            # O pyirsdk so percebe que uma secao mudou depois que ela e pedida de novo
+            self._get("DriverInfo")
+            self._refresh_grid()
         update_id = self._ir.get_session_info_update_by_key("DriverInfo")
         if (
             not session_num_changed
@@ -401,6 +423,7 @@ class IRacingClient(TelemetryClient):
             sess_rubber = cur_sess.get("SessionTrackRubberState")
             if sess_rubber:
                 self._track_rubber_state = str(sess_rubber).strip()
+            self._refresh_grid()
             grid_list = cur_sess.get("ResultsPositions") or []
             if grid_list and not self._start_pos_by_idx:
                 for row in grid_list:
@@ -413,6 +436,11 @@ class IRacingClient(TelemetryClient):
 
         if update_id is not None:
             self._last_session_info_update = update_id
+
+    def _refresh_grid(self) -> None:
+        is_race = "race" in self._session_type.lower()
+        self._grid_by_idx = parse_starting_grid(self._get("QualifyResultsInfo")) if is_race else {}
+        self._start_pos_by_idx.update(self._grid_by_idx)
 
     def _load_fuel_history_if_needed(self) -> None:
         """Usa o consumo salvo de sessoes anteriores ate existir uma volta valida nesta (uma leitura por carro/pista)."""
@@ -770,10 +798,13 @@ class IRacingClient(TelemetryClient):
             def _non_live_sort_key(entry: RivalInfo) -> tuple[int, float, int, int]:
                 if entry.position > 0:
                     return (0, float(entry.position), entry.car_class_id, entry.car_idx)
+                # Antes da largada a SDK manda posicao 0 para todos: vale a ordem do grid
+                if entry.car_idx in self._grid_by_idx:
+                    return (1, float(self._grid_by_idx[entry.car_idx]), entry.car_class_id, entry.car_idx)
                 if entry.best_lap_time_sec is not None and entry.best_lap_time_sec > 5.0:
-                    return (1, float(entry.best_lap_time_sec), entry.car_class_id, entry.car_idx)
+                    return (2, float(entry.best_lap_time_sec), entry.car_class_id, entry.car_idx)
                 car_num = int(entry.car_number) if entry.car_number.isdigit() else 9999
-                return (2, float(car_num), entry.car_class_id, entry.car_idx)
+                return (3, float(car_num), entry.car_class_id, entry.car_idx)
 
             standings = sorted(all_entries, key=_non_live_sort_key)
             class_rank_counter_nl: dict[int, int] = {}
@@ -785,6 +816,8 @@ class IRacingClient(TelemetryClient):
                 entry.class_position = c_rank
 
             player_entry = next((e for e in standings if e.is_player), None)
+            if live_player_pos <= 0 and player_entry is not None and player_idx in self._grid_by_idx:
+                live_player_pos = player_entry.position
             player_est_live = live_meta[player_entry.car_idx][2] if player_entry else None
 
             if not is_race:

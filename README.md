@@ -4,7 +4,7 @@
 
 # Apex AI
 
-Engenheiro de Corrida desktop nativo para **iRacing** no Windows: interface **v2 em React + Edge WebView2** (temas Escuro e Claro, escala de fonte `A-`/`A+` e Orbe de Voz animada), leitura de telemetria a **60 Hz** pela SDK oficial, comandos de pit stop e chat por voz em pt-BR (**100% offline** com Piper + Whisper + Silero VAD), **Push-to-Talk** com botão único ou combinação no volante (ex.: `RSB + A`), **IA Multi-Provedor com Failover Automático**, **Companion Dash Mobile** via QR Code, **9 overlays transparentes** *click-through* para o Monitor 1, **10 fontes OBS Studio** e atualizador automático assinado (**Ed25519 + SHA-256**).
+Engenheiro de Corrida desktop nativo para **iRacing** no Windows: interface **v2 em React + Edge WebView2** (temas Escuro e Claro, escala de fonte `A-`/`A+` e Orbe de Voz animada), leitura de telemetria a **60 Hz** pela SDK oficial, comandos de pit stop e chat por voz em pt-BR (**100% offline** com Piper + Whisper + Silero VAD), **Push-to-Talk** com botão único ou combinação no volante (ex.: `RSB + A`), **IA Multi-Provedor com Failover Automático**, **Companion Dash Mobile** via QR Code, **11 overlays transparentes** *click-through* para o Monitor 1, **11 fontes OBS Studio** e atualizador automático assinado (**Ed25519 + SHA-256**).
 
 ![Painel de Pit Wall v2 — Tema Escuro](docs/images/pitwall_hud.png)
 
@@ -54,7 +54,7 @@ Use um celular, tablet ou monitor secundário pela rede local (LAN) através do 
 
 ## Interface & Overlays Transparentes (Monitor 1)
 
-Os 9 overlays flutuam diretamente sobre o iRacing (*Borderless Windowed*), ficam *click-through* quando travados e salvam sua posição automaticamente:
+Os 11 overlays flutuam diretamente sobre o iRacing (*Borderless Windowed*), ficam *click-through* quando travados e salvam sua posição automaticamente:
 
 | Standings BO2 (Grid, Bandeiras, Montadoras e ±iR) | Relative BO2 (Cores por Volta, Pista e SOF) |
 | :---: | :---: |
@@ -78,7 +78,7 @@ Os 9 overlays flutuam diretamente sobre o iRacing (*Borderless Windowed*), ficam
   * **Auto-Fuel Inteligente:** em corrida, calcula e programa automaticamente o combustível exato de chegada no Black Box (respeitando qualquer edição manual do piloto no F4) e alerta se o limitador de pit estiver desligado (`pit_limiter_off`).
   * **Rejoin Helper (Visual + Voz):** detecta carro fora da pista ou parado e informa o intervalo exato até o próximo carro (`HOLD` / `Caution` / `Clear`).
   * **Coach Instantâneo de Curvas & Pós-Corrida:** mapeia curvas a 60 Hz com feedback ao sair da curva e cataloga sessões separadas por carro, pista e ambiente (`online_official`, `online_unofficial`, `offline`), com **Debriefing IA** em 4 tópicos e fallback offline determinístico.
-* **Monitor 1 (9 Overlays Transparentes + Customizador):** `Standings BO2`, `Relative BO2`, `Spotter + Rejoin`, `Inputs 60 Hz`, `Radar de Proximidade (estilo Forza Motorsport)`, `Pit Lane Bar`, `Delta Bar F1`, `Mini Combustível` e `Mapa da Pista + Pit Exit Ghost` — todos *click-through* quando travados, com ajuste individual de escala, opacidade, linhas do grid e carros no relative (requer iRacing em *Borderless Windowed*).
+* **Monitor 1 (11 Overlays Transparentes + Customizador):** `Standings BO2`, `Relative BO2`, `Spotter + Rejoin`, `Inputs 60 Hz`, `Radar de Proximidade (estilo Forza Motorsport)`, `Pit Lane Bar`, `Delta Bar F1`, `Delta Frente & Trás`, `Mini Combustível`, `Mapa da Pista + Pit Exit Ghost` e `Apex AI Live` — todos *click-through* quando travados, com ajuste individual de escala, opacidade, linhas do grid e carros no relative (requer iRacing em *Borderless Windowed*).
 
 ## Estrutura do Projeto
 
@@ -97,15 +97,15 @@ Os 9 overlays flutuam diretamente sobre o iRacing (*Borderless Windowed*), ficam
 │       ├── hooks/          # useApexBridge (WebSocket 30 Hz fora do state React)
 │       ├── types/          # Contratos TypeScript de telemetria e IA
 │       └── views/          # PitWall, GridMap, Telemetry, OverlaysObs, Discord, Help, Settings, FocusMode, CompanionDash
-├── obs/                    # 10 arquivos HTML locais para OBS Studio (auto-conectam sem limpar cache)
-├── scripts/                # build_release.py, installer_gui.py e fetch_models.py
+├── obs/                    # 11 arquivos HTML locais para OBS Studio (auto-conectam sem limpar cache)
+├── scripts/                # build_release.py e fetch_models.py
 ├── src/
 │   ├── actions/            # PitController, AutoFuelController e CommandRouter (pt-BR)
 │   ├── ai/                 # env_config, providers (6 provedores + Pydantic v2) e RaceStrategist
 │   ├── audio/              # AudioPlayer, Piper/Edge TTS, radio_fx, Whisper STT e wake word
 │   ├── diagnostics/        # Captura global de erros (redação de chaves) e instância única
 │   ├── input/              # Push-to-Talk (XInput/DirectInput/HID/teclado, botão único ou combo)
-│   ├── obs/                # Micro-servidor local (127.0.0.1:4747) para 10 fontes OBS Browser Source
+│   ├── obs/                # Micro-servidor local (127.0.0.1:4747) para 11 fontes OBS Browser Source
 │   ├── rules/              # Motor determinístico de alertas e Rejoin por voz
 │   ├── telemetry/          # IRacingClient (60 Hz), MockTelemetryClient, Elo/SOF, TrackMap, LapCornerAnalyzer, SessionStore
 │   ├── ui/
@@ -130,7 +130,7 @@ Os 9 overlays flutuam diretamente sobre o iRacing (*Borderless Windowed*), ficam
 
 1. Baixe **`ApexAI-Setup-*.exe`** em **[GitHub Releases](https://github.com/ErikPervious/apex-ai/releases/latest)**.
 2. Execute o instalador: Python, bibliotecas, modelos offline de voz e ícones são configurados automaticamente, preservando suas preferências nas atualizações.
-3. **Atualizações assinadas:** o app verifica novas releases e valida assinatura **Ed25519 + SHA-256** antes de atualizar.
+3. **Atualizações assinadas:** ao clicar na versão, no topo da janela, o app procura uma release nova, baixa o instalador, valida assinatura **Ed25519 + SHA-256** e só então atualiza e reabre.
 4. **IA opcional:** sem chave, o app abre em **Modo Offline** (box, overlays, telemetria e alertas locais ativos). Para habilitar IA estratégica, abra **Configurações → Inteligência Artificial** e cadastre uma ou mais chaves (Gemini, Groq, OpenRouter, xAI, OpenAI ou Ollama local).
 
 <details>
@@ -162,7 +162,7 @@ Os 9 overlays flutuam diretamente sobre o iRacing (*Borderless Windowed*), ficam
   .\.venv\Scripts\python.exe -m src.main --mode mock
   ```
 * **Desenvolvimento da UI v2 (hot reload):** rode `npm run dev` em `frontend/` e abra o app com `--ui-dev http://localhost:5173`.
-* **OBS Studio (10 Browser Sources transparentes sobre Captura de Jogo):** adicione uma fonte **Navegador**, marque **Arquivo local** e aponte para os arquivos em `obs/` (copie os caminhos e ative o **Modo Preview** em **Overlays & OBS**):
+* **OBS Studio (11 Browser Sources transparentes sobre Captura de Jogo):** adicione uma fonte **Navegador**, marque **Arquivo local** e aponte para os arquivos em `obs/` (copie os caminhos e ative o **Modo Preview** em **Overlays & OBS**):
   * **Standings BO2** (`650 × 318`): `obs/standings.html`
   * **Relative BO2** (`530 × 276`): `obs/relative.html`
   * **Inputs 60 Hz** (`540 × 116`): `obs/inputs.html`
@@ -170,6 +170,7 @@ Os 9 overlays flutuam diretamente sobre o iRacing (*Borderless Windowed*), ficam
   * **Radar Forza** (`260 × 260`): `obs/radar.html`
   * **Pit Lane Bar** (`460 × 88`): `obs/pit_lane.html`
   * **Delta Bar F1** (`360 × 74`): `obs/delta_bar.html`
+  * **Delta Frente & Trás** (`340 × 96`): `obs/gap_rivals.html`
   * **Mini Combustível** (`300 × 84`): `obs/mini_fuel.html`
   * **Mapa da Pista + Pit Exit Ghost** (`320 × 260`): `obs/track_map.html`
   * **Apex AI Live (Orbe Animada + Voz + Comandos)** (`460 × 138`): `obs/apex_ai.html`

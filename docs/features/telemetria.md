@@ -29,6 +29,8 @@
 - **consumo-salvo-sem-caution** — No consumo salvo da sessão também não entra volta com caution, aquecimento ou apresentação, nem a que começou a ser gravada depois de 2% da pista; a volta segue no relatório, sem consumo. A última volta, feita já com a bandeirada, conta. (SPEC-20261231-1400)
 - **pista-com-tracado** — O nome da pista leva o traçado, "<pista> · <traçado>" (`TrackDisplayName` e `TrackConfigName`); pista sem traçado fica só com o nome. Recorde, consumo salvo, perda no box e mapa seguem esse nome, então cada traçado tem os seus. (SPEC-20261231-1405)
 - **historico-antigo-herdado** — O histórico gravado antes de o app ler o traçado passa inteiro, carro por carro, para o primeiro traçado daquela pista em que o piloto entrar com o carro; o que já foi gravado sabendo o traçado, mesmo em pista sem traçado, nunca é herdado. (SPEC-20261231-1405)
+- **leitura-sobrevive-a-erro** — Erro inesperado no ciclo de telemetria não encerra a leitura do simulador. Erro no mapa, na troca de sessão, no Auto-Fuel, no coach ou nos alertas afeta só aquela etapa naquela leitura; erro na própria leitura é tentado de novo em 1 s e, a partir da 3ª falha seguida, vale como simulador desconectado (suposto). (SPEC-20261231-1436)
+- **erro-repetido-avisa-pouco** — O mesmo erro da mesma etapa do ciclo de telemetria só é registrado e avisado de novo depois de 5 minutos (suposto). (SPEC-20261231-1436)
 
 ## Decisões arquiteturais ativas
 
@@ -41,6 +43,7 @@
 - **tracado-no-nome-da-pista** — O traçado entra no próprio `track_name`, separado por " · ", em vez de um campo novo; assim tudo o que já separa por pista separa por traçado, e o preço é um nome mais longo nas telas. (SPEC-20261231-1405)
 - **heranca-do-historico** — O usuário escolheu passar o histórico antigo ao primeiro traçado rodado em vez de começar do zero; se ele já misturava dois traçados, a mistura fica nesse primeiro. (SPEC-20261231-1405)
 - **mapa-antigo-provisorio** — O mapa antigo não é herdado como o histórico porque nunca seria regravado; ele vale de desenho até a primeira volta completa, que custa só um minuto ao piloto. (SPEC-20261231-1405)
+- **ciclo-em-etapas** — `_telemetry_tick` roda mapa, sessão, Auto-Fuel, coach e alertas como etapas isoladas; etapa nova entra por `_run_stage`, e o que vale por sessão, em `_reset_session_memory`. (SPEC-20261231-1436)
 
 ## Gotchas
 

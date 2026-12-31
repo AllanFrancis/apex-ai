@@ -26,12 +26,14 @@
 - **tema-all-in-one-separado** — O painel All-in-One tem tema, fonte, densidade e cores próprios em `ui.all_in_one`, sem mexer no tema principal. Cor só em `#rrggbb` e nas chaves conhecidas; o resto é descartado, e `colors: {}` limpa as personalizadas.
 - **salvar-so-o-que-mudou** — "Salvar e Aplicar" envia só o que foi mudado naquela tela, então volume, voz ou microfone trocados fora dela continuam como estão; o que não foi editado ali acompanha o valor atual do app a cada 5 s. (SPEC-20261231-1427)
 - **fechar-principal-fecha-tudo** — Fechar a janela principal, quando ela não vai para a bandeja, fecha também a All-in-One e encerra o app. (SPEC-20261231-1427)
+- **aviso-de-erro-inesperado** — Erro inesperado aparece como aviso no painel principal, com o resumo, o botão de abrir a issue preenchida no GitHub e o de fechar; os detalhes só são servidos ao próprio PC. (SPEC-20261231-1436)
 
 ## Decisões arquiteturais ativas
 
 - **quadro-rapido-fora-do-react** — Os quadros `fast` ficam num `ref` com assinantes, e não no estado do React, para gastar pouca CPU e manter os canvas fluidos. Trade-off: quem precisa do valor ao vivo chama `subscribeFast` e escreve direto no DOM ou no canvas.
 - **bandeja-winforms** — A interface React usa um `NotifyIcon` do WinForms, preso à janela do pywebview, e a antiga usa `QSystemTrayIcon`. Mudança na bandeja ou no fechamento precisa ser feita nas duas.
 - **rascunho-contra-o-valor-do-app** — a tela de Configurações compara o que mostra com o último valor recebido do app; campo não editado segue o app, e campo editado vence no salvar mesmo que tenha mudado fora. (SPEC-20261231-1427)
+- **aviso-de-erro-em-duas-partes** — o estado ao vivo leva só um número, porque também chega ao celular na rede local; o texto do erro vem de uma rota que só atende o próprio PC, um erro por vez, até cinco guardados. (SPEC-20261231-1436)
 
 ## Gotchas
 

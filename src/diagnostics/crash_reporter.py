@@ -19,7 +19,12 @@ DISCORD_INVITE_URL = "https://discord.gg/dFawEuKMbr"
 YOUTUBE_CHANNEL_URL = "https://www.youtube.com/@PerviousEight47"
 
 _MAX_URL_BODY_CHARS = 2400
-_USER_PATH_RE = re.compile(r"([A-Za-z]:[\\/]+Users[\\/]+)([^\\/\s\"']+)", re.IGNORECASE)
+_USERS_DIR = r"([A-Za-z]:[\\/]+Users[\\/]+)"
+# Nome com espaco: vai ate a proxima barra ou, no fim do caminho, ate a aspa que o fecha
+_USER_PATH_RE = re.compile(
+    _USERS_DIR + r"""([^\\/\r\n"<>|:*?]+(?=[\\/])|[^\\/\r\n"'<>|:*?]+(?=["'])|[^\\/\s"']+)""",
+    re.IGNORECASE,
+)
 _API_KEY_RE = re.compile(
     r"(?:AIza[0-9A-Za-z\-_]{20,}|AQ\.[0-9A-Za-z\-_]{20,}|gsk_[0-9A-Za-z]{20,}|sk-or-v1-[0-9A-Za-z]{20,}|xai-[0-9A-Za-z\-_]{20,}|sk-(?:proj-)?[0-9A-Za-z\-_]{20,})"
 )
@@ -28,7 +33,10 @@ _ENV_KEY_RE = re.compile(r"((?:GEMINI|GROQ|OPENROUTER|XAI|OPENAI|CUSTOM_AI)_API_
 
 def sanitize_text(text: str) -> str:
     """Remove nome de usuario local e possiveis chaves de API antes de gerar relatorios/URLs."""
-    clean = _USER_PATH_RE.sub(r"\1<USER>", text)
+    # O nome real desta maquina primeiro: e o unico jeito de saber onde ele acaba no meio de uma frase
+    own_name = re.escape(Path.home().name)
+    clean = re.sub(_USERS_DIR + own_name + r"(?!\w)", r"\1<USER>", text, flags=re.IGNORECASE) if own_name else text
+    clean = _USER_PATH_RE.sub(r"\1<USER>", clean)
     clean = _API_KEY_RE.sub("[REDACTED_KEY]", clean)
     clean = _ENV_KEY_RE.sub(r"\1[REDACTED]", clean)
     return clean
@@ -129,7 +137,7 @@ def build_crash_report(
     if log_dir is not None:
         try:
             log_dir.mkdir(parents=True, exist_ok=True)
-            saved_path = log_dir / f"crash_{now.strftime('%Y%m%d_%H%M%S')}.log"
+            saved_path = log_dir / f"crash_{now.strftime('%Y%m%d_%H%M%S_%f')}.log"
             saved_path.write_text(
                 f"Apex AI Crash Report ({ts_iso})\n"
                 f"Context: {context} | Mode: {mode or 'n/a'} | OS: {os_info} | Python: {py_info}\n"

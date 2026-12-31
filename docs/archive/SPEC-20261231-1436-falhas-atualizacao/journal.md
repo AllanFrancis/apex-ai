@@ -1,0 +1,9 @@
+# Journal
+
+O que aconteceu nesta SPEC e por quê, na ordem. Só cresce. O que vale hoje está no main.md e nas áreas.
+
+- 2026-12-31 14:35 · **modelo** — Falta só a última demanda. Escrevo agora o laço de telemetria que não morre, o aviso de erro na interface e a atualização assinada pelo botão.
+- 2026-12-31 14:39 · **modelo** — A última, `falhas-atualizacao`, está escrita, com os testes dela passando.
+- 2026-12-31 14:40 · **usuário** — "<ide_opened_file>The user opened the file c:\Users\allan\AppData\Local\Temp\claude\s\654501893946\scratchpad\update_error.png in the IDE. This may or may not be related to the current task.</ide_opened_file> <browser_instruction># Claude in Chrome browser automation You have access to browser automation tools (mcp__claude-in-chrome__*) for interacting with web pages in Chrome. Follow these guidelines for effective browser automation. ## Loading deferred tools If the mcp__claude-in-chrome__* tools are deferred (must be loaded via ToolSearch before use), load every tool you expect to need in ONE ToolSearch call — the select query accepts a comma-separated list — never one call per tool. Start…"
+- 2026-12-31 14:40 · **modelo** — Ela mostra a janela de atualização recusando de propósito uma release falsa, com assinatura inválida. Não é um erro real do seu app.
+- 2026-12-31 14:42 · **aviso automático** — Revisão de SPEC-20261231-1436-falhas-atualizacao: 9 achados (1 bloqueia, 2 importam, 6 menores), já registrados com `specctl review -`. Se o próprio aviso falhar, a `TelemetryLoop` morre. Reproduzi com um stderr que recusa escrita, como o de uma saída ligada a um programa que já fechou: o `print` de `handle_exception` lança `OSError` e a leitura para até reabrir o app. É raro, mas é o defeito que `telemetria/leitura-sobrevive-a-erro` quer eliminar. `c:\dev\apex-ai\src\main.py:1603`: na 3ª falha de leitura, só o estado do app vira desconectado.

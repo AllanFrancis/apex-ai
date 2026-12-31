@@ -324,6 +324,7 @@ export interface ApexState {
   relative: RivalRow[];
   track_map_points: Array<[number, number]> | null;
   track_map_progress?: number;
+  crash_seq?: number;
   feed: FeedItem[];
   race_control: RaceControlItem[];
   voice: {

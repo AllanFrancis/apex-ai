@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 import faulthandler
 import gc
@@ -14,6 +15,7 @@ import secrets
 import sys
 import threading
 import time
+import traceback
 from typing import Any, TypeVar
 import uuid
 
@@ -62,6 +64,23 @@ from src.version import get_resource_path, get_user_data_dir, is_frozen
 
 
 _T = TypeVar("_T")
+
+_READ_RETRY_SEC = 1.0
+_READ_FAILURES_TO_DISCONNECT = 3
+_SAME_ERROR_QUIET_SEC = 300.0
+
+
+@dataclass(slots=True)
+class _TelemetryLoopState:
+    """O que o ciclo de telemetria lembra de uma leitura para a outra."""
+
+    last_rules_eval: float = 0.0
+    was_connected: bool = False
+    disconnected_since: float | None = None
+    standby_unloaded: bool = False
+    last_session_key: tuple[str, str, str, int] | None = None
+    read_failures: int = 0
+
 
 SETTINGS_SCHEMA_VERSION = 2
 
@@ -389,6 +408,8 @@ class RaceEngineerApp:
             self._standby_unload_sec = 45.0
         self._cache_trim_callbacks: list[Any] = []
         self._companion_callback: Any = None
+        self.on_background_error: Callable[[Exception, str], None] | None = None
+        self._background_errors: dict[tuple[str, str, str], float] = {}
         self._overlays_reset_seq: int = 0
         self._overlays_reset_done: int = 0
         comp_cfg = settings.setdefault("companion", {})
@@ -1562,104 +1583,142 @@ class RaceEngineerApp:
         self.telemetry.disconnect()
 
     def _telemetry_loop(self) -> None:
-        capture_interval = 1.0 / max(1.0, self.capture_hz)
-        rules_interval = 1.0 / max(0.5, self.rules_hz)
-        last_rules_eval = 0.0
-        was_connected = False
-        disconnected_since: float | None = None
-        standby_unloaded = False
-        last_session_key: tuple[str, str, str, int] | None = None
-
+        loop = _TelemetryLoopState()
         while not self._stop_event.is_set():
             tick_start = time.monotonic()
-            state = self.telemetry.read_state()
-            if state.connected:
-                self.track_map.ingest_state(state)
-                proj = compute_pit_exit_projection(state, self.track_map.get_pit_loss_sec(state.track_name))
-                state.pit_exit_projection = proj.to_dict() if proj is not None else None
-            with self._state_lock:
-                self._latest_state = state
-
-            if state.connected and not was_connected:
-                was_connected = True
-                disconnected_since = None
-                standby_unloaded = False
-                self.rules.reset()
-                self.auto_fuel.reset()
-                self.track_map.reset()
-                self.strategist.clear_history()
-                self._clear_undo_stack()
-                self._warmup_local_voice_async()
-                self.add_race_control_event(f"SIMULADOR CONECTADO · {state.track_name.upper()}")
-            elif not state.connected and was_connected:
-                was_connected = False
-                disconnected_since = tick_start
-                standby_unloaded = False
-                last_session_key = None
-                self.rules.reset()
-                self.auto_fuel.reset()
-                self.track_map.reset()
-                self.lap_analyzer.reset()
-                self.strategist.clear_history()
-                self._clear_undo_stack()
-                self.add_race_control_event("SIMULADOR ENCERRADO · AGUARDANDO PRÓXIMA SESSÃO")
-
-            if state.connected:
-                cur_key = (state.car_name, state.track_name, state.session_type, state.subsession_id)
-                if last_session_key is not None and cur_key != last_session_key:
-                    self.rules.reset()
-                    self.auto_fuel.reset()
-                    self.track_map.reset()
-                    self.strategist.clear_history()
-                    self._clear_undo_stack()
-                last_session_key = cur_key
-
-                af_liters = self.auto_fuel.evaluate(state)
-                if af_liters is not None:
-                    self._keep_on_undo(self.pit.history[-1:])
-                    self._add_feed("pit", "AUTO-FUEL", f"Combustível automático enviado ao box: {af_liters:.0f} L.")
-                    self.add_race_control_event(f"AUTO-FUEL · {af_liters:.0f} L")
-
-                if not self._economy_mode:
-                    callout = self.lap_analyzer.record_frame(state, suppress_callout=self.audio.is_speaking)
-                    if callout is not None and self.rules.is_rule_enabled("corner_coaching"):
-                        self.audio.enqueue_tts(
-                            text=callout.message,
-                            key=f"coach_c{callout.corner_id}_{int(callout.timestamp_sec)}",
-                            priority=AlertPriority.LOW,
-                            cooldown_sec=30.0,
-                            category="coach",
-                            max_age_sec=2.5,
-                        )
-                        self.add_race_control_event(f"COACH C{callout.corner_id} ({callout.delta_sec:+.1f}s)")
-
-                if (tick_start - last_rules_eval) >= rules_interval:
-                    last_rules_eval = tick_start
-                    events = self.rules.evaluate(state)
-                    for ev in events:
-                        self.add_race_control_event(ev.reason)
-
-                eff_interval = (
-                    (1.0 / min(30.0, max(1.0, self.capture_hz)))
-                    if self._economy_mode
-                    else capture_interval
-                )
-            else:
-                if disconnected_since is None:
-                    disconnected_since = tick_start
-                if (
-                    not standby_unloaded
-                    and (tick_start - disconnected_since) >= self._standby_unload_sec
-                    and not self.audio.is_speaking
-                ):
-                    self._unload_idle_voice_models()
-                    standby_unloaded = True
-                eff_interval = 0.5
-
-            elapsed = time.monotonic() - tick_start
-            sleep_for = eff_interval - elapsed
+            sleep_for = self._telemetry_tick(loop, tick_start) - (time.monotonic() - tick_start)
             if sleep_for > 0:
                 time.sleep(sleep_for)
+
+    def _telemetry_tick(self, loop: _TelemetryLoopState, now: float) -> float:
+        """Uma leitura do simulador e tudo o que depende dela. Devolve o intervalo ate a proxima."""
+        try:
+            if loop.read_failures >= _READ_FAILURES_TO_DISCONNECT:
+                self.telemetry.connect()
+            state = self.telemetry.read_state()
+            loop.read_failures = 0
+        except Exception as exc:
+            self._report_background_error(exc, "leitura")
+            loop.read_failures += 1
+            if loop.read_failures < _READ_FAILURES_TO_DISCONNECT:
+                return _READ_RETRY_SEC
+            # Leitura velha nao pode continuar valendo como ao vivo, nem o que o cliente acumulou dela
+            self._run_stage("desconexao", self.telemetry.disconnect)
+            state = RaceState()
+
+        if state.connected:
+            self._run_stage("mapa", lambda: self._track_map_stage(state))
+        with self._state_lock:
+            self._latest_state = state
+        self._run_stage("sessao", lambda: self._session_stage(loop, state, now))
+
+        if not state.connected:
+            self._run_stage("espera", lambda: self._standby_stage(loop, now))
+            return _READ_RETRY_SEC if loop.read_failures else 0.5
+
+        self._run_stage("auto-fuel", lambda: self._auto_fuel_stage(state))
+        if not self._economy_mode:
+            self._run_stage("coach", lambda: self._coach_stage(state))
+        if (now - loop.last_rules_eval) >= 1.0 / max(0.5, self.rules_hz):
+            loop.last_rules_eval = now
+            self._run_stage("alertas", lambda: self._rules_stage(state))
+        capture_hz = max(1.0, self.capture_hz)
+        return 1.0 / (min(30.0, capture_hz) if self._economy_mode else capture_hz)
+
+    def _run_stage(self, name: str, stage: Callable[[], None]) -> None:
+        """Isola uma etapa: o erro dela nao derruba a leitura nem as outras etapas."""
+        try:
+            stage()
+        except Exception as exc:
+            self._report_background_error(exc, name)
+
+    def _report_background_error(self, exc: Exception, stage: str) -> None:
+        try:
+            self._warn_background_error(exc, stage)
+        except Exception:
+            pass  # sem para onde avisar (ex.: saida fechada), a leitura continua
+
+    def _warn_background_error(self, exc: Exception, stage: str) -> None:
+        last = traceback.extract_tb(exc.__traceback__)[-1]
+        signature = (stage, type(exc).__name__, f"{last.filename}:{last.lineno}")
+        now = time.monotonic()
+        reported_at = self._background_errors.get(signature)
+        if reported_at is not None and now - reported_at < _SAME_ERROR_QUIET_SEC:
+            return
+        self._background_errors[signature] = now
+        if self.on_background_error is not None:
+            self.on_background_error(exc, f"Telemetria/{stage}")
+        else:
+            traceback.print_exception(exc)
+
+    def _track_map_stage(self, state: RaceState) -> None:
+        self.track_map.ingest_state(state)
+        proj = compute_pit_exit_projection(state, self.track_map.get_pit_loss_sec(state.track_name))
+        state.pit_exit_projection = proj.to_dict() if proj is not None else None
+
+    def _session_stage(self, loop: _TelemetryLoopState, state: RaceState, now: float) -> None:
+        if state.connected and not loop.was_connected:
+            loop.was_connected = True
+            loop.disconnected_since = None
+            loop.standby_unloaded = False
+            self._reset_session_memory()
+            self._warmup_local_voice_async()
+            self.add_race_control_event(f"SIMULADOR CONECTADO · {state.track_name.upper()}")
+        elif not state.connected and loop.was_connected:
+            loop.was_connected = False
+            loop.disconnected_since = now
+            loop.standby_unloaded = False
+            loop.last_session_key = None
+            self._reset_session_memory()
+            self.lap_analyzer.reset()
+            self.add_race_control_event("SIMULADOR ENCERRADO · AGUARDANDO PRÓXIMA SESSÃO")
+
+        if state.connected:
+            cur_key = (state.car_name, state.track_name, state.session_type, state.subsession_id)
+            previous_key, loop.last_session_key = loop.last_session_key, cur_key
+            if previous_key is not None and cur_key != previous_key:
+                self._reset_session_memory()
+
+    def _reset_session_memory(self) -> None:
+        """Zera o que vale por sessao. Estado novo por sessao entra aqui."""
+        self.rules.reset()
+        self.auto_fuel.reset()
+        self.track_map.reset()
+        self.strategist.clear_history()
+        self._clear_undo_stack()
+
+    def _auto_fuel_stage(self, state: RaceState) -> None:
+        liters = self.auto_fuel.evaluate(state)
+        if liters is not None:
+            self._keep_on_undo(self.pit.history[-1:])
+            self._add_feed("pit", "AUTO-FUEL", f"Combustível automático enviado ao box: {liters:.0f} L.")
+            self.add_race_control_event(f"AUTO-FUEL · {liters:.0f} L")
+
+    def _coach_stage(self, state: RaceState) -> None:
+        callout = self.lap_analyzer.record_frame(state, suppress_callout=self.audio.is_speaking)
+        if callout is None or not self.rules.is_rule_enabled("corner_coaching"):
+            return
+        self.audio.enqueue_tts(
+            text=callout.message,
+            key=f"coach_c{callout.corner_id}_{int(callout.timestamp_sec)}",
+            priority=AlertPriority.LOW,
+            cooldown_sec=30.0,
+            category="coach",
+            max_age_sec=2.5,
+        )
+        self.add_race_control_event(f"COACH C{callout.corner_id} ({callout.delta_sec:+.1f}s)")
+
+    def _rules_stage(self, state: RaceState) -> None:
+        for ev in self.rules.evaluate(state):
+            self.add_race_control_event(ev.reason)
+
+    def _standby_stage(self, loop: _TelemetryLoopState, now: float) -> None:
+        if loop.disconnected_since is None:
+            loop.disconnected_since = now
+        idle_sec = now - loop.disconnected_since
+        if not loop.standby_unloaded and idle_sec >= self._standby_unload_sec and not self.audio.is_speaking:
+            self._unload_idle_voice_models()
+            loop.standby_unloaded = True
 
     def handle_command(self, line: str, turn_metrics: dict[str, Any] | None = None) -> bool:
         """Processa comandos /pit, /chat, /status ou perguntas/comandos livres ao Engenheiro."""
@@ -1966,6 +2025,7 @@ def main() -> None:
     crash_manager.install()
     single_instance: SingleInstanceGuard | None = None
     app: RaceEngineerApp | None = None
+    failed = False
 
     try:
         if not one_shot:
@@ -1990,6 +2050,9 @@ def main() -> None:
             mode=args.mode or ("iracing" if is_frozen() else None),
             dry_run_audio=args.dry_run_audio,
             enable_voice=False if (one_shot or args.no_voice) else None,
+        )
+        app.on_background_error = lambda exc, context: crash_manager.handle_exception(
+            type(exc), exc, exc.__traceback__, context=context
         )
 
         if not one_shot and not args.no_ui:
@@ -2026,6 +2089,7 @@ def main() -> None:
                     "Use o Python do ambiente virtual: .\\.venv\\Scripts\\python.exe -m src.main --mode auto\n"
                     "Ou abra clicando duas vezes em abrir_engenheiro.bat"
                 )
+                failed = True
                 return
 
             print("Abrindo Painel Secundario do Engenheiro (App Desktop Nativo)...", flush=True)
@@ -2065,6 +2129,7 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     except Exception as exc:
+        failed = True
         report = crash_manager.handle_exception(type(exc), exc, exc.__traceback__, context="main")
         if report is not None and not args.no_ui and not one_shot:
             _show_fatal_crash_dialog(report)
@@ -2074,6 +2139,8 @@ def main() -> None:
             app.stop()
         if single_instance is not None:
             single_instance.release()
+        if failed:
+            sys.exit(1)  # no finally: vale tambem para as saidas por return acima
 
 
 if __name__ == "__main__":

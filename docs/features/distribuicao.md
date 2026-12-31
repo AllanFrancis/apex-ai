@@ -1,7 +1,7 @@
 # Feature: distribuicao
 
 **Keywords:** build, instalador, release, assinatura, ed25519, sha-256, atualização, integridade, preflight, instância única, crash, inno setup, portátil, user_data, modelos, coletor de lixo
-**Arquivos principais:** scripts/build_release.py, scripts/apex_ai_installer.iss, scripts/fetch_models.py, scripts/installer_gui.py, src/updater/**, src/diagnostics/**, src/version.py, src/preflight.py, src/main.py, abrir_engenheiro.bat, abrir_engenheiro_mock.bat, tests/test_updater_and_integrity.py, tests/test_crash_reporter_and_welcome.py, tests/test_py314_gc_crash_fix.py, tests/test_close_and_single_instance.py
+**Arquivos principais:** scripts/build_release.py, scripts/apex_ai_installer.iss, scripts/fetch_models.py, src/updater/**, src/diagnostics/**, src/version.py, src/preflight.py, src/main.py, abrir_engenheiro.bat, abrir_engenheiro_mock.bat, tests/test_updater_and_integrity.py, tests/test_crash_reporter_and_welcome.py, tests/test_py314_gc_crash_fix.py, tests/test_close_and_single_instance.py
 **Resumo:** Como o app é gerado, instalado, atualizado e iniciado, e como ele se protege de falhas.
 
 ## Regras vigentes
@@ -22,10 +22,15 @@
 - **instancia-nova-substitui-antiga** — Abrir o app pede à instância anterior que saia e espera até 3,5 s; depois só a encerra à força se o executável do processo for o mesmo gravado em `apex_ai.instance.json`, para não matar outro programa que herdou o PID.
 - **copias-do-mesmo-exe** — Só no app empacotado, a instância nova também encerra todo processo que rode o mesmo `.exe`, inclusive o host de overlays órfão, exceto ela mesma e o processo pai.
 - **instancia-unica-excecoes** — `--ask`, `--overlay-host` e `APEX_AI_ALLOW_MULTI_INSTANCE=1` não encerram a instância aberta nem gravam o arquivo de instância.
-- **crash-mascarado** — Mensagem, traceback, log e link de issue passam por `sanitize_text`, que troca o usuário em `X:\Users\<nome>` e as chaves nos formatos `AIza`, `AQ.`, `gsk_`, `sk-or-v1-`, `xai-`, `sk-` e em `<PROVEDOR>_API_KEY[_N]=`; provedor novo exige incluir o formato e o nome ali.
+- **crash-mascarado** — Mensagem, traceback, log e link de issue passam por `sanitize_text`, que troca o usuário em `X:\Users\<nome>`, inclusive nome com espaço, e as chaves nos formatos `AIza`, `AQ.`, `gsk_`, `sk-or-v1-`, `xai-`, `sk-` e em `<PROVEDOR>_API_KEY[_N]=`; provedor novo exige incluir o formato e o nome ali. (SPEC-20261231-1436)
 - **crash-repetido** — Erro com o mesmo tipo e local do último avisado, em menos de 6 s, não gera outro aviso na interface, mas o log em `logs/crashes/` e a mensagem no terminal saem todas as vezes.
 - **protecao-gc-python-314** — No Python 3.14.0 a 3.14.4, os processos Qt (interface legada e host de overlays) desligam o coletor automático e coletam na thread Qt a cada 10 s e 2,5 s; nas outras versões o coletor fica como está.
 - **codigos-do-preflight** — `src.preflight` sai com 1 para Python abaixo de 3.11 e 2 para dependência ausente; o `.bat` usa essa diferença para mandar refazer a `.venv` ou instalar os pacotes, e com `--check-only` ele não cria nem instala nada.
+- **atualizar-pela-interface** — Com versão nova assinada na release, o botão da atualização baixa o instalador, mostra o andamento, confere assinatura Ed25519 e SHA-256, abre o instalador e encerra o app para ele reabrir atualizado. Falhou qualquer etapa, nada é instalado, o app continua aberto e o motivo aparece. Release sem instalador ou manifesto só oferece a página do GitHub. (SPEC-20261231-1436)
+- **instalar-so-pelo-pc** — A instalação só é aceita da janela do app no próprio PC, uma por vez, e quem decide a versão é o app, não o pedido. (SPEC-20261231-1436)
+- **falha-fatal-sai-com-erro** — Falha que impede o app de continuar encerra o processo com código 1, e o `abrir_engenheiro.bat` mostra o aviso e espera; fechar normalmente ou com Ctrl+C sai com 0. (SPEC-20261231-1436)
+- **versao-unica** — `pyproject.toml` e `src/version.py` trazem a mesma versão, e o README diz o número real de overlays e de fontes do OBS. (SPEC-20261231-1436)
+- **codigo-fonte-nao-instala** — Rodando do código-fonte, a atualização só oferece a página do GitHub, porque o instalador criaria outra cópia do app sem mexer na pasta do projeto (suposto). (SPEC-20261231-1436)
 
 ## Decisões arquiteturais ativas
 
@@ -33,14 +38,14 @@
 - **icone-com-hash-no-nome** — O ícone é instalado como `apex_ai_<hash>.ico` e os atalhos apontam para ele. Um caminho novo a cada troca de ícone contorna o cache do Windows Explorer.
 - **poda-do-pacote** — Depois do PyInstaller, `_prune_frozen_app` apaga dados e binários sem uso no Windows em pt-BR (pocketsphinx, FLAC de outros sistemas, idiomas do Piper, `opengl32sw.dll`, `hf_xet`), para reduzir o tamanho.
 - **saida-por-porta-local** — O pedido de saída entre instâncias vai por uma porta aleatória em 127.0.0.1, com token sorteado a cada abertura e gravado no arquivo de instância. Pedido que chega antes de a janela existir fica guardado e é atendido quando ela registra a função de sair.
+- **instalador-antigo-removido** — o instalador antigo em Python saiu do projeto em 31/12/2026 a pedido do usuário; mudança na instalação vai em `apex_ai_installer.iss`. (SPEC-20261231-1436)
+- **versao-quem-diz-e-a-release** — o pedido de instalar não leva versão nem endereço; o app consulta a release oficial de novo na hora, ao custo de uma consulta a mais. (SPEC-20261231-1436)
 
 ## Gotchas
 
-- **interface-v2-nao-baixa-atualizacao** — O download verificado e a instalação silenciosa só são chamados pela interface legada (`UpdateDialog`). Na v2, que é a padrão, a verificação é manual e o botão abre a página da release no navegador.
 - **atualizacao-vem-do-projeto-original** — `src/version.py` aponta para `ErikPervious/apex-ai`. Uma build `--local` de um fork com versão menor oferece a release de lá, e instalá-la troca a pasta `app\`, com as mudanças do fork.
 - **hash-cobre-so-o-exe** — `build_integrity.json` guarda o hash do `ApexAI.exe`; DLLs, interface, modelos e configuração em `_internal\` não são conferidos ao abrir.
 - **portatil-atualiza-a-instalada** — O atualizador chama o instalador sem informar pasta. Quem usa o ZIP portátil ganha uma cópia instalada, e a pasta portátil continua na versão antiga.
-- **installer-gui-fora-da-build** — `scripts/installer_gui.py` é o instalador antigo. `build_release.py` não o usa; mudança na instalação vai em `apex_ai_installer.iss`, embora dois testes ainda exercitem o antigo.
 - **diretorio-atual-trava-app** — Um instalador iniciado com diretório atual dentro de `app\` impede a troca da pasta (WinError 32). Por isso `launch_verified_installer` o abre a partir da pasta do download.
 - **parenteses-e-crlf-no-bat** — Um `)` sem escape num `echo` dentro de bloco `if` faz o `cmd` encerrar antes de abrir o app, e os testes exigem quebra de linha CRLF em `abrir_engenheiro.bat`.
 - **sem-console-no-empacotado** — O `.exe` não tem stdout nem stderr. O que seria impresso vai para `user_data\logs\apex_ai_runtime.log`, e falha nativa (access violation) para `apex_ai_native_crash.log`, que não passa pela máscara de chaves e usuário.

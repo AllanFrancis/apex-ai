@@ -536,8 +536,9 @@ def run_desktop_v2_app(
     """Inicia a nova interface desktop React + Tailwind via Edge WebView2 nativo (pywebview)."""
     import webview
 
-    _ = crash_manager
     bridge = WebUIBridge(app, host="127.0.0.1", port=4780 if dev_url else 0)
+    if crash_manager is not None:
+        crash_manager.set_ui_handler(bridge.show_crash)
     target_url = dev_url or bridge.start()
     if dev_url:
         bridge.start()
@@ -564,6 +565,7 @@ def run_desktop_v2_app(
         hidden=start_minimized,
         background_color="#090C10",
     )
+    bridge.set_quit_callback(tray_ctrl.request_quit)
     window.events.before_show += tray_ctrl.setup_on_ui_thread
     window.events.closing += tray_ctrl.on_closing
     # O pywebview so termina quando a ultima janela fecha
@@ -578,6 +580,8 @@ def run_desktop_v2_app(
             start_kwargs["icon"] = str(ico_path)
         webview.start(**start_kwargs)
     finally:
+        if crash_manager is not None:
+            crash_manager.set_ui_handler(None)
         aio_ctrl.close()
         tray_ctrl.dispose()
         if single_instance is not None:

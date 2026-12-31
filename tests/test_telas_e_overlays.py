@@ -267,20 +267,26 @@ class _Window:
 
 
 def test_closing_the_main_window_closes_the_all_in_one(monkeypatch) -> None:
-    """interface/fechar-principal-fecha-tudo"""
+    """interface/fechar-principal-fecha-tudo + distribuicao/atualizar-pela-interface: encerrar o app
+    + interface/aviso-de-erro-inesperado: o aviso ligado a janela nova"""
     windows: list[_Window] = []
     bridge = types.SimpleNamespace(url="http://x", start=lambda: "http://x", stop=lambda: None)
     bridge.set_allinone_window_callback = lambda cb: setattr(bridge, "open_aio", cb)
+    bridge.set_quit_callback = lambda cb: setattr(bridge, "quit", cb)
+    bridge.show_crash = object()
+    crash_handlers: list[object] = []
     stopped: list[bool] = []
 
     def start(**_kw) -> None:
         """Como o pywebview: so volta quando nao sobra janela aberta."""
         assert bridge.open_aio("http://x/allinone") is True
         main, aio = windows
+        for handler in main.events.before_show:
+            handler(main)
         assert not aio.destroyed
-        assert all(handler() for handler in main.events.closing)
-        main.destroy()
-        assert aio.destroyed
+        assert crash_handlers == [bridge.show_crash]  # ligado enquanto a janela esta aberta
+        bridge.quit()  # o caminho da atualizacao: fecha a principal, e ela leva a outra
+        assert main.destroyed and aio.destroyed
 
     fake = types.SimpleNamespace(create_window=lambda title, **_k: windows.append(_Window(title)) or windows[-1], start=start)
     monkeypatch.setitem(sys.modules, "webview", fake)
@@ -288,5 +294,7 @@ def test_closing_the_main_window_closes_the_all_in_one(monkeypatch) -> None:
     app = types.SimpleNamespace(
         get_public_settings=lambda: {}, latest_state=RaceState(), stop=lambda: stopped.append(True), voice=None
     )
-    desktop_v2.run_desktop_v2_app(app)
+    crash = types.SimpleNamespace(set_ui_handler=crash_handlers.append)
+    desktop_v2.run_desktop_v2_app(app, crash_manager=crash)
     assert stopped == [True]
+    assert crash_handlers[-1] is None

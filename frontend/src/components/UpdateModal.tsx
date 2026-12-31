@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, ExternalLink, RefreshCw, X } from 'lucide-react';
+import { CheckCircle2, Download, ExternalLink, RefreshCw, X } from 'lucide-react';
 
 interface UpdateInfo {
   update_available: boolean;
@@ -11,6 +11,14 @@ interface UpdateInfo {
     changelog: string;
     release_url: string;
   } | null;
+  can_install?: boolean;
+}
+
+interface InstallStatus {
+  phase: 'idle' | 'running' | 'done' | 'error';
+  stage: string;
+  progress_pct: number | null;
+  error: string | null;
 }
 
 export const UpdateModal: React.FC<{
@@ -20,6 +28,36 @@ export const UpdateModal: React.FC<{
 }> = ({ open, onClose, onOpenUrl }) => {
   const [loading, setLoading] = useState(false);
   const [info, setInfo] = useState<UpdateInfo | null>(null);
+
+  const [install, setInstall] = useState<InstallStatus | null>(null);
+  const installing = install?.phase === 'running' || install?.phase === 'done';
+
+  const startInstall = async () => {
+    setInstall({ phase: 'running', stage: 'Iniciando...', progress_pct: null, error: null });
+    try {
+      const res = await fetch('/api/updates/install', {
+        method: 'POST',
+        headers: { 'X-Apex-Action': 'install-update' },
+      });
+      const data = await res.json();
+      // 409: outra janela do app já começou; basta acompanhar
+      if (!res.ok && res.status !== 409) throw new Error(data?.error);
+    } catch (err) {
+      const reason = err instanceof Error && err.message ? err.message : 'Não foi possível iniciar a atualização.';
+      setInstall({ phase: 'error', stage: '', progress_pct: null, error: reason });
+    }
+  };
+
+  useEffect(() => {
+    if (install?.phase !== 'running') return;
+    const timer = window.setInterval(() => {
+      fetch('/api/updates/status')
+        .then((r) => r.json())
+        .then((s: InstallStatus) => s.phase !== 'idle' && setInstall(s))
+        .catch(() => {});
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [install?.phase]);
 
   const check = async () => {
     setLoading(true);
@@ -120,9 +158,20 @@ export const UpdateModal: React.FC<{
             <div className="panel-inset p-3 max-h-48 overflow-auto text-[11.5px] text-app-secondary whitespace-pre-line leading-relaxed">
               {info.release.changelog}
             </div>
+            {info.can_install && !installing && (
+              <button
+                onClick={startInstall}
+                className="w-full h-10 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-[12.5px] flex items-center justify-center gap-2 transition"
+              >
+                <Download className="w-4 h-4" />
+                {install?.phase === 'error' ? 'Tentar de novo' : 'Atualizar agora (o app fecha e reabre)'}
+              </button>
+            )}
             <button
               onClick={() => onOpenUrl(info.release!.release_url)}
-              className="w-full h-10 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-[12.5px] flex items-center justify-center gap-2 transition"
+              className={`w-full h-10 rounded-xl font-semibold text-[12.5px] flex items-center justify-center gap-2 transition ${
+                info.can_install ? 'action-tile' : 'bg-sky-500 hover:bg-sky-400 text-slate-950'
+              }`}
             >
               <ExternalLink className="w-4 h-4" />
               Abrir Release Oficial no GitHub
@@ -130,10 +179,35 @@ export const UpdateModal: React.FC<{
           </div>
         )}
 
+        {install?.phase === 'error' && (
+          <div
+            role="alert"
+            className="p-3 rounded-xl border text-[12px] break-words"
+            style={{
+              background: 'var(--accent-warn-soft)',
+              borderColor: 'var(--accent-warn-border)',
+              color: 'var(--accent-warn)',
+            }}
+          >
+            Nada foi instalado. {install.error}
+          </div>
+        )}
+        {installing && (
+          <div className="panel-inset p-3 space-y-2 text-[12px] text-app-secondary" role="status">
+            <div>{install?.stage}</div>
+            <progress
+              className="w-full h-2"
+              max={100}
+              value={install?.progress_pct ?? undefined}
+              aria-label="Andamento da atualização"
+            />
+          </div>
+        )}
+
         <div className="flex justify-end gap-2 pt-1">
           <button
             onClick={check}
-            disabled={loading}
+            disabled={loading || installing}
             className="h-9 px-3.5 rounded-xl action-tile text-[12px] font-medium flex items-center gap-1.5"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />

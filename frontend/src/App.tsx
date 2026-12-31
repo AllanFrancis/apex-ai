@@ -3,6 +3,7 @@ import { DiscordWelcomeModal } from './components/DiscordWelcomeModal';
 import { ReleaseVideoModal } from './components/ReleaseVideoModal';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
+import { CrashNotice } from './components/CrashNotice';
 import { UpdateModal } from './components/UpdateModal';
 import { VoiceOrbDock } from './components/VoiceOrbDock';
 import { WhatsNewTourModal } from './components/WhatsNewTourModal';
@@ -402,6 +403,7 @@ export function App() {
         onOpenUrl={handleOpenUrl}
       />
       <WhatsNewTourModal open={tourOpen} onFinish={handleFinishTour} />
+      <CrashNotice seq={state?.crash_seq ?? 0} onOpenUrl={handleOpenUrl} />
       <UpdateModal
         open={updateOpen}
         onClose={() => setUpdateOpen(false)}

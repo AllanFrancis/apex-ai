@@ -35,11 +35,13 @@ from src.telemetry.state import (
     format_lap_time,
     fuel_lasts_to_finish,
 )
+from src.updater.install_job import UpdateInstallJob, can_install
 from src.updater.integrity import verify_self_integrity
 from src.updater.updater import check_for_updates
 from src.version import __version__, get_resource_path
 
 if TYPE_CHECKING:
+    from src.diagnostics.crash_reporter import CrashReport
     from src.main import RaceEngineerApp
 
 logger = logging.getLogger(__name__)
@@ -197,6 +199,10 @@ _LAN_ADMIN_ROUTES: set[tuple[str, str]] = {
     ("POST", "/api/companion/regenerate-pin"),
     ("POST", "/api/allinone/open-window"),
     ("POST", "/api/ai/test"),
+    ("GET", "/api/updates/status"),
+    ("POST", "/api/updates/install"),
+    ("GET", "/api/crash"),
+    ("POST", "/api/crash/dismiss"),
 }
 
 _LAN_CONTROL_ROUTES: set[tuple[str, str]] = {
@@ -269,6 +275,11 @@ class WebUIBridge:
         self._last_pit_duration_sec: float | None = None
         self._was_on_pit_road = False
         self._open_allinone_cb: Callable[[str], bool] | None = None
+        self._quit_cb: Callable[[], None] | None = None
+        self._update_job = UpdateInstallJob()
+        self._crashes: deque[tuple[int, CrashReport]] = deque(maxlen=5)
+        self._crash_seq = 0
+        self._crash_lock = threading.Lock()
         self._sessions_cache: dict[str, dict[str, Any]] = {}
         self._obs_specs_cache: tuple[int, list[dict[str, Any]]] | None = None
         self._track_map_cache: tuple[str, list[tuple[float, float]], list[list[float]]] | None = None
@@ -294,6 +305,19 @@ class WebUIBridge:
 
     def set_allinone_window_callback(self, cb: Callable[[str], bool] | None) -> None:
         self._open_allinone_cb = cb
+
+    def set_quit_callback(self, cb: Callable[[], None] | None) -> None:
+        self._quit_cb = cb
+
+    def show_crash(self, report: CrashReport) -> None:
+        """Mostra o erro inesperado no painel; o texto ja vem mascarado pelo CrashReport."""
+        with self._crash_lock:
+            self._crash_seq += 1
+            self._crashes.append((self._crash_seq, report))
+
+    def _first_crash(self) -> tuple[int, CrashReport] | None:
+        with self._crash_lock:
+            return self._crashes[0] if self._crashes else None
 
     def clear_help_audio_cache(self) -> None:
         with self._help_audio_lock:
@@ -485,6 +509,7 @@ class WebUIBridge:
             else None
         )
         audio_pub = pub_cfg.get("audio") or {}
+        crash = self._first_crash()
 
         return {
             "type": "state",
@@ -654,6 +679,8 @@ class WebUIBridge:
             },
             "overlays": pub_cfg.get("overlays") or {},
             "overlays_reset_seq": int(getattr(self.app, "overlays_reset_seq", 0)),
+            # So o aviso de que ha erro: o estado tambem vai para o celular na rede local
+            "crash_seq": crash[0] if crash is not None else 0,
             "wheel_info": {
                 "detected": detect_connected_wheel(),
                 "active_model": resolve_wheel_model(
@@ -827,6 +854,10 @@ class WebUIBridge:
         wapp.router.add_get("/api/help/demos", self._handle_help_demos)
         wapp.router.add_get("/api/help/demos/{demo_id}/audio", self._handle_help_demo_audio)
         wapp.router.add_get("/api/updates/check", self._handle_check_updates)
+        wapp.router.add_get("/api/updates/status", self._handle_update_status)
+        wapp.router.add_post("/api/updates/install", self._handle_install_update)
+        wapp.router.add_get("/api/crash", self._handle_get_crash)
+        wapp.router.add_post("/api/crash/dismiss", self._handle_dismiss_crash)
         wapp.router.add_get("/api/voices", self._handle_list_voices)
         wapp.router.add_post("/api/voices/select", self._handle_select_voice)
         wapp.router.add_post("/api/obs/preview", self._handle_obs_preview)
@@ -1216,8 +1247,53 @@ class WebUIBridge:
                     if rel is not None
                     else None
                 ),
+                "can_install": can_install(rel),
             }
         )
+
+    @staticmethod
+    def _is_own_window(request: web.Request) -> bool:
+        return request.host.split(":")[0] in ("127.0.0.1", "localhost")
+
+    async def _handle_update_status(self, _request: web.Request) -> web.Response:
+        return web.json_response(self._update_job.status())
+
+    async def _handle_install_update(self, request: web.Request) -> web.Response:
+        if request.headers.get("X-Apex-Action") != "install-update" or not self._is_own_window(request):
+            return web.json_response({"ok": False, "error": "Pedido aceito só da janela do app."}, status=403)
+        if not self._update_job.start(self._quit_cb):
+            return web.json_response({"ok": False, "error": "Atualização já em andamento."}, status=409)
+        return web.json_response({"ok": True})
+
+    async def _handle_get_crash(self, request: web.Request) -> web.Response:
+        if not self._is_own_window(request):
+            return web.json_response({"ok": False, "error": "Pedido aceito só da janela do app."}, status=403)
+        first = self._first_crash()
+        if first is None:
+            return web.json_response({"crash": None})
+        seq, report = first
+        return web.json_response(
+            {
+                "crash": {
+                    "seq": seq,
+                    "timestamp": report.timestamp,
+                    "summary": f"{report.exc_type}: {report.exc_message}"[:240],
+                    "location": report.location,
+                    "issue_url": report.issue_url,
+                    "log_file": report.log_path.name if report.log_path is not None else None,
+                }
+            }
+        )
+
+    async def _handle_dismiss_crash(self, request: web.Request) -> web.Response:
+        """Fecha so o aviso que estava na tela; outro que tenha chegado aparece em seguida."""
+        if not self._is_own_window(request):
+            return web.json_response({"ok": False, "error": "Pedido aceito só da janela do app."}, status=403)
+        seen = request.query.get("seq", "")
+        with self._crash_lock:
+            if self._crashes and str(self._crashes[0][0]) == seen:
+                self._crashes.popleft()
+        return web.json_response({"ok": True})
 
     async def _handle_list_voices(self, _request: web.Request) -> web.Response:
         pub_audio = (self.app.get_public_settings().get("audio") or {})

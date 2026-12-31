@@ -783,9 +783,9 @@ export const PitWallView: React.FC<{
               {proj?.projected_position ? (
                 <span
                   className="text-[0.64rem] font-bold tabular whitespace-nowrap shrink-0"
-                  style={{ color: proj.in_traffic ? 'var(--accent-warn)' : 'var(--accent-good)' }}
+                  style={{ color: proj.traffic_status === 'TRÁFEGO' ? 'var(--accent-warn)' : 'var(--accent-good)' }}
                 >
-                  P{proj.projected_position} · {proj.in_traffic ? 'Tráfego' : 'Limpo'}
+                  P{proj.projected_position} · {proj.traffic_status === 'TRÁFEGO' ? 'Tráfego' : 'Limpo'}
                 </span>
               ) : (
                 <span className="text-[0.65rem] text-app-muted">Ao vivo</span>

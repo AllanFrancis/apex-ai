@@ -31,6 +31,7 @@ from src.telemetry.state import (
     RaceState,
     compute_fuel_strategy,
     decode_pit_service_plan,
+    display_fuel_margin_laps,
     format_lap_time,
     fuel_lasts_to_finish,
 )
@@ -378,9 +379,7 @@ class WebUIBridge:
             mm, ss = divmod(rem, 60)
             time_str = f"{hh}:{mm:02d}:{ss:02d}" if hh > 0 else f"{mm:02d}:{ss:02d}"
 
-        margin_laps: float | None = None
-        if s.fuel.laps_remaining is not None and s.session_laps_remain is not None and s.session_laps_remain < 500:
-            margin_laps = round(s.fuel.laps_remaining - s.session_laps_remain, 1)
+        margin_laps = display_fuel_margin_laps(s)
 
         track_pts = self.app.get_track_map_points(s.track_name) if s.connected and s.track_name != "Unknown" else None
         track_pts_payload: list[list[float]] | None = None
@@ -512,6 +511,12 @@ class WebUIBridge:
                 "class_name": player_class_name,
                 "lap": s.timing.current_lap,
                 "laps_remain": s.session_laps_remain,
+                "time_remain_sec": round(s.session_time_remain_sec, 1) if s.session_time_remain_sec is not None else None,
+                "session_state": s.session_state,
+                "race_finished": s.race_finished,
+                "leader_lap_dist_pct": s.leader_lap_dist_pct,
+                "leader_est_lap_sec": s.leader_est_lap_time_sec,
+                "car_est_lap_sec": s.car_est_lap_time_sec,
                 "laps_total": laps_total,
                 "time_str": time_str,
                 "sof": s.sof,
@@ -565,7 +570,7 @@ class WebUIBridge:
                 "avg_per_lap_l": round(s.fuel.avg_per_lap_l, 2) if s.fuel.avg_per_lap_l is not None else None,
                 "last_lap_used_l": round(s.fuel.last_lap_used_l, 2) if s.fuel.last_lap_used_l is not None else None,
                 "laps_remaining": round(s.fuel.laps_remaining, 1) if s.fuel.laps_remaining is not None else None,
-                "margin_laps": margin_laps,
+                "margin_laps": round(margin_laps, 1) if margin_laps is not None else None,
                 "race_laps_remaining_est": fuel_strat.get("race_laps_remaining_est"),
                 "fuel_needed_total_l": fuel_strat.get("fuel_needed_total_l"),
                 "fuel_to_add_l": fuel_strat.get("fuel_to_add_l"),

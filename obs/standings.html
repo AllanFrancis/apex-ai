@@ -135,6 +135,14 @@ function startLoop(onState, onDisconnect, liveMs, retryMs = 350) {
   step();
 }
 
+// Top 3 e a janela em volta do piloto, como o overlay nativo
+function aroundPlayer(all, maxRows) {
+  const me = all.findIndex(r => r.is_player);
+  if (all.length <= maxRows || me < 3) return all.slice(0, maxRows);
+  const slots = Math.max(1, maxRows - 3);
+  const start = Math.max(3, Math.min(me - Math.floor(slots / 2), all.length - slots));
+  return [...all.slice(0, 3), ...all.slice(start, start + slots)];
+}
 function buildItems(all, maxRows) {
   const groups = new Map();
   for (const r of all) {
@@ -142,7 +150,7 @@ function buildItems(all, maxRows) {
     if (!groups.has(cid)) groups.set(cid, []);
     groups.get(cid).push(r);
   }
-  if (groups.size <= 1) return { mc: false, items: all.slice(0, maxRows) };
+  if (groups.size <= 1) return { mc: false, items: aroundPlayer(all, maxRows) };
   const order = [...groups.keys()].sort((a, b) => Math.min(...groups.get(a).map(x => x.pos || 999)) - Math.min(...groups.get(b).map(x => x.pos || 999)));
   const player = all.find(r => r.is_player);
   const pCid = player ? (player.class_id || player.class_name || 0) : null;

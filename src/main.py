@@ -390,6 +390,7 @@ class RaceEngineerApp:
         self._cache_trim_callbacks: list[Any] = []
         self._companion_callback: Any = None
         self._overlays_reset_seq: int = 0
+        self._overlays_reset_done: int = 0
         comp_cfg = settings.setdefault("companion", {})
         if isinstance(comp_cfg, dict):
             comp_cfg.setdefault("enabled", False)
@@ -428,8 +429,9 @@ class RaceEngineerApp:
 
     @property
     def overlays_reset_seq(self) -> int:
+        """Numero do reset pedido e ainda nao cumprido pelos overlays; 0 quando nao ha nenhum."""
         with self._settings_lock:
-            return self._overlays_reset_seq
+            return self._overlays_reset_seq if self._overlays_reset_seq > self._overlays_reset_done else 0
 
     def reset_overlay_positions(self) -> dict[str, Any]:
         """Limpa as coordenadas salvas de todos os overlays e incrementa o sinal de reset."""
@@ -1037,6 +1039,8 @@ class RaceEngineerApp:
         ai_feed_msg: tuple[str, str, str] | None = None
 
         with self._settings_lock:
+            if "_overlays_reset_done" in patch:
+                self._overlays_reset_done = max(self._overlays_reset_done, int(patch["_overlays_reset_done"] or 0))
             rules_patch = patch.get("alerts", {}).get("rules")
             if isinstance(rules_patch, dict):
                 for rule_id, enabled in rules_patch.items():

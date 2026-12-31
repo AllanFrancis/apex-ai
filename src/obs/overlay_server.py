@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlparse
 from src.input.wheel_catalog import resolve_wheel_model
 from src.telemetry.car_brands import resolve_car_logo_filename
 from src.telemetry.irating_calc import format_irating_k
-from src.telemetry.state import RaceState, RivalInfo, format_lap_time
+from src.telemetry.state import RaceState, RivalInfo, display_fuel_margin_laps, format_lap_time
 from src.version import get_resource_path, get_user_data_dir
 
 logger = logging.getLogger(__name__)
@@ -96,6 +96,7 @@ def serialize_obs_state(state: RaceState) -> dict[str, Any]:
         "laps_total": laps_total,
         "time_str": time_str,
         "track_temp_c": round(state.weather.track_temp_c, 0),
+        "precipitation_pct": int(round(state.weather.precipitation_pct)),
         "sof_k": format_irating_k(state.sof) if state.sof > 0 else "-.-k",
         "total_cars": state.total_cars,
         "inc": state.incidents.my_incident_count,
@@ -126,6 +127,7 @@ def serialize_obs_state(state: RaceState) -> dict[str, Any]:
         "fuel_laps_rem": round(state.fuel.laps_remaining, 1) if state.fuel.laps_remaining is not None else None,
         "fuel_avg_l": round(state.fuel.avg_per_lap_l, 2) if state.fuel.avg_per_lap_l is not None else None,
         "laps_remain": state.session_laps_remain,
+        "fuel_margin_laps": display_fuel_margin_laps(state),
         "pit_sv_fuel_l": round(state.pit.pit_sv_fuel_l, 1) if (state.pit.pit_sv_flags & 0x10) else 0.0,
         "track_name": state.track_name,
         "player_dist_pct": round(state.timing.lap_dist_pct, 4),
@@ -204,6 +206,7 @@ def _build_preview_state() -> dict[str, Any]:
         "laps_total": 30,
         "time_str": "34:12",
         "track_temp_c": 32,
+        "precipitation_pct": 20,
         "sof_k": "2.2k",
         "total_cars": 12,
         "inc": 2,
@@ -234,6 +237,7 @@ def _build_preview_state() -> dict[str, Any]:
         "fuel_laps_rem": 6.5,
         "fuel_avg_l": 2.85,
         "laps_remain": 5,
+        "fuel_margin_laps": 1.5,
         "pit_sv_fuel_l": 12.0,
         "preview": True,
         "apex_live": {
@@ -411,6 +415,14 @@ def _html_standings(api_base: str = "", asset_base: str = "/assets") -> str:
 .tire {{ width:14px; height:14px; border:1.4px solid; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:8px; font-weight:700; }}
 </style></head><body><div id="root" class="hidden"></div><script>
 {_shared_js_helpers(api_base, asset_base)}
+// Top 3 e a janela em volta do piloto, como o overlay nativo
+function aroundPlayer(all, maxRows) {{
+  const me = all.findIndex(r => r.is_player);
+  if (all.length <= maxRows || me < 3) return all.slice(0, maxRows);
+  const slots = Math.max(1, maxRows - 3);
+  const start = Math.max(3, Math.min(me - Math.floor(slots / 2), all.length - slots));
+  return [...all.slice(0, 3), ...all.slice(start, start + slots)];
+}}
 function buildItems(all, maxRows) {{
   const groups = new Map();
   for (const r of all) {{
@@ -418,7 +430,7 @@ function buildItems(all, maxRows) {{
     if (!groups.has(cid)) groups.set(cid, []);
     groups.get(cid).push(r);
   }}
-  if (groups.size <= 1) return {{ mc: false, items: all.slice(0, maxRows) }};
+  if (groups.size <= 1) return {{ mc: false, items: aroundPlayer(all, maxRows) }};
   const order = [...groups.keys()].sort((a, b) => Math.min(...groups.get(a).map(x => x.pos || 999)) - Math.min(...groups.get(b).map(x => x.pos || 999)));
   const player = all.find(r => r.is_player);
   const pCid = player ? (player.class_id || player.class_name || 0) : null;
@@ -1017,14 +1029,13 @@ function renderState(st) {{
   if (!live && !PREVIEW) {{ box.className='card hidden'; return; }}
   const lvl = live ? (st.fuel_level_l||0) : 18.4;
   const lapsRem = live ? st.fuel_laps_rem : 6.5;
-  const sessRem = live ? st.laps_remain : 5;
+  const m = live ? st.fuel_margin_laps : 1.5;
   const pitFuel = live ? (st.pit_sv_fuel_l||0) : 12.0;
   const avgL = live ? st.fuel_avg_l : 2.85;
   box.className = 'card visible';
   tank.textContent = `${{lvl.toFixed(1)}} L`;
   auto.textContent = (lapsRem !== null && lapsRem !== undefined) ? `${{lapsRem.toFixed(1)}}v` : '--';
-  if (lapsRem !== null && sessRem !== null && lapsRem !== undefined && sessRem !== undefined) {{
-    const m = lapsRem - sessRem;
+  if (m !== null && m !== undefined) {{
     marg.textContent = `${{m>=0?'+':''}}${{m.toFixed(1)}}v`;
     const col = m >= 0.5 ? '#4ade80' : (m >= -1.0 ? '#fbbf24' : '#f87171');
     marg.style.color = col; box.style.borderColor = m >= 0.5 ? '#22c55e' : (m >= -1.0 ? '#f59e0b' : '#ef4444');
@@ -1329,8 +1340,7 @@ function renderCtxCard(st, kind) {{
   if (kind === 'fuel') {{
     ctxTitleEl.textContent = 'COMBUSTÍVEL';
     ctxSubEl.textContent = st.fuel_avg_l != null ? `${{Number(st.fuel_avg_l).toFixed(2)}} L/v` : '-- L/v';
-    const margin = (st.fuel_laps_rem != null && st.laps_remain != null && st.laps_remain < 500)
-      ? (st.fuel_laps_rem - st.laps_remain) : null;
+    const margin = st.fuel_margin_laps ?? null;
     ctxBodyEl.innerHTML = `<div class="ctx-kpis">
       <div class="ctx-kpi"><small>TANQUE</small><strong>${{Number(st.fuel_level_l || 0).toFixed(1)}} L</strong></div>
       <div class="ctx-kpi"><small>AUTONOMIA</small><strong style="color:#38bdf8">${{st.fuel_laps_rem != null ? Number(st.fuel_laps_rem).toFixed(1) + 'v' : '--'}}</strong></div>

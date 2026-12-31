@@ -292,8 +292,7 @@ function renderCtxCard(st, kind) {
   if (kind === 'fuel') {
     ctxTitleEl.textContent = 'COMBUSTÍVEL';
     ctxSubEl.textContent = st.fuel_avg_l != null ? `${Number(st.fuel_avg_l).toFixed(2)} L/v` : '-- L/v';
-    const margin = (st.fuel_laps_rem != null && st.laps_remain != null && st.laps_remain < 500)
-      ? (st.fuel_laps_rem - st.laps_remain) : null;
+    const margin = st.fuel_margin_laps ?? null;
     ctxBodyEl.innerHTML = `<div class="ctx-kpis">
       <div class="ctx-kpi"><small>TANQUE</small><strong>${Number(st.fuel_level_l || 0).toFixed(1)} L</strong></div>
       <div class="ctx-kpi"><small>AUTONOMIA</small><strong style="color:#38bdf8">${st.fuel_laps_rem != null ? Number(st.fuel_laps_rem).toFixed(1) + 'v' : '--'}</strong></div>

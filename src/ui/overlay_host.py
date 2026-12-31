@@ -73,6 +73,10 @@ def _deserialize_rival(d: dict[str, Any]) -> RivalInfo:
     )
 
 
+def _opt_float(value: Any) -> float | None:
+    return float(value) if value is not None else None
+
+
 def apply_bridge_messages_to_state(state: RaceState, msg: dict[str, Any]) -> None:
     """Atualiza um RaceState em memoria com payloads `fast` (30Hz) e `state` (5Hz) do WebUIBridge."""
     mtype = msg.get("type")
@@ -135,6 +139,12 @@ def apply_bridge_messages_to_state(state: RaceState, msg: dict[str, Any]) -> Non
     state.total_cars = int(sess.get("total_cars") or 0)
     state.timing.current_lap = int(sess.get("lap") or 0)
     state.session_laps_remain = int(sess["laps_remain"]) if sess.get("laps_remain") is not None else None
+    state.session_time_remain_sec = _opt_float(sess.get("time_remain_sec"))
+    state.session_state = int(sess["session_state"]) if sess.get("session_state") is not None else 4
+    state.race_finished = bool(sess.get("race_finished", False))
+    state.leader_lap_dist_pct = _opt_float(sess.get("leader_lap_dist_pct"))
+    state.leader_est_lap_time_sec = _opt_float(sess.get("leader_est_lap_sec"))
+    state.car_est_lap_time_sec = _opt_float(sess.get("car_est_lap_sec"))
     state.sof = int(sess.get("sof") or 0)
     state.player_irating = int(sess["player_irating"]) if sess.get("player_irating") is not None else None
     state.player_irating_delta = (
@@ -199,6 +209,7 @@ def apply_bridge_messages_to_state(state: RaceState, msg: dict[str, Any]) -> Non
     timing = msg.get("timing") or {}
     state.timing.last_lap_time_sec = float(timing["last_lap_sec"]) if timing.get("last_lap_sec") is not None else None
     state.timing.best_lap_time_sec = float(timing["best_lap_sec"]) if timing.get("best_lap_sec") is not None else None
+    state.timing.recent_lap_times_sec = [float(t) for t in (timing.get("recent_laps") or [])]
     state.timing.delta_to_best_sec = (
         float(timing["delta_best_sec"]) if timing.get("delta_best_sec") is not None else state.timing.delta_to_best_sec
     )
@@ -364,7 +375,14 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
 
     def _do_reset() -> None:
         new_cfg = manager.reset_positions()
-        _schedule_patch({"overlays": new_cfg, "_silent": True, "_skip_overlay_callbacks": True})
+        _schedule_patch(
+            {
+                "overlays": new_cfg,
+                "_silent": True,
+                "_skip_overlay_callbacks": True,
+                "_overlays_reset_done": last_reset_seq["value"],
+            }
+        )
 
     sigs.config_changed.connect(_apply_cfg)
     sigs.reset_requested.connect(_do_reset)

@@ -140,7 +140,7 @@ export interface PitExitProjection {
   projected_position?: number;
   gap_ahead_sec?: number | null;
   gap_behind_sec?: number | null;
-  in_traffic?: boolean;
+  traffic_status?: 'AR LIMPO' | 'TRÁFEGO';
 }
 
 export interface AIProviderKeyState {

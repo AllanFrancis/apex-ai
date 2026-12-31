@@ -735,6 +735,16 @@ def compute_fuel_strategy(state: RaceState, extra_laps_margin: float = 0.8) -> d
     }
 
 
+def display_fuel_margin_laps(state: RaceState) -> float | None:
+    """Margem mostrada nas telas: em corrida, ate a bandeirada; fora dela, contra o limite de voltas da sessao."""
+    if "race" in (state.session_type or "").lower():
+        return compute_fuel_strategy(state)["fuel_margin_laps"]
+    laps_rem, session_laps = state.fuel.laps_remaining, state.session_laps_remain
+    if laps_rem is None or session_laps is None or session_laps >= 500:
+        return None
+    return round(laps_rem - session_laps, 2)
+
+
 def fuel_lasts_to_finish(state: RaceState) -> bool:
     """True apenas em corrida e quando ha dados suficientes para afirmar que o tanque chega ao fim."""
     if "race" not in (state.session_type or "").lower():

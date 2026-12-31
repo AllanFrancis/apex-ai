@@ -533,7 +533,7 @@ export const FocusModeView: React.FC<{
                         {proj?.projected_position && (
                           <span
                             className="text-xs font-bold tabular"
-                            style={{ color: proj.in_traffic ? 'var(--accent-warn)' : 'var(--accent-good)' }}
+                            style={{ color: proj.traffic_status === 'TRÁFEGO' ? 'var(--accent-warn)' : 'var(--accent-good)' }}
                           >
                             Pit → P{proj.projected_position}
                           </span>

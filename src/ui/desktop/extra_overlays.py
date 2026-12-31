@@ -11,7 +11,14 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
-from src.telemetry.state import RaceState, RivalInfo, decode_pit_service_plan, format_lap_time, fuel_lasts_to_finish
+from src.telemetry.state import (
+    RaceState,
+    RivalInfo,
+    decode_pit_service_plan,
+    display_fuel_margin_laps,
+    format_lap_time,
+    fuel_lasts_to_finish,
+)
 from src.ui.desktop.assets import make_font
 
 
@@ -350,7 +357,7 @@ class MiniFuelWidget(QWidget):
             round(state.fuel.level_l, 1),
             round(state.fuel.laps_remaining, 1) if state.fuel.laps_remaining is not None else None,
             round(state.fuel.avg_per_lap_l, 2) if state.fuel.avg_per_lap_l is not None else None,
-            state.session_laps_remain,
+            display_fuel_margin_laps(state),
             round(state.pit.pit_sv_fuel_l, 1) if (state.pit.pit_sv_flags & 0x10) else 0.0,
         )
         if sig != self._last_sig:
@@ -367,19 +374,18 @@ class MiniFuelWidget(QWidget):
         if self._preview_mode and (self._state is None or not self._state.connected):
             tank = 18.4
             laps_rem: float | None = 6.5
-            sess_rem: int | None = 5
+            margin: float | None = 1.5
             pit_fuel = 12.0
             avg_l = 2.85
         elif self._state is not None:
             tank = float(self._state.fuel.level_l or 0.0)
             laps_rem = self._state.fuel.laps_remaining
-            sess_rem = self._state.session_laps_remain
+            margin = display_fuel_margin_laps(self._state)
             pit_fuel = float(self._state.pit.pit_sv_fuel_l or 0.0) if (self._state.pit.pit_sv_flags & 0x10) else 0.0
             avg_l = self._state.fuel.avg_per_lap_l
         else:
             return
 
-        margin: float | None = (laps_rem - sess_rem) if (laps_rem is not None and sess_rem is not None) else None
         if margin is not None:
             m_col = QColor("#4ade80" if margin >= 0.5 else ("#fbbf24" if margin >= -1.0 else "#f87171"))
             brd = QColor("#22c55e" if margin >= 0.5 else ("#f59e0b" if margin >= -1.0 else "#ef4444"))
@@ -743,7 +749,7 @@ class ApexAIOverlayWidget(QWidget):
             lvl_l = state.fuel.level_l
             cap_l = max(1.0, state.fuel.max_capacity_l or 100.0)
             laps_rem = state.fuel.laps_remaining
-            margin = (laps_rem - state.session_laps_remain) if (laps_rem is not None and state.session_laps_remain is not None and state.session_laps_remain < 500) else None
+            margin = display_fuel_margin_laps(state)
             avg_txt = f"{state.fuel.avg_per_lap_l:.2f} L/v" if state.fuel.avg_per_lap_l else "-- L/v"
             p.setPen(QColor("#94a3b8"))
             p.drawText(QRectF(rect.left(), body_top, rect.width(), 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"Média: {avg_txt}")
@@ -817,7 +823,7 @@ class ApexAIOverlayWidget(QWidget):
         if card_id == "map":
             proj = state.pit_exit_projection if isinstance(state.pit_exit_projection, dict) else None
             if proj and proj.get("projected_position"):
-                p.setPen(QColor("#fbbf24") if proj.get("in_traffic") else QColor("#4ade80"))
+                p.setPen(QColor("#fbbf24") if proj.get("traffic_status") == "TRÁFEGO" else QColor("#4ade80"))
                 p.drawText(QRectF(rect.left(), body_top, rect.width(), 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"Pit → P{proj['projected_position']}")
             p.setPen(QPen(QColor(71, 85, 105, 110), 1.0))
             p.setBrush(QColor(15, 23, 42, 165))

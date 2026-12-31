@@ -62,6 +62,7 @@ OVERLAY_IDS: tuple[str, ...] = (
     "radar",
     "pit_lane",
     "delta_bar",
+    "gap_rivals",
     "mini_fuel",
     "track_map",
     "apex_ai",
@@ -565,6 +566,8 @@ def run_desktop_v2_app(
     )
     window.events.before_show += tray_ctrl.setup_on_ui_thread
     window.events.closing += tray_ctrl.on_closing
+    # O pywebview so termina quando a ultima janela fecha
+    window.events.closed += aio_ctrl.close
 
     if single_instance is not None:
         single_instance.set_quit_callback(tray_ctrl.request_quit)

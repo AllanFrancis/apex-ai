@@ -24,11 +24,14 @@
 - **fechar-encerra-o-app** — O X encerra o app, exceto quando `minimize_to_tray` está ligado (o padrão é desligado) e o ícone da bandeja existe: aí a janela só se esconde. "Sair do Apex AI" na bandeja e o pedido de uma nova instância encerram sempre.
 - **boas-vindas-em-ordem** — Na abertura aparece um único modal: vídeo da versão se não foi visto, senão o tour se não foi concluído, senão o convite do Discord. Fechar um chama o próximo pendente, e o Discord só para de aparecer com "não mostrar de novo". As rotas `/dash`, `/focus` e `/allinone` não mostram nenhum.
 - **tema-all-in-one-separado** — O painel All-in-One tem tema, fonte, densidade e cores próprios em `ui.all_in_one`, sem mexer no tema principal. Cor só em `#rrggbb` e nas chaves conhecidas; o resto é descartado, e `colors: {}` limpa as personalizadas.
+- **salvar-so-o-que-mudou** — "Salvar e Aplicar" envia só o que foi mudado naquela tela, então volume, voz ou microfone trocados fora dela continuam como estão; o que não foi editado ali acompanha o valor atual do app a cada 5 s. (SPEC-20261231-1427)
+- **fechar-principal-fecha-tudo** — Fechar a janela principal, quando ela não vai para a bandeja, fecha também a All-in-One e encerra o app. (SPEC-20261231-1427)
 
 ## Decisões arquiteturais ativas
 
 - **quadro-rapido-fora-do-react** — Os quadros `fast` ficam num `ref` com assinantes, e não no estado do React, para gastar pouca CPU e manter os canvas fluidos. Trade-off: quem precisa do valor ao vivo chama `subscribeFast` e escreve direto no DOM ou no canvas.
 - **bandeja-winforms** — A interface React usa um `NotifyIcon` do WinForms, preso à janela do pywebview, e a antiga usa `QSystemTrayIcon`. Mudança na bandeja ou no fechamento precisa ser feita nas duas.
+- **rascunho-contra-o-valor-do-app** — a tela de Configurações compara o que mostra com o último valor recebido do app; campo não editado segue o app, e campo editado vence no salvar mesmo que tenha mudado fora. (SPEC-20261231-1427)
 
 ## Gotchas
 
@@ -40,5 +43,6 @@
 - **foco-nao-pede-pin** — Só `/dash` tem a janela de digitar o PIN. `/focus` usa o que estiver no `sessionStorage` da mesma aba; aberto direto pelo QR Code, o comando falha com 403 até o PIN ser digitado no `/dash`.
 - **ia-incompleta-no-websocket** — `ai.providers`, `ai.provider_priority` e `voice.silence_timeout_sec` estão no tipo `ApexState`, mas só chegam por `/api/settings`. No `state` do WebSocket eles vêm `undefined`.
 - **dist-define-o-que-abre** — Mudança em `frontend/src` só aparece no app depois de compilar o `frontend/dist`; os testes que leem os `.tsx` passam mesmo com o `dist` velho.
+- **campo-novo-na-tela** — campo novo editável nas Configurações precisa entrar em `buildSettingsPayload`, senão a edição não é enviada. (SPEC-20261231-1427)
 
 ## Alternativas consideradas e rejeitadas

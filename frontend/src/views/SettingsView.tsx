@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -20,6 +20,7 @@ import {
 import { AIProvidersCard } from '../components/AIProvidersCard';
 import { QrCodeBox } from '../components/QrCodeBox';
 import type { AIProviderState, ThemeMode, VoiceOption } from '../types/telemetry';
+import { onlyChanges, refreshDraft } from '../config/settingsDraft';
 
 interface CompanionInfo {
   enabled: boolean;
@@ -48,6 +49,62 @@ interface ControllerDev {
   name: string;
   buttons: number;
 }
+
+const wakeTextOf = (s: any): string => (s?.voice?.wake_words ?? ['apex', 'engenheiro']).join(', ');
+const voiceIdOf = (s: any): string => s?.audio?.active_voice_id || 'piper:pt_BR-faber-medium';
+
+const parseWakeWords = (text: string): string[] => {
+  const words = text
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return words.length ? words : ['apex', 'engenheiro'];
+};
+
+/** Campos que esta tela edita e que também podem mudar fora dela (voz, barra superior, bandeja). */
+const buildSettingsPayload = (cfg: any, wakeWords: string[]) => ({
+  voice: {
+    enabled: Boolean(cfg.voice.enabled),
+    mode: cfg.voice.mode,
+    stt_provider: cfg.voice.stt_provider,
+    groq_whisper_auto: Boolean(cfg.voice.groq_whisper_auto ?? true),
+    ptt_binding: cfg.voice.ptt_binding,
+    wake_words: wakeWords,
+    mic_device: cfg.voice.mic_device,
+    energy_threshold: Number(cfg.voice.energy_threshold),
+    silence_timeout_sec: Number(cfg.voice.silence_timeout_sec ?? 1.15),
+  },
+  audio: {
+    radio_filter: Boolean(cfg.audio.radio_filter),
+    volume: Number(cfg.audio.volume ?? 100),
+    tts_provider: cfg.audio.tts_provider,
+    piper_speed: Number(cfg.audio.piper_speed ?? 1.18),
+    edge_rate: String(cfg.audio.edge_rate ?? '+40%').trim() || '+40%',
+    output_device: cfg.audio.output_device,
+  },
+  auto_fuel: {
+    enabled: Boolean(cfg.auto_fuel?.enabled),
+    safety_margin_laps: Number(cfg.auto_fuel?.safety_margin_laps ?? 0.7),
+    trigger_mode: cfg.auto_fuel?.trigger_mode ?? 'on_pit_entry',
+  },
+  ui: {
+    show_discord_card: Boolean(cfg.ui?.show_discord_card ?? true),
+    minimize_to_tray: Boolean(cfg.ui?.minimize_to_tray ?? false),
+    start_minimized_to_tray: Boolean(cfg.ui?.start_minimized_to_tray ?? false),
+  },
+  companion: {
+    enabled: Boolean(cfg.companion?.enabled ?? false),
+    port: Number(cfg.companion?.port ?? 4780),
+    allow_controls: Boolean(cfg.companion?.allow_controls ?? false),
+  },
+  obs: {
+    enabled: Boolean(cfg.obs?.enabled ?? false),
+    port: Number(cfg.obs?.port ?? 4747),
+  },
+  alerts: {
+    rules: cfg.alerts?.rules ?? {},
+  },
+});
 
 const RULE_LABELS: Record<string, string> = {
   fuel_low: 'Combustível baixo',
@@ -114,6 +171,24 @@ export const SettingsView: React.FC<{
   const [pttMsg, setPttMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [refreshingCtrls, setRefreshingCtrls] = useState(false);
 
+  // Último valor conhecido do app: a diferença entre ele e `cfg` é o que foi editado aqui
+  const serverCfg = useRef<any>(null);
+
+  const replaceCfg = (s: any) => {
+    serverCfg.current = s;
+    setCfg(s);
+    setWakeText(wakeTextOf(s));
+    setSelectedVoiceId(voiceIdOf(s));
+  };
+
+  const mergeCfg = (s: any) => {
+    const base = serverCfg.current;
+    serverCfg.current = s;
+    setCfg((prev: any) => (prev ? refreshDraft(prev, base, s) : s));
+    setWakeText((prev) => (prev === wakeTextOf(base) ? wakeTextOf(s) : prev));
+    setSelectedVoiceId((prev) => (prev === voiceIdOf(base) ? voiceIdOf(s) : prev));
+  };
+
   const refreshControllers = async () => {
     if (refreshingCtrls) return;
     setRefreshingCtrls(true);
@@ -132,10 +207,8 @@ export const SettingsView: React.FC<{
     try {
       const res = await onPatchSettings({ performance: { economy_mode: next } });
       if (res?.settings) {
-        setCfg(res.settings);
+        replaceCfg(res.settings);
         hydrateAiDrafts(res.settings.ai);
-        setWakeText((res.settings.voice?.wake_words ?? ['apex', 'engenheiro']).join(', '));
-        setSelectedVoiceId(res.settings.audio?.active_voice_id || 'piper:pt_BR-faber-medium');
       }
       refreshCompanionInfo();
       setSavedMsg(
@@ -180,10 +253,8 @@ export const SettingsView: React.FC<{
       fetch('/api/devices').then((r) => r.json()),
       fetch('/api/companion/info').then((r) => r.json()).catch(() => null),
     ]).then(([s, d, c]) => {
-      setCfg(s);
+      replaceCfg(s);
       hydrateAiDrafts(s.ai);
-      setWakeText((s.voice?.wake_words ?? ['apex', 'engenheiro']).join(', '));
-      setSelectedVoiceId(s.audio?.active_voice_id || 'piper:pt_BR-faber-medium');
       setInputs(d.inputs ?? []);
       setOutputs(d.outputs ?? []);
       setControllers(d.controllers ?? []);
@@ -192,13 +263,13 @@ export const SettingsView: React.FC<{
     });
   }, []);
 
-  // Mantem ao vivo o estado das chaves (em uso / em espera) sem tocar no que esta sendo editado
+  // Acompanha o que muda fora desta tela (chaves de IA, volume, voz, microfone) sem tocar no que esta sendo editado
   useEffect(() => {
     const timer = window.setInterval(() => {
       fetch('/api/settings')
         .then((r) => r.json())
         .then((s) => {
-          if (s?.ai) setCfg((prev: any) => (prev ? { ...prev, ai: s.ai } : prev));
+          if (s?.voice && serverCfg.current) mergeCfg(s);
         })
         .catch(() => {});
     }, 5000);
@@ -263,7 +334,7 @@ export const SettingsView: React.FC<{
           _silent: true,
         });
         if (patchRes?.settings) {
-          setCfg(patchRes.settings);
+          mergeCfg(patchRes.settings);
           setPttFormatted(patchRes.settings.voice?.ptt_formatted || formatted);
         }
         const micNote = cfg.voice.enabled ? '' : ' (ative o microfone para usar)';
@@ -282,55 +353,13 @@ export const SettingsView: React.FC<{
   };
 
   const handleSave = async () => {
-    const wakeWords = wakeText
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-
+    const changes = onlyChanges(
+      buildSettingsPayload(cfg, parseWakeWords(wakeText)),
+      buildSettingsPayload(serverCfg.current, parseWakeWords(wakeTextOf(serverCfg.current)))
+    );
     const payload: Record<string, unknown> = {
-      voice: {
-        enabled: Boolean(cfg.voice.enabled),
-        mode: cfg.voice.mode,
-        stt_provider: cfg.voice.stt_provider,
-        groq_whisper_auto: Boolean(cfg.voice.groq_whisper_auto ?? true),
-        ptt_binding: cfg.voice.ptt_binding,
-        wake_words: wakeWords.length ? wakeWords : ['apex', 'engenheiro'],
-        mic_device: cfg.voice.mic_device,
-        energy_threshold: Number(cfg.voice.energy_threshold),
-        silence_timeout_sec: Number(cfg.voice.silence_timeout_sec ?? 1.15),
-      },
-      audio: {
-        radio_filter: Boolean(cfg.audio.radio_filter),
-        volume: Number(cfg.audio.volume ?? 100),
-        tts_provider: cfg.audio.tts_provider,
-        piper_speed: Number(cfg.audio.piper_speed ?? 1.18),
-        edge_rate: String(cfg.audio.edge_rate ?? '+40%').trim() || '+40%',
-        output_device: cfg.audio.output_device,
-      },
-      auto_fuel: {
-        enabled: Boolean(cfg.auto_fuel?.enabled),
-        safety_margin_laps: Number(cfg.auto_fuel?.safety_margin_laps ?? 0.7),
-        trigger_mode: cfg.auto_fuel?.trigger_mode ?? 'on_pit_entry',
-      },
-      ui: {
-        theme,
-        font_scale: fontScale,
-        show_discord_card: Boolean(cfg.ui?.show_discord_card ?? true),
-        minimize_to_tray: Boolean(cfg.ui?.minimize_to_tray ?? false),
-        start_minimized_to_tray: Boolean(cfg.ui?.start_minimized_to_tray ?? false),
-      },
-      companion: {
-        enabled: Boolean(cfg.companion?.enabled ?? false),
-        port: Number(cfg.companion?.port ?? 4780),
-        allow_controls: Boolean(cfg.companion?.allow_controls ?? false),
-      },
-      obs: {
-        enabled: Boolean(cfg.obs?.enabled ?? false),
-        port: Number(cfg.obs?.port ?? 4747),
-      },
-      alerts: {
-        rules: cfg.alerts?.rules ?? {},
-      },
+      ...changes,
+      ui: { ...(changes.ui ?? {}), theme, font_scale: fontScale },
     };
     const aiProvidersPayload: Record<string, Record<string, unknown>> = {};
     const provList: AIProviderState[] = Array.isArray(cfg.ai?.providers) ? cfg.ai.providers : [];
@@ -353,15 +382,17 @@ export const SettingsView: React.FC<{
       providers: aiProvidersPayload,
     };
 
-    const prevVoiceId = cfg.audio?.active_voice_id || '';
+    const voicePicked = selectedVoiceId !== voiceIdOf(serverCfg.current);
     const res = await onPatchSettings(payload);
     if (res?.settings) {
+      serverCfg.current = res.settings;
       setCfg(res.settings);
       hydrateAiDrafts(res.settings.ai);
-      setWakeText((res.settings.voice?.wake_words ?? ['apex', 'engenheiro']).join(', '));
+      setWakeText(wakeTextOf(res.settings));
+      if (!voicePicked) setSelectedVoiceId(voiceIdOf(res.settings));
     }
     refreshCompanionInfo();
-    if (selectedVoiceId && selectedVoiceId !== prevVoiceId) {
+    if (selectedVoiceId && voicePicked) {
       await onSelectVoice(selectedVoiceId);
     }
     setAiNewKeys({});
@@ -605,7 +636,7 @@ export const SettingsView: React.FC<{
                       companion: { enabled: next, port: Number(cfg.companion?.port ?? 4780) },
                       _silent: true,
                     });
-                    if (res?.settings) setCfg(res.settings);
+                    if (res?.settings) mergeCfg(res.settings);
                     refreshCompanionInfo();
                   }}
                   className="accent-sky-500 w-4 h-4"
@@ -652,7 +683,7 @@ export const SettingsView: React.FC<{
                         companion: { allow_controls: next },
                         _silent: true,
                       });
-                      if (res?.settings) setCfg(res.settings);
+                      if (res?.settings) mergeCfg(res.settings);
                       refreshCompanionInfo();
                     }}
                     className="accent-sky-500"
@@ -955,7 +986,7 @@ export const SettingsView: React.FC<{
                     _silent: true,
                   });
                   if (patchRes?.settings) {
-                    setCfg(patchRes.settings);
+                    mergeCfg(patchRes.settings);
                   }
                 }}
                 className="h-9 px-2.5 rounded-lg action-tile text-[11px] shrink-0"

@@ -97,9 +97,9 @@ export const GridMapView: React.FC<{
               </span>
               <span
                 className="font-semibold"
-                style={{ color: proj.in_traffic ? 'var(--accent-warn)' : 'var(--accent-good)' }}
+                style={{ color: proj.traffic_status === 'TRÁFEGO' ? 'var(--accent-warn)' : 'var(--accent-good)' }}
               >
-                {proj.in_traffic ? 'Em tráfego' : 'Ar limpo'}
+                {proj.traffic_status === 'TRÁFEGO' ? 'Em tráfego' : 'Ar limpo'}
               </span>
             </div>
           ) : (

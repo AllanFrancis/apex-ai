@@ -179,7 +179,7 @@ def test_pause_survives_any_wording_of_the_confirmation(
     assert len(calls) == 2
     assert app.handle_command("limpa o box") is True
     assert len(calls) == 3
-    assert "litro" not in " ".join(i.get("text", "") for i in list(app._feed)[-2:]).lower()
+    assert "litro" not in " ".join(i.get("text", "") for i in app.get_recent_feed()[-2:]).lower()
 
 
 def test_tires_only_command_does_not_pause(app: RaceEngineerApp, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { FileBarChart2, RefreshCw } from 'lucide-react';
 import type { SessionDetail, SessionListItem, ThemeMode } from '../types/telemetry';
 import { readDebrief, readSessionDetail } from '../config/uiGuards';
+import { recordLabel } from '../config/radioFeed';
 
 const LIST_ERROR = 'Não foi possível carregar as sessões salvas.';
 
@@ -411,7 +412,7 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
                   detail.radio.map((row, idx) => (
                     <div key={idx} className="panel-inset px-3 py-2 text-[11.5px]">
                       <div className="flex items-center justify-between text-[9.5px] font-semibold text-app-muted mb-0.5 tabular">
-                        <span>{String(row.tag || row.source || row.kind || 'RADIO').toUpperCase()}</span>
+                        <span>{recordLabel(row).toUpperCase()}</span>
                         <span>{String(row.ts || '')}</span>
                       </div>
                       <div className="text-app-primary">

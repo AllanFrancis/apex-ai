@@ -76,7 +76,7 @@ class _FakeApp:
         self.threads.append(threading.current_thread().name)
         return "1234"
 
-    def handle_command(self, text: str) -> None:
+    def handle_command(self, text: str, **_kw: Any) -> None:
         self.calls.append(("command", text))
 
     def run_direct_pit_change(self, fn: Any) -> str:

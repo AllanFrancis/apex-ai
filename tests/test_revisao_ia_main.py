@@ -234,8 +234,9 @@ def test_env_que_nao_grava_e_avisado_e_o_resto_e_salvo(app, monkeypatch, capsys,
     assert _saved(app)["ai"]["providers"]["groq"]["model"] == "llama-3.1-8b-instant"
     assert app.strategist.get_provider_keys("groq") == []  # sem .env a chave nao vale nem em memoria
     assert not os.environ.get("GROQ_API_KEY")
-    assert any("FALHA AO GRAVAR O .ENV" in e["text"] for e in app.get_race_control_log())
-    assert any(".env" in f["text"] for f in app.get_recent_feed())
+    # interface/aviso-de-sistema-fora-da-conversa: a falha e aviso de sistema, fora da Direcao de Prova
+    assert any(f["tag"] == "IA · ERRO" and ".env" in f["text"] for f in app.get_recent_feed())
+    assert app.get_race_control_log() == []
     out = capsys.readouterr().out
     assert "Falha ao gravar" in out and "TESTE" not in out
 
@@ -246,7 +247,7 @@ def test_env_que_grava_segue_como_antes(app) -> None:
     assert app.strategist.get_provider_keys("groq") == [GOOD]
     assert f"GROQ_API_KEY={GOOD}" in app.env_path.read_text(encoding="utf-8").splitlines()
     assert "TESTE" not in app.config_path.read_text(encoding="utf-8")
-    assert not any("FALHA" in e["text"] for e in app.get_race_control_log())
+    assert not any(f["tag"] == "IA · ERRO" for f in app.get_recent_feed())
 
 
 # --- ia/ollama-endereco-preservado -------------------------------------------------------------
@@ -443,7 +444,7 @@ def test_entrada_com_tipo_errado_e_recusada_sem_aplicar_nada(app, bad, where: st
     assert "relative" in main_mod._ALL_OVERLAY_IDS and "mini_fuel" in main_mod._ALL_OVERLAY_IDS
     before = copy.deepcopy(app.settings)
     volume, rules = app.audio.volume_pct, dict(app.rules.config.enabled_rules)
-    obs_port, events = app.obs_server.port, len(app.get_race_control_log())
+    obs_port, events = app.obs_server.port, len(app.get_recent_feed())
     # A parte valida vem antes da invalida: nao pode ser aplicada pela metade
     patch = {"audio": {"volume": 7}, "alerts": {"rules": {"fuel_low": False}}, **bad} if isinstance(bad, dict) else bad
     if isinstance(bad, dict) and "audio" not in bad and "alerts" not in bad:
@@ -455,7 +456,7 @@ def test_entrada_com_tipo_errado_e_recusada_sem_aplicar_nada(app, bad, where: st
     assert str(err.value).startswith("Configuração inválida: ") and where in str(err.value)
     assert app.settings == before
     assert app.audio.volume_pct == volume and dict(app.rules.config.enabled_rules) == rules
-    assert app.obs_server.port == obs_port and len(app.get_race_control_log()) == events
+    assert app.obs_server.port == obs_port and len(app.get_recent_feed()) == events
     assert not app.config_path.exists()
 
 
@@ -484,9 +485,11 @@ def test_entrada_valida_nos_limites_e_aceita(app) -> None:
 
 
 def test_chat_ignorado_nao_e_registrado_como_enviado(app, monkeypatch) -> None:
-    """Macro de chat em cooldown nao aparece como ENVIADA no log de controle; a enviada aparece."""
+    """Macro de chat em cooldown nao aparece como enviada nos avisos de sistema; a enviada aparece."""
     app._latest_state = RaceState(connected=True)
-    sent = lambda: [e["text"] for e in app.get_race_control_log() if "CHAT MACRO" in e["text"]]  # noqa: E731
+
+    def sent() -> list[str]:
+        return [f["text"] for f in app.get_recent_feed() if f["text"].endswith("enviada.")]
 
     monkeypatch.setattr(app.pit, "send_chat_macro", lambda _n: None)
     assert app.handle_command("/chat 3") is True
@@ -495,4 +498,4 @@ def test_chat_ignorado_nao_e_registrado_como_enviado(app, monkeypatch) -> None:
 
     monkeypatch.setattr(app.pit, "send_chat_macro", lambda _n: object())
     app.handle_command("/chat 3")
-    assert sent() == ["CHAT MACRO #3 ENVIADA"]
+    assert sent() == ["Macro de chat 3 enviada."]

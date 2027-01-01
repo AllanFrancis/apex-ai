@@ -24,6 +24,7 @@
 - **fluxo-configuracao** — interface → `apply_settings_update` confere tudo → aplica → grava o YAML na ordem numerada; a recusa volta como `ValueError` (400 na ponte) e a falha do `.env` como `warning` na resposta, sem impedir o resto. (SPEC-20261231-1522)
 - **fluxo-resposta-da-ia** — resposta do provedor → validação no roteador, que lista as recusas → execução fora do rodízio → fala da IA só se tudo saiu como pedido, senão os fatos. (SPEC-20261231-1331)
 - **fluxo-fase-da-voz** — voz → interface → overlays. `voice_view` → `voice.phase`/`voice.problem` no `state` e `voice_phase` no `fast` (`web_bridge.py`) → `apply_bridge_voice_phase` no processo dos overlays; o OBS recebe `voice_phase` e `voice_problem` pelo `apex_live` de `get_apex_live_snapshot`. Fase nova entra em `VOICE_PHASE_LABELS` do Python e do `voiceState.ts`, senão a tela mostra MICROFONE DESLIGADO. (SPEC-20261231-1926)
+- **fluxo-feed-de-radio** — voz, alertas e box → _add_feed (tipo, etiqueta, id, turno) → web_bridge separa feed e system_notices → telas React; overlay_host junta os dois de novo para a última ação e o OBS lê get_apex_live_snapshot. Campo novo da mensagem entra em _add_feed, em _pick do snapshot e em FeedItem do telemetry.ts (SPEC-20261231-1953)
 
 ## Gotchas
 

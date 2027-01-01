@@ -80,6 +80,7 @@ from src.telemetry import monitor as settings_loader
 from src.telemetry.monitor import create_client, ensure_settings_file, load_settings, render_plain
 from src.telemetry.session_store import SessionStore
 from src.telemetry.state import RaceState
+from src.ui import radio_feed
 from src.version import get_resource_path, get_user_data_dir, is_frozen
 
 
@@ -197,14 +198,13 @@ def _trim_process_working_set() -> None:
 
 
 def announce_settings_recovery(app: "RaceEngineerApp") -> bool:
-    """Conta ao piloto, no feed e no log de corrida, que o settings.yaml ilegivel foi trocado pelos padroes."""
+    """Conta ao piloto, como aviso de sistema, que o settings.yaml ilegivel foi trocado pelos padroes."""
     notice = settings_loader.LAST_SETTINGS_RECOVERY
     if not notice:
         return False
     settings_loader.LAST_SETTINGS_RECOVERY = None
     print(f"[AVISO] {notice}", flush=True)
     app._add_feed("pit", "CONFIG", notice)
-    app.add_race_control_event("CONFIGURAÇÕES RECRIADAS DOS PADRÕES")
     return True
 
 
@@ -381,8 +381,12 @@ class RaceEngineerApp:
 
         self._feed_lock = threading.Lock()
         self._radio_file_lock = threading.Lock()
-        self._feed: deque[dict[str, str]] = deque(maxlen=60)
+        self._feed: deque[dict[str, Any]] = deque(maxlen=60)  # a conversa: Piloto, Engenheiro e Alerta
+        self._system_feed: deque[dict[str, Any]] = deque(maxlen=30)  # avisos de sistema, em fila propria
         self._last_feed_ts: float = 0.0
+        self._feed_seq = 0
+        self._feed_turn = 0
+        self._turn_by_reply_key: dict[str, int] = {}  # chave `ai_reply_N` -> turno do pedido que a gerou
         self._rc_log: deque[dict[str, str]] = deque(maxlen=30)
         self.session_store = SessionStore(
             base_dir=data_root / "data" / "sessions",
@@ -490,6 +494,7 @@ class RaceEngineerApp:
             providers_config=ai_cfg.get("providers"),
             env_path=self.env_path,
         )
+        self.strategist.on_reply_key = self._bind_reply_turn
 
         self._state_lock = threading.Lock()
         self._config_file_lock = threading.Lock()
@@ -814,17 +819,82 @@ class RaceEngineerApp:
         except Exception:
             pass
 
-    def _add_feed(self, kind: str, tag: str, text: str) -> None:
-        entry = {
+    def _bind_reply_turn(self, key: str) -> None:
+        """A resposta `key` nasceu do pedido em andamento nesta thread: guarda o turno dele."""
+        turn = getattr(self._turn_local, "feed_turn", None)
+        if turn is None:
+            return
+        with self._feed_lock:
+            self._turn_by_reply_key[key] = turn
+            while len(self._turn_by_reply_key) > 16:  # resposta que nunca tocou nao fica para sempre
+                del self._turn_by_reply_key[next(iter(self._turn_by_reply_key))]
+
+    def _add_feed(
+        self, kind: str, tag: str, text: str, *, key: str | None = None, audit: bool = True
+    ) -> int | None:
+        """Poe uma mensagem no feed com tipo, etiqueta, `id` e `turn` (interface/feed-etiqueta-por-tipo).
+
+        `key` e a chave da fila do player, so para decidir o tipo: ela nao vai para a tela.
+        Devolve o `turn` da mensagem; o do piloto segue para `handle_command(feed_turn=...)`.
+        """
+        ftype = radio_feed.feed_type(kind, key)
+        entry: dict[str, Any] = {
             "kind": kind,
+            "type": ftype,
+            "label": radio_feed.FEED_LABELS[ftype],
             "tag": tag,
             "text": text,
             "time": datetime.now().strftime("%H:%M:%S"),
+            "turn": None,
         }
         with self._feed_lock:
-            self._feed.append(entry)
-            self._last_feed_ts = time.time()
-        self._append_radio_audit({"kind": kind, "tag": tag, "text": text})
+            self._feed_seq += 1
+            entry["id"] = self._feed_seq
+            if ftype == radio_feed.FEED_TYPE_PILOT:
+                self._feed_turn += 1
+                entry["turn"] = self._feed_turn
+            elif key is not None:
+                # so a resposta ligada ao pedido leva o turno dele; alerta e retorno ficam sem turno
+                entry["turn"] = self._turn_by_reply_key.pop(key, None)
+            if key == radio_feed.REPLAY_KEY:
+                entry["replay"] = True
+            if ftype == radio_feed.FEED_TYPE_SYSTEM:
+                self._system_feed.append(entry)
+            else:
+                self._feed.append(entry)
+            if kind != radio_feed.QUIET_SYSTEM_KIND:
+                self._last_feed_ts = time.time()
+        if audit:
+            record = {"kind": kind, "type": ftype, "tag": tag, "text": text}
+            if key:
+                record["key"] = key  # so no arquivo, para diagnostico; a tela mostra a etiqueta
+            self._append_radio_audit(record)
+        return entry["turn"]
+
+    def add_system_notice(self, tag: str, text: str, *, audit: bool = True) -> None:
+        """Aviso de sistema que nao e acao do piloto nem do box: nao vira "ultima acao" dos overlays.
+
+        Fica fora da conversa e da Direcao de Prova (interface/aviso-de-sistema-fora-da-conversa).
+        """
+        self._add_feed(radio_feed.QUIET_SYSTEM_KIND, tag, text, audit=audit)
+
+    def replay_last_engineer(self) -> str:
+        """Poe de novo na fila a ultima fala do engenheiro (interface/ouvir-de-novo).
+
+        Devolve "ok", "empty" (nenhuma fala do engenheiro no feed) ou "busy" (a fila recusou:
+        a repeticao ja esta na fila ou tocando, voz/chave-sem-repeticao).
+        """
+        last = radio_feed.last_engineer(self.get_recent_feed())
+        if last is None:
+            return "empty"
+        accepted = self.audio.enqueue_tts(
+            text=str(last["text"]),
+            key=radio_feed.REPLAY_KEY,
+            priority=AlertPriority.NORMAL,
+            cooldown_sec=0.0,
+            category="ai",  # pedido do piloto: nao espera o cooldown global
+        )
+        return "ok" if accepted else "busy"
 
     def get_voice_view(self, state: RaceState | None = None) -> dict[str, Any]:
         """Fase da voz e problema do microfone (voz/fases-da-voz); so memoria, serve ao laco da interface.
@@ -841,8 +911,8 @@ class RaceEngineerApp:
 
     def get_apex_live_snapshot(self) -> dict[str, Any]:
         """Retorna snapshot ao vivo da voz, transcricao e ultima acao para o overlay OBS do Apex AI."""
+        items = self.get_recent_feed()
         with self._feed_lock:
-            items = list(self._feed)
             last_ts = self._last_feed_ts
 
         def _pick(kind: str) -> dict[str, str] | None:
@@ -852,6 +922,10 @@ class RaceEngineerApp:
                         "tag": str(item.get("tag") or ""),
                         "text": str(item.get("text") or ""),
                         "time": str(item.get("time") or ""),
+                        # interface/feed-etiqueta-por-tipo: o overlay distingue pergunta, resposta e alerta
+                        "type": item.get("type"),
+                        "id": item.get("id"),
+                        "turn": item.get("turn"),
                     }
             return None
 
@@ -883,9 +957,11 @@ class RaceEngineerApp:
         with self._feed_lock:
             self._rc_log.append(entry)
 
-    def get_recent_feed(self) -> list[dict[str, str]]:
+    def get_recent_feed(self) -> list[dict[str, Any]]:
+        """Conversa e avisos de sistema juntos, na ordem em que entraram."""
         with self._feed_lock:
-            return list(self._feed)
+            items = [*self._feed, *self._system_feed]
+        return sorted(items, key=lambda it: it["id"])
 
     def get_race_control_log(self) -> list[dict[str, str]]:
         with self._feed_lock:
@@ -894,8 +970,8 @@ class RaceEngineerApp:
     def _on_radio_play(self, key: str, text: str) -> None:
         # alertas/nome-fora-do-disco: no app instalado a saida padrao e um arquivo de log
         print(f"\n[RADIO] ({key}) {scrub_driver_name(text)}", flush=True)
-        self._add_feed("radio", f"RÁDIO · {key}", text)
-        if key and not key.startswith(("ai_reply_", "voice_sample_", FEEDBACK_KEY_PREFIX)):
+        self._add_feed("radio", radio_feed.radio_tag(key), text, key=key)
+        if key and not key.startswith(("ai_reply_", "voice_sample_", FEEDBACK_KEY_PREFIX, radio_feed.REPLAY_KEY)):
             self.strategist.record_radio_callout(self.latest_state, key, text)
 
     def _on_voice_barge_in(self) -> None:
@@ -1090,8 +1166,8 @@ class RaceEngineerApp:
             return
         metrics = self.voice.consume_last_turn_metrics() if self.voice is not None else None
         print(f"\n[VOZ PILOTO] {command}", flush=True)
-        self._add_feed("pilot", "PILOTO (VOZ)", command)
-        self.handle_command(command, turn_metrics=metrics)
+        turn = self._add_feed("pilot", "PILOTO (VOZ)", command)
+        self.handle_command(command, turn_metrics=metrics, feed_turn=turn)
 
     def _on_ptt_press(self) -> None:
         if not self.latest_state.connected:
@@ -1744,14 +1820,12 @@ class RaceEngineerApp:
 
         if ai_feed_msg is not None:
             self._add_feed("pit", ai_feed_msg[0], ai_feed_msg[1])
-            self.add_race_control_event(ai_feed_msg[2])
 
         if yaml_text is not None:
             self._write_settings_in_order(save_seq, yaml_text)
 
         if not patch.get("_silent"):
             self._add_feed("pit", "CONFIG", "Configurações atualizadas e salvas.")
-            self.add_race_control_event("CONFIGURAÇÕES ATUALIZADAS")
         return self.get_public_settings()
 
     def _save_migrated_devices(self) -> None:
@@ -1946,7 +2020,7 @@ class RaceEngineerApp:
             loop.standby_unloaded = False
             self._reset_session_memory()
             self._warmup_local_voice_async()
-            self.add_race_control_event(f"SIMULADOR CONECTADO · {state.track_name.upper()}")
+            self.add_system_notice("SIMULADOR", f"Simulador conectado · {state.track_name}", audit=False)
         elif not state.connected and loop.was_connected:
             loop.was_connected = False
             loop.disconnected_since = now
@@ -1954,7 +2028,7 @@ class RaceEngineerApp:
             loop.last_session_key = None
             self._reset_session_memory()
             self.lap_analyzer.reset()
-            self.add_race_control_event("SIMULADOR ENCERRADO · AGUARDANDO PRÓXIMA SESSÃO")
+            self.add_system_notice("SIMULADOR", "Simulador encerrado · aguardando a próxima sessão", audit=False)
 
         if state.connected:
             cur_key = (state.car_name, state.track_name, state.session_type, state.subsession_id)
@@ -1975,7 +2049,6 @@ class RaceEngineerApp:
         if liters is not None:
             self._keep_on_undo(self.pit.history[-1:])
             self._add_feed("pit", "AUTO-FUEL", f"Combustível automático enviado ao box: {liters:.0f} L.")
-            self.add_race_control_event(f"AUTO-FUEL · {liters:.0f} L")
 
     def _coach_stage(self, state: RaceState) -> None:
         callout = self.lap_analyzer.record_frame(state, suppress_callout=self.audio.is_speaking)
@@ -1989,11 +2062,12 @@ class RaceEngineerApp:
             category="coach",
             max_age_sec=2.5,
         )
-        self.add_race_control_event(f"COACH C{callout.corner_id} ({callout.delta_sec:+.1f}s)")
 
     def _rules_stage(self, state: RaceState) -> None:
         for ev in self.rules.evaluate(state):
-            self.add_race_control_event(ev.reason)
+            # interface/direcao-de-prova-so-bandeira-e-penalidade: o resto se ve no feed, quando e falado
+            if radio_feed.is_race_control_alert(ev.alert_id):
+                self.add_race_control_event(ev.reason)
 
     def _standby_stage(self, loop: _TelemetryLoopState, now: float) -> None:
         if loop.disconnected_since is None:
@@ -2003,8 +2077,13 @@ class RaceEngineerApp:
             self._unload_idle_voice_models()
             loop.standby_unloaded = True
 
-    def handle_command(self, line: str, turn_metrics: dict[str, Any] | None = None) -> bool:
-        """Processa comandos /pit, /chat, /status ou perguntas/comandos livres ao Engenheiro."""
+    def handle_command(
+        self, line: str, turn_metrics: dict[str, Any] | None = None, feed_turn: int | None = None
+    ) -> bool:
+        """Processa comandos /pit, /chat, /status ou perguntas/comandos livres ao Engenheiro.
+
+        `feed_turn` e o turno que `_add_feed` deu a fala do piloto; a resposta falada leva o mesmo.
+        """
         cmd = line.strip()
         if not cmd:
             return True
@@ -2054,8 +2133,6 @@ class RaceEngineerApp:
                     msg = f"Macro de chat {macro} {'enviada' if rec else 'ignorada (cooldown)'}."
                     print(f"[CHAT] {msg}")
                     self._add_feed("pit", "CHAT", msg)
-                    if rec:
-                        self.add_race_control_event(f"CHAT MACRO #{macro} ENVIADA")
                     return True
             print("Uso: /chat <1-15>")
             return True
@@ -2114,12 +2191,14 @@ class RaceEngineerApp:
 
         with self._undo_lock:
             self._turn_local.undo_epoch = self._undo_epoch
+        self._turn_local.feed_turn = feed_turn
         with self._thinking_lock:
             self._thinking_count += 1
         try:
             resp = self.strategist.ask(cmd, state, speak=True, on_audio_ready=_on_audio_ready if audio_running else None)
         finally:
             del self._turn_local.undo_epoch
+            del self._turn_local.feed_turn
             with self._thinking_lock:
                 self._thinking_count -= 1
         resp_holder.append(resp)
@@ -2134,7 +2213,6 @@ class RaceEngineerApp:
         if resp.executed_actions:
             summary = ", ".join(resp.executed_actions)
             self._add_feed("pit", f"PIT ({resp.source.upper()})", summary)
-            self.add_race_control_event(f"PIT: {summary}")
         return True
 
     def _handle_pit_command(self, cmd: str, state: RaceState) -> None:
@@ -2210,7 +2288,6 @@ class RaceEngineerApp:
 
         print(f"[PIT] {msg}")
         self._add_feed("pit", "PIT", msg)
-        self.add_race_control_event(msg)
 
 
 def _show_fatal_crash_dialog(report) -> None:

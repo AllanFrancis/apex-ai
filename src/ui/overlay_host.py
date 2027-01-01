@@ -94,6 +94,18 @@ def apply_bridge_voice_phase(apex_live: dict[str, Any], msg: dict[str, Any]) -> 
     apex_live["voice_problem"] = dict(problem) if isinstance(problem, dict) else None
 
 
+def bridge_feed_items(msg: dict[str, Any]) -> list[Any] | None:
+    """Conversa e avisos de sistema do `state` da ponte, juntos; `None` se a mensagem nao traz o feed.
+
+    interface/aviso-de-sistema-fora-da-conversa: a ultima acao (kind "pit") sai em `system_notices`.
+    """
+    feed_msg = msg.get("feed")
+    if not isinstance(feed_msg, list):
+        return None
+    notices_msg = msg.get("system_notices")
+    return feed_msg + (notices_msg if isinstance(notices_msg, list) else [])
+
+
 def apply_bridge_messages_to_state(state: RaceState, msg: dict[str, Any]) -> None:
     """Atualiza um RaceState em memoria com payloads `fast` (30Hz) e `state` (5Hz) do WebUIBridge."""
     mtype = msg.get("type")
@@ -436,8 +448,8 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
             apex_live["voice_enabled"] = bool(voice_msg.get("enabled", False))
             apex_live["voice_status"] = str(voice_msg.get("status") or "disabled")
             apex_live["is_speaking"] = bool(voice_msg.get("is_speaking", False))
-        feed_msg = msg.get("feed")
-        if isinstance(feed_msg, list):
+        feed_msg = bridge_feed_items(msg)
+        if feed_msg is not None:
             sig_parts = []
             for kind_key, target_key in (("pilot", "last_pilot"), ("radio", "last_reply"), ("pit", "last_action")):
                 found = next(

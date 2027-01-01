@@ -27,6 +27,8 @@ import {
   voicePhaseOf,
   voiceProblemText,
 } from '../config/voiceState';
+import { DiscardNote, ReplayButton, SystemNoticeLine } from '../components/RadioFeedExtras';
+import { feedLabel, feedTypeOf, replayTarget } from '../config/radioFeed';
 
 type FocusCardId = 'fuel' | 'tires' | 'map' | 'weather' | 'pit';
 
@@ -240,13 +242,18 @@ export const FocusModeView: React.FC<{
 
   const feed = state?.feed ?? [];
   const lastPilot = useMemo(
-    () => [...feed].reverse().find((m) => m.kind === 'pilot') ?? null,
+    () => [...feed].reverse().find((m) => feedTypeOf(m) === 'pilot') ?? null,
     [feed]
   );
+  // interface/aviso-de-sistema-fora-da-conversa: o destaque é fala do engenheiro ou alerta, nunca aviso de sistema
   const lastReply = useMemo(
-    () => [...feed].reverse().find((m) => m.kind !== 'pilot') ?? null,
+    () => [...feed].reverse().find((m) => feedTypeOf(m) === 'engineer' || feedTypeOf(m) === 'alert') ?? null,
     [feed]
   );
+  const historyFeed = feed.slice(-12);
+  // a última fala do engenheiro entra no histórico mesmo com mais de 12 mensagens depois dela
+  const replayItem = replayTarget(feed);
+  const historyRows = replayItem && !historyFeed.includes(replayItem) ? [replayItem, ...historyFeed] : historyFeed;
 
   const autoCards = useMemo(() => {
     const sample = `${lastPilot?.text ?? ''} ${lastReply?.text ?? ''}`;
@@ -411,6 +418,7 @@ export const FocusModeView: React.FC<{
                 ? `${voiceHowTo(state?.voice)}. Pergunte sobre combustível, pneus, mapa ou plano de box.`
                 : 'Aguardando sessão do iRacing para ativar voz e chat.'}
             </div>
+            <DiscardNote discard={state?.voice.last_discard} className="justify-center" />
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
@@ -620,18 +628,24 @@ export const FocusModeView: React.FC<{
 
           {showHistory && (
             <div className="w-full max-w-3xl panel-card p-3 max-h-56 overflow-y-auto space-y-2">
-              {feed.length === 0 ? (
+              {historyRows.length === 0 ? (
                 <div className="text-xs text-app-muted text-center py-3">Sem mensagens ainda.</div>
               ) : (
-                feed.slice(-12).map((item, idx) => (
-                  <div key={`${item.time}-${idx}`} className="text-sm border-b border-app pb-1.5 last:border-0">
-                    <span className="text-[0.65rem] font-bold text-app-muted mr-2 tabular">
-                      {item.time} · {item.tag}
+                historyRows.map((item, idx) => (
+                  <div
+                    key={item.id ?? `${item.time}-${idx}`}
+                    data-feed-type={feedTypeOf(item)}
+                    className="text-sm border-b border-app pb-1.5 last:border-0"
+                  >
+                    <span className="text-[0.65rem] font-bold text-app-muted mr-2 tabular uppercase">
+                      {item.time} · {feedLabel(item)}
                     </span>
                     <span className="text-app-primary">{item.text}</span>
+                    {item === replayItem && <ReplayButton getPin={getPin} disabled={!allowControls} />}
                   </div>
                 ))
               )}
+              <SystemNoticeLine notices={state?.system_notices} className="pt-1" />
             </div>
           )}
         </div>

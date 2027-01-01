@@ -495,7 +495,7 @@ def test_crash_report_and_radio_file_never_keep_the_name(app: RaceEngineerApp, t
     records = [json.loads(line) for line in written.splitlines()]
     assert [r.get("text") or r.get("reply") for r in records] == ["piloto, box configurado.", "Boa, piloto!"]
     assert records[1]["question"] == "sou o piloto" and records[1]["latency_ms"] == 3
-    assert any(entry["text"] == "Allan, box configurado." for entry in app._feed)
+    assert any(entry["text"] == "Allan, box configurado." for entry in app.get_recent_feed())
 
 
 def test_console_output_that_becomes_the_log_file_has_no_name(

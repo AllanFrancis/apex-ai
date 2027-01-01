@@ -35,6 +35,7 @@ from src.rules.engine import RulesEngine
 from src.telemetry.car_brands import detect_car_category
 from src.telemetry.irating_calc import format_irating_k
 from src.telemetry.session_store import SessionStore
+from src.ui import radio_feed
 from src.telemetry.state import (
     RaceState,
     compute_fuel_strategy,
@@ -217,6 +218,7 @@ _LAN_CONTROL_ROUTES: set[tuple[str, str]] = {
     ("POST", "/api/pit"),
     ("POST", "/api/command"),
     ("POST", "/api/mic/toggle"),
+    ("POST", "/api/radio/replay"),
 }
 
 
@@ -462,6 +464,7 @@ class WebUIBridge:
         pub_cfg = self.app.get_public_settings()
         voice = self.app.voice
         voice_now = self.app.get_voice_view(s)
+        feed_all = self.app.get_recent_feed()
         wheel_detected = self._wheel_now()
 
         laps_total = (
@@ -711,7 +714,8 @@ class WebUIBridge:
             "relative": [_serialize_rival(r) for r in s.relative],
             "track_map_points": track_pts_payload,
             "track_map_progress": int(self.app.track_map.get_recording_progress()),
-            "feed": self.app.get_recent_feed()[-40:],
+            "feed": radio_feed.conversation(feed_all),
+            "system_notices": radio_feed.system_notices(feed_all),
             "race_control": self.app.get_race_control_log()[-20:],
             "voice": {
                 "enabled": bool(voice and voice.is_running),
@@ -728,6 +732,10 @@ class WebUIBridge:
                 "ptt_formatted": format_ptt_binding(self.app.ptt.binding),
                 "last_heard": voice.last_heard if voice else "",
                 "last_heard_age_sec": _heard_age(voice),
+                # com o painel da rede local ligado o `state` sai sem PIN: o texto ouvido fica de fora
+                "last_discard": radio_feed.discard_view(
+                    voice, share_heard=not bool(self._get_companion_cfg().get("enabled", False))
+                ),
                 "is_speaking": bool(self.app.audio.is_speaking),
                 "tts_provider": audio_pub.get("tts_provider", "piper"),
                 "piper_voice": audio_pub.get("piper_voice"),
@@ -995,6 +1003,7 @@ class WebUIBridge:
         wapp.router.add_post("/api/command", self._handle_command)
         wapp.router.add_post("/api/pit", self._handle_pit)
         wapp.router.add_post("/api/mic/toggle", self._handle_mic_toggle)
+        wapp.router.add_post("/api/radio/replay", self._handle_radio_replay)
         wapp.router.add_get("/api/settings", self._handle_get_settings)
         wapp.router.add_patch("/api/settings", self._handle_patch_settings)
         wapp.router.add_get("/api/devices", self._handle_devices)
@@ -1088,9 +1097,9 @@ class WebUIBridge:
             return _bad_request("Texto deve ser uma frase")
         if not text:
             return _bad_request("Texto vazio")
-        self.app._add_feed("pilot", "PILOTO", text)
+        turn = self.app._add_feed("pilot", "PILOTO", text)
         loop = asyncio.get_running_loop()
-        await loop.run_in_executor(None, lambda: self.app.handle_command(text))
+        await loop.run_in_executor(None, lambda: self.app.handle_command(text, feed_turn=turn))
         return web.json_response({"ok": True, "state": self.build_state_payload()})
 
     async def _handle_pit(self, request: web.Request) -> web.Response:
@@ -1164,8 +1173,16 @@ class WebUIBridge:
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         self.app._add_feed("pit", "PIT", msg)
-        self.app.add_race_control_event(msg)
         return web.json_response({"ok": True, "message": msg, "state": self.build_state_payload()})
+
+    async def _handle_radio_replay(self, _request: web.Request) -> web.Response:
+        """interface/ouvir-de-novo: a ultima fala do engenheiro volta para a fila do player."""
+        result = self.app.replay_last_engineer()
+        if result == "empty":
+            return web.json_response({"ok": False, "error": "Ainda não há fala do engenheiro para repetir."}, status=404)
+        if result == "busy":
+            return web.json_response({"ok": False, "error": "A repetição já está na fila."}, status=409)
+        return web.json_response({"ok": True})
 
     async def _handle_mic_toggle(self, _request: web.Request) -> web.Response:
         voice = self.app.voice

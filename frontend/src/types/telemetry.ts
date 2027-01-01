@@ -117,9 +117,24 @@ export interface TireCorner {
 
 export interface FeedItem {
   kind: 'pilot' | 'radio' | 'pit' | string;
+  /** interface/feed-etiqueta-por-tipo: quem falou; a tela mostra `label`, nunca a chave da fila. */
+  type?: 'engineer' | 'pilot' | 'alert' | 'system';
+  label?: string;
+  id?: number;
+  /** Pergunta do piloto e resposta do mesmo pedido levam o mesmo número; alerta e aviso, `null`. */
+  turn?: number | null;
+  replay?: boolean;
   tag: string;
   text: string;
   time: string;
+}
+
+/** interface/descarte-discreto-com-motivo: o último áudio ouvido e descartado, por 30 s. */
+export interface VoiceDiscard {
+  reason: string;
+  reason_label: string;
+  heard: string;
+  age_sec: number;
 }
 
 export interface RaceControlItem {
@@ -327,6 +342,8 @@ export interface ApexState {
   track_map_progress?: number;
   crash_seq?: number;
   feed: FeedItem[];
+  /** interface/aviso-de-sistema-fora-da-conversa: avisos de sistema, fora de `feed`. */
+  system_notices?: FeedItem[];
   race_control: RaceControlItem[];
   voice: {
     enabled: boolean;
@@ -343,6 +360,7 @@ export interface ApexState {
     ptt_formatted: string;
     last_heard: string;
     last_heard_age_sec?: number | null;
+    last_discard?: VoiceDiscard | null;
     is_speaking: boolean;
     tts_provider: string;
     piper_voice?: string;

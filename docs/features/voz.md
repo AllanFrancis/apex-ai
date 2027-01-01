@@ -70,6 +70,7 @@
 - **fase-decidida-no-python** — a fase sai de `voice_view` (`src/audio/voice_state.py`), que junta o status da escuta, o player e o app; as telas, o OBS e o processo dos overlays só recebem o nome pronto. Perde-se a fase no primeiro instante da tela (até o primeiro `state` ela mostra MICROFONE DESLIGADO). (SPEC-20261231-1926)
 - **erro-de-microfone-fora-do-status** — o erro que persiste fica em `mic_error` da escuta e só some quando o stream abre; o status sozinho era sobrescrito pelo Push-to-Talk e por `update_config`, e o erro sumia da tela com o microfone ainda morto. (SPEC-20261231-1926)
 - **last-heard-so-do-aceito** — `last_heard` guarda só a frase aceita como chamada ou comando; conversa sem palavra de chamada fica em `last_discard`. Perde-se ver na tela o que a escuta pegou e descartou, que é assunto de interface-feed-radio. (SPEC-20261231-1926)
+- **repeticao-com-chave-fixa** — "Ouvir de novo" entra na fila como categoria ai, sem cooldown, com a chave replay_last; voz/chave-sem-repeticao recusa o segundo clique enquanto a repetição espera ou toca, e ela fica fora do contexto da IA (SPEC-20261231-1953)
 
 ## Gotchas
 

@@ -225,7 +225,7 @@ def test_debrief_failover_and_keys_never_written_to_yaml(tmp_path: Path, monkeyp
         assert "api_key" not in yaml_text
         assert "http://127.0.0.1:11434/v1" in yaml_text
         assert "GROQ_API_KEY=gsk_SecretKeyNeverInYaml1234567" in env_text
-        feed_tags = [item.get("tag", "") for item in app._feed]
+        feed_tags = [item.get("tag", "") for item in app.get_recent_feed()]
         assert "IA · GROQ" in feed_tags
         assert "IA GEMINI" not in feed_tags
 

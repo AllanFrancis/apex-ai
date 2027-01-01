@@ -276,6 +276,9 @@ _MAX_TRIES_PER_SLOT = 2
 class RaceStrategist:
     """Estrategista sob demanda: comandos locais instantaneos + gateway multi-provedor de IA com failover."""
 
+    # Chamado com a chave `ai_reply_N` da resposta, na thread do `ask`, antes de ela ir para a fila do player
+    on_reply_key: Callable[[str], None] | None = None
+
     def __init__(
         self,
         api_key: str | None = None,
@@ -1167,9 +1170,12 @@ class RaceStrategist:
         on_audio_ready: Callable[[int], None] | None = None,
     ) -> None:
         if speak and self._audio is not None and text:
+            key = f"ai_reply_{next(self._reply_seq)}"
+            if self.on_reply_key is not None:
+                self.on_reply_key(key)  # quem pediu liga a resposta ao pedido antes de ela entrar na fila
             self._audio.enqueue_tts(
                 text=text,
-                key=f"ai_reply_{next(self._reply_seq)}",
+                key=key,
                 priority=AlertPriority.NORMAL,
                 cooldown_sec=0.0,
                 category="ai",

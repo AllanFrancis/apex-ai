@@ -254,7 +254,7 @@ def _build_preview_state() -> dict[str, Any]:
                 "time": "00:12:41",
             },
             "last_reply": {
-                "tag": "RÁDIO · ai_reply",
+                "tag": "ENGENHEIRO",
                 "text": "Box limpo. Programado apenas 45 litros, sem troca de pneus.",
                 "time": "00:12:42",
             },

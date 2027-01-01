@@ -1,0 +1,10 @@
+# Journal
+
+O que aconteceu nesta SPEC e por quê, na ordem. Só cresce. O que vale hoje está no main.md e nas áreas.
+
+- 2026-12-31 19:53 · **modelo** — Erro de microfone: aparece como erro, com o que fazer. Um achado da revisão corrigido só no texto: reconectar o microfone salvo com a escuta rodando não reabre sozinho; a tela agora manda desligar e ligar o MIC.
+- 2026-12-31 19:56 · **decisão** — descarte não vira item do feed, só voice.last_discard por 30 s: conversa ao redor sem palavra de chamada encheria as 40 linhas e empurraria a corrida para fora; e o texto ouvido não vai para o disco
+- 2026-12-31 19:56 · **decisão** — Direção de Prova fica com as quatro bandeiras e os dois alertas de incidentes (é o que o motor de regras tem de penalidade); COACH, PIT, CONFIG, AUTO-FUEL e SIMULADOR saem dela, e os que não tinham linha no feed viram aviso de sistema
+- 2026-12-31 20:14 · **decisão** — turno da resposta vem do pedido (handle_command(feed_turn) + on_reply_key do estrategista), não de um 'último pedido aberto': duas perguntas seguidas trocavam os turnos, como a revisão mediu
+- 2026-12-31 20:14 · **decisão** — avisos de sistema em fila própria (_system_feed, 30) para não expulsar a conversa da fila de 60; simulador conectado/encerrado usa kind 'system' para não virar 'última ação' dos overlays
+- 2026-12-31 20:14 · **contrato** — mudou "nova interface/descarte-discreto-com-motivo: …`reason_label`, `heard`, `age_sec`) por 30 s e aparece no Pit Wall e no Modo Foco numa linha discreta, com o texto ouvido entre aspas quando houver e o motivo por extenso: "sem a palavra de chamada", "áudio curto demais", "não deu para entender" ou "eco…" para "nova interface/descarte-discreto-com-motivo: …`reason_label`, `heard`, `age_sec`) por 30 s, ou até uma frase ser aceita depois dele, e aparece no Pit Wall e no Modo Foco numa linha discreta, com o texto ouvido entre aspas quando houver e o motivo por extenso: "sem a palavra de chamada", "áudio curt…". Motivo: a revisão independente mostrou que o texto ouvido sairia sem PIN para a rede local e que a linha ficava na tela depois de o piloto repetir com a chamada; a regra ganha os dois limites

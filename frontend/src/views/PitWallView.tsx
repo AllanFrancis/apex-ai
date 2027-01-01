@@ -18,6 +18,8 @@ import { StandingsTable } from '../components/StandingsTable';
 import { TrackMapCanvas } from '../components/TrackMapCanvas';
 import { VoicePhaseChip } from '../components/VoiceStatus';
 import { VOICE_TONE_STYLES, voiceHowTo, voiceProblemText } from '../config/voiceState';
+import { DiscardNote, ReplayButton, SystemNoticeLine } from '../components/RadioFeedExtras';
+import { feedLabel, feedTypeOf, lastEngineerIndex } from '../config/radioFeed';
 
 const QUICK_PROMPTS: Array<{ label: string; prompt: string }> = [
   { label: 'Resumo', prompt: 'Resumo da corrida' },
@@ -133,6 +135,7 @@ export const PitWallView: React.FC<{
   }, [requestedSubView, navSeq]);
 
   const feed = state?.feed ?? [];
+  const replayIdx = lastEngineerIndex(feed);
   const lastFeedKey =
     feed.length > 0 ? `${feed.length}-${feed[feed.length - 1].time}-${feed[feed.length - 1].text.slice(0, 24)}` : '0';
   useEffect(() => {
@@ -546,11 +549,13 @@ export const PitWallView: React.FC<{
               </div>
             ) : (
               feed.map((item, idx) => {
-                const isPilot = item.kind === 'pilot';
-                const isPit = item.kind === 'pit';
+                const itemType = feedTypeOf(item);
+                const isPilot = itemType === 'pilot';
+                const isAlert = itemType === 'alert';
                 return (
                   <div
-                    key={`${item.time}-${idx}`}
+                    key={item.id ?? `${item.time}-${idx}`}
+                    data-feed-type={itemType}
                     className={`animate-msg-enter flex shrink-0 ${isPilot ? 'justify-end' : 'justify-start'}`}
                   >
                     <div
@@ -562,7 +567,7 @@ export const PitWallView: React.FC<{
                               borderColor: 'var(--accent-sky-border)',
                               color: 'var(--text-primary)',
                             }
-                          : isPit
+                          : isAlert
                           ? {
                               background: 'var(--accent-warn-soft)',
                               borderColor: 'var(--accent-warn-border)',
@@ -576,16 +581,20 @@ export const PitWallView: React.FC<{
                       }
                     >
                       <div className="flex items-center gap-2 mb-0.5 text-[0.6rem] font-semibold tracking-wider text-app-muted">
-                        <span>{item.tag}</span>
+                        <span className="uppercase">{feedLabel(item)}</span>
                         <span className="tabular">{item.time}</span>
                       </div>
                       <div>{item.text}</div>
+                      {idx === replayIdx && <ReplayButton />}
                     </div>
                   </div>
                 );
               })
             )}
           </div>
+
+          <DiscardNote discard={state?.voice.last_discard} className="shrink-0" />
+          <SystemNoticeLine notices={state?.system_notices} className="shrink-0" />
 
           <div className="grid grid-cols-4 gap-1 2xl:gap-1.5 shrink-0">
             {QUICK_PROMPTS.map((q) => (

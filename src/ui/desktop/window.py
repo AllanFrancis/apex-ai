@@ -39,6 +39,7 @@ from src.ui.desktop.overlays import OverlayManager
 from src.ui.desktop.settings_dialog import LEGACY_OVERLAY_LABELS, SettingsDialog
 from src.ui.desktop.track_map_widget import TrackMapWidget
 from src.ui.desktop.update_dialog import UpdateDialog
+from src.ui.radio_feed import feed_prefix
 from src.updater.integrity import IntegrityStatus, verify_self_integrity
 from src.updater.updater import ReleaseInfo, check_for_updates
 from src.version import __version__, get_resource_path
@@ -1308,7 +1309,8 @@ class PitWallWindow(QMainWindow):
                 liters_txt = f"{liters:.0f} litros" if liters is not None else "combustível padrão"
                 confirm_msg = f"Box nesta volta confirmado! {liters_txt} e troca dos quatro pneus selecionados."
                 self.app.audio.enqueue_tts(confirm_msg, key=f"box_confirm_{int(datetime.now().timestamp() * 1000)}", category="ai")
-                self.app.add_race_control_event(f"BOX CONFIRMADO · {liters_txt.upper()} + 4 PNEUS")
+                # interface/direcao-de-prova-so-bandeira-e-penalidade: box e aviso de sistema
+                self.app._add_feed("pit", "PIT", f"Box confirmado: {liters_txt} e quatro pneus.")
             else:
                 self.app.handle_command(command)
 
@@ -1609,7 +1611,8 @@ class PitWallWindow(QMainWindow):
             for i, lbl in enumerate(self._transcript_labels):
                 if i < len(feed_rev):
                     item = feed_rev[i]
-                    prefix = "[PILOTO]" if item["kind"] == "pilot" else ("[PIT]" if item["kind"] == "pit" else "[ENG]")
+                    # interface/feed-etiqueta-por-tipo: a mesma etiqueta das telas novas
+                    prefix = f"[{feed_prefix(item)}]"
                     col = "#7ee8a8" if item["kind"] == "pilot" else ("#f5c518" if item["kind"] == "pit" else "#dce6f2")
                     lbl.setStyleSheet(f"color: {col}; font-size: {px(11)}px; padding: 1px 2px;")
                     lbl.setText(f"{item['time']} {prefix}: {item['text']}")

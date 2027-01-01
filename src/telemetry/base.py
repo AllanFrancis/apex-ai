@@ -1,12 +1,22 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
+from typing import Any
 
 from src.telemetry.state import RaceState
 
 
 class TelemetryClient(ABC):
-    """Interface comum para leitura de telemetria (iRacing real ou Mock)."""
+    """Interface comum para leitura de telemetria: um leitor por jogo, real ou simulado."""
+
+    # (carro, pista, ambiente) -> consumo medio salvo; ligado pelo app ao SessionStore
+    fuel_history_lookup: Callable[[str, str, str], float | None] | None = None
+
+    @property
+    def raw_sdk(self) -> Any:
+        """Canal de comandos do jogo para o PitController; None quando o leitor nao tem."""
+        return None
 
     @property
     @abstractmethod

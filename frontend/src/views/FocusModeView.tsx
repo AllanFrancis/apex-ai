@@ -31,6 +31,7 @@ import {
   fuelMissingHint,
   fuelMissingReason,
   tiresSummaryLabel,
+  gameName,
 } from '../config/format';
 import {
   VOICE_PHASE_LABELS,
@@ -372,7 +373,7 @@ export const FocusModeView: React.FC<{
             <div className="text-min text-app-muted truncate">
               {sess?.connected
                 ? `P${sess.position}/${sess.total_cars} · V${sess.lap} · ${sess.car_name}`
-                : 'Aguardando sessão do iRacing'}
+                : `Aguardando sessão do ${gameName(state)}`}
             </div>
           </div>
         </div>
@@ -437,7 +438,7 @@ export const FocusModeView: React.FC<{
                 ? lastReply.text
                 : isConnected
                 ? `${voiceHowTo(state?.voice)}. Pergunte sobre combustível, pneus, mapa ou plano de box.`
-                : 'Aguardando sessão do iRacing para ativar voz e chat.'}
+                : `Aguardando sessão do ${gameName(state)} para ativar voz e chat.`}
             </div>
             <DiscardNote discard={state?.voice.last_discard} className="justify-center" />
           </div>
@@ -734,7 +735,7 @@ export const FocusModeView: React.FC<{
                 value={cmdText}
                 onChange={(e) => setCmdText(e.target.value)}
                 disabled={!isConnected}
-                placeholder={isConnected ? 'Pergunte ao Apex sobre combustível, pneus, mapa ou box...' : 'Entre no iRacing para enviar mensagens...'}
+                placeholder={isConnected ? 'Pergunte ao Apex sobre combustível, pneus, mapa ou box...' : `Entre no ${gameName(state)} para enviar mensagens...`}
                 className="input-field flex-1 min-w-0 h-11 px-4 rounded-xl text-sm disabled:cursor-not-allowed"
               />
               <button

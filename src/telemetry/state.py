@@ -6,6 +6,8 @@ import math
 import statistics
 from typing import Any
 
+from src.telemetry.game import IRACING, game_profile
+
 
 class TrackSurface(IntEnum):
     """Mapeamento oficial do irsdk_TrkLoc."""
@@ -225,7 +227,8 @@ class RivalInfo:
 @dataclass(slots=True)
 class RaceState:
     timestamp_sec: float = 0.0
-    source: str = "disconnected"  # "iracing" | "mock" | "disconnected"
+    source: str = "disconnected"  # o jogo lido ("iracing", "lmu") | "mock" | "disconnected"
+    game: str = IRACING  # jogo ativo, carimbado ate no estado vazio (telemetria/jogo-carimbado-no-estado)
     connected: bool = False
     is_on_track: bool = False
     session_type: str = "Unknown"
@@ -282,6 +285,15 @@ class RaceState:
     rivals: list[RivalInfo] = field(default_factory=list)
     standings: list[RivalInfo] = field(default_factory=list)
     relative: list[RivalInfo] = field(default_factory=list)
+
+    @property
+    def simulated(self) -> bool:
+        """Dados do simulador interno (modo demonstracao), e nao do jogo."""
+        return self.source == "mock"
+
+    def supports(self, capability: str) -> bool:
+        """O jogo deste estado tem o recurso? A tabela e a de `src/telemetry/game.py`."""
+        return capability in game_profile(self.game).capabilities
 
     def to_ai_snapshot(self) -> dict[str, Any]:
         """Retorna um JSON compacto com o contexto completo da corrida para o Estrategista IA."""

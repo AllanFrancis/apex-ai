@@ -210,6 +210,11 @@ export interface AIProviderState {
 export interface ApexState {
   type: 'state';
   version: string;
+  /** Jogo ativo, presente também sem sessão. */
+  game: string;
+  game_name: string;
+  /** O que o jogo ativo tem; a tabela é a de `src/telemetry/game.py`. */
+  capabilities: string[];
   integrity: {
     verified: boolean;
     status: string;

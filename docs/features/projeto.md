@@ -29,6 +29,7 @@
 - **fluxo-catalogo-de-alertas** — regras (alert_catalog.py) → main.get_settings_catalog → web_bridge GET /api/settings/catalog → tela React (abas, alertas, restaurar); a interface antiga lê o catálogo direto; se a rota falha, a aba Alertas e o "Restaurar padrão" ficam indisponíveis com "tentar de novo", e o resto da tela funciona (SPEC-20261231-2049)
 - **fluxo-legenda-do-radio** — voz, alertas e box → _add_feed (com `ts`) → CaptionTracker → `caption` no `apex_live` → overlay nativo e OBS; no processo dos overlays o tracker roda de novo sobre o feed e a fase da ponte (`apex_live_view`). Se o feed não chega, a legenda some e sobram a orbe e o estado (SPEC-20261231-2117)
 - **fluxo-erro-do-obs** — overlays (`OBSOverlayServer.last_error`) → main (`get_public_settings` e aviso de sistema OBS em `_start_obs_server`) → web_bridge (`obs.error` no estado) → telas React e diálogo antigo (SPEC-20261231-2318)
+- **fluxo-jogo-ativo** — preferência e sondas (`GameSelector`) → `_game_stage` no ramo desconectado → leitor novo e `pit.set_client` → `RaceState.game` → quadro `state` → telas e overlays. Sem `game` no quadro, quem lê assume iRacing. (SPEC-20270101-1841)
 
 ## Gotchas
 

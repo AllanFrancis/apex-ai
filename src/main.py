@@ -86,11 +86,12 @@ from src.rules.alert_catalog import (
 )
 from src.rules.engine import DEFAULT_ENABLED_RULES, RulesConfig, RulesEngine
 from src.telemetry.base import TelemetryClient
-from src.telemetry.iracing_client import IRacingClient
+from src.telemetry.game import AUTO, GAMES, GameDecision, GameSelector, available_games, game_name
 from src.telemetry.track_map import TrackMapBuilder, compute_pit_exit_projection
 from src.telemetry.lap_analyzer import LapCornerAnalyzer
 from src.telemetry import monitor as settings_loader
-from src.telemetry.monitor import create_client, ensure_settings_file, load_settings, render_plain
+from src.telemetry.mock_client import MockTelemetryClient
+from src.telemetry.monitor import SOURCE_MODES, create_client, ensure_settings_file, load_settings, render_plain
 from src.telemetry.session_store import SessionStore
 from src.telemetry.state import RaceState
 from src.ui import radio_feed
@@ -261,7 +262,7 @@ def _apply_key_patch(keys: list[str], patch: dict[str, Any]) -> list[str]:
     return normalize_api_keys(result)
 
 
-_SETTINGS_SECTIONS = ("alerts", "audio", "voice", "overlays", "obs", "ui", "companion", "auto_fuel", "performance", "ai")
+_SETTINGS_SECTIONS = ("telemetry", "alerts", "audio", "voice", "overlays", "obs", "ui", "companion", "auto_fuel", "performance", "ai")
 # Campos numericos: os de cima precisam vir com numero; os de baixo aceitam None ("nao mexer")
 _SETTINGS_NUMBERS: dict[str, tuple[str, ...]] = {
     "audio": ("volume", "piper_speed"),
@@ -332,6 +333,9 @@ def _check_settings_patch(patch: Any) -> None:
     for section, field in (("voice", "mic_device"), ("audio", "output_device")):
         if field in patch.get(section, {}) and not check_device_value(patch[section][field]):
             refuse(f"'{section}.{field}' deve ser o nome do dispositivo (texto de até {MAX_DEVICE_NAME} caracteres) ou nulo")
+    game_choices = (AUTO, *(g.id for g in available_games()))
+    if "game" in patch.get("telemetry", {}) and patch["telemetry"]["game"] not in game_choices:
+        refuse("'telemetry.game' deve ser " + ", ".join(f"'{c}'" for c in game_choices))
     alerts = patch.get("alerts", {})
     if "rules" in alerts and not isinstance(alerts["rules"], dict):
         refuse("'alerts.rules' deve ser um objeto")
@@ -388,6 +392,7 @@ class RaceEngineerApp:
         dry_run_audio: bool = False,
         enable_voice: bool | None = None,
         env_path: Path | None = None,
+        game: str | None = None,
     ) -> None:
         self.settings = settings
         self.config_path = config_path
@@ -438,9 +443,12 @@ class RaceEngineerApp:
         )
 
         chosen_mode = mode or tel_cfg.get("mode", "auto")
-        self.telemetry: TelemetryClient = create_client(chosen_mode, settings)
-        if isinstance(self.telemetry, IRacingClient):
-            self.telemetry.fuel_history_lookup = self.session_store.get_recent_avg_fuel
+        self._game_selector = GameSelector(game or tel_cfg.get("game", AUTO), tel_cfg.get("last_game"))
+        self._both_games_warned = False
+        first_game = self._game_selector.decide()
+        self._game = first_game.game
+        self.telemetry: TelemetryClient = create_client(chosen_mode, settings, self._game)
+        self.telemetry.fuel_history_lookup = self.session_store.get_recent_avg_fuel
         self.tts = create_tts_client(settings)
 
         raw_cache_dir = Path(audio_cfg.get("cache_dir", "cache/audio"))
@@ -549,7 +557,7 @@ class RaceEngineerApp:
         self._settings_written_seq = 0  # ultimo numero gravado; protegido por _config_file_lock
         if devices_migrated:
             self._save_migrated_devices()
-        self._latest_state: RaceState = RaceState()
+        self._latest_state: RaceState = RaceState(game=self._game)
         self._stop_event = threading.Event()
         self._loop_thread: threading.Thread | None = None
         self._overlay_callbacks: list[Any] = []
@@ -623,6 +631,53 @@ class RaceEngineerApp:
             comp_cfg.setdefault("port", 4780)
             comp_cfg.setdefault("allow_controls", False)
             comp_cfg.setdefault("pin", "")
+        self._warn_both_games_open(first_game)
+
+    @property
+    def active_game(self) -> str:
+        """O jogo ativo, para quem consulta sem um RaceState na mao."""
+        return self._game
+
+    def _warn_both_games_open(self, decision: GameDecision) -> None:
+        if decision.both_open and not self._both_games_warned:
+            self.add_system_notice(
+                "JOGO",
+                f"Os dois jogos estão abertos: o Apex está no {game_name(decision.game)}, o último usado. "
+                "Para usar o outro, escolha o jogo nas Configurações.",
+                audit=False,
+            )
+        self._both_games_warned = decision.both_open
+
+    def _game_stage(self) -> None:
+        """telemetria/troca-de-jogo-so-desconectado: so roda no ramo desconectado do ciclo."""
+        decision = self._game_selector.decide()
+        self._warn_both_games_open(decision)
+        if decision.game != self._game:
+            self._switch_game(decision.game)
+
+    def _switch_game(self, game: str) -> None:
+        source = "mock" if isinstance(self.telemetry, MockTelemetryClient) else "real"
+        client = create_client(source, self.settings, game)
+        client.fuel_history_lookup = self.session_store.get_recent_avg_fuel
+        self.telemetry.disconnect()
+        self.telemetry = client
+        self.pit.set_client(client)
+        self._game = game
+        with self._state_lock:
+            self._latest_state = RaceState(game=game)
+        self.add_system_notice("JOGO", f"Jogo ativo: {game_name(game)}", audit=False)
+
+    def _remember_last_game(self, state: RaceState) -> None:
+        """Guarda o jogo que conectou de verdade; o simulado nao conta como uso."""
+        if state.simulated or state.game == self._game_selector.last_used:
+            return
+        self._game_selector.last_used = state.game
+        with self._settings_lock:
+            self.settings.setdefault("telemetry", {})["last_game"] = state.game
+            yaml_text = yaml.safe_dump(self.settings, sort_keys=False, allow_unicode=True)
+            self._settings_save_seq += 1
+            save_seq = self._settings_save_seq
+        self._write_settings_in_order(save_seq, yaml_text)
 
     def get_track_map_points(self, track_name: str) -> list[tuple[float, float]] | None:
         m = self.track_map.get_map(track_name)
@@ -1490,6 +1545,10 @@ class RaceEngineerApp:
         cur_edge_voice = self.tts.voice_name if isinstance(self.tts, EdgeTTSClient) else str(audio_raw.get("edge_voice") or "pt-BR-AntonioNeural")
         active_voice_id = f"{cur_tts_provider}:{cur_piper_voice if cur_tts_provider == 'piper' else cur_edge_voice}"
         return {
+            "telemetry": {
+                "game": self._game_selector.choice,
+                "games": [{"id": g.id, "name": g.name} for g in available_games()],
+            },
             "voice": {
                 "enabled": bool(self.voice and self.voice.is_running),
                 "mode": self.voice.mode if self.voice else "wake_word",
@@ -1572,6 +1631,10 @@ class RaceEngineerApp:
         with self._settings_apply_lock, self._settings_lock:
             if "_overlays_reset_done" in patch:
                 self._overlays_reset_done = max(self._overlays_reset_done, int(float(patch["_overlays_reset_done"] or 0)))
+            if "game" in patch.get("telemetry", {}):
+                # A troca em si espera o app desconectar (_game_stage)
+                self._game_selector.choice = patch["telemetry"]["game"]
+                self.settings.setdefault("telemetry", {})["game"] = self._game_selector.choice
             rules_patch = patch.get("alerts", {}).get("rules")
             if isinstance(rules_patch, dict):
                 for rule_id, enabled in rules_patch.items():
@@ -2186,17 +2249,19 @@ class RaceEngineerApp:
             # Leitura velha nao pode continuar valendo como ao vivo, nem o que o cliente acumulou dela
             self._run_stage("desconexao", self.telemetry.disconnect)
             state = RaceState()
+        state.game = self._game
 
         if state.connected:
             self._run_stage("mapa", lambda: self._track_map_stage(state))
         with self._state_lock:
             self._latest_state = state
-        # alertas/nome-do-piloto: o primeiro nome vem do iRacing; sem sessao ou sem nome, fica ""
+        # alertas/nome-do-piloto: o primeiro nome vem do jogo; sem sessao ou sem nome, fica ""
         # (o carro do jogador some da classificacao por instantes: conectado, vale o ultimo nome lido)
         PHRASE_BOOK.driver_name = player_first_name(state) or (PHRASE_BOOK.driver_name if state.connected else "") or ""
         self._run_stage("sessao", lambda: self._session_stage(loop, state, now))
 
         if not state.connected:
+            self._run_stage("jogo", self._game_stage)
             self._run_stage("espera", lambda: self._standby_stage(loop, now))
             return _READ_RETRY_SEC if loop.read_failures else 0.5
 
@@ -2248,6 +2313,7 @@ class RaceEngineerApp:
             self._reset_session_memory()
             self._warmup_local_voice_async()
             self.add_system_notice("SIMULADOR", f"Simulador conectado · {state.track_name}", audit=False)
+            self._remember_last_game(state)
         elif not state.connected and loop.was_connected:
             loop.was_connected = False
             loop.disconnected_since = now
@@ -2346,7 +2412,7 @@ class RaceEngineerApp:
             return True
 
         if not state.connected:
-            msg = "Simulador desconectado. Entre em uma sessão no iRacing para usar o Apex AI."
+            msg = f"Simulador desconectado. Entre em uma sessão no {game_name(state.game)} para usar o Apex AI."
             print(f"[STANDBY] {msg}")
             self._add_feed("pit", "STANDBY", msg)
             return True
@@ -2591,7 +2657,8 @@ def main() -> None:
     _ensure_std_streams()
     _enable_native_faulthandler()
     parser = argparse.ArgumentParser(description="Engenheiro de Corrida Hibrido para iRacing (App Desktop Nativo)")
-    parser.add_argument("--mode", choices=("auto", "iracing", "mock"), default=None, help="Fonte de telemetria")
+    parser.add_argument("--mode", choices=SOURCE_MODES, default=None, help="Fonte de telemetria")
+    parser.add_argument("--game", choices=(AUTO, *GAMES), default=None, help="Jogo so desta abertura")
     parser.add_argument("--config", type=Path, default=None, help="Arquivo settings.yaml")
     parser.add_argument("--dry-run-audio", action="store_true", help="Executa sem reproduzir audio no dispositivo")
     parser.add_argument("--no-ui", action="store_true", help="Executa apenas no terminal (sem janela desktop)")
@@ -2619,7 +2686,7 @@ def main() -> None:
         load_dotenv()
 
     one_shot = bool(args.ask)
-    effective_mode = args.mode or ("iracing" if is_frozen() else "auto")
+    effective_mode = args.mode or ("real" if is_frozen() else "auto")
     crash_manager = GlobalCrashManager(
         mode=effective_mode,
         log_dir=get_user_data_dir() / "logs" / "crashes",
@@ -2649,7 +2716,8 @@ def main() -> None:
             settings=settings,
             config_path=cfg_path,
             env_path=env_path,
-            mode=args.mode or ("iracing" if is_frozen() else None),
+            mode=args.mode or ("real" if is_frozen() else None),
+            game=args.game,
             dry_run_audio=args.dry_run_audio,
             enable_voice=False if (one_shot or args.no_voice) else None,
         )

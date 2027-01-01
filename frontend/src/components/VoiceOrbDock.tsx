@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { FastSubscriber } from '../hooks/useApexBridge';
 import type { ApexState, FastTelemetry, ThemeMode, VoiceOption } from '../types/telemetry';
+import { gameName } from '../config/format';
 import { heldSliderValue } from '../config/uiGuards';
 import {
   VOICE_PHASE_LABELS,
@@ -348,7 +349,7 @@ export const VoiceOrbDock: React.FC<{
   const activeVoice = voices.find((v) => v.id === activeVoiceId);
   const shortVoiceLabel = activeVoice ? activeVoice.label.split('(')[0].trim() : 'Faber';
 
-  const voiceCap = voiceCaption(state?.voice, state?.feed, Boolean(state?.session.connected));
+  const voiceCap = voiceCaption(state?.voice, state?.feed, Boolean(state?.session.connected), gameName(state));
   const captionIsError = Boolean(voiceError) || voiceCap.isError;
   const caption = voiceError ? voiceError : selectingVoiceId ? 'Preparando voz selecionada...' : voiceCap.text;
   const captionHeard = voiceError || selectingVoiceId ? null : voiceCap.heard;

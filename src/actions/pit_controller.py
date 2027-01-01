@@ -13,7 +13,6 @@ from typing import Any
 from src.actions import spoken
 from src.audio.player import AudioPlayer
 from src.telemetry.base import TelemetryClient
-from src.telemetry.iracing_client import IRacingClient
 from src.telemetry.state import RaceState, compute_fuel_strategy
 
 try:
@@ -172,9 +171,12 @@ class PitController:
             return list(self._history)
 
     def _get_live_sdk(self) -> Any | None:
-        if isinstance(self._client, IRacingClient) and self._client.is_connected:
-            return self._client.raw_sdk
-        return None
+        return self._client.raw_sdk if self._client.is_connected else None
+
+    def set_client(self, client: TelemetryClient) -> None:
+        """Passa a comandar outro leitor, depois de uma troca de jogo."""
+        with self._lock:
+            self._client = client
 
     def _send_pit_command(self, mode_name: str, value: int = 0) -> PitCommandRecord:
         with self._lock:

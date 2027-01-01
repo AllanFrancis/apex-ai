@@ -137,7 +137,7 @@ export interface VoiceCaption {
 const REPLY_PENDING: VoicePhase[] = ['armed', 'hearing', 'transcribing', 'thinking'];
 const NO_MIC_YET: VoicePhase[] = ['unavailable', 'mic_error', 'reconnecting', 'loading'];
 
-export const STANDBY_TEXT = 'Aguardando sessão do iRacing (chat e voz em espera)';
+export const standbyText = (game: string): string => `Aguardando sessão do ${game} (chat e voz em espera)`;
 
 /** O que dizer a quem quer falar com o engenheiro agora: a dica de ativação só quando a escuta está de pé. */
 export function voiceHowTo(voice: VoiceLike | null | undefined): string {
@@ -155,7 +155,8 @@ export function voiceHowTo(voice: VoiceLike | null | undefined): string {
 export function voiceCaption(
   voice: VoiceLike | null | undefined,
   feed: FeedLike[] | null | undefined,
-  simConnected: boolean = true
+  simConnected: boolean = true,
+  game: string = 'iRacing'
 ): VoiceCaption {
   const phase = voicePhaseOf(voice);
   const heard = heardLine(voice);
@@ -165,7 +166,7 @@ export function voiceCaption(
   }
   const reply = replyLine(feed);
   if (heard) return { heard, text: REPLY_PENDING.includes(phase) ? '' : reply ?? '', isError: false };
-  if (!simConnected || phase === 'standby') return { heard: null, text: STANDBY_TEXT, isError: false };
+  if (!simConnected || phase === 'standby') return { heard: null, text: standbyText(game), isError: false };
   if (reply) return { heard: null, text: reply, isError: false };
   return { heard: null, text: voiceHowTo(voice), isError: false };
 }

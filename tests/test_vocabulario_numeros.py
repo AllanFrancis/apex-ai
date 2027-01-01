@@ -23,7 +23,7 @@ from src.telemetry.state import (
 )
 from src.ui import vocabulary
 from src.ui.overlay_host import apply_bridge_messages_to_state
-from src.ui.web_bridge import PIT_NO_SIM_ERROR, WebUIBridge
+from src.ui.web_bridge import WebUIBridge, pit_no_sim_error
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "frontend" / "src"
@@ -507,7 +507,7 @@ def test_motivo_do_botao_de_box_desabilitado() -> None:
     assert _ts(f"{_js(actions)}.map({reason.format(ctx=_js(zero_avg))})") == [avg_msg, None, None, None, None]
     assert _ts(f"{_js(actions)}.map({reason.format(ctx=_js(ready))})") == [None] * 5
     # a tela e o servidor dizem o mesmo motivo
-    assert PIT_NO_SIM_ERROR == sim_msg + "."
+    assert pit_no_sim_error("iracing") == sim_msg + "."
 
 
 def test_botoes_de_box_ficam_desabilitados_com_o_motivo_no_title() -> None:
@@ -533,7 +533,7 @@ def test_servidor_recusa_box_sem_simulador_e_nao_grava_aviso(app: RaceEngineerAp
     for body in ({"action": "clear"}, {"action": "chat", "macro": 2}, {"action": "box_this_lap"}):
         status, data = _post_pit(app, body)
         assert status == 409, body
-        assert data == {"ok": False, "error": PIT_NO_SIM_ERROR, "reason": "disconnected"}
+        assert data == {"ok": False, "error": pit_no_sim_error("iracing"), "reason": "disconnected"}
     assert sent == []
     state = _payload(app, RaceState(connected=False))
     assert state["system_notices"] == [] and state["feed"] == []

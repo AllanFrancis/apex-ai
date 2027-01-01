@@ -91,7 +91,12 @@ export const REASON_NO_SIM = 'sem simulador conectado';
 export const REASON_NO_LAP = 'complete uma volta';
 export const REASON_NO_LAP_LIMIT = 'sessão sem limite de voltas';
 
-export const PIT_NO_SIM = 'Sem simulador conectado: entre numa sessão do iRacing';
+/** interface/jogo-ativo-na-tela: nome do jogo ativo; antes do primeiro quadro, o iRacing. */
+export function gameName(state: { game_name?: string } | null | undefined): string {
+  return state?.game_name || 'iRacing';
+}
+
+export const pitNoSim = (game: string = gameName(null)): string => `Sem simulador conectado: entre numa sessão do ${game}`;
 export const PIT_NO_AVG = 'Sem média de consumo: complete uma volta';
 
 function isNum(v: Num): v is number {
@@ -359,8 +364,8 @@ export function deltaMissingReason(value: Num, connected: boolean): string | nul
  * interface/botao-sem-acao-desabilitado: motivo pelo qual um botão de box não pode agir,
  * ou `null` quando pode.
  */
-export function pitDisabledReason(action: string, ctx: { connected: boolean; avg: Num }): string | null {
-  if (!ctx.connected) return PIT_NO_SIM;
+export function pitDisabledReason(action: string, ctx: { connected: boolean; avg: Num; game?: string }): string | null {
+  if (!ctx.connected) return pitNoSim(ctx.game);
   if (action === 'fuel_auto' && !(isNum(ctx.avg) && (ctx.avg as number) > 0)) return PIT_NO_AVG;
   return null;
 }

@@ -30,10 +30,11 @@ export const VoiceCaptionText: React.FC<{
   voice: VoiceLike | null | undefined;
   feed: FeedLike[] | null | undefined;
   simConnected?: boolean;
+  game?: string;
   className?: string;
   errorClassName?: string;
-}> = ({ voice, feed, simConnected = true, className = 'text-xs text-app-secondary', errorClassName }) => {
-  const caption = voiceCaption(voice, feed, simConnected);
+}> = ({ voice, feed, simConnected = true, game, className = 'text-xs text-app-secondary', errorClassName }) => {
+  const caption = voiceCaption(voice, feed, simConnected, game);
   if (caption.isError) {
     return (
       <span
@@ -60,8 +61,9 @@ export const VoiceStatusStrip: React.FC<{
   voice: VoiceLike | null | undefined;
   feed: FeedLike[] | null | undefined;
   simConnected?: boolean;
+  game?: string;
   className?: string;
-}> = ({ voice, feed, simConnected = true, className = '' }) => (
+}> = ({ voice, feed, simConnected = true, game, className = '' }) => (
   <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 ${className}`} data-voice-strip>
     <VoicePhaseChip voice={voice} />
     {/* O problema quebra em várias linhas para o "o que fazer" caber inteiro; a legenda comum fica numa linha só */}
@@ -69,6 +71,7 @@ export const VoiceStatusStrip: React.FC<{
       voice={voice}
       feed={feed}
       simConnected={simConnected}
+      game={game}
       className="text-xs min-w-0 flex-1 truncate"
       errorClassName="text-xs min-w-0 basis-full whitespace-normal break-words leading-snug"
     />

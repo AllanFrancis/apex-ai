@@ -201,8 +201,6 @@ class IRacingClient(TelemetryClient):
         self._lap_start_fuel_l: float | None = None
         self._lap_fuel_history: deque[float] = deque(maxlen=self._fuel_avg_window_laps)
         self._prior_session_avg_fuel_l: float | None = None
-        # (carro, pista, ambiente) -> consumo medio salvo; ligado pelo app ao SessionStore
-        self.fuel_history_lookup: Callable[[str, str, str], float | None] | None = None
         self._fuel_history_key: tuple[str, str, str] | None = None
         self._current_lap_dirty_fuel: bool = False
         self._last_lap_fuel_used: float | None = None

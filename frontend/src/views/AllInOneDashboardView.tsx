@@ -72,6 +72,7 @@ import {
   fuelMissingReason,
   lapMissingReason,
   tireWearView,
+  gameName,
 } from '../config/format';
 import type { TireCornerKey } from '../config/format';
 
@@ -543,7 +544,7 @@ export const AllInOneDashboardView: React.FC<{
                 {connected ? sess?.session_type || 'SESSÃO' : 'OFFLINE'}
               </div>
               <div className="text-[0.75rem] font-bold leading-tight truncate max-w-[150px] xl:max-w-[260px] 2xl:max-w-[360px]" style={{ color: 'var(--aio-text)' }}>
-                {connected ? sess?.track_name : 'Aguardando iRacing'}
+                {connected ? sess?.track_name : `Aguardando ${gameName(state)}`}
               </div>
             </div>
           </div>
@@ -701,7 +702,7 @@ export const AllInOneDashboardView: React.FC<{
         className={`shrink-0 border-b ${isCompact ? 'px-2.5 py-0.5' : 'px-3 py-1'}`}
         style={{ background: 'var(--aio-surface)', borderColor: 'var(--aio-border)', color: 'var(--aio-text)' }}
       >
-        <VoiceStatusStrip voice={state?.voice} feed={state?.feed} simConnected={connected} />
+        <VoiceStatusStrip voice={state?.voice} feed={state?.feed} simConnected={connected} game={gameName(state)} />
       </div>
 
       {/* FAIXA 2 — ÁREA CENTRAL (STANDINGS/RELATIVE + MAPA/CLIMA) */}
@@ -774,7 +775,7 @@ export const AllInOneDashboardView: React.FC<{
           <div className="flex-1 min-h-0 overflow-y-auto overflow-x-auto">
             {rows.length === 0 ? (
               <div className="h-full flex items-center justify-center text-[0.8rem]" style={{ color: 'var(--aio-muted)' }}>
-                {connected ? 'Aguardando dados do grid...' : `Conecte ao iRacing ou abra o app no ${DEMO_MODE_LABEL} para exibir a corrida.`}
+                {connected ? 'Aguardando dados do grid...' : `Conecte ao ${gameName(state)} ou abra o app no ${DEMO_MODE_LABEL} para exibir a corrida.`}
               </div>
             ) : (
               <table className="w-full border-collapse text-[0.76rem] tabular">

@@ -34,6 +34,7 @@ import {
   lapMissingReason,
   pitDisabledReason,
   tireWearView,
+  gameName,
 } from '../config/format';
 import type { TireCornerKey } from '../config/format';
 
@@ -274,6 +275,7 @@ export const CompanionDashView: React.FC<{
   // interface/sem-dado-com-motivo e interface/botao-sem-acao-desabilitado
   const isConnected = Boolean(sess?.connected);
   const fuelCtx = {
+    game: gameName(state),
     connected: isConnected,
     avg: fuel?.avg_per_lap_l,
     range: fuel?.laps_remaining,
@@ -364,6 +366,7 @@ export const CompanionDashView: React.FC<{
           voice={state?.voice}
           feed={state?.feed}
           simConnected={Boolean(sess?.connected)}
+          game={gameName(state)}
           className="mt-1.5 text-slate-200"
         />
       </header>

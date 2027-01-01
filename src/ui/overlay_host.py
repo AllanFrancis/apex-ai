@@ -12,6 +12,7 @@ import aiohttp
 
 from src.audio.voice_state import VOICE_PHASES
 from src.diagnostics.gc_guard import QtMainThreadGCGuard
+from src.telemetry.game import IRACING
 from src.telemetry.state import RaceState, RivalInfo, TrackWetness
 from src.obs.radio_caption import CaptionTracker
 
@@ -176,6 +177,7 @@ def apply_bridge_messages_to_state(state: RaceState, msg: dict[str, Any]) -> Non
         return
 
     sess = msg.get("session") or {}
+    state.game = str(msg.get("game") or IRACING)
     state.connected = bool(sess.get("connected", False))
     state.is_on_track = bool(sess.get("is_on_track", False))
     state.source = str(sess.get("source") or "disconnected")

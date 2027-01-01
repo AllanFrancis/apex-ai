@@ -1,6 +1,7 @@
 settings_schema_version: 2
 telemetry:
   mode: auto
+  game: auto
   capture_hz: 60
   rules_hz: 2
   reconnect_interval_sec: 2.0

@@ -2,7 +2,7 @@
 
 <!-- sdd:programa: lista refeita pelo specctl; escreva fora das marcas -->
 
-- [ ] lmu-1-jogo-ativo
+- [x] lmu-1-jogo-ativo · SPEC-20270101-1841
   O que é: o app passa a ter sempre um jogo ativo conhecido (iRacing ou Le Mans Ultimate), definido pela escolh…
 - [ ] lmu-2-configuracoes-jogo · depois de lmu-1-jogo-ativo
   O que é: as configurações passam a ser separadas em três grupos, "geral", "iracing" e "lmu", no arquivo e na …

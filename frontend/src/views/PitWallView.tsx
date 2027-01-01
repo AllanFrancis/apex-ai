@@ -50,6 +50,7 @@ import {
   pitDisabledReason,
   tireWearView,
   tiresSummaryLabel,
+  gameName,
 } from '../config/format';
 import type { TireCornerKey } from '../config/format';
 
@@ -223,6 +224,7 @@ export const PitWallView: React.FC<{
 
   // interface/sem-dado-com-motivo e interface/botao-sem-acao-desabilitado
   const fuelCtx = {
+    game: gameName(state),
     connected: isConnected,
     avg: fuel?.avg_per_lap_l,
     range: fuel?.laps_remaining,
@@ -590,7 +592,7 @@ export const PitWallView: React.FC<{
                 <div className="text-min 2xl:text-xs text-app-muted max-w-xs">
                   {isConnected
                     ? `${voiceHowTo(state?.voice)}, ou use um atalho abaixo.`
-                    : `Entre em uma sessão no iRacing (ou abra o app no ${DEMO_MODE_LABEL}) para conversar com o engenheiro.`}
+                    : `Entre em uma sessão no ${gameName(state)} (ou abra o app no ${DEMO_MODE_LABEL}) para conversar com o engenheiro.`}
                 </div>
               </div>
             ) : (
@@ -649,7 +651,7 @@ export const PitWallView: React.FC<{
                 onClick={() => submitCommand(q.prompt)}
                 disabled={!isConnected || sending}
                 className="chip-btn px-1.5 py-1 2xl:py-1.5 rounded-lg text-min 2xl:text-xs font-medium whitespace-nowrap disabled:cursor-not-allowed"
-                title={isConnected ? q.prompt : 'Aguardando sessão do iRacing'}
+                title={isConnected ? q.prompt : `Aguardando sessão do ${gameName(state)}`}
               >
                 {q.label}
               </button>
@@ -668,7 +670,7 @@ export const PitWallView: React.FC<{
               value={cmdText}
               onChange={(e) => setCmdText(e.target.value)}
               disabled={!isConnected}
-              placeholder={isConnected ? 'Pergunte ao Apex ou peça box...' : 'Aguardando sessão do iRacing (chat bloqueado)...'}
+              placeholder={isConnected ? 'Pergunte ao Apex ou peça box...' : `Aguardando sessão do ${gameName(state)} (chat bloqueado)...`}
               className="input-field flex-1 min-w-0 h-8 2xl:h-9 px-2.5 2xl:px-3 rounded-xl text-xs 2xl:text-sm disabled:cursor-not-allowed"
             />
             <button

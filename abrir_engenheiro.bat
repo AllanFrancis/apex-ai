@@ -3,7 +3,7 @@ setlocal
 chcp 65001 >nul
 cd /d "%~dp0"
 
-set "MODE=iracing"
+set "MODE=real"
 set "CHECK_ONLY=0"
 set "EXTRA_ARGS="
 

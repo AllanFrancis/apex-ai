@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { AlertTriangle, CloudRain, Disc, KeyRound, Mic, MicOff, Monitor, ShieldAlert, X } from 'lucide-react';
 import type { ApexState } from '../types/telemetry';
-import { DEMO_BADGE, DEMO_MODE_LABEL, fmtPercent, fmtTemp } from '../config/format';
+import { DEMO_BADGE, DEMO_MODE_LABEL, fmtPercent, fmtTemp, gameName } from '../config/format';
 
 export const TopBar: React.FC<{
   state: ApexState | null;
@@ -54,11 +54,18 @@ export const TopBar: React.FC<{
           <div className="min-w-0">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-[0.8125rem] font-semibold text-app-primary truncate">
-                {connected ? sess?.track_name : 'Aguardando sessão do iRacing'}
+                {connected ? sess?.track_name : `Aguardando sessão do ${gameName(state)}`}
+              </span>
+              <span
+                title="Jogo ativo"
+                data-game-tag
+                className="px-1.5 py-[1px] rounded text-min font-bold shrink-0 border border-app text-app-secondary whitespace-nowrap"
+              >
+                {gameName(state)}
               </span>
               {sess?.source === 'mock' && (
                 <span
-                  title="Modo demonstração: os dados são simulados pelo app, sem o iRacing"
+                  title={`Modo demonstração: os dados são simulados pelo app, sem o ${gameName(state)}`}
                   className="px-1.5 py-[1px] rounded text-min font-bold tracking-wider shrink-0 border"
                   style={{
                     background: 'var(--accent-sky-soft)',

@@ -33,6 +33,7 @@ from src.input.wheel_catalog import (
 from src.obs.overlay_server import OBS_LOCAL_DIR, OBS_OVERLAY_SPECS, _serialize_rival
 from src.rules.engine import RulesEngine
 from src.telemetry.car_brands import detect_car_category
+from src.telemetry.game import game_name, game_profile
 from src.telemetry.irating_calc import format_irating_k
 from src.telemetry.session_store import SessionStore
 from src.ui import help_content, radio_feed
@@ -156,7 +157,10 @@ _BAD_BODY = "Payload deve ser objeto JSON"
 
 
 # Recusa de /api/pit sem simulador; a tela desabilita os botoes com o mesmo motivo
-PIT_NO_SIM_ERROR = "Sem simulador conectado: entre numa sessão do iRacing."
+def pit_no_sim_error(game: str) -> str:
+    return f"Sem simulador conectado: entre numa sessão do {game_name(game)}."
+
+
 
 
 def _bad_request(error: str) -> web.Response:
@@ -211,7 +215,7 @@ def _heard_age(voice: Any) -> float | None:
 
 def _build_banner(state: RaceState) -> dict[str, str]:
     if not state.connected:
-        return {"level": "idle", "text": "AGUARDANDO SESSÃO DO IRACING", "sub": "Entre na pista ou abra o app no modo demonstração"}
+        return {"level": "idle", "text": f"AGUARDANDO SESSÃO DO {game_name(state.game).upper()}", "sub": "Entre na pista ou abra o app no modo demonstração"}
     if "repair" in state.active_flags:
         return {"level": "critical", "text": "BANDEIRA DE REPARO OBRIGATÓRIO", "sub": "Entre nos boxes imediatamente"}
     if "black" in state.active_flags:
@@ -542,6 +546,9 @@ class WebUIBridge:
         return {
             "type": "state",
             "version": __version__,
+            "game": s.game,
+            "game_name": game_name(s.game),
+            "capabilities": sorted(game_profile(s.game).capabilities),
             "integrity": {
                 "verified": self._integrity.verified,
                 "status": self._integrity.status,
@@ -1083,7 +1090,7 @@ class WebUIBridge:
 
         # interface/botao-sem-acao-desabilitado: sem simulador nada e enviado, e a resposta diz isso
         if not state.connected:
-            return web.json_response({"ok": False, "error": PIT_NO_SIM_ERROR, "reason": "disconnected"}, status=409)
+            return web.json_response({"ok": False, "error": pit_no_sim_error(self.app.active_game), "reason": "disconnected"}, status=409)
 
         def _exec() -> str:
             if action == "fuel_auto":

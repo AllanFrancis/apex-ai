@@ -28,6 +28,7 @@ from src.diagnostics.crash_reporter import CrashReport, GlobalCrashManager
 from src.diagnostics.gc_guard import QtMainThreadGCGuard
 from src.input.ptt import format_ptt_binding
 from src.rules.engine import RulesEngine
+from src.telemetry.game import game_name
 from src.telemetry.irating_calc import format_irating_k
 from src.telemetry.state import RaceState, display_fuel_margin_laps, format_lap_time, fuel_lasts_to_finish
 from src.ui.desktop.analytics_dialog import PostRaceAnalyticsDialog
@@ -151,7 +152,7 @@ class PitWallWindow(QMainWindow):
                 qt_inst.setWindowIcon(app_icon)
         if not app_icon.isNull():
             self.setWindowIcon(app_icon)
-        self.setWindowTitle(f"Apex AI v{__version__} — Engenheiro de Corrida (iRacing)")
+        self._set_title_for(self.app.active_game)
         self.resize(1366, 768)
         self.setMinimumSize(1120, 640)
         self.setStyleSheet(build_base_qss(fam))
@@ -292,7 +293,7 @@ class PitWallWindow(QMainWindow):
         right_box.addWidget(self._btn_ov)
 
         self._btn_telemetry = QPushButton("Telemetria")
-        self._btn_telemetry.setToolTip("Minhas Corridas & Telemetria pós-corrida (funciona com o iRacing fechado)")
+        self._btn_telemetry.setToolTip("Minhas Corridas & Telemetria pós-corrida (funciona com o jogo fechado)")
         self._btn_telemetry.clicked.connect(self._open_analytics)
         right_box.addWidget(self._btn_telemetry)
 
@@ -1319,6 +1320,9 @@ class PitWallWindow(QMainWindow):
 
         threading.Thread(target=_worker, name="UIAction", daemon=True).start()
 
+    def _set_title_for(self, game: str) -> None:
+        self.setWindowTitle(f"Apex AI v{__version__} — Engenheiro de Corrida ({game_name(game)})")
+
     def _refresh_ui(self) -> None:
         state: RaceState = self.app.latest_state
         stint = RulesEngine.estimate_stint_status(state)
@@ -1335,8 +1339,9 @@ class PitWallWindow(QMainWindow):
             self._ui_cache["ai_banner_sig"] = banner_sig
             self._sync_ai_banner()
 
-        if self._ui_cache.get("controls_enabled") != is_conn:
-            self._ui_cache["controls_enabled"] = is_conn
+        if self._ui_cache.get("controls_for") != (is_conn, state.game):
+            self._ui_cache["controls_for"] = (is_conn, state.game)
+            self._set_title_for(state.game)
             for tile in self._tiles.values():
                 tile.setEnabled(is_conn)
             for qb in self._quick_buttons:
@@ -1346,7 +1351,7 @@ class PitWallWindow(QMainWindow):
             self._ed_cmd.setPlaceholderText(
                 "Fale 'Apex...' ou 'Engenheiro...' ou digite um comando (ex: apenas abastecer 50)..."
                 if is_conn
-                else "Aguardando sessão no iRacing (IA e comandos em standby para não gastar tokens)..."
+                else f"Aguardando sessão no {game_name(state.game)} (IA e comandos em standby para não gastar tokens)..."
             )
             if not is_conn:
                 self._delta_frame.setStyleSheet(
@@ -1367,7 +1372,7 @@ class PitWallWindow(QMainWindow):
                 "offline": "OFFLINE",
                 "mock": DEMO_TAG,
             }
-            src_tag = env_labels.get(state.session_environment, "LIVE DATA" if state.source == "iracing" else DEMO_TAG)
+            src_tag = env_labels.get(state.session_environment, DEMO_TAG if state.simulated else "LIVE DATA")
             laps_tot = (
                 state.timing.current_lap + state.session_laps_remain
                 if state.session_laps_remain is not None
@@ -1401,7 +1406,7 @@ class PitWallWindow(QMainWindow):
                 f"AR: {state.weather.air_temp_c:.1f}°C  ·  CHUVA: {state.weather.precipitation_pct:.0f}%{wind_part}"
             )
         else:
-            self._lbl_top_left.setText("APEX AI  ·  SIMULADOR DESCONECTADO  ·  AGUARDANDO IRACING")
+            self._lbl_top_left.setText(f"APEX AI  ·  SIMULADOR DESCONECTADO  ·  AGUARDANDO {game_name(state.game).upper()}")
             self._lbl_top_right.setText("FORA DO JOGO  ·  MONITORANDO SDK...")
             if self._fuel_samples:
                 self._fuel_samples.clear()
@@ -1435,7 +1440,7 @@ class PitWallWindow(QMainWindow):
             self._banner.set_banner(
                 "offline",
                 "SIMULADOR DESCONECTADO · FORA DO JOGO",
-                "AGUARDANDO SESSÃO NO IRACING (CORRIDA, TREINO OU TEST DRIVE)",
+                f"AGUARDANDO SESSÃO NO {game_name(state.game).upper()} (CORRIDA, TREINO OU TEST DRIVE)",
             )
         elif not state.is_on_track:
             self._banner.set_banner(
@@ -1589,7 +1594,7 @@ class PitWallWindow(QMainWindow):
         speaking = self.app.audio.is_speaking
         rms = voice.last_rms if (voice and is_conn) else 0.0
         if not is_conn:
-            v_status = "ENG AUDIO FEED · STANDBY (AGUARDANDO SESSÃO NO IRACING)"
+            v_status = f"ENG AUDIO FEED · STANDBY (AGUARDANDO SESSÃO NO {game_name(state.game).upper()})"
             speaking = False
         elif voice and voice.is_ptt_active:
             v_status = "ENG AUDIO FEED · ● PTT ATIVO (SOLTE PARA ENVIAR)"
@@ -1637,7 +1642,7 @@ class PitWallWindow(QMainWindow):
             self._lbl_ahead_sub.setText("--")
             self._bar_ahead.set_delta(0.0)
             self._lbl_player_pos.setText("FORA DO JOGO")
-            self._lbl_player_car.setText("AGUARDANDO IRACING")
+            self._lbl_player_car.setText(f"AGUARDANDO {game_name(state.game).upper()}")
             self._lbl_behind_name.setText("--")
             self._lbl_behind_gap.setText("--")
             self._lbl_behind_sub.setText("--")

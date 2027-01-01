@@ -1,4 +1,4 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Apex AI Live</title><style>
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Apex AI — Legenda do Rádio</title><style>
 
 @font-face { font-family: 'Google Sans'; src: url('http://127.0.0.1:4747/assets/fonts/GoogleSans-400.ttf') format('truetype'); font-weight: 400; }
 @font-face { font-family: 'Google Sans'; src: url('http://127.0.0.1:4747/assets/fonts/GoogleSans-500.ttf') format('truetype'); font-weight: 500; }
@@ -43,11 +43,12 @@ html, body {
 }
 .wrap.compact .card {
   flex: 0 0 auto;
-  max-width: 168px;
+  max-width: 300px;
   padding: 7px 12px;
   border-radius: 999px;
 }
 .wrap.compact .body,
+.wrap.nocap .body,
 .wrap.compact .action-chip {
   display: none;
 }
@@ -83,17 +84,17 @@ html, body {
   transition: opacity 0.2s ease;
 }
 .pilot {
-  font-size: 11px; font-style: italic; color: #94a3b8;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 13px; font-style: italic; color: #94a3b8; line-height: 1.25;
+  display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical;
+  overflow: hidden; overflow-wrap: anywhere;
 }
 .reply {
-  font-size: 13px; font-weight: 600; color: #f8fafc; line-height: 1.28;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-  overflow: hidden;
+  font-size: 16px; font-weight: 600; color: #f8fafc; line-height: 1.25;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical;
+  overflow: hidden; overflow-wrap: anywhere;
 }
 .action-chip {
-  align-self: flex-start;
-  max-width: 100%;
+  flex: 0 1 auto; min-width: 0;
   font-size: 10.5px; font-weight: 700;
   color: #86efac;
   background: rgba(47, 214, 117, 0.14);
@@ -137,7 +138,8 @@ html, body {
     <div class="head">
       <div class="brand">
         <span class="title">APEX AI</span>
-        <span id="status" class="pill">AO VIVO</span>
+        <span id="status" class="pill">MICROFONE DESLIGADO</span>
+        <span id="action" class="action-chip" style="display:none"></span>
       </div>
       <div id="eq" class="eq"><i></i><i></i><i></i><i></i><i></i></div>
     </div>
@@ -145,7 +147,6 @@ html, body {
       <div id="pilot" class="pilot"></div>
       <div id="reply" class="reply"></div>
     </div>
-    <div id="action" class="action-chip" style="display:none"></div>
     <div id="ctxCard" class="ctx-card">
       <div class="ctx-head"><span id="ctxTitle"></span><span id="ctxSub" style="color:#94a3b8"></span></div>
       <div id="ctxBody"></div>
@@ -164,9 +165,7 @@ const LIC_PALETTE = {
   D: ['#7d340a','#eb6d1e','#ffb885'],
   R: ['#6e1111','#e03131','#ff9e9e'],
 };
-const TIRE_MAP = {
-  S: ['#ef4444','S'], M: ['#facc15','M'], H: ['#f3f4f6','H'], W: ['#38bdf8','W'], D: ['#ef4444','S']
-};
+const TIRE_RING = { S: '#ef4444', M: '#facc15', H: '#f3f4f6', W: '#38bdf8', D: '#ef4444' };
 function flagSvg(cc) {
   const c = (cc || 'IR').toUpperCase();
   if (c === 'BR') return `<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#009c3b"/><polygon points="12,2 21,8 12,14 3,8" fill="#ffdf00"/><circle cx="12" cy="8" r="3.8" fill="#002776"/><line x1="8.8" y1="7.7" x2="15.2" y2="8.5" stroke="#fff" stroke-width="1"/></svg>`;
@@ -192,9 +191,9 @@ function contrastFg(hex) {
 }
 function licPillHtml(r) {
   const [bg, brd, fg] = LIC_PALETTE[r.lic_letter] || LIC_PALETTE.R;
-  const noIr = !r.ir_k || r.ir_k === '-.-k' || r.ir_k === '--';
+  const noIr = !r.ir_k || String(r.ir_k).startsWith('-');
   if (noIr) {
-    const shortLic = (!r.lic_str || String(r.lic_str).endsWith('0.0')) ? `${r.lic_letter || 'R'} --` : r.lic_str;
+    const shortLic = (!r.lic_str || String(r.lic_str).endsWith('0.0')) ? `${r.lic_letter || 'R'} ${OV.no_data}` : r.lic_str;
     return `<div class="pill" style="background:${bg};border-color:${brd};color:${fg}"><span>${shortLic}</span></div>`;
   }
   let dTxt = '', dCol = fg;
@@ -202,11 +201,12 @@ function licPillHtml(r) {
     dTxt = r.ir_delta >= 0 ? `+${r.ir_delta}` : `${r.ir_delta}`;
     dCol = r.ir_delta > 0 ? '#86efac' : (r.ir_delta < 0 ? '#fca5a5' : fg);
   }
-  return `<div class="pill" style="background:${bg};border-color:${brd};color:${fg}"><span>${r.lic_letter || r.lic_str}</span><span>${r.ir_k}</span>${dTxt ? `<span style="color:${dCol}">${dTxt}</span>` : ''}</div>`;
+  return `<div class="pill" style="background:${bg};border-color:${brd};color:${fg}"><span>${r.lic_letter || r.lic_str}</span><span>${ovSof(r.ir_k)}</span>${dTxt ? `<span style="color:${dCol}">${dTxt}</span>` : ''}</div>`;
 }
 function tireBadgeHtml(tire) {
-  const [col, ch] = TIRE_MAP[tire] || TIRE_MAP.S;
-  return `<span class="tire" style="border-color:${col};color:${col}">${ch}</span>`;
+  const col = TIRE_RING[tire] || TIRE_RING.D;
+  const ch = ovTire(tire);
+  return `<span class="tire" style="border-color:${col};color:${col};${ch.length > 1 ? 'font-size:6.5px' : ''}">${ch}</span>`;
 }
 function logoHtml(r) {
   return r.logo ? `<img class="logo" src="${ASSET_BASE}/car_logos/${r.logo}" alt=""/>` : `<span class="logo"></span>`;
@@ -245,6 +245,114 @@ function startLoop(onState, onDisconnect, liveMs, retryMs = 350) {
   }
   step();
 }
+const OV = {"no_data": "--", "labels": {"lap": "Volta", "best": "MELHOR", "last": "ÚLTIMA", "last_short": "Últ", "gap": "DIF", "stint": "STINT", "tow": "REBOQUE", "pit": "BOX", "out": "SAIU", "class": "Classe", "session": "Sessão", "track": "PISTA", "incidents": "INC", "cars": "carros", "you": "VOCÊ", "lap_ahead": "+1V", "lap_behind": "-1V", "rejoin_hold": "ESPERE", "rejoin_caution": "ATENÇÃO", "rejoin_clear": "LIVRE", "limiter_on": "LIMITADOR LIGADO", "limiter_off": "LIMITADOR DESLIGADO", "repair_required": "REPARO OBRIG.", "repair_optional": "REPARO OPC.", "no_repairs": "SEM REPAROS", "stop": "PARADA", "in_stall": "PARADO NO BOX", "pit_road": "NA VIA DO BOX", "limit": "LIMITE", "limit_assumed": "suposto: pista não informou", "tank": "TANQUE", "range": "AUTONOMIA", "margin": "MARGEM", "critical": "CRÍTICO", "box_fuel": "BOX:", "box_no_fuel": "BOX: SEM COMBUSTÍVEL", "per_lap": "por volta", "average": "Média", "no_average": "complete uma volta", "delta_best": "MELHOR", "delta_optimal": "ÓTIMO", "no_delta": "sem volta de referência", "ahead": "À FRENTE", "behind": "ATRÁS", "close": "PERTO", "no_traffic": "Sem tráfego", "rivals_header": "NA PISTA  ·  FRENTE & TRÁS", "trend_closing": "fecha", "trend_opening": "abre", "wear_unknown": "sem leitura", "tires": "PNEUS", "tires_rain": "CHUVA", "tires_dry": "SECO", "refuel": "ABASTECER", "no": "NÃO", "pit_limit": "LIMITE DO BOX", "repair": "REPARO", "no_repair": "SEM REPARO", "in_pit": "NO BOX", "on_track": "NA PISTA", "fast_repair": "REPARO RÁPIDO", "windshield": "PARA-BRISA", "clean": "LIMPAR", "active": "ATIVO", "fuel": "COMBUSTÍVEL", "pit_plan": "PLANO DE BOX", "grid_card": "GRID / AO REDOR", "no_grid": "Sem dados de grid.", "weather": "CLIMA & VENTO", "weather_short": "CLIMA", "rain": "CHUVA", "track_word": "pista", "map": "MAPA DA PISTA", "speed_unit": "km/h", "throttle": "ACEL", "brake": "FREIO", "clutch": "EMBR", "throttle_letter": "A", "brake_letter": "F", "clutch_letter": "E", "drag": "ARRASTE", "how_to_lock": "Travar: botão no app ou diga \"travar overlays\""}, "colors": {"ok": "#4ade80", "warn": "#fbbf24", "bad": "#f87171", "neutral": "#94a3b8", "text": "#f8fafc"}, "digits": {"liters": 1, "fuel_per_lap": 2, "laps": 1, "pressure": 2, "temperature": 0, "wind": 0, "speed": 0, "gap": 1, "delta": 3, "percent": 0, "brake_bias": 1, "response_time": 1}, "units": {"liters": "L", "laps": "v", "lap_number": "V", "pressure": "bar", "temperature": "°C", "speed": "km/h", "seconds": "s", "percent": "%"}, "corners": {"fl": "DE", "fr": "DD", "rl": "TE", "rr": "TD"}, "compounds": {"S": "S", "M": "M", "H": "H", "D": "SC", "W": "CH"}, "sessions": {"unknown": "Sessão", "race": "Corrida", "practice": "Treino", "open practice": "Treino", "offline testing": "Teste", "qualify": "Classificação", "lone qualify": "Classificação", "open qualify": "Classificação", "warmup": "Aquecimento"}, "radar_marks": {"danger": "!!", "near": "!", "far": ""}, "gap_close": 1.0, "margin_ok": 0.5, "margin_warn": 0.0, "pit_limit_fallback": 60.0};
+
+const ovT = (key) => OV.labels[key];
+const ovColor = (tone) => OV.colors[tone] || OV.colors.neutral;
+function ovIsNum(v) { return typeof v === 'number' && Number.isFinite(v); }
+function ovNum(v, digits) {
+  if (!ovIsNum(v)) return OV.no_data;
+  const fixed = v.toFixed(digits || 0);
+  const clean = Number(fixed) === 0 ? fixed.replace('-', '') : fixed;
+  return clean.replace('.', ',');
+}
+function ovSigned(v, digits) {
+  if (!ovIsNum(v)) return OV.no_data;
+  const text = ovNum(v, digits);
+  return Number(v.toFixed(digits || 0)) > 0 ? '+' + text : text;
+}
+function ovUnit(text, unit, glue) {
+  return text === OV.no_data ? OV.no_data : text + (glue === undefined ? ' ' : glue) + unit;
+}
+function ovSessionLabel(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return ovT('session');
+  return OV.sessions[text.toLowerCase()] || text;
+}
+function ovLapProgress(lap, total) {
+  if (!ovIsNum(lap)) return ovT('lap') + ' ' + OV.no_data;
+  if (ovIsNum(total) && total > lap) return ovT('lap') + ' ' + Math.trunc(lap) + '/~' + Math.trunc(total);
+  return ovT('lap') + ' ' + Math.trunc(lap);
+}
+function ovLapTime(sec) {
+  if (!ovIsNum(sec) || sec <= 0) return OV.no_data;
+  const mins = Math.floor(sec / 60);
+  return mins + ':' + (sec - mins * 60).toFixed(3).padStart(6, '0');
+}
+function ovSof(sofK) { return (!sofK || String(sofK).startsWith('-')) ? OV.no_data : String(sofK).replace('.', ','); }
+function ovDim(text) {
+  const s = String(text);
+  return (s === OV.no_data || s.endsWith(' ' + OV.no_data)) ? `<span style="color:${OV.colors.neutral}">${s}</span>` : s;
+}
+function ovTire(compound) { return OV.compounds[compound] || OV.compounds.D; }
+function ovStandingsGap(pos, lap, gap) {
+  if (pos === 1 && !(ovIsNum(gap) && gap > 0)) return OV.units.lap_number + Math.max(1, Math.trunc(lap || 1));
+  return (ovIsNum(gap) && gap > 0) ? '+' + ovNum(gap, OV.digits.gap) : OV.no_data;
+}
+function ovRelativeGap(gap) { return ovSigned(gap, OV.digits.gap); }
+function ovLapRelMark(lapRel) { return !lapRel ? '' : (lapRel > 0 ? ovT('lap_ahead') : ovT('lap_behind')); }
+function ovStint(laps) { return ovUnit(ovNum(Math.max(1, Math.trunc(laps || 0)), 0), OV.units.laps); }
+function ovIncidents(count, limit) {
+  const base = ovT('incidents') + ' ' + Math.trunc(count || 0);
+  return limit ? base + '/' + Math.trunc(limit) : base;
+}
+function ovRejoinLabel(status) { return OV.labels['rejoin_' + status] || ovT('rejoin_clear'); }
+function ovRejoinGap(gap) { return ovUnit(ovNum(gap, OV.digits.gap), OV.units.seconds); }
+function ovPitLimit(limit) {
+  return (!ovIsNum(limit) || limit <= 0) ? [OV.pit_limit_fallback, true] : [limit, false];
+}
+function ovPitLimitText(limit) {
+  const [value, assumed] = ovPitLimit(limit);
+  return '/ ' + (assumed ? '~' : '') + ovNum(value, 0) + ' ' + ovT('speed_unit');
+}
+function ovPitLimitFooter(limit) {
+  const [value, assumed] = ovPitLimit(limit);
+  return assumed
+    ? ovT('limit') + ' ~' + ovNum(value, 0) + ' (' + ovT('limit_assumed') + ')'
+    : ovT('limit') + ' ' + ovNum(value, 0);
+}
+function ovRepair(kind, sec) {
+  if (kind === 'stop') return ovT('stop') + ' ' + ovUnit(ovNum(sec, 1), OV.units.seconds);
+  return (kind === 'required' ? ovT('repair_required') : ovT('repair_optional')) + ' ' + ovUnit(ovNum(sec, 0), OV.units.seconds);
+}
+function ovMarginTone(m) {
+  if (!ovIsNum(m)) return 'neutral';
+  const shown = Number(m.toFixed(OV.digits.laps));
+  if (shown >= OV.margin_ok) return 'ok';
+  return shown >= OV.margin_warn ? 'warn' : 'bad';
+}
+function ovMargin(m) { return ovUnit(ovSigned(m, OV.digits.laps), OV.units.laps); }
+function ovBoxFuel(liters) {
+  if (!ovIsNum(liters) || liters <= 0.05) return ovT('box_no_fuel');
+  return ovT('box_fuel') + ' ' + ovUnit(ovSigned(liters, OV.digits.liters), OV.units.liters);
+}
+function ovFuelAvg(avg) {
+  const text = ovUnit(ovNum((ovIsNum(avg) && avg > 0) ? avg : null, OV.digits.fuel_per_lap), OV.units.liters);
+  return text === OV.no_data ? OV.no_data + ' (' + ovT('no_average') + ')' : text + ' ' + ovT('per_lap');
+}
+function ovDelta(d) { return ovUnit(ovSigned(d, OV.digits.delta), OV.units.seconds); }
+function ovDeltaFooter(kind, d) { return OV.labels['delta_' + kind] + ' ' + ovDelta(d); }
+function ovGapSeconds(gap) { return ovUnit(ovSigned(gap, OV.digits.gap), OV.units.seconds); }
+function ovGapTone(gap) {
+  if (!ovIsNum(gap)) return 'neutral';
+  return Math.abs(gap) < OV.gap_close ? 'warn' : 'text';
+}
+function ovRivalSideLabel(side, gap) {
+  const base = side === 'ahead' ? ovT('ahead') : ovT('behind');
+  return ovGapTone(gap) === 'warn' ? base + ' · ' + ovT('close') : base;
+}
+function ovWear(pct, estimated) {
+  const text = ovUnit(ovNum(pct, OV.digits.percent), OV.units.percent, '');
+  return (estimated && text !== OV.no_data) ? '~' + text : text;
+}
+function ovWearTone(pct) {
+  if (!ovIsNum(pct)) return 'neutral';
+  if (pct >= 65) return 'ok';
+  return pct >= 35 ? 'warn' : 'bad';
+}
+function ovTank(l) { return ovUnit(ovNum(l, OV.digits.liters), OV.units.liters); }
+function ovRange(v) { return ovUnit(ovNum(v, OV.digits.laps), OV.units.laps); }
+
 
 const root = document.getElementById('root');
 const card = document.getElementById('card');
@@ -278,67 +386,79 @@ function renderCtxCard(st, kind) {
   }
   ctxCardEl.className = 'ctx-card show';
   if (kind === 'grid') {
-    ctxTitleEl.textContent = 'GRID / RELATIVE';
-    ctxSubEl.textContent = `SOF ${st.sof_k || '-.-k'} · ${st.total_cars || 0} carros`;
+    ctxTitleEl.textContent = ovT('grid_card');
+    ctxSubEl.textContent = `SOF ${ovSof(st.sof_k)} · ${st.total_cars || 0} ${ovT('cars')}`;
     const list = (st.relative && st.relative.length ? st.relative : st.standings) || [];
     const pIdx = Math.max(0, list.findIndex((r) => r.is_player));
     const start = Math.max(0, Math.min(Math.max(0, list.length - 5), pIdx - 2));
     const slice = list.slice(start, start + 5);
     ctxBodyEl.innerHTML = slice.map((r) => {
-      const g = r.is_player ? 'VOCÊ' : (r.gap_player != null ? `${r.gap_player >= 0 ? '+' : ''}${Number(r.gap_player).toFixed(1)}s` : '--');
-      return `<div class="ctx-grid-row ${r.is_player ? 'me' : ''}"><span>P${r.pos}</span><span>#${r.num}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escText(r.name)}</span><span style="text-align:right">${g}</span></div>`;
-    }).join('') || '<div style="font-size:10px;color:#94a3b8">Sem dados de grid.</div>';
+      // overlays/gap-margem-tendencia: sinal de mais e carro a frente, a cor nao diz o lado
+      const g = r.is_player ? ovT('you') : ovGapSeconds(r.gap_player);
+      const gCol = r.is_player ? '#38bdf8' : ovColor(ovGapTone(r.gap_player));
+      return `<div class="ctx-grid-row ${r.is_player ? 'me' : ''}"><span>P${r.pos}</span><span>#${r.num}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escText(r.name)}</span><span style="text-align:right;color:${gCol}">${g}</span></div>`;
+    }).join('') || `<div style="font-size:10px;color:#94a3b8">${ovT('no_grid')}</div>`;
     return;
   }
   if (kind === 'fuel') {
-    ctxTitleEl.textContent = 'COMBUSTÍVEL';
-    ctxSubEl.textContent = st.fuel_avg_l != null ? `${Number(st.fuel_avg_l).toFixed(2)} L/v` : '-- L/v';
+    ctxTitleEl.textContent = ovT('fuel');
+    ctxSubEl.textContent = `${ovT('average')}: ${ovFuelAvg(st.fuel_avg_l ?? null)}`;
     const margin = st.fuel_margin_laps ?? null;
+    const range = st.fuel_laps_rem ?? null;
     ctxBodyEl.innerHTML = `<div class="ctx-kpis">
-      <div class="ctx-kpi"><small>TANQUE</small><strong>${Number(st.fuel_level_l || 0).toFixed(1)} L</strong></div>
-      <div class="ctx-kpi"><small>AUTONOMIA</small><strong style="color:#38bdf8">${st.fuel_laps_rem != null ? Number(st.fuel_laps_rem).toFixed(1) + 'v' : '--'}</strong></div>
-      <div class="ctx-kpi"><small>MARGEM</small><strong style="color:${margin != null && margin < 0 ? '#f87171' : '#4ade80'}">${margin != null ? (margin >= 0 ? '+' : '') + margin.toFixed(1) + 'v' : '--'}</strong></div>
+      <div class="ctx-kpi"><small>${ovT('tank')}</small><strong>${ovTank(Number(st.fuel_level_l || 0))}</strong></div>
+      <div class="ctx-kpi"><small>${ovT('range')}</small><strong style="color:${ovIsNum(range) ? '#38bdf8' : ovColor('neutral')}">${ovRange(range)}</strong></div>
+      <div class="ctx-kpi"><small>${ovT('margin')}</small><strong style="color:${ovColor(ovMarginTone(margin))}">${ovMargin(margin)}</strong></div>
     </div>`;
     return;
   }
   if (kind === 'weather') {
-    ctxTitleEl.textContent = 'CLIMA';
-    ctxSubEl.textContent = `${st.track_temp_c ?? '--'}°C pista`;
+    const trackC = ovUnit(ovNum(st.track_temp_c ?? null, 0), '°C', '');
+    ctxTitleEl.textContent = ovT('weather_short');
+    ctxSubEl.textContent = `${trackC} ${ovT('track_word')}`;
     ctxBodyEl.innerHTML = `<div class="ctx-kpis">
-      <div class="ctx-kpi"><small>PISTA</small><strong>${st.track_temp_c ?? '--'}°C</strong></div>
-      <div class="ctx-kpi"><small>CHUVA</small><strong style="color:#38bdf8">${st.precipitation_pct ?? 0}%</strong></div>
-      <div class="ctx-kpi"><small>VOLTA</small><strong>V${st.lap ?? 0}</strong></div>
+      <div class="ctx-kpi"><small>${ovT('track')}</small><strong>${trackC}</strong></div>
+      <div class="ctx-kpi"><small>${ovT('rain')}</small><strong style="color:#38bdf8">${ovUnit(ovNum(st.precipitation_pct ?? 0, 0), '%', '')}</strong></div>
+      <div class="ctx-kpi"><small>${ovT('lap').toUpperCase()}</small><strong>${OV.units.lap_number}${st.lap ?? 0}</strong></div>
     </div>`;
     return;
   }
-  ctxTitleEl.textContent = kind === 'tires' ? 'PNEUS' : 'PLANO DE BOX';
-  ctxSubEl.textContent = st.on_pit_road ? 'NO PIT' : 'EM PISTA';
-  const fuelBox = Number(st.pit_sv_fuel_l || 0) > 0 ? `+${Number(st.pit_sv_fuel_l).toFixed(0)} L` : 'OFF';
-  const rep = Number(st.pit_repair_left_sec || 0) > 0 ? `${Number(st.pit_repair_left_sec).toFixed(0)}s` : 'OK';
+  if (kind === 'tires') {
+    // overlays/cartao-pneus-mostra-pneu: desgaste das quatro rodas, como o cartao nativo
+    const tires = st.tires || {};
+    ctxTitleEl.textContent = ovT('tires');
+    ctxSubEl.textContent = `Stint ${ovUnit(ovNum(st.stint_laps ?? null, 0), OV.units.laps)} · ${st.tire_compound === 'W' ? ovT('tires_rain') : ovT('tires_dry')}`;
+    ctxBodyEl.innerHTML = `<div class="ctx-kpis" style="grid-template-columns:repeat(4,1fr)">` + ['fl', 'fr', 'rl', 'rr'].map((key) => {
+      const t = tires[key] || {};
+      const pct = ovIsNum(t.wear_pct) ? t.wear_pct : null;
+      return `<div class="ctx-kpi"><small>${OV.corners[key]}</small><strong style="color:${ovColor(ovWearTone(pct))}">${ovWear(pct, Boolean(t.wear_estimated))}</strong></div>`;
+    }).join('') + `</div>`;
+    return;
+  }
+  ctxTitleEl.textContent = ovT('pit_plan');
+  ctxSubEl.textContent = st.on_pit_road ? ovT('in_pit') : ovT('on_track');
+  const fuelBox = Number(st.pit_sv_fuel_l || 0) > 0.05 ? ovUnit(ovSigned(Number(st.pit_sv_fuel_l), OV.digits.liters), OV.units.liters) : ovT('no');
+  const rep = Number(st.pit_repair_left_sec || 0) > 0 ? ovUnit(ovNum(Number(st.pit_repair_left_sec), 0), OV.units.seconds) : ovT('no_repair');
+  const pitLim = ovIsNum(st.pit_speed_limit_kph) && st.pit_speed_limit_kph > 0 ? `${ovNum(st.pit_speed_limit_kph, 0)} ${ovT('speed_unit')}` : OV.no_data;
   ctxBodyEl.innerHTML = `<div class="ctx-kpis">
-    <div class="ctx-kpi"><small>FUEL BOX</small><strong>${fuelBox}</strong></div>
-    <div class="ctx-kpi"><small>LIMITE PIT</small><strong>${st.pit_speed_limit_kph ? Number(st.pit_speed_limit_kph).toFixed(0) : '--'}</strong></div>
-    <div class="ctx-kpi"><small>REPARO</small><strong>${rep}</strong></div>
+    <div class="ctx-kpi"><small>${ovT('refuel')}</small><strong>${fuelBox}</strong></div>
+    <div class="ctx-kpi"><small>${ovT('pit_limit')}</small><strong style="color:${pitLim === OV.no_data ? ovColor('neutral') : ''}">${pitLim}</strong></div>
+    <div class="ctx-kpi"><small>${ovT('repair')}</small><strong>${rep}</strong></div>
   </div>`;
 }
 
-const PALETTES = {
-  speaking: [56, 189, 248, '#38bdf8', '#7dd3fc', 'FALANDO'],
-  thinking: [245, 184, 46, '#f5b82e', '#fde68a', 'PENSANDO'],
-  listening: [47, 214, 117, '#2fd675', '#86efac', 'OUVINDO'],
-  action: [52, 211, 153, '#34d399', '#a7f3d0', 'COMANDO'],
-  standby: [99, 179, 237, '#63b3ed', '#bae6fd', 'AO VIVO'],
-};
+// overlays/legenda-estado-da-voz: rotulo e cor de cada fase vem do Python (VOICE_PHASE_LABELS e PHASE_RGB)
+const PHASE_LABELS = {"unavailable": "VOZ INDISPONÍVEL", "speaking": "FALANDO", "thinking": "PENSANDO", "off": "MICROFONE DESLIGADO", "mic_error": "ERRO NO MICROFONE", "reconnecting": "RECONECTANDO MICROFONE", "loading": "CARREGANDO VOZ", "standby": "EM ESPERA", "hearing": "OUVINDO VOCÊ", "transcribing": "TRANSCREVENDO", "armed": "PODE FALAR", "muted": "ENGENHEIRO MUDO", "ptt_ready": "PTT PRONTO", "listening": "ESCUTANDO"};
+const PHASE_RGB = {"unavailable": [239, 68, 68], "speaking": [56, 189, 248], "thinking": [245, 184, 46], "off": [148, 163, 184], "mic_error": [239, 68, 68], "reconnecting": [245, 158, 11], "loading": [245, 158, 11], "standby": [148, 163, 184], "hearing": [16, 185, 129], "transcribing": [245, 184, 46], "armed": [47, 214, 117], "muted": [148, 163, 184], "ptt_ready": [47, 214, 117], "listening": [47, 214, 117]};
+const PHASE_FALLBACK = 'off';
 
 let live = {
-  mode: 'standby',
+  mode: PHASE_FALLBACK,
   level: 0.0,
-  targetRgb: [99, 179, 237],
-  curRgb: [99, 179, 237],
+  targetRgb: PHASE_RGB[PHASE_FALLBACK].slice(),
+  curRgb: PHASE_RGB[PHASE_FALLBACK].slice(),
   smoothLevel: 0.0,
   phase: 0.0,
-  lastActionSeenAt: 0,
-  lastActionKey: '',
   lastChangeAt: Date.now(),
   lastFeedKey: '',
 };
@@ -358,16 +478,11 @@ function renderState(st) {
   const inRms = Number(ax.voice_rms || 0);
   const outRms = Number(ax.output_rms || 0);
   const speaking = Boolean(ax.is_speaking);
-  const vStatus = String(ax.voice_status || 'disabled');
+  const voicePhase = Object.prototype.hasOwnProperty.call(PHASE_LABELS, ax.voice_phase) ? ax.voice_phase : PHASE_FALLBACK;
+  // overlays/legenda-por-turno e overlays/legenda-some-depois-da-fala: o Python decide o que mostrar e ate quando
+  const cap = (ax.caption && typeof ax.caption === 'object') ? ax.caption : null;
 
   const act = ax.last_action || null;
-  const actKey = act ? `${act.time}|${act.text}` : '';
-  if (actKey && actKey !== live.lastActionKey) {
-    live.lastActionKey = actKey;
-    live.lastActionSeenAt = now;
-  }
-  const recentAction = Boolean(actKey && (isPrev || (now - live.lastActionSeenAt) < 6000));
-
   const pText = ax.last_pilot ? escText(ax.last_pilot.text) : '';
   const rText = ax.last_reply ? escText(ax.last_reply.text) : '';
   const aText = act ? escText(act.text) : '';
@@ -377,45 +492,43 @@ function renderState(st) {
     live.lastChangeAt = now;
   }
   const actAgeSec = ax.last_activity_ts ? Math.max(0, (now / 1000) - Number(ax.last_activity_ts)) : 999;
-  if (speaking || vStatus === 'thinking' || vStatus === 'ptt_recording' || inRms > 0.025) {
+  const busy = voicePhase === 'thinking' || voicePhase === 'transcribing' || voicePhase === 'hearing';
+  if (speaking || busy) {
     live.lastChangeAt = now;
   }
 
-  let mode = 'standby';
-  if (speaking) mode = 'speaking';
-  else if (vStatus === 'thinking') mode = 'thinking';
-  else if (vStatus === 'ptt_recording' || inRms > 0.025) mode = 'listening';
-  else if (recentAction) mode = 'action';
-
-  live.mode = mode;
-  live.level = speaking ? Math.min(1, outRms * 2.1 + 0.18) : (mode === 'thinking' ? 0.36 : Math.min(1, inRms * 5.0));
-  const pal = PALETTES[mode];
+  live.mode = voicePhase;
+  live.level = voicePhase === 'speaking'
+    ? Math.min(1, outRms * 2.1 + 0.18)
+    : ((voicePhase === 'thinking' || voicePhase === 'transcribing') ? 0.36 : Math.min(1, inRms * 5.0));
+  const pal = PHASE_RGB[voicePhase];
   live.targetRgb = [pal[0], pal[1], pal[2]];
 
-  statusEl.textContent = pal[5];
-  statusEl.style.color = pal[4];
+  statusEl.textContent = PHASE_LABELS[voicePhase];
+  statusEl.style.color = `rgb(${pal[0]},${pal[1]},${pal[2]})`;
   statusEl.style.borderColor = `rgba(${pal[0]},${pal[1]},${pal[2]},0.48)`;
   statusEl.style.background = `rgba(${pal[0]},${pal[1]},${pal[2]},0.16)`;
   card.style.borderColor = `rgba(${pal[0]},${pal[1]},${pal[2]},0.40)`;
 
-  pilotEl.textContent = pText ? `“${pText}”` : '';
-  pilotEl.style.display = pText ? 'block' : 'none';
-  replyEl.textContent = rText || (mode === 'listening' ? 'Escutando você...' : (mode === 'thinking' ? 'Analisando telemetria...' : 'Pronto no rádio.'));
+  const capPilot = cap ? escText(cap.pilot) : '';
+  const capReply = cap ? escText(cap.reply) : '';
+  const capAction = cap ? escText(cap.action) : '';
+  pilotEl.textContent = capPilot ? `“${capPilot}”` : '';
+  pilotEl.style.display = capPilot ? '-webkit-box' : 'none';
+  replyEl.textContent = capReply;
+  replyEl.style.display = capReply ? '-webkit-box' : 'none';
+  actionEl.textContent = capAction;
+  actionEl.style.display = capAction ? 'block' : 'none';
 
-  if (aText && (isPrev || (now - live.lastActionSeenAt) < 14000)) {
-    const tag = act && act.tag ? `${escText(act.tag)} · ` : '';
-    actionEl.textContent = `${tag}${aText}`;
-    actionEl.style.display = 'block';
-  } else {
-    actionEl.style.display = 'none';
-  }
-
+  // overlays/cartoes-de-contexto: os cartoes seguem fechando 14 s depois da ultima fala
   const idleMs = now - live.lastChangeAt;
-  const shouldCompact = !isPrev && !speaking && mode === 'standby' && (idleMs > 14000 && actAgeSec > 14);
-  root.className = shouldCompact ? 'wrap visible compact' : 'wrap visible';
-
+  const cardsIdle = !isPrev && !speaking && (idleMs > 14000 && actAgeSec > 14);
   const cardsAllowed = qsCards === '1' ? true : (qsCards === '0' ? false : Boolean(ax.show_context_cards));
-  if (cardsAllowed && !shouldCompact) {
+  const noCaption = !capPilot && !capReply;
+  const shouldCompact = !cap && (!cardsAllowed || cardsIdle);
+  root.className = 'wrap visible' + (noCaption ? ' nocap' : '') + (shouldCompact ? ' compact' : '');
+
+  if (cardsAllowed && !cardsIdle) {
     const cardKind = detectCtxCard(`${pText} ${rText} ${aText}`) || (isPrev ? 'grid' : null);
     renderCtxCard(st, cardKind);
   } else {
@@ -439,7 +552,7 @@ function drawOrb() {
   }
   const rgb = `${Math.round(live.curRgb[0])},${Math.round(live.curRgb[1])},${Math.round(live.curRgb[2])}`;
   const lvl = live.smoothLevel;
-  live.phase += live.mode === 'speaking' ? 0.085 : (live.mode === 'thinking' ? 0.10 : (live.mode === 'listening' ? 0.065 : 0.025));
+  live.phase += live.mode === 'speaking' ? 0.085 : ((live.mode === 'thinking' || live.mode === 'transcribing') ? 0.10 : (live.mode === 'hearing' ? 0.065 : 0.025));
 
   const cx = sz / 2, cy = sz / 2;
   const haloR = 29 + lvl * 11;
@@ -492,7 +605,7 @@ function drawOrb() {
   ctx.fillStyle = core;
   ctx.fill();
 
-  const barActive = live.mode === 'speaking' || live.mode === 'listening' || live.mode === 'thinking';
+  const barActive = live.mode === 'speaking' || live.mode === 'hearing' || live.mode === 'thinking' || live.mode === 'transcribing';
   eqBars.forEach((b, idx) => {
     const wobble = Math.abs(Math.sin(live.phase * (1.4 + idx * 0.37) + idx * 0.9));
     const h = barActive ? (4 + wobble * (9 * Math.max(0.35, lvl))) : (3 + wobble * 2.0);

@@ -54,9 +54,7 @@ const LIC_PALETTE = {
   D: ['#7d340a','#eb6d1e','#ffb885'],
   R: ['#6e1111','#e03131','#ff9e9e'],
 };
-const TIRE_MAP = {
-  S: ['#ef4444','S'], M: ['#facc15','M'], H: ['#f3f4f6','H'], W: ['#38bdf8','W'], D: ['#ef4444','S']
-};
+const TIRE_RING = { S: '#ef4444', M: '#facc15', H: '#f3f4f6', W: '#38bdf8', D: '#ef4444' };
 function flagSvg(cc) {
   const c = (cc || 'IR').toUpperCase();
   if (c === 'BR') return `<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#009c3b"/><polygon points="12,2 21,8 12,14 3,8" fill="#ffdf00"/><circle cx="12" cy="8" r="3.8" fill="#002776"/><line x1="8.8" y1="7.7" x2="15.2" y2="8.5" stroke="#fff" stroke-width="1"/></svg>`;
@@ -82,9 +80,9 @@ function contrastFg(hex) {
 }
 function licPillHtml(r) {
   const [bg, brd, fg] = LIC_PALETTE[r.lic_letter] || LIC_PALETTE.R;
-  const noIr = !r.ir_k || r.ir_k === '-.-k' || r.ir_k === '--';
+  const noIr = !r.ir_k || String(r.ir_k).startsWith('-');
   if (noIr) {
-    const shortLic = (!r.lic_str || String(r.lic_str).endsWith('0.0')) ? `${r.lic_letter || 'R'} --` : r.lic_str;
+    const shortLic = (!r.lic_str || String(r.lic_str).endsWith('0.0')) ? `${r.lic_letter || 'R'} ${OV.no_data}` : r.lic_str;
     return `<div class="pill" style="background:${bg};border-color:${brd};color:${fg}"><span>${shortLic}</span></div>`;
   }
   let dTxt = '', dCol = fg;
@@ -92,11 +90,12 @@ function licPillHtml(r) {
     dTxt = r.ir_delta >= 0 ? `+${r.ir_delta}` : `${r.ir_delta}`;
     dCol = r.ir_delta > 0 ? '#86efac' : (r.ir_delta < 0 ? '#fca5a5' : fg);
   }
-  return `<div class="pill" style="background:${bg};border-color:${brd};color:${fg}"><span>${r.lic_letter || r.lic_str}</span><span>${r.ir_k}</span>${dTxt ? `<span style="color:${dCol}">${dTxt}</span>` : ''}</div>`;
+  return `<div class="pill" style="background:${bg};border-color:${brd};color:${fg}"><span>${r.lic_letter || r.lic_str}</span><span>${ovSof(r.ir_k)}</span>${dTxt ? `<span style="color:${dCol}">${dTxt}</span>` : ''}</div>`;
 }
 function tireBadgeHtml(tire) {
-  const [col, ch] = TIRE_MAP[tire] || TIRE_MAP.S;
-  return `<span class="tire" style="border-color:${col};color:${col}">${ch}</span>`;
+  const col = TIRE_RING[tire] || TIRE_RING.D;
+  const ch = ovTire(tire);
+  return `<span class="tire" style="border-color:${col};color:${col};${ch.length > 1 ? 'font-size:6.5px' : ''}">${ch}</span>`;
 }
 function logoHtml(r) {
   return r.logo ? `<img class="logo" src="${ASSET_BASE}/car_logos/${r.logo}" alt=""/>` : `<span class="logo"></span>`;
@@ -135,6 +134,114 @@ function startLoop(onState, onDisconnect, liveMs, retryMs = 350) {
   }
   step();
 }
+const OV = {"no_data": "--", "labels": {"lap": "Volta", "best": "MELHOR", "last": "ÚLTIMA", "last_short": "Últ", "gap": "DIF", "stint": "STINT", "tow": "REBOQUE", "pit": "BOX", "out": "SAIU", "class": "Classe", "session": "Sessão", "track": "PISTA", "incidents": "INC", "cars": "carros", "you": "VOCÊ", "lap_ahead": "+1V", "lap_behind": "-1V", "rejoin_hold": "ESPERE", "rejoin_caution": "ATENÇÃO", "rejoin_clear": "LIVRE", "limiter_on": "LIMITADOR LIGADO", "limiter_off": "LIMITADOR DESLIGADO", "repair_required": "REPARO OBRIG.", "repair_optional": "REPARO OPC.", "no_repairs": "SEM REPAROS", "stop": "PARADA", "in_stall": "PARADO NO BOX", "pit_road": "NA VIA DO BOX", "limit": "LIMITE", "limit_assumed": "suposto: pista não informou", "tank": "TANQUE", "range": "AUTONOMIA", "margin": "MARGEM", "critical": "CRÍTICO", "box_fuel": "BOX:", "box_no_fuel": "BOX: SEM COMBUSTÍVEL", "per_lap": "por volta", "average": "Média", "no_average": "complete uma volta", "delta_best": "MELHOR", "delta_optimal": "ÓTIMO", "no_delta": "sem volta de referência", "ahead": "À FRENTE", "behind": "ATRÁS", "close": "PERTO", "no_traffic": "Sem tráfego", "rivals_header": "NA PISTA  ·  FRENTE & TRÁS", "trend_closing": "fecha", "trend_opening": "abre", "wear_unknown": "sem leitura", "tires": "PNEUS", "tires_rain": "CHUVA", "tires_dry": "SECO", "refuel": "ABASTECER", "no": "NÃO", "pit_limit": "LIMITE DO BOX", "repair": "REPARO", "no_repair": "SEM REPARO", "in_pit": "NO BOX", "on_track": "NA PISTA", "fast_repair": "REPARO RÁPIDO", "windshield": "PARA-BRISA", "clean": "LIMPAR", "active": "ATIVO", "fuel": "COMBUSTÍVEL", "pit_plan": "PLANO DE BOX", "grid_card": "GRID / AO REDOR", "no_grid": "Sem dados de grid.", "weather": "CLIMA & VENTO", "weather_short": "CLIMA", "rain": "CHUVA", "track_word": "pista", "map": "MAPA DA PISTA", "speed_unit": "km/h", "throttle": "ACEL", "brake": "FREIO", "clutch": "EMBR", "throttle_letter": "A", "brake_letter": "F", "clutch_letter": "E", "drag": "ARRASTE", "how_to_lock": "Travar: botão no app ou diga \"travar overlays\""}, "colors": {"ok": "#4ade80", "warn": "#fbbf24", "bad": "#f87171", "neutral": "#94a3b8", "text": "#f8fafc"}, "digits": {"liters": 1, "fuel_per_lap": 2, "laps": 1, "pressure": 2, "temperature": 0, "wind": 0, "speed": 0, "gap": 1, "delta": 3, "percent": 0, "brake_bias": 1, "response_time": 1}, "units": {"liters": "L", "laps": "v", "lap_number": "V", "pressure": "bar", "temperature": "°C", "speed": "km/h", "seconds": "s", "percent": "%"}, "corners": {"fl": "DE", "fr": "DD", "rl": "TE", "rr": "TD"}, "compounds": {"S": "S", "M": "M", "H": "H", "D": "SC", "W": "CH"}, "sessions": {"unknown": "Sessão", "race": "Corrida", "practice": "Treino", "open practice": "Treino", "offline testing": "Teste", "qualify": "Classificação", "lone qualify": "Classificação", "open qualify": "Classificação", "warmup": "Aquecimento"}, "radar_marks": {"danger": "!!", "near": "!", "far": ""}, "gap_close": 1.0, "margin_ok": 0.5, "margin_warn": 0.0, "pit_limit_fallback": 60.0};
+
+const ovT = (key) => OV.labels[key];
+const ovColor = (tone) => OV.colors[tone] || OV.colors.neutral;
+function ovIsNum(v) { return typeof v === 'number' && Number.isFinite(v); }
+function ovNum(v, digits) {
+  if (!ovIsNum(v)) return OV.no_data;
+  const fixed = v.toFixed(digits || 0);
+  const clean = Number(fixed) === 0 ? fixed.replace('-', '') : fixed;
+  return clean.replace('.', ',');
+}
+function ovSigned(v, digits) {
+  if (!ovIsNum(v)) return OV.no_data;
+  const text = ovNum(v, digits);
+  return Number(v.toFixed(digits || 0)) > 0 ? '+' + text : text;
+}
+function ovUnit(text, unit, glue) {
+  return text === OV.no_data ? OV.no_data : text + (glue === undefined ? ' ' : glue) + unit;
+}
+function ovSessionLabel(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return ovT('session');
+  return OV.sessions[text.toLowerCase()] || text;
+}
+function ovLapProgress(lap, total) {
+  if (!ovIsNum(lap)) return ovT('lap') + ' ' + OV.no_data;
+  if (ovIsNum(total) && total > lap) return ovT('lap') + ' ' + Math.trunc(lap) + '/~' + Math.trunc(total);
+  return ovT('lap') + ' ' + Math.trunc(lap);
+}
+function ovLapTime(sec) {
+  if (!ovIsNum(sec) || sec <= 0) return OV.no_data;
+  const mins = Math.floor(sec / 60);
+  return mins + ':' + (sec - mins * 60).toFixed(3).padStart(6, '0');
+}
+function ovSof(sofK) { return (!sofK || String(sofK).startsWith('-')) ? OV.no_data : String(sofK).replace('.', ','); }
+function ovDim(text) {
+  const s = String(text);
+  return (s === OV.no_data || s.endsWith(' ' + OV.no_data)) ? `<span style="color:${OV.colors.neutral}">${s}</span>` : s;
+}
+function ovTire(compound) { return OV.compounds[compound] || OV.compounds.D; }
+function ovStandingsGap(pos, lap, gap) {
+  if (pos === 1 && !(ovIsNum(gap) && gap > 0)) return OV.units.lap_number + Math.max(1, Math.trunc(lap || 1));
+  return (ovIsNum(gap) && gap > 0) ? '+' + ovNum(gap, OV.digits.gap) : OV.no_data;
+}
+function ovRelativeGap(gap) { return ovSigned(gap, OV.digits.gap); }
+function ovLapRelMark(lapRel) { return !lapRel ? '' : (lapRel > 0 ? ovT('lap_ahead') : ovT('lap_behind')); }
+function ovStint(laps) { return ovUnit(ovNum(Math.max(1, Math.trunc(laps || 0)), 0), OV.units.laps); }
+function ovIncidents(count, limit) {
+  const base = ovT('incidents') + ' ' + Math.trunc(count || 0);
+  return limit ? base + '/' + Math.trunc(limit) : base;
+}
+function ovRejoinLabel(status) { return OV.labels['rejoin_' + status] || ovT('rejoin_clear'); }
+function ovRejoinGap(gap) { return ovUnit(ovNum(gap, OV.digits.gap), OV.units.seconds); }
+function ovPitLimit(limit) {
+  return (!ovIsNum(limit) || limit <= 0) ? [OV.pit_limit_fallback, true] : [limit, false];
+}
+function ovPitLimitText(limit) {
+  const [value, assumed] = ovPitLimit(limit);
+  return '/ ' + (assumed ? '~' : '') + ovNum(value, 0) + ' ' + ovT('speed_unit');
+}
+function ovPitLimitFooter(limit) {
+  const [value, assumed] = ovPitLimit(limit);
+  return assumed
+    ? ovT('limit') + ' ~' + ovNum(value, 0) + ' (' + ovT('limit_assumed') + ')'
+    : ovT('limit') + ' ' + ovNum(value, 0);
+}
+function ovRepair(kind, sec) {
+  if (kind === 'stop') return ovT('stop') + ' ' + ovUnit(ovNum(sec, 1), OV.units.seconds);
+  return (kind === 'required' ? ovT('repair_required') : ovT('repair_optional')) + ' ' + ovUnit(ovNum(sec, 0), OV.units.seconds);
+}
+function ovMarginTone(m) {
+  if (!ovIsNum(m)) return 'neutral';
+  const shown = Number(m.toFixed(OV.digits.laps));
+  if (shown >= OV.margin_ok) return 'ok';
+  return shown >= OV.margin_warn ? 'warn' : 'bad';
+}
+function ovMargin(m) { return ovUnit(ovSigned(m, OV.digits.laps), OV.units.laps); }
+function ovBoxFuel(liters) {
+  if (!ovIsNum(liters) || liters <= 0.05) return ovT('box_no_fuel');
+  return ovT('box_fuel') + ' ' + ovUnit(ovSigned(liters, OV.digits.liters), OV.units.liters);
+}
+function ovFuelAvg(avg) {
+  const text = ovUnit(ovNum((ovIsNum(avg) && avg > 0) ? avg : null, OV.digits.fuel_per_lap), OV.units.liters);
+  return text === OV.no_data ? OV.no_data + ' (' + ovT('no_average') + ')' : text + ' ' + ovT('per_lap');
+}
+function ovDelta(d) { return ovUnit(ovSigned(d, OV.digits.delta), OV.units.seconds); }
+function ovDeltaFooter(kind, d) { return OV.labels['delta_' + kind] + ' ' + ovDelta(d); }
+function ovGapSeconds(gap) { return ovUnit(ovSigned(gap, OV.digits.gap), OV.units.seconds); }
+function ovGapTone(gap) {
+  if (!ovIsNum(gap)) return 'neutral';
+  return Math.abs(gap) < OV.gap_close ? 'warn' : 'text';
+}
+function ovRivalSideLabel(side, gap) {
+  const base = side === 'ahead' ? ovT('ahead') : ovT('behind');
+  return ovGapTone(gap) === 'warn' ? base + ' · ' + ovT('close') : base;
+}
+function ovWear(pct, estimated) {
+  const text = ovUnit(ovNum(pct, OV.digits.percent), OV.units.percent, '');
+  return (estimated && text !== OV.no_data) ? '~' + text : text;
+}
+function ovWearTone(pct) {
+  if (!ovIsNum(pct)) return 'neutral';
+  if (pct >= 65) return 'ok';
+  return pct >= 35 ? 'warn' : 'bad';
+}
+function ovTank(l) { return ovUnit(ovNum(l, OV.digits.liters), OV.units.liters); }
+function ovRange(v) { return ovUnit(ovNum(v, OV.digits.laps), OV.units.laps); }
+
 
 // Top 3 e a janela em volta do piloto, como o overlay nativo
 function aroundPlayer(all, maxRows) {
@@ -184,7 +291,7 @@ function buildItems(all, maxRows) {
     const g = groups.get(cid);
     const sel = g.filter(r => pick.has(r.car_idx ?? `${r.pos}-${r.num}`));
     if (!sel.length) continue;
-    items.push({ hdr: true, name: g[0].class_name || 'Class', color: g[0].class_color || '#38bdf8', count: g.length });
+    items.push({ hdr: true, name: g[0].class_name || 'Classe', color: g[0].class_color || '#38bdf8', count: g.length });
     for (const r of sel) items.push(r);
   }
   return { mc: true, items };
@@ -194,21 +301,20 @@ function hideOverlay() { root.className = 'hidden'; }
 function renderState(st) {
   if ((!st.connected && !PREVIEW) || !st.standings.length) { hideOverlay(); return; }
   root.className = 'visible';
-  const lapTxt = st.laps_total ? `Lap ${st.lap}/~${st.laps_total}` : `Lap ${st.lap}`;
+  const lapTxt = ovLapProgress(st.lap, st.laps_total);
   const { mc, items } = buildItems(st.standings, 12);
-  const isRace = String(st.session_type || '').toLowerCase().includes('race');
   const bestOverall = Math.min(...st.standings.map(r => r.best_sec || 99999));
-  const hdrCols = `<div class="hdr-cols"><span style="width:60px">BEST</span><span style="width:58px">LAST</span><span style="width:42px">GAP</span><span style="width:46px">STINT</span></div>`;
-  let html = `<div class="top"><span>${st.session_type}</span><span>${lapTxt}</span><span>${st.time_str}</span></div>`;
+  const hdrCols = `<div class="hdr-cols"><span style="width:60px">${ovT('best')}</span><span style="width:58px">${ovT('last')}</span><span style="width:42px">${ovT('gap')}</span><span style="width:46px">${ovT('stint')}</span></div>`;
+  let html = `<div class="top"><span>${ovSessionLabel(st.session_type)}</span><span>${lapTxt}</span><span>${ovDim(st.time_str || OV.no_data)}</span></div>`;
   if (!mc) {
-    const cName = st.standings[0]?.class_name || 'Class';
+    const cName = st.standings[0]?.class_name || ovT('class');
     const cCol = st.standings[0]?.class_color || '#38bdf8';
-    html += `<div class="cls" style="border-bottom-color:${cCol}"><span class="cls-tag" style="background:${cCol};color:${contrastFg(cCol)}">${cName}</span><span class="cls-meta">SOF ${st.sof_k} · ${st.total_cars}</span>${hdrCols}</div>`;
+    html += `<div class="cls" style="border-bottom-color:${cCol}"><span class="cls-tag" style="background:${cCol};color:${contrastFg(cCol)}">${cName}</span><span class="cls-meta">${ovDim('SOF ' + ovSof(st.sof_k))} · ${st.total_cars} ${ovT('cars')}</span>${hdrCols}</div>`;
   }
   let ri = 0, firstHdr = true;
   for (const r of items) {
     if (r.hdr) {
-      html += `<div class="cls" style="border-bottom-color:${r.color}"><span class="cls-tag" style="background:${r.color};color:${contrastFg(r.color)}">${r.name}</span><span class="cls-meta">${r.count} carros</span>${firstHdr ? hdrCols : ''}</div>`;
+      html += `<div class="cls" style="border-bottom-color:${r.color}"><span class="cls-tag" style="background:${r.color};color:${contrastFg(r.color)}">${r.name}</span><span class="cls-meta">${r.count} ${ovT('cars')}</span>${firstHdr ? hdrCols : ''}</div>`;
       firstHdr = false;
       continue;
     }
@@ -217,10 +323,11 @@ function renderState(st) {
     const cCol = r.class_color || '#38bdf8';
     const dispPos = mc ? (r.class_pos || r.pos) : r.pos;
     const chg = r.pos_delta > 0 ? `<span class="c-chg chg-up">▲${r.pos_delta}</span>` : (r.pos_delta < 0 ? `<span class="c-chg chg-dn">▼${Math.abs(r.pos_delta)}</span>` : `<span class="c-chg"></span>`);
-    const gap = dispPos === 1 ? (isRace ? `L${r.lap || st.lap}` : '0.0') : (r.gap_leader !== null && r.gap_leader !== undefined ? (r.gap_leader > 0 ? `+${r.gap_leader.toFixed(1)}` : '0.0') : '--');
+    const gap = ovStandingsGap(dispPos, r.lap || st.lap, r.gap_leader);
+    const gapCol = gap === OV.no_data ? ovColor('neutral') : '';
     const bCol = (r.best_sec && Math.abs(r.best_sec - bestOverall) < 0.005) ? '#d8b4fe' : '#e2e8f0';
-    const stint = r.towing ? `<span style="background:#dc2626;color:#fff;padding:0 3px;border-radius:2px;font-size:9px">TOW</span>` : (r.in_pit ? `<span style="background:#ea580c;color:#fff;padding:0 3px;border-radius:2px;font-size:9px">PIT</span>` : (r.out_lap ? `<span style="background:#2563eb;color:#fff;padding:0 3px;border-radius:2px;font-size:9px">OUT</span>` : `${tireBadgeHtml(r.tire)}<span>L${r.stint}</span>`));
-    html += `<div class="row ${cls}"><span class="c-bar" style="background:${r.is_player ? '#fde047' : cCol}"></span><span class="c-pos">${dispPos}</span>${chg}<span class="c-num" style="background:${cCol};color:${contrastFg(cCol)}">#${r.num}</span><span class="c-flg">${flagSvg(r.cc)}</span><span class="c-name">${r.name}</span>${logoHtml(r)}${licPillHtml(r)}<span class="c-best" style="color:${bCol}">${r.best || '-:--.---'}</span><span class="c-last">${r.last}</span><span class="c-gap">${gap}</span><span class="c-stint">${stint}</span></div>`;
+    const stint = r.towing ? `<span style="background:#dc2626;color:#fff;padding:0 3px;border-radius:2px;font-size:9px">${ovT('tow')}</span>` : (r.in_pit ? `<span style="background:#ea580c;color:#fff;padding:0 3px;border-radius:2px;font-size:9px">${ovT('pit')}</span>` : (r.out_lap ? `<span style="background:#2563eb;color:#fff;padding:0 3px;border-radius:2px;font-size:9px">${ovT('out')}</span>` : `${tireBadgeHtml(r.tire)}<span>${ovStint(r.stint)}</span>`));
+    html += `<div class="row ${cls}"><span class="c-bar" style="background:${r.is_player ? '#fde047' : cCol}"></span><span class="c-pos">${dispPos}</span>${chg}<span class="c-num" style="background:${cCol};color:${contrastFg(cCol)}">#${r.num}</span><span class="c-flg">${flagSvg(r.cc)}</span><span class="c-name">${r.name}</span>${logoHtml(r)}${licPillHtml(r)}<span class="c-best" style="color:${bCol}">${ovDim(r.best || OV.no_data)}</span><span class="c-last">${ovDim(r.last || OV.no_data)}</span><span class="c-gap" style="color:${gapCol}">${gap}</span><span class="c-stint">${stint}</span></div>`;
   }
   root.innerHTML = html;
 }

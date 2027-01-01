@@ -19,7 +19,7 @@
 - **ordem-da-transcricao** — Com `stt_provider: whisper`, a transcrição usa o Groq na nuvem se houver chave válida e `groq_whisper_auto` ligado (o padrão), depois o Whisper local e, sem o modelo local, o Google; com `google`, usa só o Google.
 - **pausa-do-groq** — Falha do Groq na transcrição o deixa de fora por 45 s (429), 180 s (401 ou 403) ou 15 s (rede e demais erros), e a mesma frase segue para o motor seguinte; salvar a opção ligada zera a pausa.
 - **voz-reserva** — Se a voz Piper escolhida não está no disco, o app fala com a Edge; com `auto`, a ordem é Piper, Gemini (se houver chave) e Edge.
-- **troca-de-voz-na-pista** — Trocar de voz por comando só aceita voz já instalada e nunca baixa modelo; pela interface o app baixa, um download por vez e só das quatro vozes Piper da lista oficial.
+- **troca-de-voz-na-pista** — Trocar de voz por comando só aceita voz já instalada e nunca baixa modelo; pela interface o app baixa, um download por vez e só das cinco vozes Piper da lista do app: as quatro do repositório oficial do Piper e a Helena, que vem do repositório do autor no Hugging Face num endereço preso a um commit e só é gravada se o SHA-256 do modelo e o da configuração conferem; arquivo que não confere é apagado e o download falha com o motivo (SPEC-20270101-1742)
 - **limites-de-velocidade** — Por comando de voz, a velocidade fica entre 0,75x e 1,65x na Piper e entre -25% e +65% na Edge; pelas configurações, a Piper aceita de 0,6x a 2,0x e a Edge não tem limite conferido.
 - **volume-e-mudo** — O volume vai de 0 a 100 e fica salvo; reativar o som volta ao último volume diferente de zero, nunca abaixo de 10%, e com volume zero as falas saem da fila sem som, menos a confirmação do pedido que silenciou: a primeira resposta ao piloto nos 10 s seguintes toca no volume anterior (suposto). (SPEC-20261231-1846)
 - **modelos-em-espera** — Com o simulador desconectado por 45 s (`performance.auto_unload_standby_sec`, mínimo de 5 s), os modelos de voz, inclusive a Piper de reserva, e o cache de falas saem da memória, exceto se o engenheiro estiver falando; ao conectar, eles voltam a ser carregados. (SPEC-20261231-1409)
@@ -50,6 +50,8 @@
 - **ptt-hid-dispositivo-removido** — No Push-to-Talk por HID, quando o Windows avisa que o volante ou a button box foi removido (`WM_INPUT_DEVICE_CHANGE` com `GIDC_REMOVAL`, pedido no registro com `RIDEV_DEVNOTIFY`), os botões e o D-Pad daquele dispositivo saem do estado e o Push-to-Talk solta como se o piloto tivesse soltado o botão: a gravação termina pelo caminho normal (transcreve o que foi dito até ali, ou descarta se tiver menos de 0,2 s), sem fala de erro; ao reconectar, o botão só volta a valer num aperto novo (SPEC-20261231-2357)
 - **ptt-hid-estado-por-dispositivo** — No Push-to-Talk por HID, os botões e o D-Pad são guardados por dispositivo do Windows (`hDevice`) e o que vale para o atalho, identificado por `vid:pid`, é a união deles: com duas button boxes iguais, ou duas coleções do mesmo aparelho, o botão conta como apertado enquanto estiver apertado em qualquer uma, e o relatório de uma não solta o botão da outra. (SPEC-20261231-2357)
 - **captura-pausa-o-monitor** — Capturar um atalho de Push-to-Talk, na interface nova e na antiga, para o monitor antes de começar e o religa ao terminar (com ou sem atalho capturado) se ele estava ligado e ainda há atalho: o Windows entrega o Raw Input de uma classe de dispositivo a uma só janela por processo, a do último registro, e sem religar o monitor deixaria de receber os botões HID. (SPEC-20261231-2357)
+- **voz-helena-offline** — O catálogo de vozes tem a Helena ("Helena (Feminina Local)", `piper:pt_BR-helena-medium`), feminina, em português do Brasil, offline no motor Piper, modelo médio de 63 MB, como quinta voz offline, depois de Faber, Cadu, Jeff e Edresson; ela aparece em tudo o que lê o catálogo (seletor de voz, Ajuda e a resposta local sobre quantas vozes existem), o prompt da IA diz 9 vozes, 5 delas offline, e o comando de troca aceita "Helena" pelo nome, inclusive transcrito como "Elena" (SPEC-20270101-1742)
+- **voz-feminina-prefere-local** — O pedido de "voz feminina" troca para a Helena quando ela está instalada e, sem ela, para a Francisca (online); como em toda troca por comando, a Helena que não foi baixada não é baixada pelo pedido (SPEC-20270101-1742)
 
 ## Decisões arquiteturais ativas
 
@@ -81,6 +83,8 @@
 - **uniao-por-vid-pid** — o estado HID é guardado por hDevice e publicado como união por vid:pid; o atalho não distingue duas button boxes iguais (apertar o botão em qualquer uma vale), em troca de não mudar o texto dos atalhos já gravados (SPEC-20261231-2357)
 - **despacho-do-ptt-em-fila** — PushToTalkMonitor calcula o estado e chama on_press/on_release dentro de um RLock de despacho; callback lento segura as threads de leitura dos outros backends até terminar (SPEC-20261231-2357)
 - **remocao-solta-sem-fala** — volante removido com o botão apertado só solta o PTT; não há fala nem aviso na tela de que o dispositivo saiu (confirmado pelo usuário em 01/01/2027) (SPEC-20261231-2357)
+- **helena-de-repositorio-de-autor** — o repositório oficial do Piper só tem vozes masculinas em pt-BR; a Helena vem de `brunodbarros/piper-tts-pt_BR-helena-medium` (licença MIT), no mesmo formato das outras (médio, 22.050 Hz, fonemas pt-br do espeak), e por ser conta pessoal o endereço é preso ao commit `6788f423` e os dois arquivos só são gravados se o SHA-256 confere; atualizar a voz exige trocar commit e hashes juntos em `model_paths.py` (SPEC-20270101-1742)
+- **feminina-local-antes-da-online** — "voz feminina" escolhe a feminina offline instalada e só então a Francisca; antes a Francisca vencia sempre, e quem baixou a Helena continuaria caindo na voz online (SPEC-20270101-1742)
 
 ## Gotchas
 
@@ -114,6 +118,8 @@
 - **remocao-so-de-quem-ja-mandou-relatorio** — o aviso de remoção traz só o hDevice, e o vid:pid vem do que o leitor guardou; no GIDC_REMOVAL o GetRawInputDeviceInfo já não responde (SPEC-20261231-2357)
 - **lparam-com-sinal** — o hDevice chega sem sinal no WM_INPUT e como lParam com sinal no WM_INPUT_DEVICE_CHANGE; os dois passam por _HANDLE_MASK antes de virar chave (SPEC-20261231-2357)
 - **doze-segundos-com-botao-apertado** — depois do fim automático aos 12 s o monitor segue com is_held verdadeiro até a soltura; a soltura atrasada cai em end_ptt sem gravação ativa e não descarta nem fala (SPEC-20261231-2357)
+- **hash-so-na-helena** — `PIPER_VOICE_SHA256` só tem a Helena; as quatro oficiais continuam em `resolve/main` sem conferência, e arquivo que já existe no disco com tamanho maior que zero não é baixado nem conferido de novo (SPEC-20270101-1742)
+- **elena-so-depois-de-voz** — a correção de "Elena" para "Helena" em `_fix_stt_typos` só vale logo depois de "voz" (com "para a", "pra", "da"); solta na frase ela trocaria o nome de um piloto chamado Elena (SPEC-20270101-1742)
 
 ## Alternativas consideradas e rejeitadas
 
@@ -129,3 +135,4 @@
 - **segundo-stream-com-a-escuta-ligada** — abrir um stream só do teste com a escuta em curso briga pelo PortAudio e dobra o microfone aberto; o nível que a escuta já mede basta (SPEC-20261231-2020)
 - **minimo-contando-o-pre-buffer** — medir os 0,2 s sobre a gravação inteira, como era; com o pré-buffer cheio qualquer toque passava do mínimo. (SPEC-20270101-0017)
 - **callback-fora-do-lock** — manter os callbacks do monitor fora de qualquer lock deixava a soltura de uma origem passar na frente do aperto de outra (o teste de ordem forçada falhava no código antigo) (SPEC-20261231-2357)
+- **voz-dii-da-openvoiceos** — a outra feminina pt-BR para Piper (`OpenVoiceOS/pipertts_pt-BR_dii`) tem licença CC BY-NC-ND 4.0, que proíbe uso comercial e modificação, e ficou de fora de um app distribuído (SPEC-20270101-1742)

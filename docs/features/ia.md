@@ -86,6 +86,7 @@
 - **primeira-volta-e-a-melhor** — na primeira volta cronometrada a última é igual à melhor por definição, e a resposta de tempo de volta já fecha com a gíria sem recorde batido; o aviso `best_lap` tem guarda contra isso (`_last_best_lap`), a resposta local não tem como saber (SPEC-20270101-1650)
 - **surrogate-derruba-o-prompt** — meio par de emoji num texto do dicionário impede o prompt de ser codificado em UTF-8 e todo pedido à IA cairia; `_clean` recusa a categoria Cs junto com controle, separador de linha e caractere invisível (SPEC-20270101-1650)
 - **settings-do-usuario-guarda-a-lista-antiga** — quem já gravou o dicionário pelas Configurações tem a lista inteira no `settings.yaml` e não recebe a troca; só o "Restaurar padrão" da seção de voz traz a lista nova (SPEC-20270101-1727)
+- **prompt-conta-as-vozes-a-mao** — a linha do prompt que diz "9 vozes (5 offline: ...)" é texto escrito à mão em `ENGINEER_SYSTEM_PROMPT`, enquanto a Ajuda e a resposta local contam pelo `VOICE_CATALOG`; voz nova pede editar o prompt, a lista `voice_names` do roteador e `RACING_STT_PROMPT` (SPEC-20270101-1742)
 
 ## Alternativas consideradas e rejeitadas
 

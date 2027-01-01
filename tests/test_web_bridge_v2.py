@@ -74,7 +74,7 @@ def test_web_bridge_rest_assets_and_websocket(tmp_path: Path, monkeypatch) -> No
                 async with session.get(f"{url}api/voices") as r:
                     assert r.status == 200
                     vdata = await r.json()
-                    assert len(vdata["voices"]) == 8
+                    assert len(vdata["voices"]) == 9  # voz/voz-helena-offline
                     assert any(v["id"] == "piper:pt_BR-faber-medium" and v["installed"] for v in vdata["voices"])
 
                 async with session.post(f"{url}api/voices/select", json={"voice_id": "edge:pt-BR-FranciscaNeural"}) as r:

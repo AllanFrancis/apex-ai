@@ -36,7 +36,7 @@ RACING_STT_PROMPT = (
     "iRacing, Apex, engenheiro, box, pit, combustível, litros, pneus, desgaste, composto seco, chuva, "
     "SOF, iRating, Safety Rating, gap, carro da frente, carro de trás, overlay, grid, relative, radar, "
     "delta, mapa da pista, reparo rápido, fast repair, para-brisa, undercut, stint, incidente, "
-    "volume, aumentar, abaixar, silenciar, reverter, desfazer, Faber, Cadu, Jeff, Edresson, Antônio, Francisca, "
+    "volume, aumentar, abaixar, silenciar, reverter, desfazer, Faber, Cadu, Jeff, Edresson, Helena, Antônio, Francisca, "
     "chat, boa corrida, sorry, thanks, desculpa, obrigado, telemetria, discord, configurações, "
     "entrar no box, apenas abastecer, trocar pneus, "
     "inputs, 60 Hz, Apex AI ao vivo, legenda do rádio, classificação, relativo, pedais e volante, barra do box, barra de delta, frente e trás, dianteiro direito, dianteiro esquerdo, traseiro direito, traseiro esquerdo, "

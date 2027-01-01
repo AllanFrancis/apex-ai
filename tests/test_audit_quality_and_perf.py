@@ -106,9 +106,9 @@ def test_voices_catalog_grid_count_and_compound_query_routing() -> None:
 
     res_v = router.try_handle_factual_query("quais vozes você tem?", state)
     assert res_v.handled is True
-    assert "8 vozes" in res_v.reply.lower()
+    assert "9 vozes" in res_v.reply.lower()  # voz/voz-helena-offline
     # box/resposta-em-duas-frases: conta as vozes e da um exemplo, sem ler a lista inteira
-    assert "4 funcionam sem internet" in res_v.reply.lower()
+    assert "5 funcionam sem internet" in res_v.reply.lower()
     assert "4 são online" in res_v.reply.lower()
     assert "antônio" not in res_v.reply.lower() and "raquel" not in res_v.reply.lower()
     assert "'troca a voz para " in res_v.reply

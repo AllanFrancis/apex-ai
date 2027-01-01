@@ -166,7 +166,7 @@ def test_speech_speed_and_voice_switch_commands_no_download_in_race(tmp_path: Pa
     # Pergunta informativa continua sendo factual
     r_info = app.strategist.ask("como trocar de voz?", state, speak=False)
     assert r_info.source == "local_factual"
-    assert "8 vozes" in r_info.text.lower()
+    assert "9 vozes" in r_info.text.lower()  # voz/voz-helena-offline: a Helena e a quinta offline
 
 
 def test_oval_log_fixes_and_conversational_history_for_nao_entendi() -> None:

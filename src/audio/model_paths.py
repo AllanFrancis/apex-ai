@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 import sys
@@ -9,6 +10,11 @@ from src.version import get_resource_path, get_user_data_dir, is_frozen
 
 DEFAULT_PIPER_VOICE = "pt_BR-faber-medium"
 DEFAULT_WHISPER_MODEL = "base"
+
+_HELENA_REPO = (
+    "https://huggingface.co/brunodbarros/piper-tts-pt_BR-helena-medium/resolve/"
+    "6788f423a3b8af669f19b7155b5070df3d35c00e"
+)
 
 PIPER_VOICE_URLS: dict[str, tuple[str, str]] = {
     "pt_BR-faber-medium": (
@@ -26,6 +32,20 @@ PIPER_VOICE_URLS: dict[str, tuple[str, str]] = {
     "pt_BR-edresson-medium": (
         "https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/edresson/medium/pt_BR-edresson-medium.onnx",
         "https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/edresson/medium/pt_BR-edresson-medium.onnx.json",
+    ),
+    # voz/troca-de-voz-na-pista: a Helena nao esta no repositorio oficial do Piper. O endereco e preso a um
+    # commit do repositorio do autor (licenca MIT) e os dois arquivos so sao gravados se o hash conferir.
+    "pt_BR-helena-medium": (
+        f"{_HELENA_REPO}/pt_BR-helena-medium.onnx",
+        f"{_HELENA_REPO}/pt_BR-helena-medium.onnx.json",
+    ),
+}
+
+# SHA-256 de (modelo, configuracao) das vozes que nao vem do repositorio oficial.
+PIPER_VOICE_SHA256: dict[str, tuple[str, str]] = {
+    "pt_BR-helena-medium": (
+        "4b0c1da4abe96fdecbf3c581d4f14d6411fdc0600838b824453680387b36a5e4",
+        "092da5f6762e5533e3eea407ed5e8c5e21a589f5a11f2bcc4ef1455ffd1981d0",
     ),
 }
 
@@ -50,19 +70,28 @@ def get_piper_model_paths(voice_name: str = DEFAULT_PIPER_VOICE) -> tuple[Path, 
     return onnx_path, cfg_path
 
 
+def _sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def download_piper_voice(voice_name: str, timeout_sec: float = 45.0) -> tuple[Path, Path]:
-    """Baixa uma voz oficial pt_BR do Piper com whitelist e escrita atomica."""
+    """Baixa uma voz pt_BR do Piper da lista do app, com escrita atomica e, onde ha hash, conferencia."""
     clean = (voice_name or "").strip()
     urls = PIPER_VOICE_URLS.get(clean)
     if urls is None:
         raise ValueError(f"Voz Piper não autorizada: {clean}")
     onnx_url, cfg_url = urls
+    onnx_sha, cfg_sha = PIPER_VOICE_SHA256.get(clean, (None, None))
     target_dir = get_writable_piper_dir()
     target_dir.mkdir(parents=True, exist_ok=True)
     onnx_path = target_dir / f"{clean}.onnx"
     cfg_path = target_dir / f"{clean}.onnx.json"
 
-    for url, dest in ((cfg_url, cfg_path), (onnx_url, onnx_path)):
+    for url, dest, expected_sha in ((cfg_url, cfg_path, cfg_sha), (onnx_url, onnx_path, onnx_sha)):
         if dest.is_file() and dest.stat().st_size > 0:
             continue
         tmp = dest.with_suffix(dest.suffix + ".tmp")
@@ -74,6 +103,10 @@ def download_piper_voice(voice_name: str, timeout_sec: float = 45.0) -> tuple[Pa
                     if not chunk:
                         break
                     out.write(chunk)
+            if expected_sha is not None and _sha256_of(tmp) != expected_sha:
+                raise ValueError(
+                    f"O arquivo baixado da voz {clean} não confere com o esperado e foi descartado. Tente de novo."
+                )
             os.replace(tmp, dest)
         except Exception:
             if tmp.exists():

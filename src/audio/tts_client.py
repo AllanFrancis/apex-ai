@@ -77,6 +77,16 @@ VOICE_CATALOG: tuple[dict[str, Any], ...] = (
         "size_mb": 63,
     },
     {
+        "id": "piper:pt_BR-helena-medium",
+        "provider": "piper",
+        "voice": "pt_BR-helena-medium",
+        "label": "Helena (Feminina Local)",
+        "lang": "pt-BR",
+        "mode": "offline",
+        "gender": "F",
+        "size_mb": 63,
+    },
+    {
         "id": "edge:pt-BR-AntonioNeural",
         "provider": "edge",
         "voice": "pt-BR-AntonioNeural",

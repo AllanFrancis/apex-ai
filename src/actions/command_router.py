@@ -167,6 +167,7 @@ def _fix_stt_typos(norm: str) -> str:
     fixed = re.sub(r"\bcom\s+mutar\b", "como ta", fixed)
     fixed = re.sub(r"\bfabir\b", "faber", fixed)
     fixed = re.sub(r"\bcadupe?\b", "cadu", fixed)
+    fixed = re.sub(r"\b(?:voz|vozes)(\s+(?:para|pra|da|de)(?:\s+a)?)?\s+elena\b", r"voz\1 helena", fixed)
     fixed = re.sub(r"\bprocar\b", "trocar", fixed)
     fixed = re.sub(r"\bpaul\s+gap\b", "qual o gap", fixed)
     fixed = re.sub(r"\b(?:caudando|call\s+dano|qual\s+dando)\b", "qual dano", fixed)
@@ -882,7 +883,7 @@ class CommandRouter:
         )
         if not has_switch_verb:
             return []
-        voice_names = ("faber", "cadu", "jeff", "edresson", "antonio", "francisca", "duarte", "raquel")
+        voice_names = ("faber", "cadu", "jeff", "edresson", "helena", "antonio", "francisca", "duarte", "raquel")
         has_voice_word = bool(re.search(r"\b(voz|vozes)\b", norm))
         for vname in voice_names:
             if re.search(rf"\b{vname}\b", norm) and has_voice_word:

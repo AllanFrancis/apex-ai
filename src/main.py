@@ -771,7 +771,9 @@ class RaceEngineerApp:
         if req in ("feminina", "mulher", "voz feminina", "voz de mulher"):
             fem_avail = [e for e in available if e.get("gender") == "F"]
             if fem_avail:
-                target = next((e for e in fem_avail if "francisca" in _norm(_short(e))), fem_avail[0])
+                # voz/voz-feminina-prefere-local: a que funciona sem internet primeiro, depois a Francisca
+                local = next((e for e in fem_avail if e.get("mode") == "offline"), None)
+                target = local or next((e for e in fem_avail if "francisca" in _norm(_short(e))), fem_avail[0])
             else:
                 target = next((e for e in catalog if e.get("gender") == "F"), None)
         elif req in ("masculina", "homem", "voz masculina", "voz de homem"):

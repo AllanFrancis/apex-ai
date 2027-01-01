@@ -49,6 +49,7 @@ _APEX_OF_CORNER = r"(?!\s+d[aeo]s?\s+(?:curva|chicane|hairpin|grampo|primeira|se
 # comando dito por cima dele ainda vale.
 ARMED_WINDOW_SEC = 8.5
 ACK_GRACE_SEC = 6.0
+PTT_MIN_HELD_SEC = 0.20  # voz/tamanho-da-gravacao: minimo de audio captado com o botao apertado
 # Motivos de `last_discard`: o que foi ouvido e nao virou comando.
 DISCARD_NO_WAKE_WORD = "sem_palavra_de_chamada"
 DISCARD_TOO_SHORT = "audio_curto"
@@ -144,6 +145,7 @@ class WakeWordVoiceListener:
         self._ptt_lock = threading.Lock()
         self._ptt_active = False
         self._ptt_chunks: list[bytes] = []
+        self._ptt_pre_bytes = 0  # quanto de `_ptt_chunks` veio do pre-buffer, antes do aperto
         # voz/teste-de-microfone: janela de teste (`MicTest`) que o laco de captura alimenta; o app a liga aqui.
         self.mic_test: Any = None
 
@@ -348,6 +350,7 @@ class WakeWordVoiceListener:
                 return
             self._ptt_active = True
             self._ptt_chunks = []
+            self._ptt_pre_bytes = 0
         self._trigger_barge_in()
         self._set_status("ptt_recording", "PTT ativo — fale e solte para enviar...")
 
@@ -357,11 +360,16 @@ class WakeWordVoiceListener:
             if not self._ptt_active:
                 return
             self._ptt_active = False
+            pre_bytes = self._ptt_pre_bytes
+            self._ptt_pre_bytes = 0
             if self._ptt_chunks:
                 utterance = b"".join(self._ptt_chunks)
                 self._ptt_chunks = []
 
-        if utterance and len(utterance) >= self.sample_rate * 2 * 0.20:
+        # voz/tamanho-da-gravacao: o minimo conta so o que foi captado depois do aperto; o pre-buffer
+        # vai junto na gravacao aceita, mas sozinho nao faz de um toque acidental uma fala.
+        held_bytes = len(utterance) - pre_bytes if utterance else 0
+        if utterance and held_bytes >= self.sample_rate * 2 * PTT_MIN_HELD_SEC:
             try:
                 self._audio_queue.put_nowait((utterance, True, time.monotonic(), 0, False))
             except queue.Full:
@@ -538,6 +546,7 @@ class WakeWordVoiceListener:
                         if ptt_now:
                             if not self._ptt_chunks and pre_buffer:
                                 self._ptt_chunks.extend(list(pre_buffer)[-7:])
+                                self._ptt_pre_bytes = sum(len(c) for c in self._ptt_chunks)
                             if len(self._ptt_chunks) < max_ptt_blocks:
                                 self._ptt_chunks.append(raw)
 

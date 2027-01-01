@@ -14,7 +14,7 @@
 - **palavra-de-chamada** — Fora do Push-to-Talk, só vale o que vem depois da palavra de chamada, em qualquer ponto da frase; havendo mais de uma, conta a primeira dita, e as variações de som ("ápice", "alex") só contam se nenhuma palavra exata aparecer (suposto); dita sozinha, ela abre 8,5 s para falar o comando sem repeti-la. (SPEC-20261231-1414)
 - **chamada-durante-a-fala** — Enquanto o engenheiro fala, só a palavra de chamada o interrompe, mesmo dentro da janela de 8,5 s; a exceção são os 6 s seguintes à resposta à chamada ("Fala, piloto."), em que o comando dito por cima dela vale e o que só repete palavras dela é eco (suposto); transcrição de duas ou mais palavras contida no texto que ele está falando é tratada como eco e ignorada. (SPEC-20261231-1846)
 - **ptt-dispensa-chamada** — No Push-to-Talk a frase inteira vira comando, exceto quando ela abre com a palavra de chamada (aceita "ei", "oi", "olá", "ok" ou "fala" antes) seguida de texto: aí vale só o que vem depois dela. "Ápice" ou "Apex" no meio da frase, ou no começo e seguido de "da curva" e afins, é o ponto da curva, não a chamada (suposto); apertar o botão já interrompe o engenheiro. (SPEC-20261231-1414)
-- **tamanho-da-gravacao** — A gravação para em 12 s, ou em 4,5 s quando fala por cima do engenheiro; o Push-to-Talk inclui até 0,56 s anteriores ao aperto e descarta menos de 0,2 s de áudio.
+- **tamanho-da-gravacao** — A gravação para em 12 s, ou em 4,5 s quando fala por cima do engenheiro; o Push-to-Talk inclui até 0,56 s anteriores ao aperto e descarta, sem transcrever e sem fala, o aperto com menos de 0,2 s de áudio captado depois dele: os 0,56 s anteriores entram na gravação aceita e não contam nesse mínimo (SPEC-20270101-0017)
 - **silencio-encerra-frase** — A frase termina após 0,90 s de silêncio (ajustável de 0,5 a 2,5 s), exceto sem o Silero VAD, quando o mínimo é 1,25 s, e por cima do engenheiro, quando o máximo é 0,55 s.
 - **ordem-da-transcricao** — Com `stt_provider: whisper`, a transcrição usa o Groq na nuvem se houver chave válida e `groq_whisper_auto` ligado (o padrão), depois o Whisper local e, sem o modelo local, o Google; com `google`, usa só o Google.
 - **pausa-do-groq** — Falha do Groq na transcrição o deixa de fora por 45 s (429), 180 s (401 ou 403) ou 15 s (rede e demais erros), e a mesma frase segue para o motor seguinte; salvar a opção ligada zera a pausa.
@@ -74,6 +74,7 @@
 - **repeticao-com-chave-fixa** — "Ouvir de novo" entra na fila como categoria ai, sem cooldown, com a chave replay_last; voz/chave-sem-repeticao recusa o segundo clique enquanto a repetição espera ou toca, e ela fica fora do contexto da IA (SPEC-20261231-1953)
 - **teste-alimentado-pela-escuta** — com a escuta ligada o teste de microfone usa o stream dela (o laço de captura consulta `MicTest` antes do corte de "sem sessão"); só com a escuta desligada há um stream próprio. Perde-se o teste quando a escuta está em erro de abertura: ele devolve o erro dela em vez de tentar outro stream (SPEC-20261231-2020)
 - **gravacao-de-duracao-fixa** — o "fale algo" grava 4 s fixos, sem detectar fim de fala; perde-se a resposta imediata para frase curta, ganha-se um caminho que não depende do detector de fala (SPEC-20261231-2020)
+- **minimo-do-ptt-em-bytes-depois-do-aperto** — o mínimo é contado em bytes captados com o botão apertado (_ptt_pre_bytes separa o pré-buffer), sem relógio; como o laço lê blocos de 0,08 s, na prática aceita a partir de 0,24 s apertado, e um aperto real mais curto é descartado em silêncio. Confirmado pelo usuário em 01/01/2027. (SPEC-20270101-0017)
 
 ## Gotchas
 
@@ -102,6 +103,7 @@
 - **janela-de-teste-antes-do-corte** — o gancho do teste em `_capture_loop` precisa ficar antes do `should_listen`; abaixo dele o medidor volta a zero sem sessão e o "fale algo" grava vazio (SPEC-20261231-2020)
 - **frase-de-teste-com-chave-propria** — fala de teste usa `voice_sample_test_*`; com `voice_sample_*` puro ela entra no feed e vira a "última fala" do ouvir de novo (SPEC-20261231-2020)
 - **teste-recarrega-modelos** — transcrever ou falar no teste recarrega Whisper e voz já descarregados na espera; `_voice_test_used` faz `_standby_stage` contar o prazo de novo (SPEC-20261231-2020)
+- **pre-buffer-nao-conta-no-minimo** — quem mexer em end_ptt ou no pré-buffer precisa manter _ptt_pre_bytes em dia, senão toque acidental volta a ir para a transcrição (eram 0,64 s de som ambiente). (SPEC-20270101-0017)
 
 ## Alternativas consideradas e rejeitadas
 
@@ -115,3 +117,4 @@
 - **igualdade-por-prefixo-na-abertura** — aceitar nome cortado por prefixo ao abrir o stream faria a tela e a abertura discordarem sobre o que está presente; o prefixo de 31 caracteres vale só na migração do índice, para gravar o nome da lista. (SPEC-20261231-1914)
 - **guardar-nome-mais-host-api** — gravar "nome, host API" manteria a escolha de WASAPI de quem tinha índice antigo, mas exigiria mostrar o mesmo aparelho três vezes na lista; ficou uma host API só. (SPEC-20261231-1914)
 - **segundo-stream-com-a-escuta-ligada** — abrir um stream só do teste com a escuta em curso briga pelo PortAudio e dobra o microfone aberto; o nível que a escuta já mede basta (SPEC-20261231-2020)
+- **minimo-contando-o-pre-buffer** — medir os 0,2 s sobre a gravação inteira, como era; com o pré-buffer cheio qualquer toque passava do mínimo. (SPEC-20270101-0017)

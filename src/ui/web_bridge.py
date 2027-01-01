@@ -43,9 +43,10 @@ from src.telemetry.state import (
     compute_fuel_strategy,
     decode_pit_service_plan,
     display_fuel_margin_laps,
+    display_range,
     display_tire_wear,
     format_lap_time,
-    fuel_lasts_to_finish,
+    range_lasts_to_finish,
 )
 from src.updater.install_job import UpdateInstallJob, can_install
 from src.updater.integrity import verify_self_integrity
@@ -223,18 +224,20 @@ def _build_banner(state: RaceState) -> dict[str, str]:
         return {"level": "critical", "text": "BANDEIRA DE REPARO OBRIGATÓRIO", "sub": "Entre nos boxes imediatamente"}
     if "black" in state.active_flags:
         return {"level": "critical", "text": "BANDEIRA PRETA ATIVA", "sub": "Verifique penalidade / direção de prova"}
-    needs_fuel = state.fuel.laps_remaining is not None and not fuel_lasts_to_finish(state)
-    if needs_fuel and state.fuel.laps_remaining <= 1.5:
+    laps_left, limit = display_range(state)
+    name = "ENERGIA VIRTUAL" if limit == "energy" else "COMBUSTÍVEL"
+    needs_box = laps_left is not None and not range_lasts_to_finish(state)
+    if needs_box and laps_left <= 1.5:
         return {
             "level": "critical",
-            "text": "COMBUSTÍVEL CRÍTICO — BOX NESTA VOLTA",
-            "sub": f"Restam apenas {state.fuel.laps_remaining:.1f} voltas",
+            "text": f"{name} {'CRÍTICA' if limit == 'energy' else 'CRÍTICO'} — BOX NESTA VOLTA",
+            "sub": f"Restam apenas {laps_left:.1f} voltas",
         }
-    if needs_fuel and state.fuel.laps_remaining <= 3.0:
+    if needs_box and laps_left <= 3.0:
         return {
             "level": "warning",
-            "text": "COMBUSTÍVEL BAIXO — PLANEJE O BOX",
-            "sub": f"Autonomia: {state.fuel.laps_remaining:.1f} voltas",
+            "text": f"{name} {'BAIXA' if limit == 'energy' else 'BAIXO'} — PLANEJE O BOX",
+            "sub": f"Autonomia: {laps_left:.1f} voltas",
         }
     if "yellow" in state.active_flags or "yellow_waving" in state.active_flags or "caution" in state.active_flags:
         return {"level": "warning", "text": "BANDEIRA AMARELA NA PISTA", "sub": "Atenção à frente"}
@@ -432,6 +435,7 @@ class WebUIBridge:
             time_str = f"{hh}:{mm:02d}:{ss:02d}" if hh > 0 else f"{mm:02d}:{ss:02d}"
 
         margin_laps = display_fuel_margin_laps(s)
+        range_laps, range_limit = display_range(s)
 
         track_pts = self.app.get_track_map_points(s.track_name) if s.connected and s.track_name != "Unknown" else None
         track_pts_payload: list[list[float]] | None = None
@@ -478,6 +482,7 @@ class WebUIBridge:
                 "last_pit_wear_pct": round(corner.last_pit_wear_pct, 0) if corner.last_pit_wear_pct is not None else None,
                 "wear_pct": wear_pct,
                 "wear_estimated": wear_estimated,
+                "live": s.supports("live_tires"),
                 "live_temp_c": corner.live_temp_c,
                 "live_wear_pct": corner.live_wear_pct,
                 "compound": corner.compound,
@@ -647,6 +652,8 @@ class WebUIBridge:
                 "avg_per_lap_l": round(s.fuel.avg_per_lap_l, 2) if s.fuel.avg_per_lap_l is not None else None,
                 "last_lap_used_l": round(s.fuel.last_lap_used_l, 2) if s.fuel.last_lap_used_l is not None else None,
                 "laps_remaining": round(s.fuel.laps_remaining, 1) if s.fuel.laps_remaining is not None else None,
+                "range_laps": round(range_laps, 1) if range_laps is not None else None,
+                "range_limit": range_limit,
                 "margin_laps": round(margin_laps, 1) if margin_laps is not None else None,
                 "race_laps_remaining_est": fuel_strat.get("race_laps_remaining_est"),
                 "fuel_needed_total_l": fuel_strat.get("fuel_needed_total_l"),

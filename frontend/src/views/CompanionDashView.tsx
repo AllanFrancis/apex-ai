@@ -13,13 +13,13 @@ import type { FastSubscriber } from '../hooks/useApexBridge';
 import type { ApexState, FastTelemetry, TireCorner } from '../types/telemetry';
 import { VoiceStatusStrip } from '../components/VoiceStatus';
 import { NoData, NoDataHint } from '../components/NoData';
+import { EnergyChip } from '../components/EnergyChip';
 import {
   BOX_CALL_BUTTON,
   CHAT_MACROS,
   NO_DATA,
   PIT_BUTTONS,
   TIRE_CORNERS,
-  UNITS,
   deltaMissingReason,
   fmtDelta,
   fmtLapCount,
@@ -27,14 +27,16 @@ import {
   fmtLaps,
   fmtLapsSigned,
   fmtLiters,
-  fmtPressure,
-  fmtTemp,
   fuelMissingHint,
   fuelMissingReason,
   lapMissingReason,
   pitDisabledReason,
+  pitInGameNote,
+  rangeView,
+  tireView,
   tireWearView,
   gameName,
+  hasCap,
 } from '../config/format';
 import type { TireCornerKey } from '../config/format';
 
@@ -66,7 +68,8 @@ const DashTire: React.FC<{ cornerKey: TireCornerKey; corner: TireCorner; compoun
       : wear >= 35
       ? '#f5b82e'
       : '#fb7185';
-  const isWet = compound === 'W';
+  // interface/energia-e-pneus-ao-vivo
+  const { isWet, main, unit, temp, tempTitle } = tireView(corner, compound);
 
   return (
     <div className="panel-inset px-2.5 py-1.5 landscape:px-2 landscape:py-1 flex flex-col gap-0.5 landscape:gap-0 min-w-0">
@@ -81,12 +84,12 @@ const DashTire: React.FC<{ cornerKey: TireCornerKey; corner: TireCorner; compoun
         />
       </div>
       <div className="text-lg landscape:text-base font-bold tabular text-app-primary leading-tight">
-        {fmtPressure(corner.cold_pressure_bar, false)}
-        <span className="text-min text-app-muted font-normal ml-0.5">{UNITS.pressure.short}</span>
+        {main}
+        {unit && <span className="text-min text-app-muted font-normal ml-0.5">{unit}</span>}
       </div>
       <div className="flex justify-between text-[0.7rem] landscape:text-min tabular font-semibold leading-tight">
-        <span className="text-app-secondary">
-          {fmtTemp(corner.last_pit_temp_c)}
+        <span className="text-app-secondary" title={corner.live ? tempTitle : undefined}>
+          {temp}
         </span>
         <span style={{ color }} title={wearView.title}>
           {wearView.text}
@@ -270,15 +273,17 @@ export const CompanionDashView: React.FC<{
   const fuel = state?.fuel;
   const timing = state?.timing;
   const tires = state?.tires;
-  const flagBanner = flagBannerInfo(sess?.active_flags ?? []);
+  const flagBanner = flagBannerInfo((sess?.active_flags ?? []).filter((f) => f !== 'repair' || hasCap(state, 'repair_flag')));
   const emptyCorner: TireCorner = { cold_pressure_bar: null, last_pit_temp_c: null, last_pit_wear_pct: null };
   // interface/sem-dado-com-motivo e interface/botao-sem-acao-desabilitado
   const isConnected = Boolean(sess?.connected);
+  const range = rangeView(fuel);
+  const boxNote = pitInGameNote(state);
   const fuelCtx = {
     game: gameName(state),
     connected: isConnected,
     avg: fuel?.avg_per_lap_l,
-    range: fuel?.laps_remaining,
+    range: range.laps,
     margin: fuel?.margin_laps,
   };
   const lastLapReason = lapMissingReason(timing?.last_lap_sec, isConnected);
@@ -445,12 +450,12 @@ export const CompanionDashView: React.FC<{
               </div>
             </div>
             <div>
-              <div className="text-min uppercase text-slate-400">Autonomia</div>
+              <div className="text-min uppercase text-slate-400" title={range.energyTitle}>{range.label}</div>
               <div className="text-xl sm:text-2xl landscape:text-xl font-bold text-sky-400 leading-tight">
                 {fuelMissingReason('range', fuelCtx) ? (
                   <NoData reason={fuelMissingReason('range', fuelCtx)} />
                 ) : (
-                  <span title="voltas">{fmtLaps(fuel?.laps_remaining)}</span>
+                  <span title="voltas">{fmtLaps(range.laps)}</span>
                 )}
               </div>
             </div>
@@ -474,6 +479,7 @@ export const CompanionDashView: React.FC<{
                 )}
               </div>
             </div>
+            <EnergyChip state={state} className="col-span-3 text-xs text-slate-300" />
             <NoDataHint text={fuelMissingHint(fuelCtx, ['range', 'margin'])} className="col-span-3 !text-slate-400" />
           </div>
 
@@ -500,7 +506,11 @@ export const CompanionDashView: React.FC<{
           paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
         }}
       >
-        {!allowControls ? (
+        {boxNote !== null ? (
+          <div data-pit-in-game className="text-center text-xs text-slate-400 py-1">
+            {boxNote}
+          </div>
+        ) : !allowControls ? (
           <div className="flex items-center justify-center gap-2 text-xs text-slate-400 py-1">
             <Lock className="w-3.5 h-3.5" />
             <span>Só leitura: para comandar o box daqui, ligue os comandos com PIN nas Configurações do PC</span>

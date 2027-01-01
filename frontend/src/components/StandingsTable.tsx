@@ -2,7 +2,7 @@ import React from 'react';
 import type { RivalRow, ThemeMode } from '../types/telemetry';
 import { FlagBadge } from './FlagBadge';
 import { LicensePill } from './LicensePill';
-import { compoundLabel, fmtLapCount, standingsGapCell } from '../config/format';
+import { hasCap, compoundLabel, fmtLapCount, standingsGapCell } from '../config/format';
 
 const TIRE_BADGE_DARK: Record<string, string> = {
   S: 'border-rose-500 text-rose-400',
@@ -25,7 +25,13 @@ export const StandingsTable: React.FC<{
   mode: 'standings' | 'relative';
   compact?: boolean;
   theme?: ThemeMode;
-}> = ({ rows, mode, compact = false, theme = 'dark' }) => {
+  game: { capabilities?: string[] } | null;
+}> = ({ rows, mode, compact = false, theme = 'dark', game }) => {
+  // interface/so-mostra-o-que-o-jogo-tem
+  const showRating = !compact && hasCap(game, 'rating');
+  const showCountry = hasCap(game, 'country');
+  const canTow = hasCap(game, 'towing');
+  const canMeatball = hasCap(game, 'repair_flag');
   const isLight = theme === 'light';
   const tirePalette = isLight ? TIRE_BADGE_LIGHT : TIRE_BADGE_DARK;
 
@@ -48,7 +54,7 @@ export const StandingsTable: React.FC<{
             <th className="py-1.5 pl-1.5 text-left w-6" title="Posição">P</th>
             <th className="py-1.5 text-left w-8" title="Número do carro">#</th>
             <th className="py-1.5 text-left">Piloto</th>
-            {!compact && <th className="py-1.5 text-center w-36" title="Licença e iRating">Licença · iRating</th>}
+            {showRating && <th className="py-1.5 text-center w-36" title="Licença e iRating">Licença · iRating</th>}
             <th className="py-1.5 text-right w-12" title={mode === 'relative' ? 'Diferença para você, em segundos' : 'Diferença para o líder, em segundos'}>Gap</th>
             {!compact && <th className="py-1.5 text-right w-20">Última</th>}
             <th className="py-1.5 pr-1.5 text-right w-12" title="Pneu e voltas desde a última parada">Stint</th>
@@ -103,7 +109,7 @@ export const StandingsTable: React.FC<{
                 </td>
                 <td className="py-1.5 min-w-0">
                   <div className="flex items-center gap-1 min-w-0">
-                    <FlagBadge code={r.cc} />
+                    {showCountry && <FlagBadge code={r.cc} />}
                     {r.logo &&
                       (isLight ? (
                         <span className="w-[16px] h-[16px] rounded-[3px] bg-slate-800 flex items-center justify-center shrink-0 p-[2px]">
@@ -128,7 +134,7 @@ export const StandingsTable: React.FC<{
                         />
                       ))}
                     <span className={`truncate max-w-[110px] xl:max-w-[155px] 2xl:max-w-[230px] ${nameColor}`}>{r.name}</span>
-                    {r.towing && (
+                    {canTow && r.towing && (
                       <span
                         className={`px-1 rounded text-min font-bold ${
                           isLight ? 'bg-rose-100 text-rose-700' : 'bg-rose-500/20 text-rose-300'
@@ -137,7 +143,7 @@ export const StandingsTable: React.FC<{
                         GUINCHO
                       </span>
                     )}
-                    {r.in_pit && !r.towing && (
+                    {r.in_pit && !(canTow && r.towing) && (
                       <span
                         className={`px-1 rounded text-min font-bold ${
                           isLight ? 'bg-sky-100 text-sky-700' : 'bg-sky-500/20 text-sky-300'
@@ -146,7 +152,7 @@ export const StandingsTable: React.FC<{
                         BOX
                       </span>
                     )}
-                    {r.meatball && (
+                    {canMeatball && r.meatball && (
                       <span
                         className="w-2.5 h-2.5 rounded-full bg-orange-500 ring-1 ring-white/70 shrink-0"
                         title="Bandeira de reparo obrigatório (meatball)"
@@ -154,7 +160,7 @@ export const StandingsTable: React.FC<{
                     )}
                   </div>
                 </td>
-                {!compact && (
+                {showRating && (
                   <td className="py-2 text-center">
                     <LicensePill
                       letter={r.lic_letter}

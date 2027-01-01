@@ -21,6 +21,7 @@ import { VOICE_TONE_STYLES, voiceHowTo, voiceProblemText } from '../config/voice
 import { DiscardNote, ReplayButton, SystemNoticeLine } from '../components/RadioFeedExtras';
 import { feedLabel, feedTypeOf, lastEngineerIndex } from '../config/radioFeed';
 import { NoData, NoDataHint } from '../components/NoData';
+import { EnergyChip } from '../components/EnergyChip';
 import {
   BOX_CALL_BUTTON,
   CHAT_MACROS,
@@ -39,7 +40,6 @@ import {
   fmtLapsSigned,
   fmtLiters,
   fmtPercent,
-  fmtPressure,
   fmtTemp,
   fmtTrackAir,
   fmtWholeSeconds,
@@ -47,7 +47,11 @@ import {
   fuelMissingHint,
   fuelMissingReason,
   lapMissingReason,
+  hasCap,
   pitDisabledReason,
+  pitInGameNote,
+  rangeView,
+  tireView,
   tireWearView,
   tiresSummaryLabel,
   gameName,
@@ -76,7 +80,8 @@ export const TireCell: React.FC<{
   compound: string;
   compact?: boolean;
 }> = ({ cornerKey, corner, compound, compact = false }) => {
-  const isWet = compound === 'W';
+  // interface/energia-e-pneus-ao-vivo
+  const { isWet, main, unit, temp, tempTitle } = tireView(corner, compound);
   // telemetria/desgaste-num-campo-so: leitura do box ou estimativa, já decidida no Python
   const wearView = tireWearView(corner);
   const wear = wearView.pct;
@@ -114,11 +119,11 @@ export const TireCell: React.FC<{
           compact ? 'text-base' : 'text-[1.1rem] 2xl:text-[1.5rem]'
         } font-bold tabular text-app-primary leading-tight`}
       >
-        {fmtPressure(corner.cold_pressure_bar, false)}
-        <span className="text-min 2xl:text-[0.7rem] text-app-muted font-medium ml-0.5">{UNITS.pressure.short}</span>
+        {main}
+        {unit && <span className="text-min 2xl:text-[0.7rem] text-app-muted font-medium ml-0.5">{unit}</span>}
       </div>
       <div className={`${compact ? 'text-min' : 'text-[0.7rem] 2xl:text-sm'} font-medium tabular text-app-secondary flex justify-between leading-tight`}>
-        <span title="Temperatura na última parada no box">{fmtTemp(corner.last_pit_temp_c)}</span>
+        <span title={tempTitle}>{temp}</span>
         <span style={{ color: wear !== null ? wearColor : 'var(--text-muted)' }} title={wearTitle}>
           {wearView.text}
         </span>
@@ -220,6 +225,13 @@ export const PitWallView: React.FC<{
   }
   const boxSummaryText = boxSummaryParts.length > 0 ? `Box: ${boxSummaryParts.join(' · ')}` : 'Box: vazio';
 
+  // interface/so-mostra-o-que-o-jogo-tem
+  const boxNote = pitInGameNote(state);
+  const showRating = hasCap(state, 'rating');
+  const showIncidents = hasCap(state, 'incidents');
+  const showRepair = hasCap(state, 'pit.repair_time');
+  const range = rangeView(fuel);
+
   const emptyCorner: TireCorner = { cold_pressure_bar: null, last_pit_temp_c: null, last_pit_wear_pct: null };
 
   // interface/sem-dado-com-motivo e interface/botao-sem-acao-desabilitado
@@ -227,7 +239,7 @@ export const PitWallView: React.FC<{
     game: gameName(state),
     connected: isConnected,
     avg: fuel?.avg_per_lap_l,
-    range: fuel?.laps_remaining,
+    range: range.laps,
     margin: fuel?.margin_laps,
   };
   const fuelHint = fuelMissingHint(fuelCtx);
@@ -287,7 +299,7 @@ export const PitWallView: React.FC<{
               </div>
             </div>
           </div>
-          {((diag?.pit_repair_left_sec ?? 0) > 0 || (diag?.pit_opt_repair_left_sec ?? 0) > 0) && (
+          {showRepair && ((diag?.pit_repair_left_sec ?? 0) > 0 || (diag?.pit_opt_repair_left_sec ?? 0) > 0) && (
             <div
               className="px-2 py-1 rounded-lg border text-[0.7rem] font-medium flex items-center gap-1.5 tabular shrink-0"
               style={{
@@ -324,7 +336,7 @@ export const PitWallView: React.FC<{
                 category={sess?.car_category ?? 'gt'}
                 repairRequiredSec={diag?.pit_repair_left_sec ?? 0}
                 repairOptionalSec={diag?.pit_opt_repair_left_sec ?? 0}
-                meatball={Boolean(sess?.active_flags?.includes('repair'))}
+                meatball={hasCap(state, 'repair_flag') && Boolean(sess?.active_flags?.includes('repair'))}
                 theme={theme}
                 size="fluid"
               />
@@ -384,7 +396,7 @@ export const PitWallView: React.FC<{
           </div>
 
           <div className="flex items-center justify-between text-[0.7rem] 2xl:text-xs text-app-muted tabular">
-            <span title="Diferença para a sua volta ideal (soma dos melhores setores)">
+            {hasCap(state, 'delta_optimal') && <span title="Diferença para a sua volta ideal (soma dos melhores setores)">
               Ótimo:{' '}
               <strong
                 style={{
@@ -402,12 +414,17 @@ export const PitWallView: React.FC<{
                   <NoData reason={deltaMissingReason(timing?.delta_opt_sec, isConnected)} />
                 )}
               </strong>
-            </span>
+            </span>}
             <span>
-              Volta <strong className="text-app-primary">{sess?.lap ?? 0}</strong> ·{' '}
-              <strong className="text-app-secondary" title="Incidentes na sessão">
-                {sess?.incidents ?? 0}x
-              </strong>
+              Volta <strong className="text-app-primary">{sess?.lap ?? 0}</strong>
+              {showIncidents && (
+                <>
+                  {' '}·{' '}
+                  <strong className="text-app-secondary" title="Incidentes na sessão">
+                    {sess?.incidents ?? 0}x
+                  </strong>
+                </>
+              )}
             </span>
           </div>
           <NoDataHint text={deltaReason ? `Sem delta: ${deltaReason}` : null} />
@@ -420,7 +437,8 @@ export const PitWallView: React.FC<{
             <span className="panel-label flex items-center gap-1.5">
               <Flame className="w-3.5 h-3.5" style={{ color: 'var(--accent-warn)' }} /> Combustível
             </span>
-            {fuel?.auto_fuel?.enabled && (
+            <EnergyChip state={state} className="text-min 2xl:text-xs text-app-secondary" />
+            {boxNote === null && fuel?.auto_fuel?.enabled && (
               <span
                 className="px-1.5 py-0.5 rounded text-min font-bold border"
                 title="Auto-Fuel ligado: o app marca sozinho o combustível para chegar ao fim"
@@ -446,8 +464,8 @@ export const PitWallView: React.FC<{
               </div>
             </div>
             <div>
-              <div className="text-min text-app-muted" title="Voltas que o tanque ainda dá">
-                Autonomia
+              <div className="text-min text-app-muted" title={range.title}>
+                {range.label}
               </div>
               <div
                 className="text-lg 2xl:text-[1.75rem] font-bold tabular leading-tight"
@@ -456,7 +474,7 @@ export const PitWallView: React.FC<{
                 {fuelMissingReason('range', fuelCtx) ? (
                   <NoData reason={fuelMissingReason('range', fuelCtx)} />
                 ) : (
-                  fmtLaps(fuel?.laps_remaining, false)
+                  fmtLaps(range.laps, false)
                 )}
                 <span className="text-min 2xl:text-xs font-normal text-app-muted ml-0.5" title={UNITS.laps.full}>
                   {UNITS.laps.short}
@@ -510,9 +528,9 @@ export const PitWallView: React.FC<{
                 style={{
                   width: `${fuelPct}%`,
                   background:
-                    fuel?.laps_remaining !== null && fuel?.laps_remaining !== undefined && fuel.laps_remaining <= 1.5
+                    range.laps !== null && range.laps !== undefined && range.laps <= 1.5
                       ? 'var(--accent-bad)'
-                      : fuel?.laps_remaining !== null && fuel?.laps_remaining !== undefined && fuel.laps_remaining <= 3.0
+                      : range.laps !== null && range.laps !== undefined && range.laps <= 3.0
                       ? 'var(--accent-warn)'
                       : 'var(--accent-sky)',
                 }}
@@ -645,7 +663,7 @@ export const PitWallView: React.FC<{
           <SystemNoticeLine notices={state?.system_notices} className="shrink-0" />
 
           <div className="grid grid-cols-4 gap-1 2xl:gap-1.5 shrink-0">
-            {QUICK_PROMPTS.map((q) => (
+            {QUICK_PROMPTS.filter((q) => q.label !== 'Box?' || hasCap(state, 'pit.plan')).map((q) => (
               <button
                 key={q.label}
                 onClick={() => submitCommand(q.prompt)}
@@ -670,7 +688,7 @@ export const PitWallView: React.FC<{
               value={cmdText}
               onChange={(e) => setCmdText(e.target.value)}
               disabled={!isConnected}
-              placeholder={isConnected ? 'Pergunte ao Apex ou peça box...' : `Aguardando sessão do ${gameName(state)} (chat bloqueado)...`}
+              placeholder={isConnected ? (boxNote ? 'Pergunte ao Apex...' : 'Pergunte ao Apex ou peça box...') : `Aguardando sessão do ${gameName(state)} (chat bloqueado)...`}
               className="input-field flex-1 min-w-0 h-8 2xl:h-9 px-2.5 2xl:px-3 rounded-xl text-xs 2xl:text-sm disabled:cursor-not-allowed"
             />
             <button
@@ -684,6 +702,12 @@ export const PitWallView: React.FC<{
           </form>
         </section>
 
+        {boxNote !== null ? (
+          <section data-pit-in-game className="panel-card p-2 2xl:p-3 flex flex-col gap-1 shrink-0">
+            <span className="panel-label">Box</span>
+            <span className="text-min 2xl:text-xs text-app-muted">{boxNote}</span>
+          </section>
+        ) : (
         <section className="panel-card p-2 2xl:p-3 flex flex-col gap-1.5 2xl:gap-2 shrink-0">
           <div className="flex items-center justify-between gap-2 text-min 2xl:text-xs">
             <span className="panel-label shrink-0">Box e chat rápido</span>
@@ -739,6 +763,7 @@ export const PitWallView: React.FC<{
             ))}
           </div>
         </section>
+        )}
 
         <section className="panel-card p-2 px-2.5 2xl:p-2.5 2xl:px-3 flex flex-col gap-1 shrink-0">
           <span className="panel-label">Direção de Prova</span>
@@ -793,6 +818,7 @@ export const PitWallView: React.FC<{
               <StandingsTable
                 rows={rightTab === 'relative' ? state?.relative ?? [] : state?.standings ?? []}
                 mode={rightTab}
+                game={state}
                 compact
                 theme={theme}
               />
@@ -865,7 +891,7 @@ export const PitWallView: React.FC<{
                 </div>
                 <Wind className="w-3.5 h-3.5 text-app-muted shrink-0" />
               </div>
-              <div className="panel-inset px-2.5 py-1.5">
+              {showRating && showIncidents && <div className="panel-inset px-2.5 py-1.5">
                 <div
                   className="text-min text-app-muted"
                   title="Força do grid (iRating médio dos pilotos) e os seus incidentes"
@@ -875,12 +901,12 @@ export const PitWallView: React.FC<{
                 <div className="text-sm font-bold tabular text-app-primary truncate">
                   {sess?.sof_k || '--'} · {sess?.incidents ?? 0}x
                 </div>
-              </div>
+              </div>}
             </div>
 
             <div className="pt-1 border-t border-app flex items-center justify-between text-xs tabular">
               <span className="text-app-muted truncate">{weather?.wetness ?? '--'}</span>
-              <span
+              {showRating && <span
                 className="font-bold shrink-0"
                 title="Variação estimada do seu iRating nesta corrida"
                 style={{
@@ -895,7 +921,7 @@ export const PitWallView: React.FC<{
                 {sess?.player_irating_delta !== null && sess?.player_irating_delta !== undefined
                   ? `${sess.player_irating_delta >= 0 ? '+' : ''}${sess.player_irating_delta} iR`
                   : '-- iR'}
-              </span>
+              </span>}
             </div>
 
             {(timing?.recent_laps ?? []).length > 0 && (

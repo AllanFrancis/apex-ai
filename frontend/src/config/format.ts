@@ -76,6 +76,23 @@ export const ENVIRONMENT_FILTERS: Array<[string, string]> = [
   ['offline', 'Offline'],
 ];
 
+/** No jogo sem sessão oficial, os dois filtros de online são um só. */
+const ENVIRONMENT_FILTERS_NO_OFFICIAL: Array<[string, string]> = [
+  ['all', 'Todas'],
+  ['online', 'Online'],
+  ['offline', 'Offline'],
+];
+
+export function environmentFilters(state: GameState): Array<[string, string]> {
+  return hasCap(state, 'official_sessions') ? ENVIRONMENT_FILTERS : ENVIRONMENT_FILTERS_NO_OFFICIAL;
+}
+
+/** Filtro que não existe no jogo ativo vale "Todas". */
+export function matchesEnvironment(env: string, filter: string, state: GameState): boolean {
+  if (filter === 'all' || !environmentFilters(state).some(([id]) => id === filter)) return true;
+  return filter === 'online' ? env.startsWith('online') : env === filter;
+}
+
 /** Rodas como a SDK as chama na programação do box ("LF, RR"), traduzidas pela tela. */
 export const SDK_WHEELS: Record<string, TireCornerKey> = { LF: 'fl', RF: 'fr', LR: 'rl', RR: 'rr' };
 
@@ -94,6 +111,50 @@ export const REASON_NO_LAP_LIMIT = 'sessão sem limite de voltas';
 /** interface/jogo-ativo-na-tela: nome do jogo ativo; antes do primeiro quadro, o iRacing. */
 export function gameName(state: { game_name?: string } | null | undefined): string {
   return state?.game_name || 'iRacing';
+}
+
+type GameState =
+  | { game_name?: string; capabilities?: string[]; energy?: { level_pct: number; laps_remaining: number | null } | null }
+  | null
+  | undefined;
+
+/** O que só o outro jogo tem; antes do primeiro quadro, ou em quadro sem a lista, vale o iRacing. */
+const NOT_IRACING = ['virtual_energy', 'live_tires', 'fcy', 'track_limits', 'driver_swap', 'damage'];
+
+/** interface/so-mostra-o-que-o-jogo-tem: o jogo ativo tem este recurso? A tabela é a de `src/telemetry/game.py`. */
+export function hasCap(state: GameState, capability: string): boolean {
+  const caps = state?.capabilities;
+  return Array.isArray(caps) ? caps.includes(capability) : !NOT_IRACING.includes(capability);
+}
+
+/** Linha no lugar dos botões de box, no jogo que não os aceita; `null` quando há botões. */
+export function pitInGameNote(state: GameState): string | null {
+  if (hasCap(state, 'pit.commands')) return null;
+  return `No ${gameName(state)} o box se marca no próprio jogo; o engenheiro só aconselha.`;
+}
+
+/** interface/energia-e-pneus-ao-vivo: "62% · 7,4 v"; `null` no carro sem energia virtual. */
+export function energyText(state: GameState): string | null {
+  const energy = state?.energy;
+  if (!energy || !isNum(energy.level_pct)) return null;
+  const pct = fmtPercent(energy.level_pct);
+  return isNum(energy.laps_remaining) ? `${pct} · ${fmtLaps(energy.laps_remaining)}` : pct;
+}
+
+const ENERGY_LIMITS = 'Voltas que a energia ainda dá: ela acaba antes do combustível';
+
+/** Autonomia da tela: a do que acabar primeiro, combustível ou energia, e o rótulo que diz qual. */
+export function rangeView(
+  fuel: { laps_remaining: Num; range_laps?: Num; range_limit?: string } | null | undefined,
+): { laps: Num; label: string; title: string; energyTitle?: string } {
+  const byEnergy = fuel?.range_limit === 'energy';
+  return {
+    laps: fuel?.range_laps ?? fuel?.laps_remaining,
+    label: byEnergy ? 'Aut. energia' : 'Autonomia',
+    title: byEnergy ? ENERGY_LIMITS : 'Voltas que o tanque ainda dá',
+    // Para o bloco que não tinha dica: só explica quando é a energia que limita
+    energyTitle: byEnergy ? ENERGY_LIMITS : undefined,
+  };
 }
 
 export const pitNoSim = (game: string = gameName(null)): string => `Sem simulador conectado: entre numa sessão do ${game}`;
@@ -268,8 +329,9 @@ export function fmtLapClock(sec: Num): string {
   return `${mins}:${rem.toFixed(2).padStart(5, '0')}`;
 }
 
-export function environmentLabel(env: string | null | undefined): string {
+export function environmentLabel(env: string | null | undefined, state: GameState = null): string {
   const key = String(env || '');
+  if (key.startsWith('online') && !hasCap(state, 'official_sessions')) return 'Online';
   return ENVIRONMENT_LABELS[key] ?? key.replace(/_/g, ' ');
 }
 
@@ -291,6 +353,7 @@ export interface TireWearView {
 export const WEAR_TITLE_ESTIMATED =
   'Estimativa pelas voltas e pelo ritmo do stint: o iRacing só mede o desgaste quando o carro para no box.';
 export const WEAR_TITLE_MEASURED = 'Última leitura medida no box; o iRacing não atualiza o desgaste na pista.';
+export const WEAR_TITLE_LIVE = 'Borracha que resta, medida na pista.';
 export const WEAR_TITLE_MISSING = 'Sem leitura ainda: aparece depois de uma volta ou de uma parada no box.';
 
 /**
@@ -298,7 +361,7 @@ export const WEAR_TITLE_MISSING = 'Sem leitura ainda: aparece depois de uma volt
  * a escolha entre leitura do box e estimativa é feita no Python (`display_tire_wear`).
  */
 export function tireWearView(
-  corner: { wear_pct?: number | null; wear_estimated?: boolean } | null | undefined,
+  corner: { wear_pct?: number | null; wear_estimated?: boolean; live?: boolean } | null | undefined,
 ): TireWearView {
   const pct = isNum(corner?.wear_pct) ? Math.round(corner!.wear_pct as number) : null;
   if (pct === null) {
@@ -308,7 +371,37 @@ export function tireWearView(
   const base = fmtPercent(pct);
   return estimated
     ? { pct, estimated, text: `~${base} est.`, short: `~${base}`, title: WEAR_TITLE_ESTIMATED }
-    : { pct, estimated, text: base, short: base, title: WEAR_TITLE_MEASURED };
+    : { pct, estimated, text: base, short: base, title: corner?.live ? WEAR_TITLE_LIVE : WEAR_TITLE_MEASURED };
+}
+
+/**
+ * interface/energia-e-pneus-ao-vivo: o que a célula da roda mostra. Com leitura na pista, composto e temperatura
+ * de agora; sem ela, pressão fria e temperatura da última parada.
+ */
+export function tireView(
+  corner:
+    | { cold_pressure_bar: Num; last_pit_temp_c: Num; live?: boolean; live_temp_c?: Num; compound?: string | null }
+    | null
+    | undefined,
+  carCompound: string,
+): { isWet: boolean; main: string; unit: string; temp: string; tempTitle: string } {
+  if (corner?.live) {
+    const code = corner.compound || carCompound;
+    return {
+      isWet: code === 'W',
+      main: compoundLabel(code).full,
+      unit: '',
+      temp: fmtTemp(corner.live_temp_c),
+      tempTitle: 'Temperatura do pneu na pista',
+    };
+  }
+  return {
+    isWet: carCompound === 'W',
+    main: fmtPressure(corner?.cold_pressure_bar, false),
+    unit: UNITS.pressure.short,
+    temp: fmtTemp(corner?.last_pit_temp_c),
+    tempTitle: 'Temperatura na última parada no box',
+  };
 }
 
 export type FuelField = 'range' | 'margin' | 'avg';

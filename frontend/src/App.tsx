@@ -435,7 +435,7 @@ export function App() {
                 navSeq={navSeq}
               />
             )}
-            {activeTab === 'telemetry' && <TelemetryView theme={theme} />}
+            {activeTab === 'telemetry' && <TelemetryView theme={theme} state={state} />}
             {activeTab === 'overlays' && (
               <OverlaysObsView state={state} onPatchSettings={patchSettings} />
             )}

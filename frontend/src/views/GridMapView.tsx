@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import type { FastSubscriber } from '../hooks/useApexBridge';
 import type { ApexState, ThemeMode } from '../types/telemetry';
 import { StandingsTable } from '../components/StandingsTable';
+import { hasCap } from '../config/format';
 import { TrackMapCanvas } from '../components/TrackMapCanvas';
 
 export const GridMapView: React.FC<{
@@ -20,6 +21,11 @@ export const GridMapView: React.FC<{
   }, [requestedSubView, navSeq]);
   const proj = state?.pit.exit_projection;
   const sess = state?.session;
+  // interface/so-mostra-o-que-o-jogo-tem
+  const gridStrength = hasCap(state, 'rating') ? ` · Força do grid ${sess?.sof_k}` : '';
+  const incidents = hasCap(state, 'incidents')
+    ? ` · Incidentes ${sess?.incidents}${sess?.incident_limit ? `/${sess.incident_limit}` : ''}x`
+    : '';
 
   return (
     <div className="min-h-full lg:h-full grid grid-cols-1 lg:grid-cols-12 gap-3.5 min-w-0">
@@ -31,9 +37,7 @@ export const GridMapView: React.FC<{
             </h2>
             <p className="text-[0.71875rem] text-app-muted tabular">
               {sess?.connected
-                ? `${sess.track_name} · ${sess.total_cars} carros · Força do grid ${sess.sof_k} · Incidentes ${sess.incidents}${
-                    sess.incident_limit ? `/${sess.incident_limit}` : ''
-                  }x`
+                ? `${sess.track_name} · ${sess.total_cars} carros${gridStrength}${incidents}`
                 : 'Aguardando sessão ativa'}
             </p>
           </div>
@@ -64,7 +68,7 @@ export const GridMapView: React.FC<{
         </div>
 
         <div key={mode} className="flex-1 min-h-0 animate-view-enter">
-          <StandingsTable
+          <StandingsTable game={state}
             rows={mode === 'standings' ? state?.standings ?? [] : state?.relative ?? []}
             mode={mode}
             theme={theme}

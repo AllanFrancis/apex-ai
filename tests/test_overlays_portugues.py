@@ -395,7 +395,7 @@ def test_barra_do_box_avisa_que_o_limite_e_suposto(qt: Any, monkeypatch: pytest.
     # o excesso continua a contar do limite suposto: 62 nao passa, 62,1 passa
     assert ovt.pit_limit(None) == (60.0, True) and ovt.pit_limit(0.0) == (60.0, True) and ovt.pit_limit(80.0) == (80.0, False)
     page = _OVERLAY_RENDERERS["pit_lane"]("", "/assets")
-    assert "ovPitLimitText(limRaw)" in page and "ovPitLimitFooter(limRaw)" in page and "const over = s > lim + 2;" in page
+    assert "ovPitLimitText(limRaw)" in page and "ovPitLimitFooter(limRaw)" in page and "const over = hasLim && s > lim + 2;" in page
     assert "|| 60" not in page
 
 

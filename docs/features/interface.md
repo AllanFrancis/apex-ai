@@ -89,6 +89,8 @@
 - **jogo-ativo-na-tela** — O quadro `state` leva no topo `game`, `game_name` e `capabilities`, também desconectado; a barra do topo mostra o jogo numa etiqueta, também na espera, e todo texto de espera ou de falta de simulador (React, ponte, interface antiga e painel de texto) diz o nome do jogo ativo. (SPEC-20270101-1841)
 - **configuracoes-por-jogo** — A tela de Configurações tem um seletor com Geral, iRacing e Le Mans Ultimate; o grupo do jogo ativo vem aberto e marcado "em uso" (suposto), e cada grupo mostra só as abas que têm conteúdo nele: as regras de alerta e o box são do jogo, o box só onde há comando de box, e o nível de falação é geral. O grupo Geral traz a escolha do jogo (automático ou fixo) quando há mais de um jogo com leitor (suposto). `GET /api/settings?game=` lê e `_game` no `PATCH` grava o grupo de um jogo, no mesmo contrato plano; sem eles vale o jogo ativo; jogo desconhecido e combustível automático em jogo sem comando de box são recusados com 400 sem gravar nada. Editar o grupo de um jogo que não é o ativo grava só no arquivo. (SPEC-20270101-1856)
 - **troca-de-jogo-troca-configuracoes** — Na troca de jogo, a visão do jogo que sai é guardada, a do que entra é montada e passam a valer na hora, sem reabrir, as regras e os limites de alerta, o coach, o combustível automático, os atalhos do teclado e os overlays dele. (SPEC-20270101-1856)
+- **so-mostra-o-que-o-jogo-tem** — As telas React e a interface antiga escondem, pelo mesmo `capabilities` do quadro de estado, o que o jogo ativo não tem: licença, iRating, força do grid, ganho de iRating, país, incidentes, guincho, bandeira de reparo, delta ótimo, botões e resumo do box, botões de chat e reparos. Onde havia botões de box no Pit Wall e no painel do celular, uma linha diz que no jogo ativo o box se marca no próprio jogo (suposto). Na Telemetria, os filtros "Oficial" e "Não oficial" viram um só, "Online", no jogo sem sessão oficial (SPEC-20270101-1930)
+- **energia-e-pneus-ao-vivo** — Pit Wall, Modo Foco, painel do celular e All-in-One mostram a energia virtual (porcentagem e voltas) junto do combustível quando o carro a usa, e cada roda com composto, temperatura e desgaste da pista no jogo que os informa, sem marca de estimativa nem "na última parada" (SPEC-20270101-1930)
 
 ## Decisões arquiteturais ativas
 
@@ -143,6 +145,7 @@
 - **detalhes-um-por-vez** — na tela React "Detalhes" é um botão com `aria-expanded` e só um bloco fica aberto, para a lista rolável de 21 rem não dobrar de altura; o "Ouvir" fala o que está digitado, antes de gravar, e só mostra texto quando falha (SPEC-20270101-1650)
 - **antiga-confere-ao-concluir** — na interface antiga "Concluir" da tabela passa a lista por `slang_problem` e mostra o motivo sem fechar; a lista só viaja em "Salvar e Aplicar", pelo retrato, e configuração sem `engineer_slang` vira lista vazia que só é enviada se o usuário adicionar algo (SPEC-20270101-1650)
 - **ouvir-de-giria-na-antiga** — o "Ouvir" de gíria existe nas duas interfaces; o dos alertas continua só na React, como em ouvir-na-interface-antiga (SPEC-20270101-1650)
+- **laps-remaining-so-do-tanque** — a ponte manda laps_remaining só do combustível e a autonomia que limita em range_laps e range_limit, porque o processo dos overlays refaz a conta com os dois (SPEC-20270101-1930)
 
 ## Gotchas
 
@@ -200,6 +203,7 @@
 - **frase-de-voz-ocupada-repetida** — o texto do 409 de `/api/slang/example` está repetido em `VOICE_BUSY_TEXT` de `slang_dialog.py`, sem constante comum (SPEC-20270101-1650)
 - **escrita-fora-da-fila** — a gravação em disco tem de ficar fora de _settings_apply_lock; segurar a fila durante ela faz uma gravação lenta travar todas as outras (SPEC-20270101-1856)
 - **patch-responde-settings** — PATCH /api/settings responde {ok, settings}, e GET /api/settings responde a configuração direto; quem lê os dois do mesmo jeito acusa falha no que gravou (SPEC-20270101-1856)
+- **conta-de-litros-nao-ve-energia** — can_finish_without_pit e fuel_to_add_l só olham o tanque; quem os mostrar no LMU confere range_limit antes de dizer que dá até o fim (SPEC-20270101-1930)
 
 ## Alternativas consideradas e rejeitadas
 

@@ -40,6 +40,7 @@ GAMES: dict[str, GameProfile] = {
             "pit.speed_limit",
             "pit.repair_time",
             "rating",  # iRating, ganho de iRating, licenca e SOF
+            "country",  # pais do piloto, para a bandeira
             "incidents",
             "towing",
             "repair_flag",

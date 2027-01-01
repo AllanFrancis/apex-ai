@@ -252,7 +252,7 @@ def test_telemetria_fala_portugues_e_filtra_os_tres_ambientes() -> None:
     assert [f[0] for f in filters] == ["all", "online_official", "online_unofficial", "offline"]
     assert dict(map(tuple, filters))["online_unofficial"] == "Não oficial"
     view = _source("views/TelemetryView.tsx")
-    assert "ENVIRONMENT_FILTERS.map(" in view and "environmentLabel(s.environment)" in view
+    assert "environmentFilters(state)" in view and "environmentLabel(s.environment, state)" in view
     assert "s.environment.replace(" not in view
     for old in (">PB ", "KPIs", "σ", ">P:<", ">R:<", " ms)", "Ganho Est.", "Ganho Pot.", ">C{c.corner_id"):
         assert old not in view, old
@@ -383,8 +383,8 @@ def test_telas_usam_a_mesma_funcao_para_a_mesma_grandeza() -> None:
             "views/PitWallView.tsx", "views/FocusModeView.tsx", "views/AllInOneDashboardView.tsx",
         ),
         "{TRACK_AIR_LABEL}": ("views/PitWallView.tsx", "views/FocusModeView.tsx", "views/AllInOneDashboardView.tsx"),
-        "fmtPressure(": ("views/PitWallView.tsx", "views/CompanionDashView.tsx", "views/AllInOneDashboardView.tsx"),
-        "{UNITS.pressure.short}": ("views/PitWallView.tsx", "views/CompanionDashView.tsx", "views/AllInOneDashboardView.tsx"),
+        # a pressao, com a unidade, sai de `tireView` (interface/energia-e-pneus-ao-vivo)
+        "tireView(corner, ": ("views/PitWallView.tsx", "views/CompanionDashView.tsx", "views/AllInOneDashboardView.tsx"),
         "fmtLapsSigned(fuel?.margin_laps)": TIRE_SCREENS,
         "fmtDelta(": ("views/PitWallView.tsx", "views/CompanionDashView.tsx", "views/AllInOneDashboardView.tsx"),
     }

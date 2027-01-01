@@ -27,10 +27,11 @@ from PySide6.QtWidgets import (
 from src.diagnostics.crash_reporter import CrashReport, GlobalCrashManager
 from src.diagnostics.gc_guard import QtMainThreadGCGuard
 from src.input.ptt import format_ptt_binding
+from src.obs import overlay_text as ovt
 from src.rules.engine import RulesEngine
 from src.telemetry.game import game_name
 from src.telemetry.irating_calc import format_irating_k
-from src.telemetry.state import RaceState, display_fuel_margin_laps, format_lap_time, fuel_lasts_to_finish
+from src.telemetry.state import RaceState, TireCornerState, display_fuel_margin_laps, display_range, format_lap_time, range_lasts_to_finish
 from src.ui.desktop.analytics_dialog import PostRaceAnalyticsDialog
 from src.ui.desktop.assets import load_app_fonts
 from src.ui.desktop.bo2_widgets import Bo2InputsWidget, Bo2RelativeWidget, Bo2StandingsWidget
@@ -161,9 +162,12 @@ class PitWallWindow(QMainWindow):
         self._fuel_samples: deque[float] = deque(maxlen=6)
         self._last_lap_for_fuel = -1
         self._tiles: dict[str, TactileTileButton] = {}
+        self._tile_actions: dict[str, str] = {}
         self._ui_cache: dict[str, object] = {}
         self._panel_headers: list[QLabel] = []
         self._quick_buttons: list[QPushButton] = []
+        self._pit_buttons: list[QPushButton] = []
+        self._chat_buttons: list[QPushButton] = []
         self._diag_rows: list[DiagBarRow] = []
         self._small_k_labels: list[QLabel] = []
         self._sector_pills: list[tuple[QFrame, QLabel, QLabel, str]] = []
@@ -488,6 +492,7 @@ class PitWallWindow(QMainWindow):
         lay.addWidget(p_car, 37)
 
         p_tires, t_lay = self._make_panel("PNEUS (PRESSÃO FRIA / ÚLTIMO BOX)")
+        self._lbl_tires_title = self._panel_headers[-1]
         t_grid = QGridLayout()
         t_grid.setSpacing(8)
         self._tire_fl = TireCornerWidget("FL")
@@ -588,7 +593,8 @@ class PitWallWindow(QMainWindow):
 
         for idx, (tid, title, icon, mark, sub, is_danger, action) in enumerate(tiles_spec):
             btn = TactileTileButton(title=title, icon_name=icon, corner_mark=mark, subtitle=sub, danger=is_danger)
-            btn.clicked.connect(lambda _checked=False, act=action: self._dispatch_async(act))
+            self._tile_actions[tid] = action
+            btn.clicked.connect(lambda _checked=False, t=tid: self._dispatch_async(self._tile_actions[t]))
             self._tiles[tid] = btn
             grid.addWidget(btn, idx // 3, idx % 3)
 
@@ -610,6 +616,7 @@ class PitWallWindow(QMainWindow):
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _c=False, a=cmd: self._dispatch_async(a))
             self._quick_buttons.append(b)
+            self._pit_buttons.append(b)
             pit_row.addWidget(b)
         cmd_lay.addLayout(pit_row)
 
@@ -628,6 +635,7 @@ class PitWallWindow(QMainWindow):
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _c=False, a=cmd: self._dispatch_async(a))
             self._quick_buttons.append(b)
+            self._chat_buttons.append(b)
             chat_row.addWidget(b)
         cmd_lay.addLayout(chat_row)
 
@@ -804,9 +812,13 @@ class PitWallWindow(QMainWindow):
 
         f_right = QVBoxLayout()
         f_right.setSpacing(4)
-        f_right.addWidget(self._small_k("AUTONOMIA:"))
+        self._lbl_fuel_range_k = self._small_k("AUTONOMIA:")
+        f_right.addWidget(self._lbl_fuel_range_k)
         self._lbl_fuel_laps = QLabel("-- VOLTAS")
         f_right.addWidget(self._lbl_fuel_laps)
+        self._lbl_energy = self._small_k("")
+        self._lbl_energy.setVisible(False)
+        f_right.addWidget(self._lbl_energy)
         self._fuel_chart = FuelLineChartWidget()
         f_right.addWidget(self._fuel_chart, 1)
         f_top.addLayout(f_right, 56)
@@ -1292,6 +1304,43 @@ class PitWallWindow(QMainWindow):
         self._ed_cmd.clear()
         self._dispatch_async(txt)
 
+    def _show_only_what_game_has(self, state: RaceState) -> None:
+        """interface/so-mostra-o-que-o-jogo-tem: mostra os controles do jogo ativo e esconde os do outro."""
+        if self._ui_cache.get("game") == state.game:
+            return
+        self._ui_cache["game"] = state.game
+        for button in self._pit_buttons:
+            button.setVisible(state.supports("pit.commands"))
+        for button in self._chat_buttons:
+            button.setVisible(state.supports("pit.chat"))
+        for tid in ("motor", "box"):
+            self._tiles[tid].setVisible(state.supports("pit.commands"))
+        for row in (self._d_rep_req, self._d_rep_opt):
+            row.setVisible(state.supports("pit.repair_time"))
+        has_inc, has_rating = state.supports("incidents"), state.supports("rating")
+        self._tiles["danos"].set_title("DANOS / INC." if has_inc else "DANOS")
+        self._tile_actions["danos"] = f"Quantos {'incidentes e ' if has_inc else ''}danos eu tenho agora?"
+        self._tiles["rivais"].set_title("RIVAIS / iR" if has_rating else "RIVAIS")
+        self._tile_actions["rivais"] = (
+            f"Qual o gap para os carros da frente e de trás{' e minha projeção de iRating' if has_rating else ''}?"
+        )
+        live = state.supports("live_tires")
+        self._lbl_tires_title.setText("PNEUS (NA PISTA)" if live else "PNEUS (PRESSÃO FRIA / ÚLTIMO BOX)")
+
+    @staticmethod
+    def _set_tire(widget: TireCornerWidget, corner: TireCornerState, state: RaceState, stint_laps: int) -> None:
+        if state.supports("live_tires"):
+            compound = corner.compound or state.tires.compound_label
+            widget.set_tire(corner.live_temp_c, None, corner.live_wear_pct, compound, stint_laps, live=True)
+        else:
+            widget.set_tire(
+                corner.last_pit_temp_c,
+                corner.cold_pressure_bar,
+                corner.last_pit_wear_pct,
+                state.tires.compound_label,
+                stint_laps,
+            )
+
     def _dispatch_async(self, command: str) -> None:
         if not self.app.latest_state.connected:
             return
@@ -1380,9 +1429,10 @@ class PitWallWindow(QMainWindow):
                 if state.session_laps_remain is not None
                 else state.timing.current_lap
             )
-            sof_tag = f"  ·  SOF {format_irating_k(state.sof)}" if state.sof > 0 else ""
+            has_rating = state.supports("rating")
+            sof_tag = f"  ·  SOF {format_irating_k(state.sof)}" if has_rating and state.sof > 0 else ""
             ir_tag = ""
-            if state.player_irating_delta is not None:
+            if has_rating and state.player_irating_delta is not None:
                 sign = "+" if state.player_irating_delta >= 0 else ""
                 ir_tag = f" ({sign}{state.player_irating_delta} iR)"
             self._lbl_top_left.setText(
@@ -1426,8 +1476,9 @@ class PitWallWindow(QMainWindow):
                 else f"background: #1c2430; color: #8b99ab; border: 1px solid #2e3b4c; border-radius: 6px; padding: {px(5)}px {px(9)}px; font-size: {px(10.5)}px; font-weight: 700;"
             )
 
+        self._show_only_what_game_has(state)
         flags = set(state.active_flags)
-        laps_rem = state.fuel.laps_remaining
+        laps_rem, laps_limit = display_range(state)
         pit_win = (
             f"JANELA DE PIT: VOLTAS {state.timing.current_lap + max(1, int(laps_rem - 2))}–{state.timing.current_lap + max(1, int(laps_rem))}"
             if laps_rem is not None
@@ -1436,7 +1487,7 @@ class PitWallWindow(QMainWindow):
         crit_fuel = (
             laps_rem is not None
             and laps_rem <= self.app.rules.config.low_fuel_laps_critical
-            and not fuel_lasts_to_finish(state)
+            and not range_lasts_to_finish(state)
         )
         if not is_conn:
             self._banner.set_banner(
@@ -1464,7 +1515,8 @@ class PitWallWindow(QMainWindow):
             elif "black" in flags:
                 msg = "BANDEIRA PRETA RECEBIDA · VERIFIQUE PENALIDADE"
             else:
-                msg = "COMBUSTÍVEL CRÍTICO · BOX NESTA VOLTA"
+                name = "ENERGIA VIRTUAL CRÍTICA" if laps_limit == "energy" else "COMBUSTÍVEL CRÍTICO"
+                msg = f"{name} · BOX NESTA VOLTA"
             self._banner.set_banner("red", msg, pit_win)
         elif flags & {"yellow", "yellow_waving", "caution", "caution_waving"}:
             self._banner.set_banner("yellow", "BANDEIRA AMARELA · ATENÇÃO NA PISTA · REDUZA RISCO", pit_win)
@@ -1559,10 +1611,8 @@ class PitWallWindow(QMainWindow):
             self._lbl_car_badges.setVisible(False)
 
         t = state.tires
-        self._tire_fl.set_tire(t.fl.last_pit_temp_c, t.fl.cold_pressure_bar, t.fl.last_pit_wear_pct, t.compound_label, stint.stint_laps)
-        self._tire_fr.set_tire(t.fr.last_pit_temp_c, t.fr.cold_pressure_bar, t.fr.last_pit_wear_pct, t.compound_label, stint.stint_laps)
-        self._tire_rl.set_tire(t.rl.last_pit_temp_c, t.rl.cold_pressure_bar, t.rl.last_pit_wear_pct, t.compound_label, stint.stint_laps)
-        self._tire_rr.set_tire(t.rr.last_pit_temp_c, t.rr.cold_pressure_bar, t.rr.last_pit_wear_pct, t.compound_label, stint.stint_laps)
+        for widget, corner in ((self._tire_fl, t.fl), (self._tire_fr, t.fr), (self._tire_rl, t.rl), (self._tire_rr, t.rr)):
+            self._set_tire(widget, corner, state, stint.stint_laps)
 
         self._lbl_last_lap.setText(format_lap_time(state.timing.last_lap_time_sec))
         self._lbl_best_lap.setText(format_lap_time(state.timing.best_lap_time_sec))
@@ -1676,7 +1726,7 @@ class PitWallWindow(QMainWindow):
                 self._lbl_player_pos.setText(f"P{state.player_position}  VOCÊ (P{state.player_position}/{state.total_cars})")
             else:
                 self._lbl_player_pos.setText(f"VOCÊ  ·  {state.session_type.upper()}")
-            self._lbl_player_car.setText(f"{state.car_name.upper()}  ·  INC: {inc}x")
+            self._lbl_player_car.setText(f"{state.car_name.upper()}  ·  INC: {inc}x" if state.supports("incidents") else state.car_name.upper())
 
             if state.rival_behind:
                 rb = state.rival_behind
@@ -1711,7 +1761,13 @@ class PitWallWindow(QMainWindow):
 
         if is_conn:
             self._lbl_fuel_l.setText(f"{state.fuel.level_l:.1f} L")
-            self._lbl_fuel_laps.setText(f"{laps_rem:.1f} VOLTAS" if laps_rem is not None else "-- VOLTAS")
+            range_laps, range_limit = display_range(state)
+            self._lbl_fuel_range_k.setText("AUT. ENERGIA:" if range_limit == "energy" else "AUTONOMIA:")
+            self._lbl_fuel_laps.setText(f"{range_laps:.1f} VOLTAS" if range_laps is not None else "-- VOLTAS")
+            energy = state.energy
+            self._lbl_energy.setVisible(energy is not None)
+            if energy is not None:
+                self._lbl_energy.setText(ovt.energy_text(energy.level_pct, energy.laps_remaining))
             self._lbl_fuel_avg.setText(f"{state.fuel.avg_per_lap_l:.2f} L/V" if state.fuel.avg_per_lap_l else "-- L/V")
 
             m_txt, m_col = fuel_margin_label(state)
@@ -1727,6 +1783,7 @@ class PitWallWindow(QMainWindow):
         else:
             self._lbl_fuel_l.setText("-- L")
             self._lbl_fuel_laps.setText("-- VOLTAS")
+            self._lbl_energy.setVisible(False)
             self._lbl_fuel_avg.setText("-- L/V")
             self._lbl_fuel_margin.setText("AGUARDANDO")
             if self._ui_cache.get("fuel_m_col") != _FUEL_MARGIN_NEUTRAL:

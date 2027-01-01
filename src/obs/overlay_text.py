@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from src.telemetry.game import IRACING, game_profile
 from src.vocabulary import (
     DIGITS,
     NO_DATA,
@@ -132,6 +133,8 @@ LABELS: dict[str, str] = {
     "limit_assumed": "suposto: pista não informou",
     "tank": "TANQUE",
     "range": "AUTONOMIA",
+    "range_energy": "AUT. ENERGIA",
+    "energy": "ENERGIA",
     "margin": "MARGEM",
     "critical": "CRÍTICO",
     "box_fuel": "BOX:",
@@ -331,6 +334,19 @@ def box_fuel_text(liters: float | None) -> str:
     return f"{LABELS['box_fuel']} {format_liters_signed(liters)}"
 
 
+def range_label(limit: str | None) -> str:
+    """Rotulo da autonomia: no carro em que a energia acaba antes do combustivel, ele diz isso."""
+    return LABELS["range_energy"] if limit == "energy" else LABELS["range"]
+
+
+def energy_text(level_pct: float | None, laps: float | None) -> str:
+    """"ENERGIA 62% · 7,4 v"; sem media de gasto ainda, "ENERGIA 62%"; carro sem energia virtual, vazio."""
+    if level_pct is None:
+        return ""
+    base = f"{LABELS['energy']} {format_percent(level_pct)}"
+    return base if laps is None else f"{base} · {format_laps(laps)}"
+
+
 def fuel_avg_text(avg_l: float | None) -> str:
     """Media de consumo: "2,85 L por volta"; sem media, "-- (complete uma volta)"."""
     text = format_fuel_per_lap(avg_l if avg_l and avg_l > 0 else None)
@@ -388,6 +404,12 @@ def wear_tone(wear_pct: float | None) -> str:
     return "warn" if wear_pct >= 35 else "bad"
 
 
+def live_tire_text(compound: str | None, temp_c: float | None) -> str:
+    """Composto e temperatura da roda na pista: "Médio · 88°C" (overlays/cartao-pneus-mostra-pneu)."""
+    name = TIRE_COMPOUNDS[compound]["full"] if compound in TIRE_COMPOUNDS else NO_DATA
+    return f"{name} · {with_unit(format_number(temp_c, 0), '°C', '')}"
+
+
 def pit_tires_text(summary: str) -> str:
     """Pneus marcados no box, em maiusculas; roda avulsa da SDK ("LF, RR") vira "DE, TD"."""
     text = summary
@@ -418,6 +440,8 @@ def js_tables() -> dict[str, Any]:
         "units": {key: unit["short"] for key, unit in UNITS.items()},
         "corners": {key: corner["short"] for key, corner in TIRE_CORNERS.items()},
         "compounds": {key: compound["short"] for key, compound in TIRE_COMPOUNDS.items()},
+        "default_caps": sorted(game_profile(IRACING).capabilities),
+        "compound_names": {key: compound["full"] for key, compound in TIRE_COMPOUNDS.items()},
         "sessions": SESSION_LABELS,
         "radar_marks": RADAR_MARKS,
         "gap_close": GAP_CLOSE_SEC,
@@ -434,6 +458,8 @@ def shared_js() -> str:
 
 _SHARED_JS = r"""
 const ovT = (key) => OV.labels[key];
+// overlays/so-mostra-o-que-o-jogo-tem: o quadro diz o que o jogo tem; quadro sem a lista e do iRacing
+const ovHas = (st, cap) => (Array.isArray(st.caps) ? st.caps : OV.default_caps).includes(cap);
 const ovColor = (tone) => OV.colors[tone] || OV.colors.neutral;
 function ovIsNum(v) { return typeof v === 'number' && Number.isFinite(v); }
 function ovNum(v, digits) {
@@ -512,6 +538,12 @@ function ovBoxFuel(liters) {
   if (!ovIsNum(liters) || liters <= 0.05) return ovT('box_no_fuel');
   return ovT('box_fuel') + ' ' + ovUnit(ovSigned(liters, OV.digits.liters), OV.units.liters);
 }
+function ovRangeLabel(limit) { return limit === 'energy' ? ovT('range_energy') : ovT('range'); }
+function ovEnergy(pct, laps) {
+  if (!ovIsNum(pct)) return '';
+  const base = ovT('energy') + ' ' + ovUnit(ovNum(pct, OV.digits.percent), OV.units.percent, '');
+  return ovIsNum(laps) ? base + ' · ' + ovRange(laps) : base;
+}
 function ovFuelAvg(avg) {
   const text = ovUnit(ovNum((ovIsNum(avg) && avg > 0) ? avg : null, OV.digits.fuel_per_lap), OV.units.liters);
   return text === OV.no_data ? OV.no_data + ' (' + ovT('no_average') + ')' : text + ' ' + ovT('per_lap');
@@ -535,6 +567,9 @@ function ovWearTone(pct) {
   if (!ovIsNum(pct)) return 'neutral';
   if (pct >= 65) return 'ok';
   return pct >= 35 ? 'warn' : 'bad';
+}
+function ovLiveTire(compound, temp) {
+  return (OV.compound_names[compound] || OV.no_data) + ' · ' + ovUnit(ovNum(temp, 0), '°C', '');
 }
 function ovTank(l) { return ovUnit(ovNum(l, OV.digits.liters), OV.units.liters); }
 function ovRange(v) { return ovUnit(ovNum(v, OV.digits.laps), OV.units.laps); }

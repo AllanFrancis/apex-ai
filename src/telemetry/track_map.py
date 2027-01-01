@@ -203,6 +203,31 @@ def build_interlagos_preset() -> list[tuple[float, float]]:
     return _preset_points(ctrl)
 
 
+def build_le_mans_preset() -> list[tuple[float, float]]:
+    """Tracado estilizado de Le Mans (200 pontos), so para a previa do Le Mans Ultimate.
+
+    Fica fora do catalogo: nele, o iRacing passaria a mostrar este desenho antes da primeira volta.
+    """
+    ctrl = [
+        (0.30, 0.16),  # Reta dos boxes
+        (0.20, 0.14),  # Dunlop
+        (0.12, 0.20),  # Esses
+        (0.14, 0.30),  # Tertre Rouge
+        (0.24, 0.44),  # Hunaudieres, 1a chicane
+        (0.40, 0.60),  # 2a chicane
+        (0.58, 0.78),
+        (0.72, 0.88),  # Mulsanne
+        (0.80, 0.82),
+        (0.82, 0.64),  # Indianapolis
+        (0.88, 0.54),  # Arnage
+        (0.78, 0.46),
+        (0.62, 0.36),  # Curvas Porsche
+        (0.48, 0.24),
+        (0.40, 0.18),  # Ford
+    ]
+    return _preset_points(ctrl)
+
+
 _INTERLAGOS_PRESET: list[tuple[float, float]] = build_interlagos_preset()
 
 

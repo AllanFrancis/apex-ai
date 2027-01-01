@@ -791,11 +791,40 @@ def compute_fuel_strategy(state: RaceState, extra_laps_margin: float = 0.8) -> d
     }
 
 
+def display_range(state: RaceState) -> tuple[float | None, str]:
+    """Autonomia mostrada nas telas e quem a limita: `fuel` ou `energy` (overlays/energia-virtual)."""
+    fuel_laps = state.fuel.laps_remaining
+    energy_laps = state.energy.laps_remaining if state.energy is not None else None
+    if energy_laps is not None and (fuel_laps is None or energy_laps < fuel_laps):
+        return energy_laps, "energy"
+    return fuel_laps, "fuel"
+
+
+def range_lasts_to_finish(state: RaceState) -> bool:
+    """`fuel_lasts_to_finish` do que acaba primeiro: combustivel ou energia virtual."""
+    laps, limit = display_range(state)
+    if limit == "fuel":
+        return fuel_lasts_to_finish(state)
+    if laps is None or "race" not in (state.session_type or "").lower():
+        return False
+    laps_to_end = compute_fuel_strategy(state)["race_laps_remaining_est"]
+    return laps_to_end is not None and (laps_to_end <= 0.0 or laps >= laps_to_end + 0.15)
+
+
 def display_fuel_margin_laps(state: RaceState) -> float | None:
-    """Margem mostrada nas telas: em corrida, ate a bandeirada; fora dela, contra o limite de voltas da sessao."""
+    """Margem mostrada nas telas: em corrida, ate a bandeirada; fora dela, contra o limite de voltas da sessao.
+
+    No carro com energia virtual, a menor entre a do combustivel e a da energia.
+    """
+    energy_laps = state.energy.laps_remaining if state.energy is not None else None
     if "race" in (state.session_type or "").lower():
-        return compute_fuel_strategy(state)["fuel_margin_laps"]
-    laps_rem, session_laps = state.fuel.laps_remaining, state.session_laps_remain
+        strategy = compute_fuel_strategy(state)
+        margin, laps_to_end = strategy["fuel_margin_laps"], strategy["race_laps_remaining_est"]
+        if energy_laps is None or laps_to_end is None:
+            return margin
+        energy_margin = round(energy_laps - laps_to_end, 2)
+        return energy_margin if margin is None else min(margin, energy_margin)
+    laps_rem, session_laps = display_range(state)[0], state.session_laps_remain
     if laps_rem is None or session_laps is None or session_laps >= 500:
         return None
     return round(laps_rem - session_laps, 2)
@@ -821,11 +850,11 @@ def display_tire_wear(
 
 
 def fuel_margin_critical(state: RaceState) -> bool:
-    """Sem margem calculavel e com 1,5 volta ou menos no tanque: o mini overlay escreve CRÍTICO, no nativo e no OBS."""
-    laps_rem = state.fuel.laps_remaining
+    """Sem margem calculavel e com 1,5 volta ou menos de autonomia: o mini overlay escreve CRÍTICO, no nativo e no OBS."""
+    laps_rem = display_range(state)[0]
     if display_fuel_margin_laps(state) is not None or laps_rem is None or laps_rem > 1.5:
         return False
-    return not fuel_lasts_to_finish(state)
+    return not range_lasts_to_finish(state)
 
 
 def fuel_lasts_to_finish(state: RaceState) -> bool:

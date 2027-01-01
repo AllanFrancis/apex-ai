@@ -43,12 +43,12 @@ import { hexDraftToColor } from '../config/uiGuards';
 import { VoiceStatusStrip } from '../components/VoiceStatus';
 
 import { NoData } from '../components/NoData';
+import { EnergyChip } from '../components/EnergyChip';
 import {
   DEMO_MODE_LABEL,
   NO_DATA,
   TIRE_CORNERS,
   TRACK_AIR_LABEL,
-  UNITS,
   compoundLabel,
   deltaMissingReason,
   fmtBrakeBias,
@@ -65,12 +65,14 @@ import {
   fmtLiters,
   fmtLitersSigned,
   fmtPercent,
-  fmtPressure,
   fmtTemp,
   fmtTrackAir,
   fmtWind,
   fuelMissingReason,
+  hasCap,
   lapMissingReason,
+  rangeView,
+  tireView,
   tireWearView,
   gameName,
 } from '../config/format';
@@ -101,8 +103,10 @@ function windCardinal(deg: number | null | undefined): string {
 const TireMiniBox: React.FC<{
   cornerKey: TireCornerKey;
   corner: TireCorner | undefined;
-  isWet: boolean;
-}> = ({ cornerKey, corner, isWet }) => {
+  carCompound: string;
+}> = ({ cornerKey, corner, carCompound }) => {
+  // interface/energia-e-pneus-ao-vivo
+  const { isWet, main, unit, temp, tempTitle } = tireView(corner, carCompound);
   // telemetria/desgaste-num-campo-so: leitura do box ou estimativa, já decidida no Python
   const wearView = tireWearView(corner);
   const wear = wearView.pct;
@@ -142,14 +146,16 @@ const TireMiniBox: React.FC<{
         </span>
       </div>
       <div className="text-[1.02rem] font-black tabular leading-tight pl-0.5" style={{ color: 'var(--aio-text)' }}>
-        {fmtPressure(corner?.cold_pressure_bar, false)}
-        <span className="text-min font-semibold ml-0.5" style={{ color: 'var(--aio-muted)' }}>
-          {UNITS.pressure.short}
-        </span>
+        {main}
+        {unit && (
+          <span className="text-min font-semibold ml-0.5" style={{ color: 'var(--aio-muted)' }}>
+            {unit}
+          </span>
+        )}
       </div>
       <div className="flex items-center justify-between text-min font-semibold tabular pl-0.5">
-        <span style={{ color: 'var(--aio-muted)' }}>
-          {fmtTemp(corner?.last_pit_temp_c)}
+        <span style={{ color: 'var(--aio-muted)' }} title={corner?.live ? tempTitle : undefined}>
+          {temp}
         </span>
         <span
           className="w-1.5 h-1.5 rounded-full shrink-0"
@@ -438,23 +444,30 @@ export const AllInOneDashboardView: React.FC<{
 
   const fuelMax = Math.max(10, fuel?.max_capacity_l ?? 100);
   const fuelPct = fuel ? Math.max(0, Math.min(100, (fuel.level_l / fuelMax) * 100)) : 0;
-  const canFinish = fuel?.can_finish_without_pit;
+  // A conta de abastecer só olha o tanque: com a energia acabando antes do fim, "OK" enganaria
+  const energyShort = fuel?.range_limit === 'energy' && (fuel?.margin_laps ?? 0) < 0;
+  const canFinish = !energyShort && fuel?.can_finish_without_pit;
   const fuelToAdd = fuel?.fuel_to_add_l ?? null;
   const refuelStatusText =
-    canFinish === true
+    energyShort
+      ? 'ENERGIA'
+      : canFinish === true
       ? 'OK'
       : fuelToAdd !== null && fuelToAdd > 0.1
       ? fmtLitersSigned(fuelToAdd)
       : NO_DATA;
   // interface/sem-dado-com-motivo
+  const range = rangeView(fuel);
   const fuelCtx = {
     connected,
     avg: fuel?.avg_per_lap_l,
-    range: fuel?.laps_remaining,
+    range: range.laps,
     margin: fuel?.margin_laps,
   };
   const refuelStatusColor =
-    canFinish === true
+    energyShort
+      ? palette.bad
+      : canFinish === true
       ? palette.good
       : fuelToAdd !== null && fuelToAdd > 0.1
       ? fuelToAdd > fuelMax * 0.45
@@ -765,8 +778,8 @@ export const AllInOneDashboardView: React.FC<{
               </span>
             </div>
             <div className="text-min font-bold tabular" style={{ color: 'var(--aio-muted)' }}>
-              {sess?.sof && sess.sof >= 100 ? `Força do grid ${sess.sof_k} · ` : ''}
-              {sess?.incidents !== undefined
+              {hasCap(state, 'rating') && sess?.sof && sess.sof >= 100 ? `Força do grid ${sess.sof_k} · ` : ''}
+              {hasCap(state, 'incidents') && sess?.incidents !== undefined
                 ? `${sess.incidents}${sess.incident_limit ? `/${sess.incident_limit}` : ''}x`
                 : ''}
             </div>
@@ -921,7 +934,7 @@ export const AllInOneDashboardView: React.FC<{
                                 SAÍDA
                               </span>
                             )}
-                            {r.towing && (
+                            {hasCap(state, 'towing') && r.towing && (
                               <span
                                 className="px-1 rounded text-min font-bold shrink-0"
                                 style={{ background: 'var(--aio-bad)', color: '#ffffff' }}
@@ -930,7 +943,7 @@ export const AllInOneDashboardView: React.FC<{
                                 GUINCHO
                               </span>
                             )}
-                            {r.meatball && (
+                            {hasCap(state, 'repair_flag') && r.meatball && (
                               <span
                                 className="px-1 rounded text-min font-bold shrink-0"
                                 style={{ background: 'var(--aio-bad)', color: '#ffffff' }}
@@ -1129,15 +1142,15 @@ export const AllInOneDashboardView: React.FC<{
         </div>
 
         <div className="px-2 py-0.5 rounded border" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
-          <div className="text-min font-bold uppercase tracking-wider leading-none" style={{ color: 'var(--aio-muted)' }}>
-            Autonomia
+          <div className="text-min font-bold uppercase tracking-wider leading-none" style={{ color: 'var(--aio-muted)' }} title={range.energyTitle}>
+            {range.label}
           </div>
           <div
             className="text-[0.95rem] font-extrabold tabular leading-tight"
             style={{
               color:
-                fuel?.laps_remaining !== null && fuel?.laps_remaining !== undefined
-                  ? fuel.laps_remaining <= 2
+                range.laps !== null && range.laps !== undefined
+                  ? range.laps <= 2
                     ? 'var(--aio-bad)'
                     : 'var(--aio-good)'
                   : 'var(--aio-text)',
@@ -1146,7 +1159,7 @@ export const AllInOneDashboardView: React.FC<{
             {fuelMissingReason('range', fuelCtx) ? (
               <NoData reason={fuelMissingReason('range', fuelCtx)} />
             ) : (
-              <span title="voltas">{fmtLaps(fuel?.laps_remaining)}</span>
+              <span title="voltas">{fmtLaps(range.laps)}</span>
             )}
           </div>
         </div>
@@ -1286,7 +1299,7 @@ export const AllInOneDashboardView: React.FC<{
                 style={{ left: `${deltaBarPct}%`, background: deltaColor }}
               />
             </div>
-            <div className="flex items-center justify-between text-min tabular" style={{ color: 'var(--aio-muted)' }}>
+            {hasCap(state, 'delta_optimal') && <div className="flex items-center justify-between text-min tabular" style={{ color: 'var(--aio-muted)' }}>
               <span title="Diferença para a sua volta ideal (soma dos melhores setores)">Delta da ideal</span>
               <span>
                 {(liveClock.deltaOpt ?? timing?.delta_opt_sec) !== null &&
@@ -1296,7 +1309,7 @@ export const AllInOneDashboardView: React.FC<{
                   <NoData reason={deltaMissingReason(null, connected)} />
                 )}
               </span>
-            </div>
+            </div>}
           </div>
         </div>
 
@@ -1377,10 +1390,10 @@ export const AllInOneDashboardView: React.FC<{
             </span>
           </div>
           <div className="grid grid-cols-2 gap-1 flex-1">
-            <TireMiniBox cornerKey="fl" corner={tires?.fl} isWet={isWet} />
-            <TireMiniBox cornerKey="fr" corner={tires?.fr} isWet={isWet} />
-            <TireMiniBox cornerKey="rl" corner={tires?.rl} isWet={isWet} />
-            <TireMiniBox cornerKey="rr" corner={tires?.rr} isWet={isWet} />
+            <TireMiniBox cornerKey="fl" corner={tires?.fl} carCompound={tires?.compound ?? 'D'} />
+            <TireMiniBox cornerKey="fr" corner={tires?.fr} carCompound={tires?.compound ?? 'D'} />
+            <TireMiniBox cornerKey="rl" corner={tires?.rl} carCompound={tires?.compound ?? 'D'} />
+            <TireMiniBox cornerKey="rr" corner={tires?.rr} carCompound={tires?.compound ?? 'D'} />
           </div>
         </div>
 
@@ -1442,7 +1455,9 @@ export const AllInOneDashboardView: React.FC<{
                 {fullTankLaps ? ` (${fmtLapCount(fullTankLaps)})` : ''}
               </strong>
             </span>
-            {((diag?.pit_repair_left_sec ?? 0) > 0 || (diag?.pit_opt_repair_left_sec ?? 0) > 0 || sess?.active_flags?.includes('repair')) ? (
+            {!hasCap(state, 'pit.repair_time') ? (
+              <EnergyChip state={state} />
+            ) : ((diag?.pit_repair_left_sec ?? 0) > 0 || (diag?.pit_opt_repair_left_sec ?? 0) > 0 || sess?.active_flags?.includes('repair')) ? (
               <span
                 className="px-1.5 py-[1px] rounded font-extrabold flex items-center gap-1"
                 style={{

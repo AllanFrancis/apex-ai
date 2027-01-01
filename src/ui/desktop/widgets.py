@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from src.ui.desktop.assets import make_font
+from src.vocabulary import TIRE_COMPOUNDS
 
 
 class HazardBannerWidget(QWidget):
@@ -284,6 +285,7 @@ class TireCornerWidget(QWidget):
         self._life_pct: float | None = None
         self._stint_laps: int = 0
         self._compound = "D"
+        self._live = False  # leitura na pista (interface/energia-e-pneus-ao-vivo), e nao a da ultima parada
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMinimumHeight(60)
 
@@ -294,14 +296,17 @@ class TireCornerWidget(QWidget):
         life_pct: float | None,
         compound: str = "D",
         stint_laps: int = 0,
+        live: bool = False,
     ) -> None:
         if (
-            temp_c != self._temp_c
+            live != self._live
+            or temp_c != self._temp_c
             or pressure_bar != self._pressure
             or life_pct != self._life_pct
             or compound != self._compound
             or stint_laps != self._stint_laps
         ):
+            self._live = live
             self._temp_c = temp_c
             self._pressure = pressure_bar
             self._life_pct = max(0.0, min(100.0, life_pct)) if life_pct is not None else None
@@ -318,7 +323,7 @@ class TireCornerWidget(QWidget):
         if self._life_pct is not None:
             life_col = QColor("#2fd675") if self._life_pct >= 60 else (QColor("#f5b82e") if self._life_pct >= 30 else QColor("#e03c4a"))
             bar_pct = self._life_pct
-            foot_txt = f"{int(round(self._life_pct))}% (BOX)"
+            foot_txt = f"{int(round(self._life_pct))}%{'' if self._live else ' (BOX)'}"
         else:
             life_col = QColor("#56c8ff")
             bar_pct = 100.0
@@ -370,6 +375,8 @@ class TireCornerWidget(QWidget):
         p.setFont(f_sub)
         p.setPen(QColor("#92a0b3"))
         press_str = f"{self._pressure:.2f} BAR (FRIO)" if self._pressure is not None else "-- BAR"
+        if self._live:
+            press_str = TIRE_COMPOUNDS.get(self._compound, TIRE_COMPOUNDS["D"])["full"].upper()
         p.drawText(QRectF(tx, top_y + 16 * s, w - tx - 4, 14 * s), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, press_str)
 
         bar_h = max(5.0, 6.0 * s)
@@ -410,6 +417,10 @@ class TactileTileButton(QPushButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMinimumHeight(42)
+
+    def set_title(self, title: str) -> None:
+        self._title = title
+        self.update()
 
     def enterEvent(self, event) -> None:
         self._hovered = True

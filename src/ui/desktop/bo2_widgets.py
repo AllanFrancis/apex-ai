@@ -310,9 +310,11 @@ class Bo2StandingsWidget(QWidget):
         col_pos_w = round(25.0 * scale) if not narrow else 20.0
         col_chg_w = round(26.0 * scale) if not narrow else 20.0
         col_num_w = round(38.0 * scale) if not narrow else 30.0
-        col_flg_w = round(22.0 * scale) if not narrow else 18.0
+        # overlays/so-mostra-o-que-o-jogo-tem: a coluna que o jogo nao tem fecha e o espaco vai para o nome
+        has_flag, has_rating = state.supports("country"), state.supports("rating")
+        col_flg_w = (round(22.0 * scale) if not narrow else 18.0) if has_flag else 0.0
         col_logo_w = round(22.0 * scale) if not narrow else 18.0
-        col_pill_w = round(84.0 * scale) if not narrow else 68.0
+        col_pill_w = (round(84.0 * scale) if not narrow else 68.0) if has_rating else 0.0
         col_gap_w = round(42.0 * scale) if not narrow else 34.0
         col_best_w = round(64.0 * scale) if show_best else 0.0
         col_last_w = round(62.0 * scale) if show_last else 0.0
@@ -361,21 +363,23 @@ class Bo2StandingsWidget(QWidget):
             p.drawText(QRectF(7, y, cls_w - 8, sub_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, class_name)
 
             sx = cls_w + 7.0
-            sof_box_w = 24.0 * scale
-            sof_box = QRectF(sx, y + 3.5, sof_box_w, sub_h - 7.0)
-            p.setPen(QPen(QColor("#94a3b8"), 1.0))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(sof_box, 2.0, 2.0)
-            p.setPen(QColor("#f1f5f9"))
-            p.setFont(make_font(pixel_size=max(8, int(round(8.6 * scale))), weight=QFont.Weight.Bold))
-            p.drawText(sof_box, Qt.AlignmentFlag.AlignCenter, "SOF")
+            hx = sx + 6.0 * scale
+            f_info = make_font(pixel_size=max(9, int(round(11.0 * scale))), weight=QFont.Weight.DemiBold)
+            p.setFont(f_info)
+            if has_rating:
+                sof_box_w = 24.0 * scale
+                sof_box = QRectF(sx, y + 3.5, sof_box_w, sub_h - 7.0)
+                p.setPen(QPen(QColor("#94a3b8"), 1.0))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(sof_box, 2.0, 2.0)
+                p.setPen(QColor("#f1f5f9"))
+                p.setFont(make_font(pixel_size=max(8, int(round(8.6 * scale))), weight=QFont.Weight.Bold))
+                p.drawText(sof_box, Qt.AlignmentFlag.AlignCenter, "SOF")
 
-            p.setFont(make_font(pixel_size=max(9, int(round(11.0 * scale))), weight=QFont.Weight.DemiBold))
-            sof_txt = _pen(p, _sof_txt(state.sof), "#f1f5f9")
-            p.drawText(QRectF(sx + sof_box_w + 5, y, 44 * scale, sub_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, sof_txt)
-            p.setPen(QColor("#f1f5f9"))
-
-            hx = sx + sof_box_w + 42.0 * scale
+                p.setFont(f_info)
+                sof_txt = _pen(p, _sof_txt(state.sof), "#f1f5f9")
+                p.drawText(QRectF(sx + sof_box_w + 5, y, 44 * scale, sub_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, sof_txt)
+                hx = sx + sof_box_w + 42.0 * scale
             draw_helmet_icon(p, hx, y + sub_h * 0.5, 9.5 * scale, QColor("#e5e7eb"))
             p.setPen(QColor("#f1f5f9"))
             p.drawText(QRectF(hx + 8 * scale, y, 28 * scale, sub_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, str(len(standings)))
@@ -424,9 +428,10 @@ class Bo2StandingsWidget(QWidget):
                 info_x = tag_w + 7.0
                 p.setPen(QColor("#e2e8f0"))
                 p.setFont(make_font(pixel_size=max(8, int(round(9.4 * scale))), weight=QFont.Weight.DemiBold))
-                p.drawText(QRectF(info_x, y, 64 * scale, hdr_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, _pen(p, c_sof_txt, "#e2e8f0"))
+                if has_rating:
+                    p.drawText(QRectF(info_x, y, 64 * scale, hdr_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, _pen(p, c_sof_txt, "#e2e8f0"))
                 p.setPen(QColor("#e2e8f0"))
-                hx = info_x + 62.0 * scale
+                hx = info_x + (62.0 if has_rating else 6.0) * scale
                 draw_helmet_icon(p, hx, y + hdr_h * 0.5, 9.0 * scale, QColor("#e2e8f0"))
                 p.drawText(QRectF(hx + 7 * scale, y, 28 * scale, hdr_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, str(entry.get("count", 0)))
 
@@ -493,10 +498,11 @@ class Bo2StandingsWidget(QWidget):
             p.drawText(QRectF(x_num, y, col_num_w, row_h), Qt.AlignmentFlag.AlignCenter, num_txt)
 
             flg_h = min(row_h - 8.0, (13.0 * scale) if not narrow else 11.0)
-            draw_country_flag(p, QRectF(x_flg, y + (row_h - flg_h) * 0.5, col_flg_w - 2.0, flg_h), entry.country_code)
+            if has_flag:
+                draw_country_flag(p, QRectF(x_flg, y + (row_h - flg_h) * 0.5, col_flg_w - 2.0, flg_h), entry.country_code)
 
             draw_name_w = name_w
-            if entry.has_meatball and draw_name_w > 54:
+            if entry.has_meatball and state.supports("repair_flag") and draw_name_w > 54:
                 mb_w, mb_h = 15.0 * scale, 10.5 * scale
                 draw_meatball_flag(p, QRectF(x_name + draw_name_w - mb_w - 2, y + (row_h - mb_h) * 0.5, mb_w, mb_h))
                 draw_name_w -= mb_w + 5.0
@@ -510,15 +516,16 @@ class Bo2StandingsWidget(QWidget):
             draw_car_logo(p, QRectF(x_logo, y + logo_pad, col_logo_w, row_h - logo_pad * 2.0), entry.car_screen_name, entry.car_class_name)
 
             pill_h = row_h - (5.0 if narrow else 6.0 * scale)
-            draw_license_irating_pill(
-                p,
-                QRectF(x_pill, y + (row_h - pill_h) * 0.5, col_pill_w, pill_h),
-                entry.license_letter,
-                entry.license_str,
-                entry.irating,
-                entry.irating_delta,
-                pixel_size=px_pill,
-            )
+            if has_rating:
+                draw_license_irating_pill(
+                    p,
+                    QRectF(x_pill, y + (row_h - pill_h) * 0.5, col_pill_w, pill_h),
+                    entry.license_letter,
+                    entry.license_str,
+                    entry.irating,
+                    entry.irating_delta,
+                    pixel_size=px_pill,
+                )
 
             if show_best:
                 best_col = QColor("#e2e8f0")
@@ -557,7 +564,7 @@ class Bo2StandingsWidget(QWidget):
             draw_tire_badge(p, x_stint + tire_r + 2.0, y + row_h * 0.5, tire_r, entry.tire_compound)
             st_rect = QRectF(x_stint + tire_r * 2 + 3.0, y + 2.5, col_stint_w - tire_r * 2 - 4.0, row_h - 5.0)
             px_badge = max(8, int(round(9.4 * scale)))
-            if entry.is_towing:
+            if entry.is_towing and state.supports("towing"):
                 # "REBOQUE" nao cabe ao lado do pneu: o selo toma a coluna inteira
                 st_rect = QRectF(x_stint + 1.0, y + 2.5, col_stint_w - 2.0, row_h - 5.0)
                 p.fillRect(st_rect, QColor("#dc2626"))
@@ -620,10 +627,12 @@ class Bo2RelativeWidget(QWidget):
         f_hdr = make_font(pixel_size=max(9, int(round(11.4 * scale))), weight=QFont.Weight.DemiBold)
         p.setFont(f_hdr)
         p.drawText(QRectF(8, 0, w * 0.24, hdr_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, f"{ovt.LABELS['track']} {ovt.format_number(state.weather.track_temp_c, 0)}°C")
-        p.drawText(QRectF(w * 0.24, 0, w * 0.26, hdr_h), Qt.AlignmentFlag.AlignCenter, _pen(p, f"SOF {_sof_txt(state.sof)}", "#f8fafc"))
+        if state.supports("rating"):
+            p.drawText(QRectF(w * 0.24, 0, w * 0.26, hdr_h), Qt.AlignmentFlag.AlignCenter, _pen(p, f"SOF {_sof_txt(state.sof)}", "#f8fafc"))
         p.setPen(QColor("#f8fafc"))
-        inc_txt = ovt.incidents_text(state.incidents.my_incident_count, state.incidents.incident_limit)
-        p.drawText(QRectF(w * 0.50, 0, w * 0.24, hdr_h), Qt.AlignmentFlag.AlignCenter, inc_txt)
+        if state.supports("incidents"):
+            inc_txt = ovt.incidents_text(state.incidents.my_incident_count, state.incidents.incident_limit)
+            p.drawText(QRectF(w * 0.50, 0, w * 0.24, hdr_h), Qt.AlignmentFlag.AlignCenter, inc_txt)
         p.drawText(QRectF(w * 0.74, 0, w * 0.26 - 8, hdr_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, datetime.now().strftime("%H:%M"))
 
         rel = state.relative
@@ -636,9 +645,11 @@ class Bo2RelativeWidget(QWidget):
         show_last = w >= 460.0
         col_pos_w = round(25.0 * scale) if not narrow else 21.0
         col_num_w = round(38.0 * scale) if not narrow else 30.0
-        col_flg_w = round(22.0 * scale) if not narrow else 18.0
+        # overlays/so-mostra-o-que-o-jogo-tem: a coluna que o jogo nao tem fecha e o espaco vai para o nome
+        has_flag, has_rating = state.supports("country"), state.supports("rating")
+        col_flg_w = (round(22.0 * scale) if not narrow else 18.0) if has_flag else 0.0
         col_logo_w = round(22.0 * scale) if not narrow else 18.0
-        col_pill_w = round(84.0 * scale) if not narrow else 68.0
+        col_pill_w = (round(84.0 * scale) if not narrow else 68.0) if has_rating else 0.0
         col_last_w = round(62.0 * scale) if show_last else 0.0
         col_tire_w = round(22.0 * scale) if not narrow else 18.0
         col_gap_w = round(42.0 * scale) if not narrow else 34.0
@@ -694,7 +705,8 @@ class Bo2RelativeWidget(QWidget):
             p.drawText(QRectF(x_num, y, col_num_w, row_h), Qt.AlignmentFlag.AlignCenter, f"#{entry.car_number}")
 
             flg_h = min(row_h - 8.0, (13.0 * scale) if not narrow else 11.0)
-            draw_country_flag(p, QRectF(x_flg, y + (row_h - flg_h) * 0.5, col_flg_w - 2.0, flg_h), entry.country_code)
+            if has_flag:
+                draw_country_flag(p, QRectF(x_flg, y + (row_h - flg_h) * 0.5, col_flg_w - 2.0, flg_h), entry.country_code)
 
             dw = name_w
             # overlays/cor-com-sinal: volta a mais ou a menos vai escrita, alem da cor do nome
@@ -717,7 +729,7 @@ class Bo2RelativeWidget(QWidget):
                 badge_txt = ovt.LABELS["pit"] if entry.on_pit_road else ovt.LABELS["out"]
                 _draw_fit(p, b_rect, Qt.AlignmentFlag.AlignCenter, badge_txt, max(7, int(round(8.2 * scale))), QFont.Weight.Bold)
                 dw -= badge_w + 5.0
-            if entry.has_meatball and dw > 50:
+            if entry.has_meatball and state.supports("repair_flag") and dw > 50:
                 mb_w, mb_h = 15.0 * scale, 10.5 * scale
                 draw_meatball_flag(p, QRectF(x_name + dw - mb_w - 2, y + (row_h - mb_h) * 0.5, mb_w, mb_h))
                 dw -= mb_w + 5.0
@@ -730,15 +742,16 @@ class Bo2RelativeWidget(QWidget):
             draw_car_logo(p, QRectF(x_logo, y + logo_pad, col_logo_w, row_h - logo_pad * 2.0), entry.car_screen_name, entry.car_class_name)
 
             pill_h = row_h - (5.0 if narrow else 6.0 * scale)
-            draw_license_irating_pill(
-                p,
-                QRectF(x_pill, y + (row_h - pill_h) * 0.5, col_pill_w, pill_h),
-                entry.license_letter,
-                entry.license_str,
-                entry.irating,
-                entry.irating_delta,
-                pixel_size=px_pill,
-            )
+            if has_rating:
+                draw_license_irating_pill(
+                    p,
+                    QRectF(x_pill, y + (row_h - pill_h) * 0.5, col_pill_w, pill_h),
+                    entry.license_letter,
+                    entry.license_str,
+                    entry.irating,
+                    entry.irating_delta,
+                    pixel_size=px_pill,
+                )
 
             if show_last:
                 p.setFont(make_font(pixel_size=px_last, weight=QFont.Weight.Normal))

@@ -19,6 +19,7 @@ import { CarSilhouette } from '../components/CarSilhouette';
 import { TrackMapCanvas } from '../components/TrackMapCanvas';
 import { TireCell } from './PitWallView';
 import { NoData, NoDataHint } from '../components/NoData';
+import { EnergyChip } from '../components/EnergyChip';
 import {
   TRACK_AIR_LABEL,
   fmtLapCount,
@@ -30,6 +31,8 @@ import {
   fmtWind,
   fuelMissingHint,
   fuelMissingReason,
+  hasCap,
+  rangeView,
   tiresSummaryLabel,
   gameName,
 } from '../config/format';
@@ -275,10 +278,13 @@ export const FocusModeView: React.FC<{
     return detectContextCards(sample);
   }, [lastPilot, lastReply]);
 
+  // interface/so-mostra-o-que-o-jogo-tem: sem plano de box no jogo, o cartão dele não existe
+  const hasPitPlan = hasCap(state, 'pit.plan');
   const activeCards = useMemo(() => {
     const set = new Set<FocusCardId>([...pinnedCards, ...autoCards]);
+    if (!hasPitPlan) set.delete('pit');
     return Array.from(set).slice(0, 3);
-  }, [pinnedCards, autoCards]);
+  }, [pinnedCards, autoCards, hasPitPlan]);
 
   const toggleChip = (id: FocusCardId) => {
     setPinnedCards((prev) =>
@@ -333,10 +339,11 @@ export const FocusModeView: React.FC<{
     ? Math.max(0, Math.min(100, (fuel.level_l / Math.max(1, fuel.max_capacity_l || 100)) * 100))
     : 0;
   // interface/sem-dado-com-motivo
+  const range = rangeView(fuel);
   const fuelCtx = {
     connected: isConnected,
     avg: fuel?.avg_per_lap_l,
-    range: fuel?.laps_remaining,
+    range: range.laps,
     margin: fuel?.margin_laps,
   };
 
@@ -437,14 +444,14 @@ export const FocusModeView: React.FC<{
               {lastReply
                 ? lastReply.text
                 : isConnected
-                ? `${voiceHowTo(state?.voice)}. Pergunte sobre combustível, pneus, mapa ou plano de box.`
+                ? `${voiceHowTo(state?.voice)}. Pergunte sobre combustível, pneus, ${hasPitPlan ? 'mapa ou plano de box' : 'mapa ou clima'}.`
                 : `Aguardando sessão do ${gameName(state)} para ativar voz e chat.`}
             </div>
             <DiscardNote discard={state?.voice.last_discard} className="justify-center" />
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
-            {CARD_CHIPS.map((c) => {
+            {CARD_CHIPS.filter((c) => c.id !== 'pit' || hasPitPlan).map((c) => {
               const active = activeCards.includes(c.id);
               return (
                 <button
@@ -494,12 +501,12 @@ export const FocusModeView: React.FC<{
                           <div className="text-2xl font-bold">{fmtLiters(fuel?.level_l)}</div>
                         </div>
                         <div>
-                          <div className="text-min text-app-muted">Autonomia</div>
+                          <div className="text-min text-app-muted" title={range.energyTitle}>{range.label}</div>
                           <div className="text-2xl font-bold" style={{ color: 'var(--accent-sky)' }}>
                             {fuelMissingReason('range', fuelCtx) ? (
                               <NoData reason={fuelMissingReason('range', fuelCtx)} />
                             ) : (
-                              <span title="voltas">{fmtLaps(fuel?.laps_remaining)}</span>
+                              <span title="voltas">{fmtLaps(range.laps)}</span>
                             )}
                           </div>
                         </div>
@@ -524,6 +531,7 @@ export const FocusModeView: React.FC<{
                           </div>
                         </div>
                       </div>
+                      <EnergyChip state={state} className="block text-sm text-app-secondary" />
                       <NoDataHint text={fuelMissingHint(fuelCtx, ['range', 'margin'])} />
                       <div className="h-2.5 rounded-full overflow-hidden" style={{ background: 'var(--bg-hover)' }}>
                         <div
@@ -554,7 +562,7 @@ export const FocusModeView: React.FC<{
                           category={sess?.car_category ?? 'gt'}
                           repairRequiredSec={diag?.pit_repair_left_sec ?? 0}
                           repairOptionalSec={diag?.pit_opt_repair_left_sec ?? 0}
-                          meatball={Boolean(sess?.active_flags?.includes('repair'))}
+                          meatball={hasCap(state, 'repair_flag') && Boolean(sess?.active_flags?.includes('repair'))}
                           theme={theme}
                         />
                         <div className="flex flex-col gap-1.5 2xl:gap-2">

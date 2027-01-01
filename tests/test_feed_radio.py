@@ -476,7 +476,7 @@ def test_telas_mostram_a_linha_sistema_fora_da_conversa() -> None:
     assert line in pit_wall and line in focus
     # no Pit Wall a linha vem depois de fechar a lista da conversa, nao dentro dela
     assert pit_wall.index(line) > pit_wall.index("feed.map((item, idx) => {")
-    assert pit_wall.index(line) < pit_wall.index("{QUICK_PROMPTS.map((q) => (")
+    assert pit_wall.index(line) < pit_wall.index("{QUICK_PROMPTS")
     notices = [{"text": "a", "time": "1"}, {"text": "b", "time": "2"}]
     assert _ts(f"r.latestSystemNotice({_js(notices)})") == {"text": "b", "time": "2"}
     assert _ts("[r.latestSystemNotice([]), r.latestSystemNotice(undefined)]") == [None, None]

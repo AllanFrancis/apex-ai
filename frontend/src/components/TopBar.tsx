@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { AlertTriangle, CloudRain, Disc, KeyRound, Mic, MicOff, Monitor, ShieldAlert, X } from 'lucide-react';
 import type { ApexState } from '../types/telemetry';
-import { DEMO_BADGE, DEMO_MODE_LABEL, fmtPercent, fmtTemp, gameName } from '../config/format';
+import { DEMO_BADGE, DEMO_MODE_LABEL, fmtPercent, fmtTemp, gameName, hasCap } from '../config/format';
 
 export const TopBar: React.FC<{
   state: ApexState | null;
@@ -117,7 +117,7 @@ export const TopBar: React.FC<{
               <span className="px-2.5 py-1 rounded-lg panel-inset text-[0.6875rem] tabular text-app-secondary whitespace-nowrap">
                 {sess?.time_str}
               </span>
-              {sess && sess.sof > 0 && (
+              {sess && hasCap(state, 'rating') && sess.sof > 0 && (
                 <span
                   title="Força do grid: iRating médio dos pilotos da sessão"
                   className="px-2.5 py-1 rounded-lg panel-inset text-[0.6875rem] tabular text-app-secondary whitespace-nowrap hidden xl:inline-flex"

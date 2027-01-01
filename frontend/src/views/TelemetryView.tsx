@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { FileBarChart2, RefreshCw } from 'lucide-react';
-import type { SessionDetail, SessionListItem, ThemeMode } from '../types/telemetry';
+import type { ApexState, SessionDetail, SessionListItem, ThemeMode } from '../types/telemetry';
 import { readDebrief, readSessionDetail } from '../config/uiGuards';
 import { recordLabel } from '../config/radioFeed';
 import {
-  ENVIRONMENT_FILTERS,
+  environmentFilters,
   environmentLabel,
+  hasCap,
+  matchesEnvironment,
   fmtDelta,
   fmtLapCount,
   fmtLapTime,
@@ -17,7 +19,7 @@ import {
 const LIST_ERROR = 'Não foi possível carregar as sessões salvas.';
 const fmtLap = fmtLapTime;
 
-export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
+export const TelemetryView: React.FC<{ theme: ThemeMode; state: ApexState | null }> = ({ theme, state }) => {
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
   const [envFilter, setEnvFilter] = useState<string>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -119,7 +121,11 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
     return { background: 'var(--bg-tile)', borderColor: 'var(--border-app)', color: 'var(--text-secondary)' };
   };
 
-  const filtered = sessions.filter((s) => envFilter === 'all' || s.environment === envFilter);
+  // interface/so-mostra-o-que-o-jogo-tem
+  const filters = environmentFilters(state);
+  const activeFilter = filters.some(([id]) => id === envFilter) ? envFilter : 'all';
+  const showIncidents = hasCap(state, 'incidents');
+  const filtered = sessions.filter((s) => matchesEnvironment(s.environment, activeFilter, state));
   const cleanLaps = (detail?.laps ?? []).filter((l) => typeof l.lap_time_sec === 'number' && (l.lap_time_sec ?? 0) > 10);
   const minT = cleanLaps.length ? Math.min(...cleanLaps.map((l) => l.lap_time_sec!)) : 0;
   const maxT = cleanLaps.length ? Math.max(...cleanLaps.map((l) => l.lap_time_sec!)) : 1;
@@ -139,13 +145,13 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
         </div>
 
         <div className="flex gap-1.5">
-          {ENVIRONMENT_FILTERS.map(([val, lbl]) => (
+          {filters.map(([val, lbl]) => (
             <button
               key={val}
               onClick={() => setEnvFilter(val)}
               className="px-2.5 py-1 rounded-lg text-min font-semibold border transition"
               style={
-                envFilter === val
+                activeFilter === val
                   ? { background: 'var(--accent-sky-soft)', borderColor: 'var(--accent-sky-border)', color: 'var(--accent-sky)' }
                   : { background: 'var(--bg-tile)', borderColor: 'var(--border-app)', color: 'var(--text-muted)' }
               }
@@ -188,14 +194,14 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
                     className="px-1.5 py-[1px] rounded border text-min font-semibold shrink-0"
                     style={envStyle(s.environment)}
                   >
-                    {environmentLabel(s.environment)}
+                    {environmentLabel(s.environment, state)}
                   </span>
                 </div>
                 <div className="text-min text-app-muted truncate">{s.car}</div>
                 <div className="mt-1.5 flex items-center justify-between text-min text-app-secondary tabular">
                   <span>Melhor volta {fmtLap(s.best_lap_sec)}</span>
-                  <span title="Voltas completadas e incidentes">
-                    {fmtLapCount(s.laps_completed)} · {s.incidents}x
+                  <span title={showIncidents ? 'Voltas completadas e incidentes' : 'Voltas completadas'}>
+                    {fmtLapCount(s.laps_completed)}{showIncidents && ` · ${s.incidents}x`}
                   </span>
                 </div>
               </button>
@@ -293,11 +299,14 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
                     </div>
                   </div>
                   <div className="panel-inset p-3">
-                    <div className="panel-label" title="Tempo que dá para ganhar somando a melhor passagem de cada curva, e os incidentes da sessão">
-                      Ganho possível · Incidentes
+                    <div
+                      className="panel-label"
+                      title={`Tempo que dá para ganhar somando a melhor passagem de cada curva${showIncidents ? ', e os incidentes da sessão' : ''}`}
+                    >
+                      Ganho possível{showIncidents && ' · Incidentes'}
                     </div>
                     <div className="text-[1.125rem] font-bold tabular mt-1" style={{ color: 'var(--accent-warn)' }}>
-                      {fmtSeconds(detail.kpis.potential_gain_total_sec)} · {detail.kpis.incidents}x
+                      {fmtSeconds(detail.kpis.potential_gain_total_sec)}{showIncidents && ` · ${detail.kpis.incidents}x`}
                     </div>
                   </div>
                 </div>

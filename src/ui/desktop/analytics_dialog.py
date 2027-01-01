@@ -29,6 +29,7 @@ except ImportError:  # pragma: no cover
     def _qt_is_valid(_obj: object) -> bool:
         return True
 
+from src.telemetry.game import game_profile
 from src.telemetry.session_store import SessionStore
 from src.telemetry.state import format_lap_time
 from src.ui.desktop.assets import FONT_FAMILY, make_font
@@ -213,6 +214,9 @@ class PostRaceAnalyticsDialog(QDialog):
         super().__init__(parent)
         self.app = app
         self._store: SessionStore = app.session_store
+        # interface/so-mostra-o-que-o-jogo-tem
+        caps = game_profile(self._store.game).capabilities
+        self._has_incidents, self._has_official = "incidents" in caps, "official_sessions" in caps
         self._env_filter: str = "all"
         self._catalog: list[dict[str, Any]] = []
         self._sessions: list[dict[str, Any]] = []
@@ -275,7 +279,11 @@ class PostRaceAnalyticsDialog(QDialog):
         filt_row = QHBoxLayout()
         filt_row.setSpacing(4)
         self._filter_btns: dict[str, QPushButton] = {}
-        for key, lbl in (("all", "Todas"), ("online_official", "Online"), ("offline", "Offline")):
+        for key, lbl in (
+            ("all", "Todas"),
+            ("online_official" if self._has_official else "online_unofficial", "Online"),
+            ("offline", "Offline"),
+        ):
             btn = QPushButton(lbl)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda _=False, k=key: self._set_env_filter(k))
@@ -342,6 +350,7 @@ class PostRaceAnalyticsDialog(QDialog):
             self._kpi_vals[k] = lv
             self._kpi_subs[k] = ls
             kpi_row.addWidget(card, 1)
+            card.setVisible(k != "inc" or self._has_incidents)
         main.addLayout(kpi_row)
 
         charts_row = QHBoxLayout()
@@ -484,7 +493,9 @@ class PostRaceAnalyticsDialog(QDialog):
             env_tag = "OFICIAL" if s.get("environment") == "online_official" else ("ONLINE" if s.get("environment") == "online_unofficial" else "OFFLINE")
             pb_lbl = format_lap_time(s.get("best_lap_sec"))
             inc_lbl = f"{int(s.get('incidents') or 0)}x"
-            text = f"{dt_lbl} · {s.get('session_type', 'Race')}\n{env_tag} · PB {pb_lbl} · {s.get('clean_laps', 0)}v · {inc_lbl}"
+            text = f"{dt_lbl} · {s.get('session_type', 'Race')}\n{env_tag} · PB {pb_lbl} · {s.get('clean_laps', 0)}v"
+            if self._has_incidents:
+                text += f" · {inc_lbl}"
             self._list_sessions.addItem(QListWidgetItem(text))
         if self._sessions:
             self._list_sessions.setCurrentRow(0)
@@ -537,7 +548,7 @@ class PostRaceAnalyticsDialog(QDialog):
             self._lbl_env_badge.setText("OFICIAL ONLINE")
             self._lbl_env_badge.setStyleSheet("background: #143322; color: #4ade80; border: 1px solid #22c55e; border-radius: 6px; padding: 4px 10px; font-size: 10px; font-weight: 800;")
         elif env == "online_unofficial":
-            self._lbl_env_badge.setText("ONLINE NÃO-OFICIAL")
+            self._lbl_env_badge.setText("ONLINE NÃO-OFICIAL" if self._has_official else "ONLINE")
             self._lbl_env_badge.setStyleSheet("background: #162a3d; color: #38bdf8; border: 1px solid #0284c7; border-radius: 6px; padding: 4px 10px; font-size: 10px; font-weight: 800;")
         else:
             self._lbl_env_badge.setText("OFFLINE / TREINO")

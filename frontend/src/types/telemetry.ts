@@ -120,6 +120,7 @@ export interface TireCorner {
   /** `true` quando `wear_pct` é a estimativa do stint, e não a leitura do box. */
   wear_estimated?: boolean;
   /** telemetria/lmu-dados-proprios: leitura na pista, nula no jogo que não a informa. */
+  live?: boolean;
   live_temp_c?: number | null;
   live_wear_pct?: number | null;
   compound?: string | null;
@@ -308,6 +309,9 @@ export interface ApexState {
     avg_per_lap_l: number | null;
     last_lap_used_l?: number | null;
     laps_remaining: number | null;
+    /** overlays/energia-virtual: voltas do que acabar primeiro, combustível ou energia, e qual dos dois. */
+    range_laps?: number | null;
+    range_limit?: 'fuel' | 'energy';
     /** telemetria/margem-num-campo-so: a única margem que as telas leem. */
     margin_laps: number | null;
     race_laps_remaining_est?: number | null;

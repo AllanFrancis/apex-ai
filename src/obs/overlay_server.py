@@ -17,11 +17,14 @@ from src.audio.voice_state import VOICE_PHASE_LABELS
 from src.input.wheel_catalog import resolve_wheel_model
 from src.telemetry.car_brands import resolve_car_logo_filename
 from src.telemetry.irating_calc import format_irating_k
+from src.telemetry.game import IRACING, LMU, game_profile
+from src.telemetry.lmu_convert import car_class
 from src.telemetry.track_map import MAP_FLIP_Y
 from src.telemetry.state import (
     RaceState,
     RivalInfo,
     display_fuel_margin_laps,
+    display_range,
     display_tire_wear,
     fuel_margin_critical,
 )
@@ -116,10 +119,14 @@ def tire_wear_by_corner(state: RaceState) -> dict[str, dict[str, Any]]:
             live_pct=corner.live_wear_pct,
         )
         out[key] = {"wear_pct": wear_pct, "wear_estimated": estimated}
+        if state.supports("live_tires"):
+            out[key] |= {"compound": corner.compound, "temp_c": corner.live_temp_c}
     return out
 
 
 def serialize_obs_state(state: RaceState) -> dict[str, Any]:
+    laps_rem, range_limit = display_range(state)
+    energy = state.energy
     laps_total = (
         state.timing.current_lap + state.session_laps_remain
         if state.session_laps_remain is not None
@@ -133,6 +140,8 @@ def serialize_obs_state(state: RaceState) -> dict[str, Any]:
         time_str = f"{hh}:{mm:02d}:{ss:02d}" if hh > 0 else f"{mm:02d}:{ss:02d}"
 
     return {
+        "game": state.game,
+        "caps": sorted(game_profile(state.game).capabilities),
         "connected": state.connected,
         "is_on_track": state.is_on_track,
         "session_type": state.session_type,
@@ -168,7 +177,10 @@ def serialize_obs_state(state: RaceState) -> dict[str, Any]:
         "delta_best_sec": round(state.timing.delta_to_best_sec, 3) if state.timing.delta_to_best_sec is not None else None,
         "delta_opt_sec": round(state.timing.delta_to_optimal_sec, 3) if state.timing.delta_to_optimal_sec is not None else None,
         "fuel_level_l": round(state.fuel.level_l, 1),
-        "fuel_laps_rem": round(state.fuel.laps_remaining, 1) if state.fuel.laps_remaining is not None else None,
+        "fuel_laps_rem": round(laps_rem, 1) if laps_rem is not None else None,
+        "range_limit": range_limit,
+        "energy_pct": round(energy.level_pct, 1) if energy is not None else None,
+        "energy_laps": round(energy.laps_remaining, 1) if energy is not None and energy.laps_remaining is not None else None,
         "fuel_avg_l": round(state.fuel.avg_per_lap_l, 2) if state.fuel.avg_per_lap_l is not None else None,
         "laps_remain": state.session_laps_remain,
         "fuel_margin_laps": display_fuel_margin_laps(state),
@@ -186,8 +198,107 @@ def serialize_obs_state(state: RaceState) -> dict[str, Any]:
     }
 
 
-def _build_preview_state() -> dict[str, Any]:
-    """Snapshot demonstrativo multiclasse para posicionar os overlays no OBS com o iRacing fechado (?preview=1)."""
+# (classe, numero, piloto, logo, diferenca para o lider da classe, para o piloto, melhor, ultima, volta a mais, no box)
+_LMU_PREVIEW_FIELD: tuple[tuple[str, str, str, str, float, float, float, float, int, bool], ...] = (
+    ("Hypercar", "51", "Marco Bianchi", "Ferrari.png", 0.0, 31.4, 207.412, 208.019, 1, False),
+    ("Hypercar", "7", "Kenji Arakawa", "Toyota.png", 2.1, 29.3, 207.690, 208.344, 1, False),
+    ("LMP2", "22", "Oliver Grant", "", 0.0, 12.6, 215.204, 216.110, 0, False),
+    ("LMP2", "183", "Luca Ferri", "", 4.8, 7.8, 215.871, 216.502, 0, True),
+    ("LMGT3", "91", "Jonas Weber", "Porsche.png", 0.0, 1.8, 236.118, 237.240, 0, False),
+    ("LMGT3", "46", "Você (Preview)", "BMW.png", 1.8, 0.0, 236.420, 237.011, 0, False),
+    ("LMGT3", "87", "Pierre Lacroix", "Lexus.png", 2.7, -0.9, 236.733, 237.580, 0, False),
+    ("LMGT3", "33", "Tom Hadley", "Chevrolet.png", 6.2, -4.4, 237.090, 238.006, -1, True),
+)
+
+
+def _lmu_preview_rows() -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    in_class: dict[str, int] = {}
+    for idx, (cls, num, name, logo, to_leader, to_player, best, last, lap_rel, in_pit) in enumerate(_LMU_PREVIEW_FIELD):
+        in_class[cls] = in_class.get(cls, 0) + 1
+        klass = car_class(cls)
+        rival = RivalInfo(
+            car_idx=idx,
+            driver_name=name,
+            car_number=num,
+            position=idx + 1,
+            class_position=in_class[cls],
+            car_class_id=klass.id,
+            car_class_name=klass.name,
+            car_class_color=klass.color,
+            country_code="",
+            license_letter="",
+            license_str="",
+            gap_to_leader_sec=to_leader,
+            gap_to_player_sec=to_player,
+            best_lap_time_sec=best,
+            last_lap_time_sec=last,
+            lap=6,
+            lap_rel=lap_rel,
+            stint_laps=6,
+            tire_compound="M",
+            on_pit_road=in_pit,
+            is_player=to_player == 0.0,
+            lap_dist_pct=(0.56 + to_player * 0.004) % 1.0,
+        )
+        rows.append(_serialize_rival(rival) | {"logo": logo})
+    return rows
+
+
+def _lmu_preview_overrides() -> dict[str, Any]:
+    """O que a amostra do Le Mans Ultimate tem de diferente (overlays/obs-preview-nao-cobre-o-real)."""
+    rows = _lmu_preview_rows()
+    pilot, reply = "Apex, quanto de energia eu tenho?", "62% de energia, cerca de 7,4 voltas. Ela acaba antes do combustível."
+    wheels = {"fl": ("M", 88, 82), "fr": ("M", 91, 79), "rl": ("H", 84, 88), "rr": ("H", 86, 86)}
+    return {
+        "track_name": "Circuit de la Sarthe",
+        "laps_total": None,
+        "time_str": "3:34:12",
+        "sof_k": ovt.NO_DATA,
+        "total_cars": len(rows),
+        "inc": 0,
+        "inc_limit": None,
+        "pit_speed_limit_kph": None,
+        "pit_opt_repair_left_sec": 0.0,
+        "delta_opt_sec": None,
+        "fuel_level_l": 58.0,
+        "fuel_laps_rem": 7.4,
+        "range_limit": "energy",
+        "energy_pct": 62.0,
+        "energy_laps": 7.4,
+        "fuel_avg_l": 6.4,
+        "laps_remain": None,
+        "fuel_margin_laps": 0.6,
+        "pit_sv_fuel_l": 0.0,
+        "tires": {
+            key: {"wear_pct": wear, "wear_estimated": False, "compound": compound, "temp_c": temp}
+            for key, (compound, temp, wear) in wheels.items()
+        },
+        "tire_compound": "M",
+        "standings": rows,
+        "relative": rows,
+        "caption": {"kind": "turn", "pilot": pilot, "reply": reply, "action": "", "id": None},
+    }
+
+
+def _build_preview_state(game: str = IRACING) -> dict[str, Any]:
+    """Snapshot demonstrativo multiclasse para posicionar os overlays no OBS com o jogo fechado (?preview=1)."""
+    data = _iracing_preview_state()
+    data |= {"game": game, "caps": sorted(game_profile(game).capabilities)}
+    if game == LMU:
+        changes = _lmu_preview_overrides()
+        caption = changes.pop("caption")
+        data |= changes
+        data["apex_live"] |= {
+            "last_pilot": data["apex_live"]["last_pilot"] | {"text": caption["pilot"]},
+            "last_reply": data["apex_live"]["last_reply"] | {"text": caption["reply"]},
+            "last_action": None,
+            "caption": caption,
+        }
+    return data
+
+
+def _iracing_preview_state() -> dict[str, Any]:
     sample = [
         # (car_idx, pos, cpos, pdelta, num, name, cc, logo, llet, lstr, irk, ird, gl, gp, best, best_s, last, last_s, is_p, lrel, cid, cname, ccol, in_pit, out_lap)
         (0, 1, 1, 0, "3", "Seth Whitaker", "US", "Ligier.png", "A", "A 4.9", "3.8k", 48, 0.0, -24.2, "1:59.890", 119.89, "2:00.594", 120.594, False, 1, 10, "LMP3", "#f59e0b", False, False),
@@ -283,6 +394,9 @@ def _build_preview_state() -> dict[str, Any]:
         "delta_opt_sec": -0.118,
         "fuel_level_l": 18.4,
         "fuel_laps_rem": 6.5,
+        "range_limit": "fuel",
+        "energy_pct": None,
+        "energy_laps": None,
         "fuel_avg_l": 2.85,
         "laps_remain": 5,
         "fuel_margin_laps": 1.5,
@@ -405,6 +519,9 @@ function licPillHtml(r) {{
   }}
   return `<div class="pill" style="background:${{bg}};border-color:${{brd}};color:${{fg}}"><span>${{r.lic_letter || r.lic_str}}</span><span>${{ovSof(r.ir_k)}}</span>${{dTxt ? `<span style="color:${{dCol}}">${{dTxt}}</span>` : ''}}</div>`;
 }}
+// overlays/so-mostra-o-que-o-jogo-tem: sem o conceito no jogo, o elemento nao existe e o espaco vai para o nome
+function flagCell(st, r) {{ return ovHas(st, 'country') ? `<span class="c-flg">${{flagSvg(r.cc)}}</span>` : ''; }}
+function sofPart(st) {{ return ovHas(st, 'rating') ? `${{ovDim('SOF ' + ovSof(st.sof_k))}} · ` : ''; }}
 function tireBadgeHtml(tire) {{
   const col = TIRE_RING[tire] || TIRE_RING.D;
   const ch = ovTire(tire);
@@ -549,7 +666,7 @@ function renderState(st) {{
   if (!mc) {{
     const cName = st.standings[0]?.class_name || ovT('class');
     const cCol = st.standings[0]?.class_color || '#38bdf8';
-    html += `<div class="cls" style="border-bottom-color:${{cCol}}"><span class="cls-tag" style="background:${{cCol}};color:${{contrastFg(cCol)}}">${{cName}}</span><span class="cls-meta">${{ovDim('SOF ' + ovSof(st.sof_k))}} · ${{st.total_cars}} ${{ovT('cars')}}</span>${{hdrCols}}</div>`;
+    html += `<div class="cls" style="border-bottom-color:${{cCol}}"><span class="cls-tag" style="background:${{cCol}};color:${{contrastFg(cCol)}}">${{cName}}</span><span class="cls-meta">${{sofPart(st)}}${{st.total_cars}} ${{ovT('cars')}}</span>${{hdrCols}}</div>`;
   }}
   let ri = 0, firstHdr = true;
   for (const r of items) {{
@@ -566,8 +683,8 @@ function renderState(st) {{
     const gap = ovStandingsGap(dispPos, r.lap || st.lap, r.gap_leader);
     const gapCol = gap === OV.no_data ? ovColor('neutral') : '';
     const bCol = (r.best_sec && Math.abs(r.best_sec - bestOverall) < 0.005) ? '#d8b4fe' : '#e2e8f0';
-    const stint = r.towing ? `<span style="background:#dc2626;color:#fff;padding:0 3px;border-radius:2px;font-size:9px">${{ovT('tow')}}</span>` : (r.in_pit ? `<span style="background:#ea580c;color:#fff;padding:0 3px;border-radius:2px;font-size:9px">${{ovT('pit')}}</span>` : (r.out_lap ? `<span style="background:#2563eb;color:#fff;padding:0 3px;border-radius:2px;font-size:9px">${{ovT('out')}}</span>` : `${{tireBadgeHtml(r.tire)}}<span>${{ovStint(r.stint)}}</span>`));
-    html += `<div class="row ${{cls}}"><span class="c-bar" style="background:${{r.is_player ? '#fde047' : cCol}}"></span><span class="c-pos">${{dispPos}}</span>${{chg}}<span class="c-num" style="background:${{cCol}};color:${{contrastFg(cCol)}}">#${{r.num}}</span><span class="c-flg">${{flagSvg(r.cc)}}</span><span class="c-name">${{r.name}}</span>${{logoHtml(r)}}${{licPillHtml(r)}}<span class="c-best" style="color:${{bCol}}">${{ovDim(r.best || OV.no_data)}}</span><span class="c-last">${{ovDim(r.last || OV.no_data)}}</span><span class="c-gap" style="color:${{gapCol}}">${{gap}}</span><span class="c-stint">${{stint}}</span></div>`;
+    const stint = (r.towing && ovHas(st, 'towing')) ? `<span style="background:#dc2626;color:#fff;padding:0 3px;border-radius:2px;font-size:9px">${{ovT('tow')}}</span>` : (r.in_pit ? `<span style="background:#ea580c;color:#fff;padding:0 3px;border-radius:2px;font-size:9px">${{ovT('pit')}}</span>` : (r.out_lap ? `<span style="background:#2563eb;color:#fff;padding:0 3px;border-radius:2px;font-size:9px">${{ovT('out')}}</span>` : `${{tireBadgeHtml(r.tire)}}<span>${{ovStint(r.stint)}}</span>`));
+    html += `<div class="row ${{cls}}"><span class="c-bar" style="background:${{r.is_player ? '#fde047' : cCol}}"></span><span class="c-pos">${{dispPos}}</span>${{chg}}<span class="c-num" style="background:${{cCol}};color:${{contrastFg(cCol)}}">#${{r.num}}</span>${{flagCell(st, r)}}<span class="c-name">${{r.name}}</span>${{logoHtml(r)}}${{ovHas(st, 'rating') ? licPillHtml(r) : ''}}<span class="c-best" style="color:${{bCol}}">${{ovDim(r.best || OV.no_data)}}</span><span class="c-last">${{ovDim(r.last || OV.no_data)}}</span><span class="c-gap" style="color:${{gapCol}}">${{gap}}</span><span class="c-stint">${{stint}}</span></div>`;
   }}
   root.innerHTML = html;
 }}
@@ -610,7 +727,7 @@ function renderState(st) {{
   const pIdx = st.relative.findIndex(r => r.is_player);
   const center = pIdx >= 0 ? pIdx : Math.floor(st.relative.length / 2);
   const win = st.relative.slice(Math.max(0, center - 4), Math.min(st.relative.length, center + 5));
-  let html = `<div class="hdr"><span>${{ovT('track')}} ${{ovNum(st.track_temp_c, 0)}}°C</span><span>${{ovDim('SOF ' + ovSof(st.sof_k))}}</span><span>${{ovIncidents(st.inc, st.inc_limit)}}</span><span>${{hhmm}}</span></div>`;
+  let html = `<div class="hdr"><span>${{ovT('track')}} ${{ovNum(st.track_temp_c, 0)}}°C</span>${{ovHas(st, 'rating') ? `<span>${{ovDim('SOF ' + ovSof(st.sof_k))}}</span>` : ''}}${{ovHas(st, 'incidents') ? `<span>${{ovIncidents(st.inc, st.inc_limit)}}</span>` : ''}}<span>${{hhmm}}</span></div>`;
   win.forEach((r, idx) => {{
     const cls = r.is_player ? 'player' : (idx % 2 === 0 ? 'even' : 'odd');
     const cCol = r.class_color || '#38bdf8';
@@ -621,10 +738,10 @@ function renderState(st) {{
     const relMark = r.is_player ? '' : ovLapRelMark(r.lap_rel);
     const relBadge = relMark ? `<span class="badge" style="background:transparent;border:1px solid ${{txtCol}};color:${{txtCol}}">${{relMark}}</span>` : '';
     const stBadge = r.in_pit ? `<span class="badge" style="background:#ea580c">${{ovT('pit')}}</span>` : (r.out_lap ? `<span class="badge" style="background:#2563eb">${{ovT('out')}}</span>` : '');
-    html += `<div class="row ${{cls}}" style="color:${{txtCol}}"><span class="c-bar" style="background:${{r.is_player ? '#fde047' : cCol}}"></span><span class="c-pos">${{dispPos}}</span><span class="c-num" style="background:${{cCol}};color:${{contrastFg(cCol)}}">#${{r.num}}</span><span class="c-flg">${{flagSvg(r.cc)}}</span><span class="c-name"><span style="overflow:hidden;text-overflow:ellipsis">${{r.name}}</span>${{relBadge}}${{stBadge}}</span>${{logoHtml(r)}}${{licPillHtml(r)}}<span class="c-last">${{ovDim(r.last || OV.no_data)}}</span><span class="c-tire">${{tireBadgeHtml(r.tire)}}</span><span class="c-gap" style="color:${{r.is_player ? '' : ovColor(ovGapTone(r.gap_player))}}">${{gap}}</span></div>`;
+    html += `<div class="row ${{cls}}" style="color:${{txtCol}}"><span class="c-bar" style="background:${{r.is_player ? '#fde047' : cCol}}"></span><span class="c-pos">${{dispPos}}</span><span class="c-num" style="background:${{cCol}};color:${{contrastFg(cCol)}}">#${{r.num}}</span>${{flagCell(st, r)}}<span class="c-name"><span style="overflow:hidden;text-overflow:ellipsis">${{r.name}}</span>${{relBadge}}${{stBadge}}</span>${{logoHtml(r)}}${{ovHas(st, 'rating') ? licPillHtml(r) : ''}}<span class="c-last">${{ovDim(r.last || OV.no_data)}}</span><span class="c-tire">${{tireBadgeHtml(r.tire)}}</span><span class="c-gap" style="color:${{r.is_player ? '' : ovColor(ovGapTone(r.gap_player))}}">${{gap}}</span></div>`;
   }});
   const lapTxt = ovLapProgress(st.lap, st.laps_total);
-  html += `<div class="ftr"><span>${{ovSessionLabel(st.session_type)}}</span><span>${{ovDim('SOF ' + ovSof(st.sof_k))}} · ${{st.total_cars}} ${{ovT('cars')}}</span><span>${{lapTxt}}</span><span>${{ovDim(st.time_str || OV.no_data)}}</span></div>`;
+  html += `<div class="ftr"><span>${{ovSessionLabel(st.session_type)}}</span><span>${{sofPart(st)}}${{st.total_cars}} ${{ovT('cars')}}</span><span>${{lapTxt}}</span><span>${{ovDim(st.time_str || OV.no_data)}}</span></div>`;
   root.innerHTML = html;
 }}
 startLoop(renderState, hideOverlay, 200);
@@ -1002,13 +1119,25 @@ def _html_pit_lane(api_base: str = "", asset_base: str = "/assets") -> str:
     <div class="badge" id="bdg">{ovt.LABELS["limiter_on"]}</div>
     <div class="rep" id="rep">{ovt.LABELS["no_repairs"]}</div>
   </div>
-  <div class="bar"><div class="fill" id="fill" style="width:0%"></div><div class="lim"></div></div>
+  <div class="bar" id="bar"><div class="fill" id="fill" style="width:0%"></div><div class="lim"></div></div>
   <div class="ftr"><span id="fl">{ovt.LABELS["pit_road"]}</span><span id="fr">{ovt.pit_limit_footer(60)}</span></div>
 </div><script>
 {_shared_js_helpers(api_base, asset_base)}
 const box=document.getElementById('box'), spd=document.getElementById('spd'), bdg=document.getElementById('bdg'),
-      rep=document.getElementById('rep'), fill=document.getElementById('fill'), fl=document.getElementById('fl'), fr=document.getElementById('fr');
+      rep=document.getElementById('rep'), fill=document.getElementById('fill'), fl=document.getElementById('fl'), fr=document.getElementById('fr'), bar=document.getElementById('bar');
+let stallSince = null, stopSec = 0;
+function stopSeconds(st) {{
+  if (st.connected && st.in_pit_stall) {{
+    if (stallSince === null) stallSince = Date.now();
+    stopSec = (Date.now() - stallSince) / 1000;
+  }} else {{
+    stallSince = null;
+    if (!st.on_pit_road) stopSec = 0;
+  }}
+  return stopSec;
+}}
 function renderState(st) {{
+  const stop = stopSeconds(st);
   const inPit = st.connected && (st.on_pit_road || st.in_pit_stall);
   if (!inPit && !PREVIEW) {{ box.className='card hidden'; return; }}
   const s = inPit ? (st.speed_kph || 0) : 58;
@@ -1018,18 +1147,22 @@ function renderState(st) {{
   const limOn = inPit ? !!st.pit_limiter_on : true;
   const repReq = inPit ? (st.pit_repair_left_sec || 0) : 0;
   const repOpt = inPit ? (st.pit_opt_repair_left_sec || 0) : 12;
-  const over = s > lim + 2;
+  // overlays/pit-lane-excesso: no jogo que nao informa limite nenhum, nao ha limite, excesso nem barra dele
+  const hasLim = ovHas(st, 'pit.speed_limit');
+  const over = hasLim && s > lim + 2;
   box.className = over ? 'card visible over' : 'card visible';
-  spd.innerHTML = `${{ovNum(s, 0)}}<span>${{ovPitLimitText(limRaw)}}</span>`;
+  spd.innerHTML = `${{ovNum(s, 0)}}<span>${{hasLim ? ovPitLimitText(limRaw) : ovT('speed_unit')}}</span>`;
   bdg.textContent = limOn ? ovT('limiter_on') : ovT('limiter_off');
   bdg.className = limOn ? 'badge' : (over ? 'badge off over' : 'badge off');
-  if (repReq > 0) {{ rep.textContent=ovRepair('required', repReq); rep.style.color='#f87171'; }}
+  if (!ovHas(st, 'pit.repair_time')) {{ rep.textContent = stop > 0.05 ? ovRepair('stop', stop) : ''; rep.style.color='#38bdf8'; }}
+  else if (repReq > 0) {{ rep.textContent=ovRepair('required', repReq); rep.style.color='#f87171'; }}
   else if (repOpt > 0) {{ rep.textContent=ovRepair('optional', repOpt); rep.style.color='#fbbf24'; }}
   else {{ rep.textContent=ovT('no_repairs'); rep.style.color='#94a3b8'; }}
+  bar.style.visibility = hasLim ? 'visible' : 'hidden';
   fill.style.width = `${{Math.max(0,Math.min(100,(s/(lim*1.15))*100))}}%`;
   fill.className = over ? 'fill over' : 'fill';
   fl.textContent = (inPit && st.in_pit_stall) ? ovT('in_stall') : ovT('pit_road');
-  fr.textContent = ovPitLimitFooter(limRaw);
+  fr.textContent = hasLim ? ovPitLimitFooter(limRaw) : '';
 }}
 startLoop(renderState, () => box.className='card hidden', 50);
 </script></body></html>"""
@@ -1060,7 +1193,8 @@ function renderState(st) {{
   const live = st.connected && st.is_on_track;
   if (!live && !PREVIEW) {{ box.className='card hidden'; return; }}
   const d = live ? st.delta_best_sec : -0.342;
-  const o = live ? st.delta_opt_sec : -0.118;
+  const hasOpt = ovHas(st, 'delta_optimal');
+  const o = !hasOpt ? null : (live ? st.delta_opt_sec : -0.118);
   const fast = d !== null && d !== undefined && d <= 0;
   const slow = d !== null && d !== undefined && d > 0;
   box.className = 'card visible';
@@ -1076,7 +1210,7 @@ function renderState(st) {{
   // overlays/vazio-unico: sem nenhum delta, o rodape diz o motivo
   const noDelta = !ovIsNum(d) && !ovIsNum(o);
   best.textContent = noDelta ? ovT('no_delta') : ovDeltaFooter('best', d);
-  opt.textContent = noDelta ? '' : ovDeltaFooter('optimal', o);
+  opt.textContent = (noDelta || !hasOpt) ? '' : ovDeltaFooter('optimal', o);
 }}
 startLoop(renderState, () => box.className='card hidden', 50);
 </script></body></html>"""
@@ -1098,14 +1232,15 @@ def _html_mini_fuel(api_base: str = "", asset_base: str = "/assets") -> str:
 </style></head><body><div id="box" class="card hidden">
   <div class="row">
     <div><div class="k">{ovt.LABELS["tank"]}</div><div class="v" id="tank">{ovt.NO_DATA}</div></div>
-    <div class="c"><div class="k">{ovt.LABELS["range"]}</div><div class="v" id="auto" style="color:{ovt.NEUTRAL_COLOR}">{ovt.NO_DATA}</div></div>
+    <div class="c"><div class="k" id="autoK">{ovt.LABELS["range"]}</div><div class="v" id="auto" style="color:{ovt.NEUTRAL_COLOR}">{ovt.NO_DATA}</div></div>
     <div class="r"><div class="k">{ovt.LABELS["margin"]}</div><div class="v" id="marg" style="color:{ovt.NEUTRAL_COLOR}">{ovt.NO_DATA}</div></div>
   </div>
   <div class="ftr"><span id="pit" style="font-weight:700;color:#64748b">{ovt.box_fuel_text(None)}</span><span id="avg" style="color:#94a3b8">{ovt.fuel_avg_text(None)}</span></div>
 </div><script>
 {_shared_js_helpers(api_base, asset_base)}
 const box=document.getElementById('box'), tank=document.getElementById('tank'), auto=document.getElementById('auto'),
-      marg=document.getElementById('marg'), pit=document.getElementById('pit'), avg=document.getElementById('avg');
+      marg=document.getElementById('marg'), pit=document.getElementById('pit'), avg=document.getElementById('avg'),
+      autoK=document.getElementById('autoK');
 function renderState(st) {{
   const live = st.connected && st.is_on_track;
   if (!live && !PREVIEW) {{ box.className='card hidden'; return; }}
@@ -1117,6 +1252,7 @@ function renderState(st) {{
   box.className = 'card visible';
   tank.textContent = ovTank(lvl);
   auto.textContent = ovRange(lapsRem);
+  autoK.textContent = ovRangeLabel(st.range_limit);
   auto.style.color = ovIsNum(lapsRem) ? '#38bdf8' : ovColor('neutral');
   // overlays/gap-margem-tendencia: uma faixa de cor so para a margem, igual no cartao e no nativo
   const critical = live && !ovIsNum(m) && st.fuel_critical;
@@ -1124,8 +1260,10 @@ function renderState(st) {{
   marg.textContent = critical ? ovT('critical') : ovMargin(m);
   marg.style.color = ovColor(tone);
   box.style.borderColor = {{ ok: '#22c55e', warn: '#f59e0b', bad: '#ef4444' }}[tone] || '#2b3849';
-  pit.textContent = ovBoxFuel(pitFuel);
-  pit.style.color = pitFuel > 0.05 ? '#fbbf24' : '#64748b';
+  // overlays/energia-virtual: sem plano de box no jogo, o lugar e da energia (ou de ninguem)
+  const hasPlan = ovHas(st, 'pit.plan');
+  pit.textContent = hasPlan ? ovBoxFuel(pitFuel) : ovEnergy(st.energy_pct, st.energy_laps);
+  pit.style.color = hasPlan ? (pitFuel > 0.05 ? '#fbbf24' : '#64748b') : '#7dd3fc';
   avg.textContent = ovFuelAvg(avgL);
 }}
 startLoop(renderState, () => box.className='card hidden', 200);
@@ -1414,7 +1552,7 @@ function renderCtxCard(st, kind) {{
   ctxCardEl.className = 'ctx-card show';
   if (kind === 'grid') {{
     ctxTitleEl.textContent = ovT('grid_card');
-    ctxSubEl.textContent = `SOF ${{ovSof(st.sof_k)}} · ${{st.total_cars || 0}} ${{ovT('cars')}}`;
+    ctxSubEl.textContent = `${{ovHas(st, 'rating') ? `SOF ${{ovSof(st.sof_k)}} · ` : ''}}${{st.total_cars || 0}} ${{ovT('cars')}}`;
     const list = (st.relative && st.relative.length ? st.relative : st.standings) || [];
     const pIdx = Math.max(0, list.findIndex((r) => r.is_player));
     const start = Math.max(0, Math.min(Math.max(0, list.length - 5), pIdx - 2));
@@ -1429,12 +1567,12 @@ function renderCtxCard(st, kind) {{
   }}
   if (kind === 'fuel') {{
     ctxTitleEl.textContent = ovT('fuel');
-    ctxSubEl.textContent = `${{ovT('average')}}: ${{ovFuelAvg(st.fuel_avg_l ?? null)}}`;
+    ctxSubEl.textContent = ovEnergy(st.energy_pct, st.energy_laps) || `${{ovT('average')}}: ${{ovFuelAvg(st.fuel_avg_l ?? null)}}`;
     const margin = st.fuel_margin_laps ?? null;
     const range = st.fuel_laps_rem ?? null;
     ctxBodyEl.innerHTML = `<div class="ctx-kpis">
       <div class="ctx-kpi"><small>${{ovT('tank')}}</small><strong>${{ovTank(Number(st.fuel_level_l || 0))}}</strong></div>
-      <div class="ctx-kpi"><small>${{ovT('range')}}</small><strong style="color:${{ovIsNum(range) ? '#38bdf8' : ovColor('neutral')}}">${{ovRange(range)}}</strong></div>
+      <div class="ctx-kpi"><small>${{ovRangeLabel(st.range_limit)}}</small><strong style="color:${{ovIsNum(range) ? '#38bdf8' : ovColor('neutral')}}">${{ovRange(range)}}</strong></div>
       <div class="ctx-kpi"><small>${{ovT('margin')}}</small><strong style="color:${{ovColor(ovMarginTone(margin))}}">${{ovMargin(margin)}}</strong></div>
     </div>`;
     return;
@@ -1458,7 +1596,7 @@ function renderCtxCard(st, kind) {{
     ctxBodyEl.innerHTML = `<div class="ctx-kpis" style="grid-template-columns:repeat(4,1fr)">` + ['fl', 'fr', 'rl', 'rr'].map((key) => {{
       const t = tires[key] || {{}};
       const pct = ovIsNum(t.wear_pct) ? t.wear_pct : null;
-      return `<div class="ctx-kpi"><small>${{OV.corners[key]}}</small><strong style="color:${{ovColor(ovWearTone(pct))}}">${{ovWear(pct, Boolean(t.wear_estimated))}}</strong></div>`;
+      return `<div class="ctx-kpi"><small>${{OV.corners[key]}}</small><strong style="color:${{ovColor(ovWearTone(pct))}}">${{ovWear(pct, Boolean(t.wear_estimated))}}</strong>${{ovHas(st, 'live_tires') ? `<small>${{ovLiveTire(t.compound, t.temp_c)}}</small>` : ''}}</div>`;
     }}).join('') + `</div>`;
     return;
   }}
@@ -1556,7 +1694,9 @@ function renderState(st) {{
   root.className = 'wrap visible' + (noCaption ? ' nocap' : '') + (shouldCompact ? ' compact' : '');
 
   if (cardsAllowed && !cardsIdle) {{
-    const cardKind = detectCtxCard(`${{pText}} ${{rText}} ${{aText}}`) || (isPrev ? 'grid' : null);
+    const wanted = detectCtxCard(`${{pText}} ${{rText}} ${{aText}}`);
+    // overlays/cartoes-de-contexto: sem plano de box no jogo, a conversa sobre box nao abre o cartao
+    const cardKind = (wanted === 'pit' && !ovHas(st, 'pit.plan') ? null : wanted) || (isPrev ? 'grid' : null);
     renderCtxCard(st, cardKind);
   }} else {{
     renderCtxCard(st, null);
@@ -1848,7 +1988,7 @@ class OBSOverlayServer:
                     want_preview = owner.preview_mode or qs.get("preview", ["0"])[0] == "1"
                     cur_state = get_state()
                     data = (
-                        _build_preview_state()
+                        _build_preview_state(cur_state.game)
                         if (want_preview and not cur_state.connected)
                         else serialize_obs_state(cur_state)
                     )
@@ -1893,8 +2033,8 @@ class OBSOverlayServer:
                     if owner._get_track_points is not None and cur_state.connected:
                         pts = owner._get_track_points(cur_state.track_name)
                     if not pts and (want_preview or not cur_state.connected):
-                        from src.telemetry.track_map import build_interlagos_preset
-                        pts = build_interlagos_preset()
+                        from src.telemetry.track_map import build_interlagos_preset, build_le_mans_preset
+                        pts = build_le_mans_preset() if cur_state.game == LMU else build_interlagos_preset()
                         is_preset = True
                     body = json.dumps(
                         {"track": cur_state.track_name, "points": pts or [], "is_preset": is_preset},

@@ -17,6 +17,7 @@ alerts:
   low_fuel_laps_warning: 3.0
   low_fuel_laps_critical: 1.5
   incident_warning_delta: 1
+  chatter: normal
   rules:
     fuel_low: true
     fuel_critical: true

@@ -7,6 +7,7 @@ import {
   Cpu,
   Disc,
   ExternalLink,
+  Fuel,
   Gauge,
   Lock,
   Mic,
@@ -18,6 +19,8 @@ import {
   Volume2,
 } from 'lucide-react';
 import { AIProvidersCard } from '../components/AIProvidersCard';
+import { AlertsSection } from '../components/AlertsSection';
+import { Advanced, RestoreDefaultsButton, SettingsTabs } from '../components/SettingsParts';
 import { QrCodeBox } from '../components/QrCodeBox';
 import { MicLevelMeter, SpeakSomethingTest, VoiceTestButton } from '../components/MicTestTools';
 import { DEFAULT_THRESHOLD, sensitivityPct, thresholdFromSensitivity } from '../config/firstRun';
@@ -38,6 +41,22 @@ import {
   withoutSentKeys,
   type AiDraft,
 } from '../config/settingsDraft';
+import {
+  FIRST_SETTINGS_TAB,
+  SPEED_MAX,
+  SPEED_MIN,
+  SPEED_STEP,
+  aiDraftDefaults,
+  readSettingsCatalog,
+  sectionIsDefault,
+  speechSpeedOf,
+  speechSpeedPatch,
+  voiceEngineOf,
+  withSectionDefaults,
+  type RestorableSection,
+  type SettingsCatalog,
+  type SettingsTabId,
+} from '../config/settingsSections';
 import { deviceOptions, isSettingsPayload, readSaveResult, readSettingsLoad, saveWarningOf } from '../config/uiGuards';
 
 interface CompanionInfo {
@@ -121,29 +140,9 @@ const buildSettingsPayload = (cfg: any, wakeWords: string[]) => ({
   },
   alerts: {
     rules: cfg.alerts?.rules ?? {},
+    chatter: cfg.alerts?.chatter,
   },
 });
-
-const RULE_LABELS: Record<string, string> = {
-  fuel_low: 'Combustível baixo',
-  fuel_critical: 'Combustível crítico',
-  best_lap: 'Melhor volta pessoal',
-  incident_warning: 'Aumento de incidentes',
-  incident_near_limit: 'Perto do limite de inc.',
-  rain_starting: 'Início de chuva',
-  track_wet: 'Pista molhada',
-  track_drying: 'Pista secando',
-  rival_ahead_pit: 'Rival da frente no box',
-  rival_behind_pit: 'Rival de trás no box',
-  abs_heavy: 'ABS excessivo',
-  yellow_flag: 'Bandeira amarela',
-  blue_flag: 'Bandeira azul',
-  white_flag: 'Última volta',
-  black_flag: 'Bandeira preta',
-  pit_limiter_off: 'Limitador de box desligado',
-  corner_coaching: 'Coach de curvas',
-  rejoin_voice: 'Assistente de Rejoin',
-};
 
 export const SettingsView: React.FC<{
   theme: ThemeMode;
@@ -201,6 +200,11 @@ export const SettingsView: React.FC<{
   const [ecoBusy, setEcoBusy] = useState(false);
   const [pttMsg, setPttMsg] = useState<{ ok: boolean; text: string; failed?: boolean } | null>(null);
   const [refreshingCtrls, setRefreshingCtrls] = useState(false);
+  const [tab, setTab] = useState<SettingsTabId>(FIRST_SETTINGS_TAB);
+  // Padrões de fábrica e catálogo dos alertas: vêm do app, a tela não repete nenhum dos dois
+  const [catalog, setCatalog] = useState<SettingsCatalog | null>(null);
+  const [catalogError, setCatalogError] = useState('');
+  const [catalogSeq, setCatalogSeq] = useState(0);
 
   // Último valor conhecido do app: a diferença entre ele e `cfg` é o que foi editado aqui
   const serverCfg = useRef<any>(null);
@@ -329,6 +333,22 @@ export const SettingsView: React.FC<{
       cancelled = true;
     };
   }, [loadSeq]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setCatalogError('');
+    fetch('/api/settings/catalog')
+      .then(async (r) => readSettingsCatalog(r.ok, await r.json().catch(() => null)))
+      .catch(() => null)
+      .then((loaded) => {
+        if (cancelled) return;
+        if (loaded) setCatalog(loaded);
+        else setCatalogError('Não foi possível carregar a lista de alertas e os padrões de fábrica.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [catalogSeq]);
 
   // Acompanha o que muda fora desta tela (chaves de IA, volume, voz, microfone) sem tocar no que esta sendo editado
   useEffect(() => {
@@ -493,6 +513,36 @@ export const SettingsView: React.FC<{
     }));
   };
 
+  // --- Restaurar padrão: só muda o rascunho; quem grava é o salvamento automático de sempre
+  const defaults = catalog?.defaults ?? null;
+  const defaultWakeText: string | null = Array.isArray(defaults?.voice?.wake_words)
+    ? defaults.voice.wake_words.join(', ')
+    : null;
+  const draftForDefaults = { ...cfg, voice: { ...cfg.voice, wake_words: parseWakeWords(wakeText) } };
+  // Modo Economia ligado: o que ele trocou (reconhecimento, coach) não volta num "Restaurar padrão"
+  const economyOn = Boolean(cfg.performance?.economy_mode);
+  const isDefault = (section: RestorableSection) =>
+    !defaults || sectionIsDefault(draftForDefaults, defaults, section, economyOn);
+  const restoreSection = (section: RestorableSection) => {
+    if (!defaults) return;
+    setCfg((prev: any) => withSectionDefaults(prev, defaults, section, economyOn));
+    if (section === 'microfone' && defaultWakeText !== null) setWakeText(defaultWakeText);
+  };
+  const restoreButton = (section: RestorableSection, keeps?: string) => (
+    <RestoreDefaultsButton
+      onRestore={() => restoreSection(section)}
+      disabled={isDefault(section)}
+      unavailable={!defaults}
+      keeps={keeps}
+    />
+  );
+  const aiDefaultDraft = aiDraftDefaults(aiDraft, defaults);
+  const defaultTheme: ThemeMode | null = defaults?.ui?.theme === 'light' || defaults?.ui?.theme === 'dark' ? defaults.ui.theme : null;
+  const defaultFontScale: number | null = typeof defaults?.ui?.font_scale === 'number' ? defaults.ui.font_scale : null;
+
+  const voiceEngine = voiceEngineOf(selectedVoiceId);
+  const speechSpeed = speechSpeedOf(voiceEngine, cfg.audio);
+
   const moveAiPriority = (pid: string, dir: -1 | 1) => {
     setAiDraft((prev) => {
       const idx = prev.priority.indexOf(pid);
@@ -652,98 +702,461 @@ export const SettingsView: React.FC<{
             </button>
           )}
         </div>
+        <div className="w-full space-y-1.5">
+          <SettingsTabs active={tab} onChange={setTab} />
+          {catalogError && (
+            <div role="alert" className="flex flex-wrap items-center gap-2 text-[11px]" style={{ color: 'var(--accent-bad)' }}>
+              {catalogError} Sem eles o “Restaurar padrão” fica indisponível.
+              <button
+                type="button"
+                onClick={() => setCatalogSeq((n) => n + 1)}
+                className="h-6 px-2 rounded-md chip-btn text-[10.5px] font-semibold"
+              >
+                Tentar de novo
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
-      <section className="panel-card p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="text-[13px] font-semibold text-app-primary">Aparência</div>
-            <div className="text-[11.5px] text-app-muted">
-              Escolha entre o modo escuro (ideal no simulador) ou claro (estúdio diurno).
-            </div>
-          </div>
-          <div className="flex p-1 rounded-xl panel-inset gap-1">
-            <button
-              onClick={() => onSetTheme('dark')}
-              className="h-8 px-3 rounded-lg text-[11.5px] font-semibold flex items-center gap-1.5 transition"
-              style={
-                theme === 'dark'
-                  ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
-                  : { color: 'var(--text-muted)' }
-              }
-            >
-              <Moon className="w-3.5 h-3.5" /> Escuro
-            </button>
-            <button
-              onClick={() => onSetTheme('light')}
-              className="h-8 px-3 rounded-lg text-[11.5px] font-semibold flex items-center gap-1.5 transition"
-              style={
-                theme === 'light'
-                  ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
-                  : { color: 'var(--text-muted)' }
-              }
-            >
-              <Sun className="w-3.5 h-3.5" /> Claro
-            </button>
-          </div>
-        </div>
-
-        <div className="pt-3 border-t border-app flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="text-[12.5px] font-semibold text-app-primary">Tamanho da Fonte ({fontScale}%)</div>
-            <div className="text-[11px] text-app-muted">
-              Ajuste a leitura global do painel para monitor/TV mais distante (85% a 135%).
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => onChangeFontScale(Math.max(85, fontScale - 5))}
-              className="h-8 px-2.5 rounded-lg action-tile text-xs font-bold"
-            >
-              A-
-            </button>
-            <input
-              type="range"
-              min={85}
-              max={135}
-              step={5}
-              value={fontScale}
-              onChange={(e) => onChangeFontScale(Number(e.target.value))}
-              className="w-32 sm:w-44 accent-sky-500"
-            />
-            <button
-              onClick={() => onChangeFontScale(Math.min(135, fontScale + 5))}
-              className="h-8 px-2.5 rounded-lg action-tile text-xs font-bold"
-            >
-              A+
-            </button>
-            <button
-              onClick={() => onChangeFontScale(100)}
-              className="h-8 px-2.5 rounded-lg chip-btn text-[11px] font-semibold"
-            >
-              100%
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <section className="panel-card p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-0.5">
+      {/* Voz e microfone vêm primeiro: é o que o piloto acerta antes de ir para a pista */}
+      {tab === 'voz' && (
+        <section className="panel-card p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
-              <Cpu className="w-4 h-4" style={{ color: cfg.performance?.economy_mode ? 'var(--accent-good)' : 'var(--accent-sky)' }} />
-              Desempenho & Modo Economia (PC Fraco)
+              <Mic className="w-4 h-4" style={{ color: 'var(--accent-good)' }} /> Microfone e Push-to-Talk
             </div>
-            <div className="text-[11.5px] text-app-muted">
-              Ideal para notebooks ou PCs com 8 GB de RAM: reduz o uso de memória e CPU durante a corrida.
+            {restoreButton('microfone', 'O atalho Push-to-Talk gravado fica como está.')}
+            <label className="inline-flex items-center gap-2 text-[12px] text-app-secondary cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(cfg.voice.enabled)}
+                onChange={(e) => updateSection('voice', { enabled: e.target.checked })}
+                className="accent-emerald-500"
+              />
+              Ativar microfone
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[12px]">
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[11px] text-app-muted">Como chamar o engenheiro</span>
+              <select
+                value={cfg.voice.mode}
+                onChange={(e) => updateSection('voice', { mode: e.target.value })}
+                className="input-field w-full rounded-lg"
+              >
+                <option value="wake_word">Chamar pelo nome (“Apex” ou “Engenheiro”)</option>
+                <option value="ptt">Apertar um botão para falar (Push-to-Talk)</option>
+                <option value="both">Os dois: botão ou nome</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[11px] text-app-muted">Como o app entende a sua fala</span>
+              <select
+                value={cfg.voice.stt_provider ?? 'whisper'}
+                onChange={(e) => updateSection('voice', { stt_provider: e.target.value })}
+                className="input-field w-full rounded-lg"
+              >
+                <option value="whisper">Melhor entendimento, funciona sem internet</option>
+                <option value="google">Mais leve para o PC, precisa de internet</option>
+              </select>
+            </label>
+            {(cfg.voice.stt_provider ?? 'whisper') !== 'google' && (
+              <label className="md:col-span-2 flex items-start gap-2.5 px-3 py-2.5 rounded-lg border border-app-border bg-app-surface/50 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(cfg.voice.groq_whisper_auto ?? true)}
+                  onChange={(e) => updateSection('voice', { groq_whisper_auto: e.target.checked })}
+                  className="accent-emerald-500 mt-0.5 shrink-0"
+                />
+                <div className="min-w-0">
+                  <div className="text-[12px] font-medium text-app-primary leading-snug">
+                    Entender mais rápido pela internet, quando ela estiver disponível
+                  </div>
+                  <div className="text-[11px] text-app-muted leading-snug mt-0.5">
+                    {Boolean(cfg.voice.groq_whisper_auto ?? true)
+                      ? cfg.voice.groq_key_available
+                        ? 'Ligado: a sua fala é entendida em cerca de um quarto de segundo e, se a internet cair, o app continua entendendo no PC.'
+                        : 'Falta a chave gratuita do Groq (aba Inteligência artificial). Até lá a sua fala é entendida no PC, sem internet.'
+                      : 'Desligado: a sua voz nunca sai deste PC.'}
+                  </div>
+                </div>
+              </label>
+            )}
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[11px] text-app-muted">Nomes que chamam o engenheiro (separados por vírgula)</span>
+              <input
+                type="text"
+                value={wakeText}
+                onChange={(e) => setWakeText(e.target.value)}
+                className="input-field w-full h-9 px-3 rounded-lg"
+              />
+            </label>
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[11px] text-app-muted" title="Mais alto capta voz mais baixa (e mais ruído)">
+                Sensibilidade do microfone ({sensitivityPct(Number(cfg.voice.energy_threshold ?? DEFAULT_THRESHOLD))}%)
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={sensitivityPct(Number(cfg.voice.energy_threshold ?? DEFAULT_THRESHOLD))}
+                onChange={(e) =>
+                  updateSection('voice', { energy_threshold: thresholdFromSensitivity(Number(e.target.value)) })
+                }
+                className="w-full h-9 accent-sky-500"
+              />
+            </label>
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[11px] text-app-muted">
+                Pausa antes de enviar ({Number(cfg.voice.silence_timeout_sec ?? 1.15).toFixed(2)}s)
+              </span>
+              <input
+                type="range"
+                min={0.6}
+                max={2.2}
+                step={0.05}
+                value={Number(cfg.voice.silence_timeout_sec ?? 1.15)}
+                onChange={(e) => updateSection('voice', { silence_timeout_sec: Number(e.target.value) })}
+                className="w-full h-9 accent-sky-500"
+              />
+            </label>
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[11px] text-app-muted">Microfone</span>
+              <select
+                value={cfg.voice.mic_device ?? ''}
+                onChange={(e) => updateSection('voice', { mic_device: e.target.value === '' ? null : e.target.value })}
+                className="input-field w-full rounded-lg"
+              >
+                {deviceOptions(inputs, cfg.voice.mic_device, 'Padrão do Windows').map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[11px] text-app-muted">Atalho Push-to-Talk (botão do volante ou tecla)</span>
+              <div className="flex gap-2">
+                <div
+                  className="flex-1 h-9 px-3 rounded-lg panel-inset flex items-center font-semibold text-[11.5px] truncate"
+                  style={{ color: 'var(--accent-sky)' }}
+                  title={cfg.voice.ptt_binding || ''}
+                >
+                  {(pttFormatted.binding === (cfg.voice.ptt_binding ?? null) && pttFormatted.text) ||
+                    cfg.voice.ptt_binding ||
+                    'Não configurado'}
+                </div>
+                <button
+                  onClick={capturePtt}
+                  disabled={capturingPtt}
+                  className="h-9 px-3 rounded-lg action-tile text-[11.5px] font-semibold shrink-0"
+                >
+                  {capturingPtt ? 'Segure e solte...' : 'Gravar'}
+                </button>
+                <button
+                  onClick={() => {
+                    updateSection('voice', { ptt_binding: null });
+                    setPttMsg(null);
+                  }}
+                  className="h-9 px-2.5 rounded-lg action-tile text-[11px] shrink-0"
+                >
+                  Limpar
+                </button>
+              </div>
+              {pttMsg && (
+                <span
+                  className="text-[10.5px] font-medium"
+                  style={{
+                    color: pttMsg.ok ? 'var(--accent-good)' : pttMsg.failed ? 'var(--accent-bad)' : 'var(--accent-warn)',
+                  }}
+                >
+                  {pttMsg.text}
+                </span>
+              )}
+              <div className="flex items-center gap-2 text-[10.5px] text-app-muted min-w-0">
+                <span className="truncate flex-1">
+                  {controllers.length > 0
+                    ? `Controles detectados (${controllers.length}): ${controllers.map((c) => `${c.name} [${c.backend}]`).join(', ')}`
+                    : 'Nenhum volante detectado agora — conecte o volante (XInput, DirectInput ou HID) para gravar botões.'}
+                </span>
+                <button
+                  type="button"
+                  onClick={refreshControllers}
+                  disabled={refreshingCtrls}
+                  className="px-2 py-0.5 rounded-md chip-btn text-[10px] font-semibold shrink-0 flex items-center gap-1 disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-2.5 h-2.5 ${refreshingCtrls ? 'animate-spin' : ''}`} />
+                  Atualizar
+                </button>
+              </div>
+              {inlineError('controllers')}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <Advanced>
+            <div className="text-app-muted leading-relaxed">
+              Reconhecimento de fala (STT): a primeira opção usa o Whisper; com “entender mais rápido” ligada e uma
+              chave Groq, usa o Groq Whisper (whisper-large-v3-turbo) na nuvem e cai para o Whisper local offline. A
+              opção leve usa o Google Speech online (legacy). Chamar pelo nome é o modo Wake Word. Motor em uso agora:{' '}
+              <code>{String(cfg.voice.active_stt_engine ?? 'whisper_local')}</code>.
+            </div>
+          </Advanced>
+
+          <div className="panel-inset p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11.5px] font-semibold text-app-primary">Testar microfone e voz</div>
+              <button
+                type="button"
+                onClick={() => setMicMeterOn((on) => !on)}
+                className="px-2.5 py-1 rounded-md chip-btn text-[10.5px] font-semibold"
+              >
+                {micMeterOn ? 'Parar medidor' : 'Medir nível do microfone'}
+              </button>
+            </div>
+            {/* O medidor abre o microfone: só enquanto o usuário pede, não a cada visita a Configurações */}
+            {micMeterOn && (
+              <MicLevelMeter
+                subscribeFast={subscribeFast}
+                threshold={Number(cfg.voice.energy_threshold ?? DEFAULT_THRESHOLD)}
+              />
+            )}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 items-start">
+              <VoiceTestButton />
+              <SpeakSomethingTest />
+            </div>
+            <div className="text-[10.5px] text-app-muted">
+              Os testes funcionam sem o simulador aberto. O “Fale algo” só mostra o que o app entendeu: não executa
+              comando nem consulta a IA.
+            </div>
+          </div>
+        </section>
+      )}
+
+      {tab === 'voz' && (
+        <section className="panel-card p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
+              <Volume2 className="w-4 h-4" style={{ color: 'var(--accent-sky)' }} /> Voz do engenheiro
+            </div>
+            {restoreButton('voz', 'A voz escolhida fica como está.')}
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-[12px]">
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[11px] text-app-muted">Voz do Engenheiro</span>
+              <select
+                value={selectedVoiceId}
+                disabled={Boolean(selectingVoiceId)}
+                onChange={(e) => void pickVoice(e.target.value)}
+                className="input-field w-full rounded-lg"
+              >
+                {voices.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.label} ·{' '}
+                    {v.mode === 'offline'
+                      ? v.installed
+                        ? 'funciona sem internet'
+                        : `funciona sem internet (baixar ${v.size_mb} MB)`
+                      : 'precisa de internet'}
+                  </option>
+                ))}
+              </select>
+              {inlineError('voice')}
+            </label>
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[11px] text-app-muted">
+                Volume do Engenheiro ({Number(cfg.audio.volume ?? 100)}%)
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={Number(cfg.audio.volume ?? 100)}
+                onChange={(e) => updateSection('audio', { volume: Number(e.target.value) })}
+                className="w-full h-9 accent-sky-500"
+              />
+            </label>
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[11px] text-app-muted">Estilo do engenheiro</span>
+              <select
+                value={cfg.audio.engineer_style ?? DEFAULT_ENGINEER_STYLE}
+                onChange={(e) => updateSection('audio', { engineer_style: e.target.value })}
+                className="input-field w-full rounded-lg"
+              >
+                {ENGINEER_STYLES.map((s) => (
+                  <option key={s.value} value={s.value}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {/* Um controle só: grava no campo do motor da voz escolhida; voz sem velocidade esconde o controle */}
+            {speechSpeed !== null && (
+              <label className="flex flex-col gap-1.5">
+                <span className="text-[11px] text-app-muted">Velocidade da fala ({speechSpeed.toFixed(2)}×)</span>
+                <input
+                  type="range"
+                  min={SPEED_MIN}
+                  max={SPEED_MAX}
+                  step={SPEED_STEP}
+                  value={speechSpeed}
+                  onChange={(e) => updateSection('audio', speechSpeedPatch(voiceEngine, Number(e.target.value)))}
+                  className="w-full h-9 accent-sky-500"
+                />
+              </label>
+            )}
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[11px] text-app-muted">Saída de áudio</span>
+              <select
+                value={cfg.audio.output_device ?? ''}
+                onChange={(e) =>
+                  updateSection('audio', { output_device: e.target.value === '' ? null : e.target.value })
+                }
+                className="input-field w-full rounded-lg"
+              >
+                {deviceOptions(outputs, cfg.audio.output_device, 'Padrão dinâmico do Windows').map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <label className="inline-flex items-center gap-2 text-[12px] text-app-secondary cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(cfg.audio.radio_filter)}
+              onChange={(e) => updateSection('audio', { radio_filter: e.target.checked })}
+              className="accent-sky-500"
+            />
+            Som de rádio de equipe (voz abafada, com o chiado do rádio)
+          </label>
+          <Advanced>
+            <div className="text-app-muted leading-relaxed">
+              O som de rádio é um filtro passa-faixa de 300 a 3400 Hz com squelch. O motor da voz (TTS) vem da voz
+              escolhida: Piper para as que funcionam sem internet, Edge para as online; a velocidade é gravada em{' '}
+              <code>piper_speed</code> ou em <code>edge_rate</code>, conforme o motor. Motor em uso agora:{' '}
+              <code>{String(cfg.audio.tts_provider ?? 'piper')}</code>.
+            </div>
+          </Advanced>
+        </section>
+      )}
+
+      {tab === 'alertas' && (
+        <AlertsSection
+          catalog={catalog}
+          catalogError={catalogError}
+          onRetryCatalog={() => setCatalogSeq((n) => n + 1)}
+          rules={cfg.alerts?.rules ?? {}}
+          chatter={String(cfg.alerts?.chatter ?? catalog?.alerts.default_chatter ?? '')}
+          onToggleRule={(ruleId, enabled) =>
+            setCfg((prev: any) => ({
+              ...prev,
+              alerts: { ...prev.alerts, rules: { ...(prev.alerts?.rules ?? {}), [ruleId]: enabled } },
+            }))
+          }
+          onChangeChatter={(level) => updateSection('alerts', { chatter: level })}
+          onRestore={() => restoreSection('alertas')}
+          isDefault={isDefault('alertas')}
+          defaultsMissing={!defaults}
+        />
+      )}
+
+      {tab === 'ia' && (
+        <AIProvidersCard
+          providers={Array.isArray(cfg.ai?.providers) ? cfg.ai.providers : []}
+          priority={aiDraft.priority}
+          activeLabel={String(cfg.ai?.active_provider_label || '')}
+          configuredCount={Number(cfg.ai?.configured_count || 0)}
+          newKeys={aiNewKeys}
+          removedKeyIds={aiRemovedKeyIds}
+          modelDrafts={aiDraft.models}
+          enabledDrafts={aiDraft.enabled}
+          baseUrlDrafts={aiDraft.urls}
+          onMovePriority={moveAiPriority}
+          onResetPriority={() => setAiDraft((prev) => ({ ...prev, priority: DEFAULT_AI_PRIORITY }))}
+          onToggleEnabled={(pid, en) => setAiDraft((prev) => ({ ...prev, enabled: { ...prev.enabled, [pid]: en } }))}
+          onChangeModel={(pid, model) => setAiDraft((prev) => ({ ...prev, models: { ...prev.models, [pid]: model } }))}
+          onChangeBaseUrl={(pid, url) => setAiDraft((prev) => ({ ...prev, urls: { ...prev.urls, [pid]: url } }))}
+          onChangeNewKeys={(pid, keys) => setAiNewKeys((prev) => ({ ...prev, [pid]: keys }))}
+          onToggleRemoveKey={toggleRemoveAiKey}
+          onOpenUrl={onOpenUrl}
+          saveSeq={aiSaveSeq}
+          headerExtra={
+            <RestoreDefaultsButton
+              onRestore={() => setAiDraft((prev) => aiDraftDefaults(prev, defaults))}
+              disabled={!defaults || JSON.stringify(aiDefaultDraft) === JSON.stringify(aiDraft)}
+            unavailable={!defaults}
+              keeps="As chaves cadastradas ficam como estão."
+            />
+          }
+        />
+      )}
+
+      {tab === 'box' && (
+        <section className="panel-card p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
+              <Fuel className="w-4 h-4" style={{ color: 'var(--accent-good)' }} /> Combustível automático no box
+            </div>
+            {restoreButton('box')}
+          </div>
+          <label className="inline-flex items-center gap-2.5 text-[12px] font-semibold text-app-primary cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(cfg.auto_fuel?.enabled)}
+              onChange={(e) => updateSection('auto_fuel', { enabled: e.target.checked })}
+              className="accent-emerald-500 w-4 h-4"
+            />
+            Calcular e pedir o combustível sozinho (Auto-Fuel)
+          </label>
+          <div className="text-[11.5px] text-app-muted">
+            O engenheiro calcula quanto falta para o fim da corrida, soma a margem de segurança e deixa o pedido pronto
+            no box.
+          </div>
+          <div className="grid grid-cols-2 gap-3 text-[12px]">
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[11px] text-app-muted">Margem de segurança (voltas)</span>
+              <input
+                type="number"
+                min={0.0}
+                max={5.0}
+                step={0.1}
+                value={Number(cfg.auto_fuel?.safety_margin_laps ?? 0.7)}
+                onChange={(e) => updateSection('auto_fuel', { safety_margin_laps: Number(e.target.value) })}
+                className="input-field w-full h-9 px-2.5 rounded-lg tabular"
+              />
+            </label>
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[11px] text-app-muted">Quando calcular</span>
+              <select
+                value={cfg.auto_fuel?.trigger_mode ?? 'on_pit_entry'}
+                onChange={(e) => updateSection('auto_fuel', { trigger_mode: e.target.value })}
+                className="input-field w-full rounded-lg"
+              >
+                <option value="on_pit_entry">Ao entrar no pit</option>
+                <option value="continuous">Contínuo (a cada volta)</option>
+              </select>
+            </label>
+          </div>
+        </section>
+      )}
+
+      {tab === 'telas' && (
+        <section className="panel-card p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
+              <Smartphone className="w-4 h-4" style={{ color: 'var(--accent-sky)' }} />
+              Painel no celular, tablet ou segunda tela
+            </div>
+            {restoreButton('celular', 'O PIN fica como está.')}
             <span
               className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold border"
               style={
-                cfg.performance?.economy_mode
+                compInfo?.active
                   ? {
                       background: 'var(--accent-good-soft)',
                       borderColor: 'var(--accent-good-border)',
@@ -756,646 +1169,197 @@ export const SettingsView: React.FC<{
                     }
               }
             >
-              {cfg.performance?.economy_mode ? 'ECONOMIA ATIVA · RAM REDUZIDA' : 'MODO PADRÃO · RESPOSTA MÁXIMA'}
+              {compInfo?.active
+                ? `REDE LOCAL ATIVA · ${compInfo.lan_ip}:${compInfo.port}`
+                : 'DESATIVADO (APENAS ESTE PC)'}
             </span>
-            <button
-              onClick={() => toggleEconomyMode(!Boolean(cfg.performance?.economy_mode))}
-              disabled={ecoBusy}
-              className="h-9 px-3.5 rounded-xl border text-[12px] font-semibold flex items-center gap-2 transition active:scale-95 disabled:opacity-50"
-              style={
-                cfg.performance?.economy_mode
-                  ? {
-                      background: 'var(--accent-good-soft)',
-                      borderColor: 'var(--accent-good-border)',
-                      color: 'var(--accent-good)',
-                    }
-                  : {
-                      background: 'var(--bg-tile)',
-                      borderColor: 'var(--border-strong)',
-                      color: 'var(--text-primary)',
-                    }
-              }
-            >
-              {cfg.performance?.economy_mode ? 'Desativar Modo Economia' : 'Ativar Modo Economia'}
-            </button>
           </div>
-        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[11.5px]">
-          <div className="panel-inset p-3 space-y-1">
-            <div className="font-semibold text-app-primary">O que é ajustado automaticamente</div>
-            <div className="text-app-muted leading-relaxed">
-              Troca Whisper e Piper locais por voz em nuvem leve (Google STT + Edge TTS), desativa overlays nativos,
-              servidor OBS, Companion LAN e análise contínua de curvas 60 Hz, além de reduzir animações e taxa da UI
-              (30 Hz → 10 Hz).
-            </div>
-          </div>
-          <div
-            className="p-3 rounded-xl border space-y-1"
-            style={{
-              background: 'var(--accent-warn-soft)',
-              borderColor: 'var(--accent-warn-border)',
-            }}
-          >
-            <div className="font-semibold" style={{ color: 'var(--accent-warn)' }}>
-              Atenção ao tempo de resposta
-            </div>
-            <div className="text-app-secondary leading-relaxed">
-              Como o reconhecimento e a voz passam a usar serviços online, as respostas do engenheiro podem ficar um
-              pouco mais lentas (+0,8s a +1,5s) e dependem de internet. Ao desativar, suas preferências anteriores são
-              restauradas automaticamente.
-            </div>
-          </div>
-        </div>
+          <p className="text-[11.5px] text-app-muted leading-relaxed">
+            Use um celular, tablet ou monitor secundário como painel de corrida (<code>/dash</code>) ou tela limpa da orbe IA (<code>/focus</code>). Desativado por padrão por privacidade — quando ativado, aceita conexões apenas na sua rede local.
+          </p>
 
-        <div className="text-[11px] text-app-muted">
-          Mesmo no modo padrão, o Apex AI já aplica otimizações automáticas: sessão ONNX do Piper enxuta, descarga de
-          modelos após {Number(cfg.performance?.auto_unload_standby_sec ?? 45)}s em espera, imports sob demanda e
-          overlays nativos abertos somente quando ativados.
-        </div>
-      </section>
-
-      <section className="panel-card p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
-            <Smartphone className="w-4 h-4" style={{ color: 'var(--accent-sky)' }} />
-            Companion Dash & Modo Foco IA (Celular / Tablet / Tela Auxiliar)
-          </div>
-          <span
-            className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold border"
-            style={
-              compInfo?.active
-                ? {
-                    background: 'var(--accent-good-soft)',
-                    borderColor: 'var(--accent-good-border)',
-                    color: 'var(--accent-good)',
-                  }
-                : {
-                    background: 'var(--bg-tile)',
-                    borderColor: 'var(--border-app)',
-                    color: 'var(--text-muted)',
-                  }
-            }
-          >
-            {compInfo?.active
-              ? `LAN ATIVA · ${compInfo.lan_ip}:${compInfo.port}`
-              : 'DESATIVADO (APENAS ESTE PC)'}
-          </span>
-        </div>
-
-        <p className="text-[11.5px] text-app-muted leading-relaxed">
-          Use um celular, tablet ou monitor secundário como painel de corrida (<code>/dash</code>) ou tela limpa da orbe IA (<code>/focus</code>). Desativado por padrão por privacidade — quando ativado, aceita conexões apenas na sua rede local.
-        </p>
-
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_auto] gap-4 items-start">
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-4 text-[12px]">
-              <label className="inline-flex items-center gap-2 font-semibold text-app-primary cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={Boolean(cfg.companion?.enabled ?? false)}
-                  onChange={(e) => updateSection('companion', { enabled: e.target.checked })}
-                  className="accent-sky-500 w-4 h-4"
-                />
-                Permitir acesso na rede local (LAN)
-              </label>
-
-              <label className="inline-flex items-center gap-1.5 text-app-muted">
-                Porta:
-                <input
-                  type="number"
-                  min={1024}
-                  max={65535}
-                  value={Number(cfg.companion?.port ?? 4780)}
-                  onChange={(e) => updateSection('companion', { port: Number(e.target.value) })}
-                  className="input-field w-24 h-8 px-2 rounded-lg tabular"
-                />
-              </label>
-            </div>
-
-            {compInfo?.error && (
-              <div
-                className="px-3 py-2 rounded-lg border text-[11.5px] font-medium"
-                style={{
-                  background: 'var(--accent-bad-soft)',
-                  borderColor: 'var(--accent-bad-border)',
-                  color: 'var(--accent-bad)',
-                }}
-              >
-                {compInfo.error}
-              </div>
-            )}
-
-            <div className="panel-inset p-3 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="inline-flex items-center gap-2 text-[12px] font-semibold text-app-primary cursor-pointer">
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_auto] gap-4 items-start">
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-4 text-[12px]">
+                <label className="inline-flex items-center gap-2 font-semibold text-app-primary cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={Boolean(cfg.companion?.allow_controls ?? false)}
-                    onChange={(e) => updateSection('companion', { allow_controls: e.target.checked })}
-                    className="accent-sky-500"
+                    checked={Boolean(cfg.companion?.enabled ?? false)}
+                    onChange={(e) => updateSection('companion', { enabled: e.target.checked })}
+                    className="accent-sky-500 w-4 h-4"
                   />
-                  <Lock className="w-3.5 h-3.5 text-app-muted" />
-                  Permitir comandos táteis pelo celular (Box/Chat protegido por PIN)
+                  Permitir acesso pela rede local (o Wi-Fi de casa)
                 </label>
 
-                {Boolean(cfg.companion?.allow_controls) && (
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-app-muted">PIN:</span>
-                    <span className="px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-500/30 text-sm font-bold tracking-[0.25em] tabular text-app-primary">
-                      {compInfo?.pin || cfg.companion?.pin || '----'}
-                    </span>
-                    <button
-                      onClick={regeneratePin}
-                      className="h-8 px-2.5 rounded-lg action-tile text-[11px] font-semibold flex items-center gap-1"
-                      title="Gerar novo PIN de 4 dígitos"
+                <label className="inline-flex items-center gap-1.5 text-app-muted">
+                  Porta:
+                  <input
+                    type="number"
+                    min={1024}
+                    max={65535}
+                    value={Number(cfg.companion?.port ?? 4780)}
+                    onChange={(e) => updateSection('companion', { port: Number(e.target.value) })}
+                    className="input-field w-24 h-8 px-2 rounded-lg tabular"
+                  />
+                </label>
+              </div>
+
+              {compInfo?.error && (
+                <div
+                  className="px-3 py-2 rounded-lg border text-[11.5px] font-medium"
+                  style={{
+                    background: 'var(--accent-bad-soft)',
+                    borderColor: 'var(--accent-bad-border)',
+                    color: 'var(--accent-bad)',
+                  }}
+                >
+                  {compInfo.error}
+                </div>
+              )}
+
+              <div className="panel-inset p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 text-[12px] font-semibold text-app-primary cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(cfg.companion?.allow_controls ?? false)}
+                      onChange={(e) => updateSection('companion', { allow_controls: e.target.checked })}
+                      className="accent-sky-500"
+                    />
+                    <Lock className="w-3.5 h-3.5 text-app-muted" />
+                    Permitir comandos táteis pelo celular (Box/Chat protegido por PIN)
+                  </label>
+
+                  {Boolean(cfg.companion?.allow_controls) && (
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] text-app-muted">PIN:</span>
+                      <span className="px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-500/30 text-sm font-bold tracking-[0.25em] tabular text-app-primary">
+                        {compInfo?.pin || cfg.companion?.pin || '----'}
+                      </span>
+                      <button
+                        onClick={regeneratePin}
+                        className="h-8 px-2.5 rounded-lg action-tile text-[11px] font-semibold flex items-center gap-1"
+                        title="Gerar novo PIN de 4 dígitos"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" /> Novo PIN
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {inlineError('pin')}
+                <div className="text-[11px] text-app-muted">
+                  {Boolean(cfg.companion?.allow_controls)
+                    ? 'Pelo celular não dá para mudar configurações, ver chaves nem baixar nada: só este PC faz isso.'
+                    : 'Modo somente leitura ativo: celulares podem visualizar telemetria em tempo real sem enviar comandos.'}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {([
+                  {
+                    id: 'dash' as const,
+                    label: 'Companion Dash',
+                    icon: Gauge,
+                    lanUrl: compInfo?.dash_url || '',
+                    localUrl: compInfo?.local_dash_url || '/dash',
+                  },
+                  {
+                    id: 'focus' as const,
+                    label: 'Modo Foco IA',
+                    icon: Disc,
+                    lanUrl: compInfo?.focus_url || '',
+                    localUrl: compInfo?.local_focus_url || '/focus',
+                  },
+                ]).map((item) => {
+                  const Icon = item.icon;
+                  const displayUrl = compInfo?.active ? item.lanUrl : item.localUrl;
+                  return (
+                    <div
+                      key={item.id}
+                      className="panel-inset px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px]"
                     >
-                      <RefreshCw className="w-3.5 h-3.5" /> Novo PIN
-                    </button>
-                  </div>
-                )}
-              </div>
-              {inlineError('pin')}
-              <div className="text-[11px] text-app-muted">
-                {Boolean(cfg.companion?.allow_controls)
-                  ? 'Configurações, chaves de API e downloads permanecem bloqueados (403) para dispositivos na LAN.'
-                  : 'Modo somente leitura ativo: celulares podem visualizar telemetria em tempo real sem enviar comandos.'}
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              {([
-                {
-                  id: 'dash' as const,
-                  label: 'Companion Dash',
-                  icon: Gauge,
-                  lanUrl: compInfo?.dash_url || '',
-                  localUrl: compInfo?.local_dash_url || '/dash',
-                },
-                {
-                  id: 'focus' as const,
-                  label: 'Modo Foco IA',
-                  icon: Disc,
-                  lanUrl: compInfo?.focus_url || '',
-                  localUrl: compInfo?.local_focus_url || '/focus',
-                },
-              ]).map((item) => {
-                const Icon = item.icon;
-                const displayUrl = compInfo?.active ? item.lanUrl : item.localUrl;
-                return (
-                  <div
-                    key={item.id}
-                    className="panel-inset px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px]"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Icon className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-sky)' }} />
-                      <span className="font-semibold text-app-primary shrink-0">{item.label}:</span>
-                      <code className="text-app-secondary truncate">{displayUrl}</code>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Icon className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-sky)' }} />
+                        <span className="font-semibold text-app-primary shrink-0">{item.label}:</span>
+                        <code className="text-app-secondary truncate">{displayUrl}</code>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          onClick={() => copyUrl(item.id, displayUrl)}
+                          className="h-7 px-2 rounded-md chip-btn text-[10.5px] font-semibold flex items-center gap-1"
+                        >
+                          {copiedUrl === item.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                          {copiedUrl === item.id ? 'Copiado' : 'Copiar'}
+                        </button>
+                        <button
+                          onClick={() => window.open(item.localUrl, '_blank', 'noopener')}
+                          className="h-7 px-2 rounded-md action-tile text-[10.5px] font-semibold flex items-center gap-1"
+                        >
+                          <ExternalLink className="w-3 h-3" /> Preview
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        onClick={() => copyUrl(item.id, displayUrl)}
-                        className="h-7 px-2 rounded-md chip-btn text-[10.5px] font-semibold flex items-center gap-1"
-                      >
-                        {copiedUrl === item.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                        {copiedUrl === item.id ? 'Copiado' : 'Copiar'}
-                      </button>
-                      <button
-                        onClick={() => window.open(item.localUrl, '_blank', 'noopener')}
-                        className="h-7 px-2 rounded-md action-tile text-[10.5px] font-semibold flex items-center gap-1"
-                      >
-                        <ExternalLink className="w-3 h-3" /> Preview
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-              {inlineError('copy')}
-            </div>
-          </div>
-
-          <div className="panel-inset p-3 flex flex-col items-center gap-2 min-w-[200px]">
-            <div className="flex p-0.5 rounded-lg bg-black/20 border border-app w-full">
-              <button
-                onClick={() => setQrTab('dash')}
-                className="flex-1 py-1 rounded-md text-[10.5px] font-bold transition"
-                style={
-                  qrTab === 'dash'
-                    ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
-                    : { color: 'var(--text-muted)' }
-                }
-              >
-                Dash
-              </button>
-              <button
-                onClick={() => setQrTab('focus')}
-                className="flex-1 py-1 rounded-md text-[10.5px] font-bold transition"
-                style={
-                  qrTab === 'focus'
-                    ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
-                    : { color: 'var(--text-muted)' }
-                }
-              >
-                Foco IA
-              </button>
-            </div>
-            <QrCodeBox
-              value={
-                compInfo?.active
-                  ? qrTab === 'dash'
-                    ? compInfo.dash_url
-                    : compInfo.focus_url
-                  : qrTab === 'dash'
-                  ? compInfo?.local_dash_url || `${window.location.origin}/dash`
-                  : compInfo?.local_focus_url || `${window.location.origin}/focus`
-              }
-              size={148}
-              label={
-                compInfo?.active
-                  ? `Escaneie no celular (${qrTab === 'dash' ? '/dash' : '/focus'})`
-                  : 'Ative a LAN acima para acessar do celular'
-              }
-            />
-          </div>
-        </div>
-      </section>
-
-      <AIProvidersCard
-        providers={Array.isArray(cfg.ai?.providers) ? cfg.ai.providers : []}
-        priority={aiDraft.priority}
-        activeLabel={String(cfg.ai?.active_provider_label || '')}
-        configuredCount={Number(cfg.ai?.configured_count || 0)}
-        newKeys={aiNewKeys}
-        removedKeyIds={aiRemovedKeyIds}
-        modelDrafts={aiDraft.models}
-        enabledDrafts={aiDraft.enabled}
-        baseUrlDrafts={aiDraft.urls}
-        onMovePriority={moveAiPriority}
-        onResetPriority={() => setAiDraft((prev) => ({ ...prev, priority: DEFAULT_AI_PRIORITY }))}
-        onToggleEnabled={(pid, en) => setAiDraft((prev) => ({ ...prev, enabled: { ...prev.enabled, [pid]: en } }))}
-        onChangeModel={(pid, model) => setAiDraft((prev) => ({ ...prev, models: { ...prev.models, [pid]: model } }))}
-        onChangeBaseUrl={(pid, url) => setAiDraft((prev) => ({ ...prev, urls: { ...prev.urls, [pid]: url } }))}
-        onChangeNewKeys={(pid, keys) => setAiNewKeys((prev) => ({ ...prev, [pid]: keys }))}
-        onToggleRemoveKey={toggleRemoveAiKey}
-        onOpenUrl={onOpenUrl}
-        saveSeq={aiSaveSeq}
-      />
-
-      <section className="panel-card p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
-            <Mic className="w-4 h-4" style={{ color: 'var(--accent-good)' }} /> Voz, Microfone & Push-to-Talk
-          </div>
-          <label className="inline-flex items-center gap-2 text-[12px] text-app-secondary cursor-pointer">
-            <input
-              type="checkbox"
-              checked={Boolean(cfg.voice.enabled)}
-              onChange={(e) => updateSection('voice', { enabled: e.target.checked })}
-              className="accent-emerald-500"
-            />
-            Ativar microfone
-          </label>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[12px]">
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] text-app-muted">Modo de ativação</span>
-            <select
-              value={cfg.voice.mode}
-              onChange={(e) => updateSection('voice', { mode: e.target.value })}
-              className="input-field w-full rounded-lg"
-            >
-              <option value="wake_word">Wake Word (Apex / Engenheiro)</option>
-              <option value="ptt">Push-to-Talk (volante ou teclado)</option>
-              <option value="both">Híbrido (PTT + Wake Word)</option>
-            </select>
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] text-app-muted">Motor STT (Reconhecimento)</span>
-            <select
-              value={cfg.voice.stt_provider ?? 'whisper'}
-              onChange={(e) => updateSection('voice', { stt_provider: e.target.value })}
-              className="input-field w-full rounded-lg"
-            >
-              <option value="whisper">Whisper (Groq Turbo auto / Local offline)</option>
-              <option value="google">Google Speech Online (Legacy)</option>
-            </select>
-          </label>
-          {(cfg.voice.stt_provider ?? 'whisper') !== 'google' && (
-            <label className="md:col-span-2 flex items-start gap-2.5 px-3 py-2.5 rounded-lg border border-app-border bg-app-surface/50 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={Boolean(cfg.voice.groq_whisper_auto ?? true)}
-                onChange={(e) => updateSection('voice', { groq_whisper_auto: e.target.checked })}
-                className="accent-emerald-500 mt-0.5 shrink-0"
-              />
-              <div className="min-w-0">
-                <div className="text-[12px] font-medium text-app-primary leading-snug">
-                  Usar Groq Whisper (whisper-large-v3-turbo) automaticamente quando houver chave Groq
-                </div>
-                <div className="text-[11px] text-app-muted leading-snug mt-0.5">
-                  {Boolean(cfg.voice.groq_whisper_auto ?? true)
-                    ? cfg.voice.groq_key_available
-                      ? 'Ativo via Groq (grátis na mesma chave API, ~250ms) com fallback automático para Whisper local offline.'
-                      : 'Nenhuma chave Groq configurada — operando com Whisper local offline até você cadastrar uma chave gratuita do Groq.'
-                    : 'Forçando Whisper 100% local offline (zero envio de áudio para a nuvem).'}
-                </div>
+                  );
+                })}
+                {inlineError('copy')}
               </div>
-            </label>
-          )}
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] text-app-muted">Palavras Wake Word (vírgula)</span>
-            <input
-              type="text"
-              value={wakeText}
-              onChange={(e) => setWakeText(e.target.value)}
-              className="input-field w-full h-9 px-3 rounded-lg"
-            />
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] text-app-muted" title="Mais alto capta voz mais baixa (e mais ruído)">
-              Sensibilidade do microfone ({sensitivityPct(Number(cfg.voice.energy_threshold ?? DEFAULT_THRESHOLD))}%)
-            </span>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={1}
-              value={sensitivityPct(Number(cfg.voice.energy_threshold ?? DEFAULT_THRESHOLD))}
-              onChange={(e) =>
-                updateSection('voice', { energy_threshold: thresholdFromSensitivity(Number(e.target.value)) })
-              }
-              className="w-full h-9 accent-sky-500"
-            />
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] text-app-muted">
-              Pausa antes de enviar ({Number(cfg.voice.silence_timeout_sec ?? 1.15).toFixed(2)}s)
-            </span>
-            <input
-              type="range"
-              min={0.6}
-              max={2.2}
-              step={0.05}
-              value={Number(cfg.voice.silence_timeout_sec ?? 1.15)}
-              onChange={(e) => updateSection('voice', { silence_timeout_sec: Number(e.target.value) })}
-              className="w-full h-9 accent-sky-500"
-            />
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] text-app-muted">Microfone</span>
-            <select
-              value={cfg.voice.mic_device ?? ''}
-              onChange={(e) => updateSection('voice', { mic_device: e.target.value === '' ? null : e.target.value })}
-              className="input-field w-full rounded-lg"
-            >
-              {deviceOptions(inputs, cfg.voice.mic_device, 'Padrão do Windows').map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="flex flex-col gap-1.5">
-            <span className="text-[11px] text-app-muted">Atalho Push-to-Talk (combo do volante ou tecla)</span>
-            <div className="flex gap-2">
-              <div
-                className="flex-1 h-9 px-3 rounded-lg panel-inset flex items-center font-semibold text-[11.5px] truncate"
-                style={{ color: 'var(--accent-sky)' }}
-                title={cfg.voice.ptt_binding || ''}
-              >
-                {(pttFormatted.binding === (cfg.voice.ptt_binding ?? null) && pttFormatted.text) ||
-                  cfg.voice.ptt_binding ||
-                  'Não configurado'}
+            </div>
+
+            <div className="panel-inset p-3 flex flex-col items-center gap-2 min-w-[200px]">
+              <div className="flex p-0.5 rounded-lg bg-black/20 border border-app w-full">
+                <button
+                  onClick={() => setQrTab('dash')}
+                  className="flex-1 py-1 rounded-md text-[10.5px] font-bold transition"
+                  style={
+                    qrTab === 'dash'
+                      ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
+                      : { color: 'var(--text-muted)' }
+                  }
+                >
+                  Dash
+                </button>
+                <button
+                  onClick={() => setQrTab('focus')}
+                  className="flex-1 py-1 rounded-md text-[10.5px] font-bold transition"
+                  style={
+                    qrTab === 'focus'
+                      ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
+                      : { color: 'var(--text-muted)' }
+                  }
+                >
+                  Foco IA
+                </button>
               </div>
-              <button
-                onClick={capturePtt}
-                disabled={capturingPtt}
-                className="h-9 px-3 rounded-lg action-tile text-[11.5px] font-semibold shrink-0"
-              >
-                {capturingPtt ? 'Segure e solte...' : 'Gravar'}
-              </button>
-              <button
-                onClick={() => {
-                  updateSection('voice', { ptt_binding: null });
-                  setPttMsg(null);
-                }}
-                className="h-9 px-2.5 rounded-lg action-tile text-[11px] shrink-0"
-              >
-                Limpar
-              </button>
-            </div>
-            {pttMsg && (
-              <span
-                className="text-[10.5px] font-medium"
-                style={{
-                  color: pttMsg.ok ? 'var(--accent-good)' : pttMsg.failed ? 'var(--accent-bad)' : 'var(--accent-warn)',
-                }}
-              >
-                {pttMsg.text}
-              </span>
-            )}
-            <div className="flex items-center gap-2 text-[10.5px] text-app-muted min-w-0">
-              <span className="truncate flex-1">
-                {controllers.length > 0
-                  ? `Controles detectados (${controllers.length}): ${controllers.map((c) => `${c.name} [${c.backend}]`).join(', ')}`
-                  : 'Nenhum volante detectado agora — conecte o volante (XInput, DirectInput ou HID) para gravar botões.'}
-              </span>
-              <button
-                type="button"
-                onClick={refreshControllers}
-                disabled={refreshingCtrls}
-                className="px-2 py-0.5 rounded-md chip-btn text-[10px] font-semibold shrink-0 flex items-center gap-1 disabled:opacity-50"
-              >
-                <RefreshCw className={`w-2.5 h-2.5 ${refreshingCtrls ? 'animate-spin' : ''}`} />
-                Atualizar
-              </button>
-            </div>
-            {inlineError('controllers')}
-          </div>
-        </div>
-
-        <div className="panel-inset p-3 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="text-[11.5px] font-semibold text-app-primary">Testar microfone e voz</div>
-            <button
-              type="button"
-              onClick={() => setMicMeterOn((on) => !on)}
-              className="px-2.5 py-1 rounded-md chip-btn text-[10.5px] font-semibold"
-            >
-              {micMeterOn ? 'Parar medidor' : 'Medir nível do microfone'}
-            </button>
-          </div>
-          {/* O medidor abre o microfone: só enquanto o usuário pede, não a cada visita a Configurações */}
-          {micMeterOn && (
-            <MicLevelMeter
-              subscribeFast={subscribeFast}
-              threshold={Number(cfg.voice.energy_threshold ?? DEFAULT_THRESHOLD)}
-            />
-          )}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 items-start">
-            <VoiceTestButton />
-            <SpeakSomethingTest />
-          </div>
-          <div className="text-[10.5px] text-app-muted">
-            Os testes funcionam sem o simulador aberto. O “Fale algo” só mostra o que o app entendeu: não executa
-            comando nem consulta a IA.
-          </div>
-        </div>
-      </section>
-
-      <section className="panel-card p-4 space-y-3">
-        <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
-          <Volume2 className="w-4 h-4" style={{ color: 'var(--accent-sky)' }} /> Voz do Engenheiro & Áudio
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-[12px]">
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] text-app-muted">Voz do Engenheiro</span>
-            <select
-              value={selectedVoiceId}
-              disabled={Boolean(selectingVoiceId)}
-              onChange={(e) => void pickVoice(e.target.value)}
-              className="input-field w-full rounded-lg"
-            >
-              {voices.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.label} · {v.mode === 'offline' ? (v.installed ? 'Instalada' : `Baixar ${v.size_mb}MB`) : 'Online'}
-                </option>
-              ))}
-            </select>
-            {inlineError('voice')}
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] text-app-muted">
-              Volume do Engenheiro ({Number(cfg.audio.volume ?? 100)}%)
-            </span>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={1}
-              value={Number(cfg.audio.volume ?? 100)}
-              onChange={(e) => updateSection('audio', { volume: Number(e.target.value) })}
-              className="w-full h-9 accent-sky-500"
-            />
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] text-app-muted">Estilo do engenheiro</span>
-            <select
-              value={cfg.audio.engineer_style ?? DEFAULT_ENGINEER_STYLE}
-              onChange={(e) => updateSection('audio', { engineer_style: e.target.value })}
-              className="input-field w-full rounded-lg"
-            >
-              {ENGINEER_STYLES.map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] text-app-muted">Motor TTS</span>
-            <select
-              value={cfg.audio.tts_provider ?? 'piper'}
-              onChange={(e) => updateSection('audio', { tts_provider: e.target.value })}
-              className="input-field w-full rounded-lg"
-            >
-              <option value="piper">Piper Local (~350 ms)</option>
-              <option value="edge">Edge Online (Legacy)</option>
-            </select>
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] text-app-muted">
-              Velocidade Piper ({Number(cfg.audio.piper_speed ?? 1.18).toFixed(2)}×)
-            </span>
-            <input
-              type="range"
-              min={0.8}
-              max={1.6}
-              step={0.05}
-              value={Number(cfg.audio.piper_speed ?? 1.18)}
-              onChange={(e) => updateSection('audio', { piper_speed: Number(e.target.value) })}
-              className="w-full h-9 accent-sky-500"
-            />
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] text-app-muted">Velocidade Edge (ex: +40%)</span>
-            <input
-              type="text"
-              value={cfg.audio.edge_rate ?? '+40%'}
-              onChange={(e) => updateSection('audio', { edge_rate: e.target.value })}
-              className="input-field w-full h-9 px-2.5 rounded-lg tabular"
-            />
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] text-app-muted">Saída de áudio</span>
-            <select
-              value={cfg.audio.output_device ?? ''}
-              onChange={(e) =>
-                updateSection('audio', { output_device: e.target.value === '' ? null : e.target.value })
-              }
-              className="input-field w-full rounded-lg"
-            >
-              {deviceOptions(outputs, cfg.audio.output_device, 'Padrão dinâmico do Windows').map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <label className="inline-flex items-center gap-2 text-[12px] text-app-secondary cursor-pointer">
-          <input
-            type="checkbox"
-            checked={Boolean(cfg.audio.radio_filter)}
-            onChange={(e) => updateSection('audio', { radio_filter: e.target.checked })}
-            className="accent-sky-500"
-          />
-          Filtro de rádio de equipe (300–3400 Hz + squelch)
-        </label>
-      </section>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-        <section className="panel-card p-4 space-y-3">
-          <label className="inline-flex items-center gap-2.5 text-[13px] font-semibold text-app-primary cursor-pointer">
-            <input
-              type="checkbox"
-              checked={Boolean(cfg.auto_fuel?.enabled)}
-              onChange={(e) => updateSection('auto_fuel', { enabled: e.target.checked })}
-              className="accent-emerald-500 w-4 h-4"
-            />
-            Auto-Fuel automático no box
-          </label>
-          <div className="grid grid-cols-2 gap-3 text-[12px]">
-            <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] text-app-muted">Margem (voltas)</span>
-              <input
-                type="number"
-                min={0.0}
-                max={5.0}
-                step={0.1}
-                value={Number(cfg.auto_fuel?.safety_margin_laps ?? 0.7)}
-                onChange={(e) => updateSection('auto_fuel', { safety_margin_laps: Number(e.target.value) })}
-                className="input-field w-full h-9 px-2.5 rounded-lg tabular"
+              <QrCodeBox
+                value={
+                  compInfo?.active
+                    ? qrTab === 'dash'
+                      ? compInfo.dash_url
+                      : compInfo.focus_url
+                    : qrTab === 'dash'
+                    ? compInfo?.local_dash_url || `${window.location.origin}/dash`
+                    : compInfo?.local_focus_url || `${window.location.origin}/focus`
+                }
+                size={148}
+                label={
+                  compInfo?.active
+                    ? `Escaneie no celular (${qrTab === 'dash' ? '/dash' : '/focus'})`
+                    : 'Ative o acesso pela rede local para usar no celular'
+                }
               />
-            </label>
-            <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] text-app-muted">Gatilho</span>
-              <select
-                value={cfg.auto_fuel?.trigger_mode ?? 'on_pit_entry'}
-                onChange={(e) => updateSection('auto_fuel', { trigger_mode: e.target.value })}
-                className="input-field w-full rounded-lg"
-              >
-                <option value="on_pit_entry">Ao entrar no pit</option>
-                <option value="continuous">Contínuo (a cada volta)</option>
-              </select>
-            </label>
+            </div>
           </div>
         </section>
+      )}
 
+      {tab === 'telas' && (
         <section className="panel-card p-4 space-y-2.5">
-          <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
-            <Tv className="w-4 h-4" style={{ color: 'var(--accent-sky)' }} /> OBS & Janela
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
+              <Tv className="w-4 h-4" style={{ color: 'var(--accent-sky)' }} /> OBS e janela
+            </div>
+            {restoreButton('janela')}
           </div>
           <div className="flex flex-wrap items-center gap-3 text-[12px]">
             <label className="inline-flex items-center gap-2 text-app-secondary cursor-pointer">
@@ -1405,7 +1369,7 @@ export const SettingsView: React.FC<{
                 onChange={(e) => updateSection('obs', { enabled: e.target.checked })}
                 className="accent-sky-500"
               />
-              Servidor OBS ativo
+              Mostrar os overlays na transmissão (OBS)
             </label>
             <label className="inline-flex items-center gap-1.5 text-app-muted">
               Porta:
@@ -1449,38 +1413,186 @@ export const SettingsView: React.FC<{
             </label>
           </div>
         </section>
-      </div>
+      )}
 
-      <section className="panel-card p-4 space-y-2.5">
-        <div className="text-[13px] font-semibold text-app-primary">Alertas Automáticos de Rádio (18 regras)</div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 2xl:grid-cols-4 gap-2">
-          {Object.entries(RULE_LABELS).map(([rid, lbl]) => {
-            const on = Boolean(cfg.alerts?.rules?.[rid]);
-            return (
-              <label
-                key={rid}
-                className="flex items-center gap-2 panel-inset px-3 py-2 text-[11.5px] text-app-secondary cursor-pointer hover:border-[var(--border-strong)] transition-colors"
+      {tab === 'aparencia' && (
+        <section className="panel-card p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-[13px] font-semibold text-app-primary">Aparência</div>
+              <div className="text-[11.5px] text-app-muted">
+                Escolha entre o modo escuro (ideal no simulador) ou claro (estúdio diurno).
+              </div>
+            </div>
+            <RestoreDefaultsButton
+              onRestore={() => {
+                if (defaultTheme) onSetTheme(defaultTheme);
+                if (defaultFontScale !== null) onChangeFontScale(defaultFontScale);
+              }}
+              disabled={!defaults || ((defaultTheme ?? theme) === theme && (defaultFontScale ?? fontScale) === fontScale)}
+            unavailable={!defaults}
+            />
+            <div className="flex p-1 rounded-xl panel-inset gap-1">
+              <button
+                onClick={() => onSetTheme('dark')}
+                className="h-8 px-3 rounded-lg text-[11.5px] font-semibold flex items-center gap-1.5 transition"
+                style={
+                  theme === 'dark'
+                    ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
+                    : { color: 'var(--text-muted)' }
+                }
               >
-                <input
-                  type="checkbox"
-                  checked={on}
-                  onChange={(e) =>
-                    setCfg((prev: any) => ({
-                      ...prev,
-                      alerts: {
-                        ...prev.alerts,
-                        rules: { ...(prev.alerts?.rules ?? {}), [rid]: e.target.checked },
-                      },
-                    }))
-                  }
-                  className="accent-sky-500"
-                />
-                <span className="truncate">{lbl}</span>
-              </label>
-            );
-          })}
-        </div>
-      </section>
+                <Moon className="w-3.5 h-3.5" /> Escuro
+              </button>
+              <button
+                onClick={() => onSetTheme('light')}
+                className="h-8 px-3 rounded-lg text-[11.5px] font-semibold flex items-center gap-1.5 transition"
+                style={
+                  theme === 'light'
+                    ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
+                    : { color: 'var(--text-muted)' }
+                }
+              >
+                <Sun className="w-3.5 h-3.5" /> Claro
+              </button>
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-app flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-[12.5px] font-semibold text-app-primary">Tamanho da Fonte ({fontScale}%)</div>
+              <div className="text-[11px] text-app-muted">
+                Ajuste a leitura global do painel para monitor/TV mais distante (85% a 135%).
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => onChangeFontScale(Math.max(85, fontScale - 5))}
+                className="h-8 px-2.5 rounded-lg action-tile text-xs font-bold"
+              >
+                A-
+              </button>
+              <input
+                type="range"
+                min={85}
+                max={135}
+                step={5}
+                value={fontScale}
+                onChange={(e) => onChangeFontScale(Number(e.target.value))}
+                className="w-32 sm:w-44 accent-sky-500"
+              />
+              <button
+                onClick={() => onChangeFontScale(Math.min(135, fontScale + 5))}
+                className="h-8 px-2.5 rounded-lg action-tile text-xs font-bold"
+              >
+                A+
+              </button>
+              <button
+                onClick={() => onChangeFontScale(100)}
+                className="h-8 px-2.5 rounded-lg chip-btn text-[11px] font-semibold"
+              >
+                100%
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {tab === 'aparencia' && (
+        <section className="panel-card p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
+                <Cpu className="w-4 h-4" style={{ color: cfg.performance?.economy_mode ? 'var(--accent-good)' : 'var(--accent-sky)' }} />
+                Desempenho e Modo Economia (PC fraco)
+              </div>
+              <div className="text-[11.5px] text-app-muted">
+                Ideal para notebooks ou PCs com 8 GB de RAM: reduz o uso de memória e CPU durante a corrida.
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span
+                className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold border"
+                style={
+                  cfg.performance?.economy_mode
+                    ? {
+                        background: 'var(--accent-good-soft)',
+                        borderColor: 'var(--accent-good-border)',
+                        color: 'var(--accent-good)',
+                      }
+                    : {
+                        background: 'var(--bg-tile)',
+                        borderColor: 'var(--border-app)',
+                        color: 'var(--text-muted)',
+                      }
+                }
+              >
+                {cfg.performance?.economy_mode ? 'ECONOMIA ATIVA · MENOS MEMÓRIA' : 'MODO PADRÃO · RESPOSTA MÁXIMA'}
+              </span>
+              <button
+                onClick={() => toggleEconomyMode(!Boolean(cfg.performance?.economy_mode))}
+                disabled={ecoBusy}
+                className="h-9 px-3.5 rounded-xl border text-[12px] font-semibold flex items-center gap-2 transition active:scale-95 disabled:opacity-50"
+                style={
+                  cfg.performance?.economy_mode
+                    ? {
+                        background: 'var(--accent-good-soft)',
+                        borderColor: 'var(--accent-good-border)',
+                        color: 'var(--accent-good)',
+                      }
+                    : {
+                        background: 'var(--bg-tile)',
+                        borderColor: 'var(--border-strong)',
+                        color: 'var(--text-primary)',
+                      }
+                }
+              >
+                {cfg.performance?.economy_mode ? 'Desativar Modo Economia' : 'Ativar Modo Economia'}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[11.5px]">
+            <div className="panel-inset p-3 space-y-1">
+              <div className="font-semibold text-app-primary">O que é ajustado automaticamente</div>
+              <div className="text-app-muted leading-relaxed">
+                O app passa a entender e a falar pela internet (mais leve para o PC), desliga os overlays, as telas
+                para o OBS, o painel no celular e o coach de curvas, e reduz as animações da tela.
+              </div>
+            </div>
+            <div
+              className="p-3 rounded-xl border space-y-1"
+              style={{
+                background: 'var(--accent-warn-soft)',
+                borderColor: 'var(--accent-warn-border)',
+              }}
+            >
+              <div className="font-semibold" style={{ color: 'var(--accent-warn)' }}>
+                Atenção ao tempo de resposta
+              </div>
+              <div className="text-app-secondary leading-relaxed">
+                Como o reconhecimento e a voz passam a usar serviços online, as respostas do engenheiro podem ficar um
+                pouco mais lentas (+0,8s a +1,5s) e dependem de internet. Ao desativar, suas preferências anteriores são
+                restauradas automaticamente.
+              </div>
+            </div>
+          </div>
+
+          <div className="text-[11px] text-app-muted">
+            Mesmo no modo padrão o app já economiza sozinho: libera memória depois de{' '}
+            {Number(cfg.performance?.auto_unload_standby_sec ?? 45)}s parado e só abre os overlays que você ligar.
+          </div>
+          <Advanced>
+            <div className="text-app-muted leading-relaxed">
+              O Modo Economia troca o Whisper e o Piper locais por Google Speech (STT) e Edge (TTS), desativa os
+              overlays nativos, o servidor OBS, o Companion na LAN e a análise de curvas a 60 Hz, e baixa a taxa da
+              interface de 30 Hz para 10 Hz. No modo padrão, a sessão ONNX do Piper é enxuta e os modelos são
+              descarregados em espera.
+            </div>
+          </Advanced>
+        </section>
+      )}
     </div>
   );
 };

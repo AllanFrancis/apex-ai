@@ -39,6 +39,8 @@
 - **estilo-resenha-completo** — O estilo "resenha" tem versões próprias, de 3 a 4, para todas as falas (alertas fixos, Rejoin e coach), diferentes das do "parceiro"; nos críticos elas seguem a palavra-chave na frente e o máximo de 8 palavras (SPEC-20261231-1741)
 - **nome-do-piloto** — O engenheiro chama o piloto pelo primeiro nome que vem do iRacing (o do carro do jogador na telemetria), sem campo para digitar; sem nome (app sem sessão, nome vazio ou só o número do carro) ele diz "piloto"; nas frases fixas dos estilos "parceiro" e "resenha" o nome abre a fala ("Allan, box configurado.") em uma de cada três, em média, nunca em duas seguidas e nunca em alerta crítico; o estilo "serio" não põe nome nas frases fixas (SPEC-20261231-1741)
 - **nome-fora-do-disco** — O primeiro nome do piloto é dado pessoal e não é gravado pelo app: não aparece em log, o relatório de erro o troca por "piloto" e o registro do rádio em arquivo guarda "piloto" no lugar dele; na tela e na conversa com a IA ele aparece (SPEC-20261231-1741)
+- **catalogo-unico** — Grupo (combustível, bandeiras, clima, rivais, pilotagem), rótulo, texto de "quando dispara", prioridade e frase de exemplo de cada regra de alerta vêm de uma fonte só, `ALERT_CATALOG` em `src/rules/alert_catalog.py`, que tem exatamente as chaves de `DEFAULT_ENABLED_RULES`; a tela React recebe o catálogo por `GET /api/settings/catalog` e a interface antiga o lê direto, sem lista de rótulos própria em nenhuma das duas (SPEC-20261231-2049)
+- **nivel-de-falacao** — `alerts.chatter` escolhe o nível geral de falação entre "pouco", "normal" e "muito", com "normal" de fábrica em `config/settings.default.yaml`, e vale na hora ao salvar; em "pouco" só falam os avisos de prioridade crítica e alta (combustível baixo e crítico, limite de incidentes, início de chuva, pista molhada, bandeiras amarela, branca e preta, limitador de box e Rejoin) e os de prioridade normal e baixa (aumento de incidentes, pista secando, rival no box, bandeira azul, ABS, melhor volta e coach de curvas) ficam calados mesmo ligados; calar é só a voz: o evento da regra continua saindo e a Direção de Prova segue registrando bandeira e incidente; em "normal" fala tudo o que está ligado, com o intervalo global do arquivo (4 s) e o intervalo do coach do arquivo (50 s); em "muito" fala tudo o que está ligado, com o intervalo global pela metade (2 s) e o intervalo mínimo do coach em 60% (30 s, nunca abaixo de 10 s); nenhum nível cala aviso crítico ou alto nem liga regra desligada; valor fora da lista no pedido é recusado antes de aplicar qualquer parte, e valor inválido ou ausente no arquivo vale como "normal" (SPEC-20261231-2049)
 
 ## Decisões arquiteturais ativas
 
@@ -54,6 +56,9 @@
 - **chance-um-meio-da-um-terco** — a chance por fala é 1/2 porque o nome nunca sai em duas seguidas; a média fica em p/(1+p) = 1/3. Quem mudar `NAME_CHANCE` para 1/3 passa a ter 1 em 4. (SPEC-20261231-1741)
 - **nome-conta-so-se-a-fila-aceitou** — `address` só decide; quem entrega a fala avisa em `mark(..., named=)`. Fala recusada pela fila não gasta nem libera a vez do nome. No coach o callout conta como dito ao ser sorteado, como já valia para as versões. (SPEC-20261231-1741)
 - **limpa-todo-nome-ja-visto** — `scrub_driver_name` troca todos os nomes já informados no processo, com a grafia exata: a fala pode ser gravada depois de a sessão cair, e a caixa exata evita trocar o `max(a, b)` de um traceback quando o piloto é "Max". Nome igual a palavra capitalizada no meio de um texto ainda é trocado no arquivo. (SPEC-20261231-1741)
+- **catalogo-no-python** — grupo, rótulo, quando dispara e exemplo ficam em src/rules/alert_catalog.py e a tela React os recebe pela ponte; perde-se a lista visível no TypeScript, e sem o app respondendo a aba Alertas só mostra "tentar de novo" (SPEC-20261231-2049)
+- **falacao-por-prioridade** — o nível filtra pela prioridade do alerta (pouco = crítica e alta) e multiplica intervalos (muito = global x0,5, coach x0,6), sem lista própria de regras por nível; quem mudar a prioridade de um alerta em FIXED_ALERTS muda também em que nível ele fala (SPEC-20261231-2049)
+- **falacao-cala-so-a-voz** — em "pouco" o RuleEvent continua saindo e a Direção de Prova registra azul e incidente; só a fila de áudio não recebe (SPEC-20261231-2049)
 
 ## Gotchas
 
@@ -62,7 +67,6 @@
 - **critico-nao-corta-fala** — A prioridade só ordena a fila: um alerta crítico espera terminar a fala que já está tocando.
 - **log-nao-prova-fala** — O evento entra no log de controle de corrida assim que a regra dispara, mesmo que o player descarte o áudio por cooldown; para saber o que foi falado, olhe o feed de rádio.
 - **janelas-em-avaliacoes** — As regras rodam em `telemetry.rules_hz` (2 por segundo), não na taxa de captura; a janela do ABS é em avaliações (20, cerca de 10 s) e muda de duração se esse valor mudar.
-- **dois-padroes-de-regras** — regra nova precisa entrar em `DEFAULT_ENABLED_RULES`, em `config/settings.default.yaml` (um teste compara os dois) e nos rótulos de `settings_dialog.py` e `SettingsView.tsx`. (SPEC-20261231-1422)
 - **limites-fora-da-configuracao** — Só os limites de combustível, o delta de incidentes e o cooldown global vêm do arquivo; margem de 3 incidentes, limites do ABS, do Rejoin e do box estão no código.
 - **primeiro-evaluate-nos-testes** — Todo teste do `RulesEngine` precisa de uma chamada inicial a `evaluate`, porque a primeira nunca devolve evento.
 - **verde-com-carro-parado** — Olhar só o `SessionState` não resolve: na largada parada ele vira 4 com o carro ainda a 0 km/h e outro logo atrás. (SPEC-20261231-1324)
@@ -75,6 +79,9 @@
 - **versao-nao-abre-com-nome-proprio** — o nome entra na frente e a primeira letra da frase vai para minúscula (sigla como "ABS" fica); versão nova que abra com nome próprio sai errada ("Allan, são Pedro..."). (SPEC-20261231-1741)
 - **nome-e-o-do-carro** — o nome vem do carro do jogador em `standings` ou `relative`; quando ele some por instantes (garagem no começo da corrida) vale o último lido enquanto conectado. Em prova de equipe o nome do carro pode ser o do companheiro ao volante: não conferido com a SDK real. (SPEC-20261231-1741)
 - **address-sem-trava** — `_named_last` é lido e escrito sem trava pela telemetria e pelas threads de comando; duas falas no mesmo instante podem sair as duas com nome. Aceito: não corrompe nada. (SPEC-20261231-1741)
+- **falacao-gasta-o-disparo** — aviso calado pelo nível gasta o disparo como a regra desligada; subir o nível no meio da situação não traz a fala que passou (SPEC-20261231-2049)
+- **regra-nova-entra-no-catalogo** — regra nova precisa entrar em ALERT_CATALOG além de DEFAULT_ENABLED_RULES e settings.default.yaml (um teste compara as três); os rótulos das duas telas saem do catálogo, não há mais lista em settings_dialog.py nem em SettingsView.tsx (SPEC-20261231-2049)
+- **exemplo-precisa-das-lacunas** — fala de exemplo com lacuna ({voltas}, {chegada}, {perda}) precisa do valor em example_fields; versão nova com lacuna diferente quebra o teste do exemplo em todos os estilos (SPEC-20261231-2049)
 
 ## Alternativas consideradas e rejeitadas
 

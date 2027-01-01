@@ -16,6 +16,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { AIProviderState } from '../types/telemetry';
+import { Advanced } from './SettingsParts';
 
 interface TestResult {
   ok: boolean;
@@ -47,6 +48,8 @@ export interface AIProvidersCardProps {
   onToggleRemoveKey: (providerId: string, keyId: string) => void;
   onOpenUrl: (url: string) => void;
   saveSeq?: number;
+  /** Botão da seção (o "Restaurar padrão"), mostrado no cabeçalho do cartão. */
+  headerExtra?: React.ReactNode;
 }
 
 function getBillingBadgeStyle(tier?: string): React.CSSProperties {
@@ -96,7 +99,7 @@ function getStatusPillStyle(status: string): { label: string; style: React.CSSPr
       };
     case 'cooldown':
       return {
-        label: 'Cooldown',
+        label: 'Em espera',
         style: {
           background: 'var(--accent-warn-soft)',
           borderColor: 'var(--accent-warn-border)',
@@ -158,6 +161,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
   onToggleRemoveKey,
   onOpenUrl,
   saveSeq = 0,
+  headerExtra,
 }) => {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [showKeyIds, setShowKeyIds] = useState<Record<string, boolean>>({});
@@ -286,8 +290,9 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
           <KeyRound className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-sky)' }} />
-          Inteligência Artificial · Multi-Provedor & Failover
+          Inteligência artificial: quem responde às suas perguntas
         </div>
+        {headerExtra}
         <span
           className="px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold border whitespace-nowrap"
           style={
@@ -311,8 +316,17 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
       </div>
 
       <p className="text-[11.5px] text-app-muted leading-relaxed">
-        Cadastre uma ou mais chaves por provedor (salvas exclusivamente no arquivo <code>.env</code> local) e defina a ordem de prioridade com as setas. Quando uma chave atinge o limite, o app passa para a próxima e, depois da última, para o provedor seguinte. Para usar <strong>100% grátis</strong>, priorize <strong>Groq</strong> (funciona em US$ 0 e é o mais rápido), <strong>Google Gemini</strong> e <strong>OpenRouter</strong> (usando <code>openrouter/free</code> ou modelos <code>:free</code>) — <strong>xAI Grok</strong> e <strong>OpenAI</strong> são pagos e exigem créditos pré-pagos.
+        Cadastre uma ou mais chaves por serviço (guardadas só neste PC) e defina a ordem de prioridade com as setas. Se um serviço falhar ou atingir o limite, o próximo da lista responde; quem atingiu o limite volta sozinho depois de uma espera. Para usar <strong>100% grátis</strong>, priorize <strong>Groq</strong> (funciona em US$ 0 e é o mais rápido), <strong>Google Gemini</strong> e <strong>OpenRouter</strong> (usando <code>openrouter/free</code> ou modelos <code>:free</code>) — <strong>xAI Grok</strong> e <strong>OpenAI</strong> são pagos e exigem créditos pré-pagos.
       </p>
+
+      <Advanced>
+        <div className="text-app-muted leading-relaxed">
+          As chaves ficam no arquivo <code>.env</code>, ao lado das configurações do app, e em nenhum outro lugar. A
+          troca automática entre provedores é o failover; o provedor ou a chave que atingiu o limite entra em
+          cooldown e volta a ser usado quando a espera termina. O Ollama roda neste PC: o endereço dele é a base URL
+          local (loopback, <code>127.0.0.1</code>).
+        </div>
+      </Advanced>
 
       <div className="space-y-2">
         {ordered.map((p, idx) => {
@@ -341,7 +355,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
             effStatus === 'ok' && p.last_latency_ms != null
               ? `OK · ${p.last_latency_ms} ms`
               : effStatus === 'cooldown' && p.cooldown_remaining_sec > 0
-              ? `Cooldown ${formatWait(p.cooldown_remaining_sec)}`
+              ? `Em espera ${formatWait(p.cooldown_remaining_sec)}`
               : pill.label;
 
           return (
@@ -507,7 +521,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                       </label>
                     ) : p.id === 'ollama' ? (
                       <label className="flex flex-col gap-1">
-                        <span className="text-[10.5px] text-app-muted">Base URL local (loopback)</span>
+                        <span className="text-[10.5px] text-app-muted">Endereço do Ollama neste PC</span>
                         <input
                           type="text"
                           value={baseUrlDrafts[p.id] ?? p.base_url}
@@ -520,17 +534,17 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                         />
                       </label>
                     ) : (
-                      <div className="flex flex-col justify-end text-[11px] text-app-muted pb-1">
-                        <span>
+                      <Advanced className="self-end">
+                        <span className="text-[11px] text-app-muted">
                           Variável no <code>.env</code>: <code>{p.env_var}</code> (extras: <code>_2</code>, <code>_3</code>...)
                         </span>
-                      </div>
+                      </Advanced>
                     )}
                   </div>
 
                   {p.id === 'ollama' && showCustomModel && (
                     <label className="flex flex-col gap-1 text-[12px]">
-                      <span className="text-[10.5px] text-app-muted">Base URL local (loopback)</span>
+                      <span className="text-[10.5px] text-app-muted">Endereço do Ollama neste PC</span>
                       <input
                         type="text"
                         value={baseUrlDrafts[p.id] ?? p.base_url}

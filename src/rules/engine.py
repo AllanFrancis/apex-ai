@@ -7,6 +7,7 @@ import time
 
 from src.audio.alerts import AlertPriority, FIXED_ALERTS, PHRASE_BOOK
 from src.audio.player import AudioPlayer
+from src.rules.alert_catalog import DEFAULT_CHATTER, chatter_speaks, normalize_chatter
 from src.telemetry.state import RaceState, TrackSurface, TrackWetness, fuel_lasts_to_finish
 
 
@@ -89,6 +90,7 @@ class RulesEngine:
     ) -> None:
         self.config = config or RulesConfig()
         self._audio = audio_player
+        self.chatter = DEFAULT_CHATTER  # alertas/nivel-de-falacao
 
         self._initialized = False
         self._last_best_lap: float | None = None
@@ -115,6 +117,14 @@ class RulesEngine:
 
     def is_rule_enabled(self, rule_id: str) -> bool:
         return bool(self.config.enabled_rules.get(rule_id, True))
+
+    def set_chatter(self, level: object) -> str:
+        self.chatter = normalize_chatter(level)
+        return self.chatter
+
+    def speaks(self, priority: AlertPriority) -> bool:
+        """alertas/nivel-de-falacao: o nivel escolhido deixa falar um aviso desta prioridade?"""
+        return chatter_speaks(self.chatter, priority)
 
     def reset(self) -> None:
         self._initialized = False
@@ -148,7 +158,10 @@ class RulesEngine:
             timestamp_sec=time.time(),
         )
         events.append(ev)
-        if self._audio is not None:
+        # O nivel de falacao so cala a voz: o evento segue para a Direcao de Prova. O estado ja foi
+        # acompanhado por quem chamou, e subir o nivel depois nao traz a fala de volta
+        # (armadilha regra-desligada-gasta-o-disparo).
+        if self._audio is not None and self.speaks(alert.priority):
             self._audio.enqueue_alert(alert_id, fields=fields)
 
     def _say_rejoin(self, key: str, priority: AlertPriority, cooldown_sec: float, **fields: str) -> None:

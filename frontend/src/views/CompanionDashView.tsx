@@ -480,7 +480,7 @@ export const CompanionDashView: React.FC<{
               <Lock className="w-4 h-4 text-sky-400" /> Digite o PIN de 4 dígitos
             </div>
             <p className="text-xs text-slate-400">
-              Confira o código exibido em Configurações → Companion Dash no PC principal.
+              Confira o código exibido em Configurações → Celular, OBS e janela no PC principal.
             </p>
             <input
               type="tel"

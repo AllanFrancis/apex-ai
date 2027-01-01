@@ -906,11 +906,14 @@ def test_tour_apresenta_a_voz_padrao_de_fabrica() -> None:
 def test_configuracoes_tem_medidor_testar_voz_e_fale_algo() -> None:
     """interface/teste-de-microfone-e-voz: os tres testes estao na secao de voz, e cada um chama a sua rota."""
     view, app = _source("views/SettingsView.tsx"), _source("App.tsx")
-    section = view[view.index("Voz, Microfone & Push-to-Talk"):]
+    # a secao do microfone fica na aba de voz, a primeira (interface/configuracoes-por-assunto)
+    guard = "{tab === 'voz' && (\n        <section"
+    section = view[view.index(guard):]
     section = section[:section.index("</section>")]
+    assert "Microfone e Push-to-Talk" in section
     assert "<MicLevelMeter" in section and "subscribeFast={subscribeFast}" in section
     # o medidor abre o microfone: so enquanto o usuario pede, nao a cada visita a Configuracoes
-    assert "{micMeterOn && (\n            <MicLevelMeter" in section
+    assert "{micMeterOn && (\n              <MicLevelMeter" in section
     assert "const [micMeterOn, setMicMeterOn] = useState(false);" in view
     assert "threshold={Number(cfg.voice.energy_threshold ?? DEFAULT_THRESHOLD)}" in section
     assert "<VoiceTestButton />" in section and "<SpeakSomethingTest />" in section

@@ -211,6 +211,8 @@ _LAN_ADMIN_ROUTES: set[tuple[str, str]] = {
     ("POST", "/api/mic/test/meter"),
     ("POST", "/api/mic/test/listen"),
     ("POST", "/api/voice/test"),
+    ("GET", "/api/settings/catalog"),
+    ("POST", "/api/alerts/example"),
     ("GET", "/api/updates/status"),
     ("POST", "/api/updates/install"),
     ("GET", "/api/crash"),
@@ -1022,7 +1024,9 @@ class WebUIBridge:
         wapp.router.add_post("/api/mic/test/meter", self._handle_mic_test_meter)
         wapp.router.add_post("/api/mic/test/listen", self._handle_mic_test_listen)
         wapp.router.add_post("/api/voice/test", self._handle_voice_test)
+        wapp.router.add_post("/api/alerts/example", self._handle_alert_example)
         wapp.router.add_get("/api/settings", self._handle_get_settings)
+        wapp.router.add_get("/api/settings/catalog", self._handle_settings_catalog)
         wapp.router.add_patch("/api/settings", self._handle_patch_settings)
         wapp.router.add_get("/api/devices", self._handle_devices)
         wapp.router.add_post("/api/ptt/capture", self._handle_ptt_capture)
@@ -1240,6 +1244,28 @@ class WebUIBridge:
                 {"ok": False, "error": "A voz está ocupada com outra fala. Espere terminar e teste de novo."}, status=409
             )
         return web.json_response({"ok": True})
+
+    async def _handle_alert_example(self, request: web.Request) -> web.Response:
+        """interface/alerta-com-quando-e-ouvir: toca a frase de exemplo de um alerta, fora do feed."""
+        body = await _read_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        rule = body.get("rule")
+        loop = asyncio.get_running_loop()
+        try:
+            text = await loop.run_in_executor(None, lambda: self.app.speak_alert_example(rule))
+        except ValueError as exc:
+            return _bad_request(str(exc))
+        if text is None:
+            return web.json_response(
+                {"ok": False, "error": "A voz está ocupada com este exemplo. Espere terminar e ouça de novo."}, status=409
+            )
+        return web.json_response({"ok": True, "text": text})
+
+    async def _handle_settings_catalog(self, _request: web.Request) -> web.Response:
+        """Padroes de fabrica e catalogo dos alertas; o arquivo de padroes e lido fora do laco."""
+        loop = asyncio.get_running_loop()
+        return web.json_response(await loop.run_in_executor(None, self.app.get_settings_catalog))
 
     async def _handle_mic_toggle(self, _request: web.Request) -> web.Response:
         voice = self.app.voice

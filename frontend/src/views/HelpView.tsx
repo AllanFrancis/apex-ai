@@ -491,7 +491,7 @@ export const HelpView: React.FC<{
                 </div>
                 <p className="text-[12px] text-app-secondary leading-relaxed">
                   Por padrão o Apex funciona 100% offline com <strong>Whisper base INT8</strong> + <strong>Silero VAD v6</strong> + <strong>Piper Neural pt-BR</strong> (Faber, Cadu, Edresson).
-                  Se você cadastrar uma chave da <strong>Groq</strong> e deixar ativo <strong>Groq Whisper Turbo</strong> nas Configurações, o reconhecimento de voz usa o modelo gratuito <code>whisper-large-v3-turbo</code> (~300 ms e precisão muito superior em termos de corrida em português) com fallback automático para o Whisper local se a internet oscilar.
+                  Se você cadastrar uma chave da <strong>Groq</strong> e deixar ligado <strong>Entender mais rápido pela internet</strong> em Configurações → Voz e microfone, o reconhecimento de voz usa o modelo gratuito <code>whisper-large-v3-turbo</code> (~300 ms e precisão muito superior em termos de corrida em português) com fallback automático para o Whisper local se a internet oscilar.
                 </p>
               </div>
               <div className="panel-card p-4 space-y-2">
@@ -507,7 +507,7 @@ export const HelpView: React.FC<{
                   Modo Economia (PCs com menos RAM)
                 </div>
                 <p className="text-[12px] text-app-secondary leading-relaxed">
-                  Em <em>Configurações → Desempenho</em>, ative o <strong>Modo Economia</strong> para reduzir o uso de memória RAM (desliga pré-carregamento do Whisper local quando desnecessário, pausa servidores OBS/Companion sem uso e reduz frequência secundária).
+                  Em <em>Configurações → Aparência e desempenho</em>, ative o <strong>Modo Economia</strong> para reduzir o uso de memória RAM (desliga pré-carregamento do Whisper local quando desnecessário, pausa servidores OBS/Companion sem uso e reduz frequência secundária).
                 </p>
               </div>
             </div>
@@ -525,7 +525,7 @@ export const HelpView: React.FC<{
                 </button>
                 {[
                   'Abra Configurações e escolha seu microfone, saída de áudio e voz do engenheiro (Faber, Cadu ou Edresson).',
-                  'Opcional: grave um botão Push-to-Talk direto no seu volante em Configurações → Voz.',
+                  'Opcional: grave um botão Push-to-Talk direto no seu volante em Configurações → Voz e microfone.',
                   'Opcional: cadastre uma chave gratuita da Groq (libera IA ultrarrápida + Groq Whisper Turbo) e/ou Google Gemini como backup.',
                   'Deixe o iRacing em Borderless Windowed para usar os 11 overlays transparentes no Monitor 1.',
                   'Quer tela superior ou celular? Abra o Painel All-in-One (botão no topo) ou ative o Companion Mobile com PIN.',

@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 from src.ai.env_config import GEMINI_STUDIO_URL
 from src.audio.alerts import DEFAULT_STYLE, ENGINEER_STYLE_LABELS
 from src.audio.player import AudioPlayer
+from src.rules.alert_catalog import ALERT_CATALOG, ALERT_GROUPS, CHATTER_LEVELS, DEFAULT_CHATTER, normalize_chatter
 from src.audio.voice_listener import WakeWordVoiceListener
 from src.input.ptt import capture_next_ptt_binding, format_ptt_binding
 from src.obs.overlay_server import OBS_LOCAL_DIR, OBS_OVERLAY_SPECS
@@ -37,26 +38,8 @@ if TYPE_CHECKING:
     from src.main import RaceEngineerApp
 
 
-RULE_LABELS: dict[str, str] = {
-    "fuel_low": "Combustível baixo",
-    "fuel_critical": "Combustível crítico",
-    "best_lap": "Melhor volta pessoal",
-    "incident_warning": "Aumento de incidentes",
-    "incident_near_limit": "Perto do limite de incidentes",
-    "rain_starting": "Início de chuva",
-    "track_wet": "Pista molhada",
-    "track_drying": "Pista secando",
-    "rival_ahead_pit": "Rival da frente nos boxes",
-    "rival_behind_pit": "Rival de trás nos boxes",
-    "abs_heavy": "ABS excessivo nas freadas",
-    "yellow_flag": "Bandeira amarela",
-    "blue_flag": "Bandeira azul (iRacing já fala)",
-    "white_flag": "Última volta (iRacing já fala)",
-    "black_flag": "Bandeira preta",
-    "pit_limiter_off": "Limitador de box desligado",
-    "corner_coaching": "Coach de curvas (só desvios/ganhos)",
-    "rejoin_voice": "Assistente de retorno à pista (Rejoin voz)",
-}
+# alertas/catalogo-unico: rotulos, grupos e "quando dispara" vem do catalogo, sem lista propria aqui
+RULE_LABELS: dict[str, str] = {rule_id: info.label for rule_id, info in ALERT_CATALOG.items()}
 
 
 # Os 11 overlays, na ordem em que a interface antiga os lista (menu da janela e esta tela).
@@ -456,16 +439,27 @@ class SettingsDialog(QDialog):
         )
 
         lay.addWidget(self._sec("ALERTAS AUTOMÁTICOS (DESLIGUE O QUE O IRACING JÁ FALA)"))
-        rules_grid = QGridLayout()
-        rules_grid.setSpacing(6)
+        lay.addWidget(self._lbl("Nível de falação:"))
+        self.cb_chatter = QComboBox()
+        for level_id, level in CHATTER_LEVELS.items():
+            self.cb_chatter.addItem(f"{level.label}: {level.effect}", level_id)
+        self._select_combo(self.cb_chatter, normalize_chatter(cfg["alerts"].get("chatter")))
+        lay.addWidget(self.cb_chatter)
+
         self._rule_checks: dict[str, QCheckBox] = {}
         cur_rules = cfg["alerts"]["rules"]
-        for idx, (rule_id, label) in enumerate(RULE_LABELS.items()):
-            cb = QCheckBox(label)
-            cb.setChecked(bool(cur_rules.get(rule_id, False)))
-            self._rule_checks[rule_id] = cb
-            rules_grid.addWidget(cb, idx // 2, idx % 2)
-        lay.addLayout(rules_grid)
+        for group_id, group_label in ALERT_GROUPS.items():
+            lay.addWidget(self._lbl(f"{group_label}:"))
+            rules_grid = QGridLayout()
+            rules_grid.setSpacing(6)
+            group_rules = [info for info in ALERT_CATALOG.values() if info.group == group_id]
+            for idx, info in enumerate(group_rules):
+                cb = QCheckBox(info.label)
+                cb.setToolTip(info.when)
+                cb.setChecked(bool(cur_rules.get(info.rule_id, False)))
+                self._rule_checks[info.rule_id] = cb
+                rules_grid.addWidget(cb, idx // 2, idx % 2)
+            lay.addLayout(rules_grid)
 
         lay.addStretch()
         scroll.setWidget(body)
@@ -652,6 +646,7 @@ class SettingsDialog(QDialog):
             },
             "alerts": {
                 "rules": {rid: cb.isChecked() for rid, cb in self._rule_checks.items()},
+                "chatter": self.cb_chatter.currentData() or DEFAULT_CHATTER,
             },
             "overlays": {
                 "locked": not self.chk_ov_unlock.isChecked(),

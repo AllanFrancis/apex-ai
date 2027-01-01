@@ -26,6 +26,7 @@
 - **fluxo-fase-da-voz** — voz → interface → overlays. `voice_view` → `voice.phase`/`voice.problem` no `state` e `voice_phase` no `fast` (`web_bridge.py`) → `apply_bridge_voice_phase` no processo dos overlays; o OBS recebe `voice_phase` e `voice_problem` pelo `apex_live` de `get_apex_live_snapshot`. Fase nova entra em `VOICE_PHASE_LABELS` do Python e do `voiceState.ts`, senão a tela mostra MICROFONE DESLIGADO. (SPEC-20261231-1926)
 - **fluxo-feed-de-radio** — voz, alertas e box → _add_feed (tipo, etiqueta, id, turno) → web_bridge separa feed e system_notices → telas React; overlay_host junta os dois de novo para a última ação e o OBS lê get_apex_live_snapshot. Campo novo da mensagem entra em _add_feed, em _pick do snapshot e em FeedItem do telemetry.ts (SPEC-20261231-1953)
 - **fluxo-teste-de-microfone** — interface → voz → interface. A tela pede a janela (`/api/mic/test/meter`) ou a gravação (`/api/mic/test/listen`); `MicTest` recebe os blocos do laço da escuta ou do stream próprio; o nível volta no `voice_rms` do `fast` e a transcrição só na resposta HTTP, sem passar por `handle_command`, IA nem feed. Microfone que não abre volta como erro 503/409 com o motivo (SPEC-20261231-2020)
+- **fluxo-catalogo-de-alertas** — regras (alert_catalog.py) → main.get_settings_catalog → web_bridge GET /api/settings/catalog → tela React (abas, alertas, restaurar); a interface antiga lê o catálogo direto; se a rota falha, a aba Alertas e o "Restaurar padrão" ficam indisponíveis com "tentar de novo", e o resto da tela funciona (SPEC-20261231-2049)
 
 ## Gotchas
 

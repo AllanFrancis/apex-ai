@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -73,6 +74,15 @@ from src.diagnostics.single_instance import SingleInstanceGuard, hold_app_runnin
 from src.input.hotkeys import HotkeyManager
 from src.input.ptt import PushToTalkMonitor, format_ptt_binding
 from src.obs.overlay_server import OBSOverlayServer
+from src.rules.alert_catalog import (
+    ALERT_CATALOG,
+    CHATTER_LEVELS,
+    chatter_coach_interval,
+    chatter_global_cooldown,
+    example_phrase,
+    public_alert_catalog,
+    public_settings_defaults,
+)
 from src.rules.engine import DEFAULT_ENABLED_RULES, RulesConfig, RulesEngine
 from src.telemetry.base import TelemetryClient
 from src.telemetry.iracing_client import IRacingClient
@@ -319,6 +329,8 @@ def _check_settings_patch(patch: Any) -> None:
     alerts = patch.get("alerts", {})
     if "rules" in alerts and not isinstance(alerts["rules"], dict):
         refuse("'alerts.rules' deve ser um objeto")
+    if "chatter" in alerts and (not isinstance(alerts["chatter"], str) or alerts["chatter"] not in CHATTER_LEVELS):
+        refuse("'alerts.chatter' deve ser " + ", ".join(f"'{level}'" for level in CHATTER_LEVELS))
     obs = patch.get("obs", {})
     if "port" in obs:
         port = _finite_number(obs["port"])
@@ -470,6 +482,11 @@ class RaceEngineerApp:
             loss_threshold_sec=float(coach_cfg.get("loss_threshold_sec", 0.48)),
             min_baseline_laps=int(coach_cfg.get("min_baseline_laps", 2)),
         )
+        # alertas/nivel-de-falacao: os intervalos do arquivo sao a base; o nivel so os multiplica
+        self._base_global_cooldown_sec = self.audio.global_cooldown_sec
+        self._base_coach_interval_sec = self.lap_analyzer.min_callout_interval_sec
+        self._settings_defaults: dict[str, Any] | None = None
+        self._apply_chatter(alert_cfg.get("chatter"))
         self.track_map = TrackMapBuilder(cache_dir=data_root / "cache" / "track_maps")
 
         self._settings_lock = threading.RLock()
@@ -1169,6 +1186,44 @@ class RaceEngineerApp:
         PHRASE_BOOK.mark(phrase_key, version)
         return text
 
+    def _apply_chatter(self, level: object) -> str:
+        """alertas/nivel-de-falacao: quem fala (regras e coach) e de quanto em quanto tempo."""
+        chatter = self.rules.set_chatter(level)
+        self.audio.global_cooldown_sec = chatter_global_cooldown(chatter, self._base_global_cooldown_sec)
+        self.lap_analyzer.min_callout_interval_sec = chatter_coach_interval(chatter, self._base_coach_interval_sec)
+        return chatter
+
+    def speak_alert_example(self, rule_id: object) -> str | None:
+        """Botao "Ouvir" de um alerta: frase real do catalogo, na voz ativa, como as frases de teste.
+
+        Devolve o texto posto na fila, ou None se a voz esta ocupada com o mesmo exemplo. Regra
+        desconhecida: ValueError. A chave de teste deixa a fala fora do feed e do contexto da IA.
+        """
+        if not isinstance(rule_id, str) or rule_id not in ALERT_CATALOG:
+            raise ValueError("Alerta desconhecido.")
+        text = example_phrase(rule_id, PHRASE_BOOK.pick)
+        accepted = self.audio.enqueue_tts(
+            text=text,
+            key=f"{VOICE_TEST_KEY_PREFIX}alert_{rule_id}",
+            priority=AlertPriority.HIGH,
+            cooldown_sec=0.0,
+            category="ai",  # pedido do usuario: nao espera o cooldown global
+        )
+        if not accepted:
+            return None
+        self._voice_test_used = True
+        return text
+
+    def get_settings_catalog(self) -> dict[str, Any]:
+        """Padroes de fabrica e catalogo dos alertas para a tela.
+
+        Le o arquivo de padroes uma vez: chame fora do laco do servidor (interface/disco-fora-do-laco).
+        """
+        if self._settings_defaults is None:
+            raw = load_settings(get_resource_path("config", "settings.default.yaml"))
+            self._settings_defaults = public_settings_defaults(raw)
+        return {"defaults": copy.deepcopy(self._settings_defaults), "alerts": public_alert_catalog()}
+
     def speak_voice_test(self, phrase_key: str = "voice_test") -> bool:
         """Poe na fila uma frase fixa de teste na voz ativa, sem baixar modelo (voz/troca-de-voz-na-pista)."""
         version = PHRASE_BOOK.pick(phrase_key)
@@ -1402,6 +1457,7 @@ class RaceEngineerApp:
             },
             "alerts": {
                 "rules": dict(self.rules.config.enabled_rules),
+                "chatter": self.rules.chatter,
             },
             "overlays": ov_snap,
             "obs": {
@@ -1457,6 +1513,8 @@ class RaceEngineerApp:
                     self.rules.set_rule_enabled(rule_id, bool(enabled))
                 self.lap_analyzer.enabled = self.rules.is_rule_enabled("corner_coaching")
                 self.settings.setdefault("alerts", {})["rules"] = dict(self.rules.config.enabled_rules)
+            if "chatter" in patch.get("alerts", {}):
+                self.settings.setdefault("alerts", {})["chatter"] = self._apply_chatter(patch["alerts"]["chatter"])
 
             audio_patch = patch.get("audio", {})
             if "volume" in audio_patch:
@@ -2144,6 +2202,8 @@ class RaceEngineerApp:
         callout = self.lap_analyzer.record_frame(state, suppress_callout=self.audio.is_speaking)
         if callout is None or not self.rules.is_rule_enabled("corner_coaching"):
             return
+        if not self.rules.speaks(AlertPriority.LOW):
+            return  # alertas/nivel-de-falacao: em "pouco" a dica de curva fica calada
         self.audio.enqueue_tts(
             text=callout.message,
             key=f"coach_c{callout.corner_id}_{int(callout.timestamp_sec)}",

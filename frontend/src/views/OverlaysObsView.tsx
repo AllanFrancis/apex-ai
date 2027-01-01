@@ -39,6 +39,8 @@ export const OverlaysObsView: React.FC<{
   const obsEnabled = Boolean(state?.obs.enabled ?? false);
   const obsPort = Number(state?.obs.port ?? 4747);
   const obsPreview = Boolean(state?.obs.preview_mode ?? false);
+  // interface/obs-erro-na-tela: porta ocupada ou inválida; o texto vem pronto do app, com o que fazer
+  const obsError = obsEnabled && !state?.obs.running ? String(state?.obs.error || '') : '';
 
   const [sourceMode, setSourceMode] = useState<'local' | 'url'>('local');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -366,13 +368,27 @@ export const OverlaysObsView: React.FC<{
             <h3 className="text-[0.875rem] font-semibold text-app-primary">
               OBS Studio — Browser Source
             </h3>
-            <p className="text-[0.6875rem] text-app-muted mt-0.5">
-              {obsEnabled
-                ? state?.obs.running
-                  ? `Servidor local ativo na porta ${obsPort} · aparece e some sozinho ao abrir/fechar o Apex AI.`
-                  : `Servidor local iniciando na porta ${obsPort}...`
-                : 'Servidor local desativado por padrão (economiza recursos) · ative apenas se usar overlays no OBS Studio.'}
-            </p>
+            {obsError ? (
+              <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                <p role="alert" className="text-[0.6875rem] font-semibold" style={{ color: 'var(--accent-bad)' }}>
+                  {obsError}
+                </p>
+                <button
+                  onClick={() => onPatchSettings({ obs: { enabled: true }, _silent: true })}
+                  className="h-7 px-2.5 rounded-md action-tile text-min font-semibold shrink-0"
+                >
+                  Tentar de novo
+                </button>
+              </div>
+            ) : (
+              <p className="text-[0.6875rem] text-app-muted mt-0.5">
+                {obsEnabled
+                  ? state?.obs.running
+                    ? `Servidor local ativo na porta ${obsPort} · aparece e some sozinho ao abrir/fechar o Apex AI.`
+                    : `Servidor local iniciando na porta ${obsPort}...`
+                  : 'Servidor local desativado por padrão (economiza recursos) · ative apenas se usar overlays no OBS Studio.'}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

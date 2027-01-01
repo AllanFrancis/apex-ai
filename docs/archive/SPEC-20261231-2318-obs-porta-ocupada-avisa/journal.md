@@ -1,0 +1,6 @@
+# Journal
+
+O que aconteceu nesta SPEC e por quê, na ordem. Só cresce. O que vale hoje está no main.md e nas áreas.
+
+- 2026-12-31 23:18 · **modelo** — Textos em português (suposto): uma tabela só para o nativo e o OBS ("Volta 5/~20", MELHOR, ÚLTIMA, DIF, LIMITADOR LIGADO, NA VIA DO BOX). Na escala 1,50 em 1080p a coluna central e o radar ainda se cobrem, porque não cabem na altura. Um achado da revisão mantido: a etiqueta diz 'diga "travar overlays"', mas sem simulador o microfone não ouve; o botão do app vale sempre. Divergências não corrigidas, anotadas como armadilha: `GridMapView.tsx` ainda diz "Standings BO2 Completo", "Relative ao Redor" e "Pit Exit Ghost"; o README fala em ajuste individual de escala e opacidade, que é geral; e o `settings.default.yaml` traz posições de três overlays para monitor 2560×144…
+- 2026-12-31 23:20 · **decisão** — obs.error é um texto só, montado no Python com causa e o que fazer; fica fora de serialize_obs_state e de apply_bridge_messages_to_state porque as páginas do OBS só recebem estado com o servidor no ar e os overlays nativos não mostram o servidor. Sem nova tentativa automática: só ao trocar a porta, religar, Tentar de novo ou sair do Modo Economia

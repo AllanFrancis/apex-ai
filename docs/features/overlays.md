@@ -45,6 +45,9 @@
 - **destravado-ensina-a-travar** — Destravado, cada overlay mostra uma etiqueta de duas linhas: "ARRASTE: <nome>" e 'Travar: botão no app ou diga "travar overlays"'; na tela Overlays & OBS o botão diz "Travados (o clique passa para o jogo)" ou "Destravados (clique aqui para travar)" e, destravado, um aviso repete como travar; a expressão "click-through" não aparece em tela, menu, Ajuda nem README (SPEC-20261231-2236)
 - **posicoes-de-fabrica-sem-sobreposicao** — Nas posições de fábrica, os overlays da coluna central (Spotter e Retorno, Barra de Delta e Frente & Trás, nesta ordem de cima para baixo) são empilhados pela altura de quem vem antes, com 8 px de folga, e não se cobrem em nenhuma escala de 0,75 a 1,50 (na escala 1,0: y 18, 104 e 186); a Barra do Box fica na base, 8 px acima de Pedais e Volante, e os dois não se cobrem em nenhuma escala; de 0,75 a 1,25, em 1920 × 1080 e em 1920 × 1032 (com barra de tarefas), nem a coluna central nem a Barra do Box cobrem o Radar de Proximidade, e na escala 1,0 em 1920 × 1080 nenhum dos 11 cobre outro; posição já salva não é movida (SPEC-20261231-2236)
 - **nomes-em-portugues** — Os overlays chamam-se Classificação, Relativo, Spotter e Retorno, Pedais e Volante, Radar de Proximidade, Barra do Box, Barra de Delta, Frente & Trás, Mini Combustível, Mapa da Pista e Legenda do Rádio em todas as listas (tabela `OVERLAY_NAMES`, título da janela nativa, lista do OBS, Configurações da interface antiga, tela Overlays & OBS, Ajuda, README e o que o engenheiro fala, com o gênero certo: "classificação ocultada", "barra do box ativada"); os ids não mudam e o comando de voz aceita os nomes novos e os antigos ("overlay de grid", "standings", "pit lane", "barra de delta") (SPEC-20261231-2236)
+- **obs-erro-guardado** — Quando o servidor do OBS não abre, `start()` devolve `False` e guarda em `last_error` uma frase em português com a causa e o que fazer: porta em uso por outro programa, porta recusada pelo Windows, porta fora de 1 a 65535 ou outra falha do sistema. Abrir com sucesso ou desligar o servidor limpa o erro. No Windows o servidor não reaproveita endereço (`allow_reuse_address` desligado), para a porta de outro programa ser recusada em vez de dividida com ele. (SPEC-20261231-2318)
+- **obs-erro-no-estado** — O erro do servidor do OBS vai em `obs.error` (texto, ou `null` sem erro) em `get_public_settings`, e dali para `/api/settings`, `/api/state` e o WebSocket, com o tipo em `frontend/src/types/telemetry.ts`. O serializador das páginas do OBS e `apply_bridge_messages_to_state` não levam o campo: as páginas só recebem estado com o servidor no ar, e os overlays nativos não mostram o servidor do OBS (SPEC-20261231-2318)
+- **obs-nova-tentativa** — Com o OBS ligado e o servidor parado, toda aplicação de configuração que traga a seção `obs` tenta abrir de novo: trocar a porta, desligar e ligar, o botão "Tentar de novo" da tela e a saída do Modo Economia. A tentativa roda fora do `_settings_lock`, como as outras operações lentas. Porta que fica livre depois não é percebida sozinha: o servidor só volta numa dessas tentativas (SPEC-20261231-2318)
 
 ## Decisões arquiteturais ativas
 
@@ -62,6 +65,8 @@
 - **margem-em-tres-faixas** — verde a partir de +0,5 v, âmbar de 0 a +0,5 v e vermelho abaixo de 0, decidido pelo número escrito; o mini overlay deixava âmbar até -1,0 e o cartão era verde a partir de 0; as telas React continuam com duas faixas (verde a partir de 0) (SPEC-20261231-2236)
 - **gap-sem-cor-de-lado** — a cor do gap só diz perto (âmbar abaixo de 1 s); o lado é do sinal, "+" à frente; perde-se o verde e vermelho de Frente & Trás (SPEC-20261231-2236)
 - **barra-do-box-na-base** — a posição de fábrica da Barra do Box é acima de Pedais e Volante, não mais no centro em y 190; na escala 1,50 em 1080p a coluna central e o radar ainda se cobrem, porque não cabem na altura (SPEC-20261231-2236)
+- **erro-do-obs-e-uma-frase-do-python** — `OBSOverlayServer.last_error` guarda a frase pronta (causa e o que fazer) e as três interfaces só a mostram; perde-se a tela poder redigir por causa, porque não há código de erro separado no estado (SPEC-20261231-2318)
+- **sem-nova-tentativa-automatica** — porta que fica livre depois só é reaberta quando chega uma aplicação de configuração com a seção `obs` (trocar a porta, religar, Tentar de novo) ou na saída do Modo Economia; não há temporizador sondando a porta (SPEC-20261231-2318)
 
 ## Gotchas
 
@@ -81,6 +86,9 @@
 - **vocabulario-fora-de-src-ui** — `src/obs` não pode importar `src/ui` (o `__init__` de `src/ui` importa a janela, que importa `src/obs`); por isso o vocabulário mora em `src/vocabulary.py` e `src/ui/vocabulary.py` só o reexporta, com a lista de nomes escrita à mão (SPEC-20261231-2236)
 - **builditems-roda-sozinha** — `aroundPlayer` e `buildItems` do Standings do OBS são extraídas por teste e rodadas sem o resto da página: não podem chamar `ovT`, e o "Classe" ali é literal (SPEC-20261231-2236)
 - **etiqueta-do-feed-nao-e-rotulo** — "PIT", "AUTO-FUEL" e "CHAT" no feed e na prévia do OBS são etiquetas que decidem a ação da legenda, não rótulos de overlay: não traduzir (SPEC-20261231-2236)
+- **reuseaddr-no-windows-divide-a-porta** — com `allow_reuse_address` ligado o Windows deixa abrir a porta que outro programa já escuta e o `start()` devolvia `True` com as fontes em branco; por isso ele fica desligado no Windows, e o teste de porta ocupada usa um socket comum, sem `SO_EXCLUSIVEADDRUSE` (SPEC-20261231-2318)
+- **porta-em-0-0-0-0-nao-foi-provada** — os testes ocupam a porta só em 127.0.0.1; programa escutando a mesma porta em 0.0.0.0 não foi conferido (SPEC-20261231-2318)
+- **stop-limpa-o-erro** — `stop()` zera `last_error` mesmo com o servidor parado, então desligar (inclusive pelo Modo Economia) chama `stop()` sem olhar `is_running`; voltar a condicionar ao `is_running` deixa o erro antigo na tela de quem desligou (SPEC-20261231-2318)
 
 ## Alternativas consideradas e rejeitadas
 
@@ -88,3 +96,4 @@
 - **ts-no-pick-do-snapshot** — `last_pilot`/`last_reply` do `apex_live` não levam `ts`, porque a página não conta tempo; o `ts` vai só nas mensagens do feed (e em `FeedItem` do telemetry.ts) (SPEC-20261231-2117)
 - **tendencia-no-obs** — o OBS nunca mostrou tendência e calculá-la pede histórico no JavaScript; ficou fora (SPEC-20261231-2236)
 - **empilhar-barra-do-box-no-centro** — abaixo de Frente & Trás ela cobria o radar acima da escala 1,0 e em 1080p com barra de tarefas (SPEC-20261231-2236)
+- **erro-no-serializador-do-obs** — pôr o campo em `serialize_obs_state` e em `apply_bridge_messages_to_state` daria um campo sempre vazio, porque as páginas só recebem estado com o servidor no ar e os overlays nativos não mostram o servidor (SPEC-20261231-2318)

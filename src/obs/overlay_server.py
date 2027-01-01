@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import errno
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
+import os
 from pathlib import Path
 import threading
 import time
@@ -1719,6 +1721,28 @@ def is_valid_obs_port(port: Any) -> bool:
     return isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535
 
 
+OBS_RETRY_HINT = (
+    "Troque a porta do OBS nas Configurações, ou feche o outro programa e desligue e ligue o servidor do OBS."
+)
+# WSAEADDRINUSE e WSAEACCES: no Windows a porta presa por outro programa, ou reservada pelo sistema, chega assim
+_WIN_PORT_IN_USE = 10048
+_WIN_PORT_DENIED = 10013
+
+
+def describe_obs_start_error(port: Any, exc: BaseException | None = None) -> str:
+    """Frase unica do erro do servidor do OBS, com a causa e o que fazer (overlays/obs-erro-guardado)."""
+    if exc is None or isinstance(exc, OverflowError):
+        return f"A porta {port} do OBS não é válida: use de 1 a 65535 nas Configurações."
+    winerror = getattr(exc, "winerror", None)
+    code = getattr(exc, "errno", None)
+    if winerror == _WIN_PORT_IN_USE or code == errno.EADDRINUSE:
+        cause = f"A porta {port} já está em uso por outro programa"
+        return f"{cause}, e as fontes do OBS ficam em branco. {OBS_RETRY_HINT}"
+    if winerror == _WIN_PORT_DENIED or code == errno.EACCES:
+        return f"O Windows não deixou abrir a porta {port}, e as fontes do OBS ficam em branco. {OBS_RETRY_HINT}"
+    return f"O servidor do OBS não abriu na porta {port} ({exc}), e as fontes do OBS ficam em branco. {OBS_RETRY_HINT}"
+
+
 class OBSOverlayServer:
     """Micro-servidor HTTP local leve (127.0.0.1) para OBS Studio Browser Source."""
 
@@ -1742,6 +1766,8 @@ class OBSOverlayServer:
         self.preview_mode = False
         self._stopping = False
         self._last_client_ts = 0.0
+        # overlays/obs-erro-guardado: por que a ultima tentativa de abrir falhou; None sem erro
+        self.last_error: str | None = None
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -1764,6 +1790,7 @@ class OBSOverlayServer:
             return True
         if not is_valid_obs_port(self.port):
             logger.warning("Porta do servidor OBS invalida (%r): use de 1 a 65535", self.port)
+            self.last_error = describe_obs_start_error(self.port)
             return False
         self._stopping = False
         owner = self
@@ -1898,7 +1925,8 @@ class OBSOverlayServer:
                 self._send_bytes(b"Not Found", "text/plain; charset=utf-8", status=HTTPStatus.NOT_FOUND)
 
         class _ReusableHTTPServer(ThreadingHTTPServer):
-            allow_reuse_address = True
+            # No Windows, SO_REUSEADDR abre a porta que outro programa ja usa e os dois a dividem sem erro
+            allow_reuse_address = os.name != "nt"
 
         try:
             self._server = _ReusableHTTPServer((self.host, self.port), _Handler)
@@ -1911,7 +1939,9 @@ class OBSOverlayServer:
                 self._server.server_close()
             self._server = None
             self._thread = None
+            self.last_error = describe_obs_start_error(self.port, exc)
             return False
+        self.last_error = None
         # So depois de a porta abrir: pagina local regravada com uma porta que nao subiu deixaria o OBS sem nada
         if sync_files and self.local_dir is not None:
             try:
@@ -1922,6 +1952,7 @@ class OBSOverlayServer:
 
     def stop(self, grace_sec: float = 0.28) -> None:
         self._stopping = True
+        self.last_error = None  # desligado nao e erro: a tela volta a dizer "desativado"
         if self._server is not None and grace_sec > 0 and (time.monotonic() - self._last_client_ts) < 2.0:
             time.sleep(min(0.4, grace_sec))
         if self._server is not None:

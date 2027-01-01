@@ -463,6 +463,7 @@ export function App() {
                 voices={voices}
                 onSelectVoice={handleSelectVoice}
                 selectingVoiceId={selectingVoiceId}
+                obsError={state?.obs.error}
               />
             )}
             {activeTab === 'credits' && <CreditsView onOpenUrl={handleOpenUrl} />}

@@ -74,6 +74,8 @@
 - **leitor-de-tela-voz-e-chaves** — Em toda rota da tela há duas regiões `aria-live="polite"` fora da vista, uma com a fase da voz no rótulo de `VOICE_PHASE_LABELS` e outra com a última fala do engenheiro ou alerta do feed; as chaves liga/desliga da tela Overlays & OBS têm `role="switch"`, `aria-checked` e nome; as abas das Configurações têm `role="tab"`, `aria-selected`, `aria-controls`, painel `role="tabpanel"` e andam com seta esquerda/direita, Home e End, com só a aba ativa na ordem do Tab (SPEC-20261231-2211)
 - **desativado-com-contraste** — Botão e campo desativados não são apagados por opacidade: usam o texto `--text-disabled` sobre o fundo `--bg-disabled`, com contraste WCAG de pelo menos 3,0:1 nos temas claro e escuro, e cursor de proibido; nenhuma tela usa `disabled:opacity-*` (SPEC-20261231-2211)
 - **atalhos-na-ajuda** — A Ajuda tem a seção "Atalhos" com a lista de `frontend/src/config/shortcuts.ts`: F1, Esc, Tab, Enter/Espaço e setas das abas valem só com a janela do Apex AI em foco, e o Push-to-Talk vale também com o iRacing em foco; nenhum texto chama o F1 de atalho global nem diz que ele funciona "a qualquer momento" (SPEC-20261231-2211)
+- **obs-erro-na-tela** — Com `obs.error` preenchido, a tela Overlays e OBS troca o "iniciando na porta..." pelo texto do erro, em cor de erro e com `role="alert"`, ao lado do botão "Tentar de novo"; as Configurações mostram o mesmo texto embaixo do campo da porta; a interface antiga o mostra na seção do OBS ao abrir as Configurações. Sem erro, nada disso aparece. (SPEC-20261231-2318)
+- **obs-erro-avisado-no-radio** — Cada tentativa de abrir o servidor do OBS que falha, inclusive a da abertura do app, põe um aviso de sistema com a etiqueta OBS e o texto do erro na lista de avisos, fora da conversa (SPEC-20261231-2318)
 
 ## Decisões arquiteturais ativas
 
@@ -118,6 +120,7 @@
 - **desativado-por-cor** — botão e campo desativados usam --text-disabled sobre --bg-disabled com !important, em vez de opacidade; perde-se a cor própria do botão (azul, verde) enquanto ele está desativado (SPEC-20261231-2211)
 - **faixa-sem-conexao-maior** — a faixa SEM CONEXÃO ficou em 0,9375 e 0,9 rem para dar 12 px também com o Tamanho da Fonte em 85%; na escala 100 ela é maior que antes (15 e 14,4 px) (SPEC-20261231-2211)
 - **celular-no-tema-escuro** — o painel do celular leva data-theme="dark" na raiz e o CSS aceita [data-theme='dark'] em qualquer elemento, porque o painel é escuro fixo e o tema claro salvo deixava as variáveis claras sobre fundo escuro (SPEC-20261231-2211)
+- **erro-do-obs-por-prop-nas-configuracoes** — a tela de Configurações recebe `obsError` do estado ao vivo pelo `App.tsx`, e não do rascunho `cfg`, que só é lido ao abrir a tela e ficaria com o erro velho depois de trocar a porta (SPEC-20261231-2318)
 
 ## Gotchas
 
@@ -165,6 +168,7 @@
 - **painel-das-abas-sem-recuo** — o div role="tabpanel" das Configurações envolve as seções sem mudar o recuo delas, porque as provas de configuracoes-por-assunto leem as seções com seis espaços (SPEC-20261231-2211)
 - **edicao-por-script-e-crlf** — os arquivos de frontend/src estão em CRLF na pasta de trabalho; troca por regex que casa o \n e escreve \r\n deixa \r\r\n, e o Git passa a tratar o arquivo como binário (SPEC-20261231-2211)
 - **nomes-de-tela-antigos** — `GridMapView.tsx` ainda diz "Standings BO2 Completo", "Relative ao Redor" e "Pit Exit Ghost", e o README ainda fala em ajuste individual de escala e opacidade, que é geral (SPEC-20261231-2236)
+- **antiga-le-o-erro-so-ao-abrir** — o diálogo antigo lê `last_error` na construção e salva só a diferença; para tentar de novo ali é preciso trocar a porta ou desligar, salvar, ligar e salvar (SPEC-20261231-2318)
 
 ## Alternativas consideradas e rejeitadas
 

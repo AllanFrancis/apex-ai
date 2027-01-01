@@ -428,6 +428,8 @@ export interface ApexState {
     enabled?: boolean;
     running?: boolean;
     port?: number;
+    /** Por que o servidor do OBS não abriu, com o que fazer; null sem erro (overlays/obs-erro-no-estado) */
+    error?: string | null;
     preview_mode?: boolean;
     specs: ObsSpec[];
   };

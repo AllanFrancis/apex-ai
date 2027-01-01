@@ -1471,6 +1471,8 @@ class RaceEngineerApp:
                 "enabled": self._obs_enabled,
                 "running": self.obs_server.is_running,
                 "port": self.obs_server.port,
+                # overlays/obs-erro-no-estado: porta ocupada ou invalida, com o que fazer; None sem erro
+                "error": self.obs_server.last_error,
             },
             "companion": comp_snap,
             "performance": {
@@ -1640,9 +1642,10 @@ class RaceEngineerApp:
                         self.obs_server.stop()
                     self.obs_server.port = new_port
                     self._obs_enabled = want_obs
+                    # overlays/obs-nova-tentativa: servidor parado com o OBS ligado tenta de novo a cada aplicacao
                     if want_obs and not self.obs_server.is_running:
-                        self.obs_server.start()
-                    elif not want_obs and self.obs_server.is_running:
+                        self._start_obs_server()
+                    elif not want_obs:
                         self.obs_server.stop()
                 obs_cfg = self.settings.setdefault("obs", {})
                 obs_cfg["enabled"] = self._obs_enabled
@@ -1774,8 +1777,7 @@ class RaceEngineerApp:
                                 self.audio.tts_client = new_tts
                             self._obs_enabled = False
                             with self._settings_lock_released():
-                                if self.obs_server.is_running:
-                                    self.obs_server.stop()
+                                self.obs_server.stop()  # parado tambem: limpa o erro de porta de quem foi desligado
                             self.settings.setdefault("obs", {})["enabled"] = False
                             comp_cfg = self.settings.setdefault("companion", {})
                             if comp_cfg.get("enabled", False):
@@ -1821,7 +1823,7 @@ class RaceEngineerApp:
                             self._obs_enabled = restore_obs
                             with self._settings_lock_released():
                                 if restore_obs and not self.obs_server.is_running:
-                                    self.obs_server.start()
+                                    self._start_obs_server()
                                 elif not restore_obs and self.obs_server.is_running:
                                     self.obs_server.stop()
                             self.settings.setdefault("obs", {})["enabled"] = restore_obs
@@ -2075,7 +2077,18 @@ class RaceEngineerApp:
             self.voice.start()
         self._sync_ptt_running()
         if self._obs_enabled:
-            self.obs_server.start()
+            self._start_obs_server()
+
+    def _start_obs_server(self) -> bool:
+        """Abre o servidor do OBS e, se a porta nao abrir, avisa na lista de avisos.
+
+        O erro fica em obs_server.last_error e vai para a tela por get_public_settings
+        (interface/obs-erro-avisado-no-radio).
+        """
+        if self.obs_server.start():
+            return True
+        self.add_system_notice("OBS", self.obs_server.last_error or "O servidor do OBS não abriu.", audit=False)
+        return False
 
     def stop(self) -> None:
         self.obs_server.stop()

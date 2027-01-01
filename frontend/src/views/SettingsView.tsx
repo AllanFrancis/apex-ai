@@ -159,6 +159,8 @@ export const SettingsView: React.FC<{
   voices: VoiceOption[];
   onSelectVoice: (voiceId: string) => Promise<boolean>;
   selectingVoiceId: string | null;
+  /** `obs.error` do estado do app: por que o servidor do OBS não abriu (interface/obs-erro-na-tela). */
+  obsError?: string | null;
 }> = ({
   theme,
   onSetTheme,
@@ -170,6 +172,7 @@ export const SettingsView: React.FC<{
   voices,
   onSelectVoice,
   selectingVoiceId,
+  obsError,
 }) => {
   const [cfg, setCfg] = useState<any>(null);
   const [inputs, setInputs] = useState<AudioDev[]>([]);
@@ -1387,6 +1390,11 @@ export const SettingsView: React.FC<{
               />
             </label>
           </div>
+          {Boolean(cfg.obs?.enabled ?? false) && obsError && (
+            <div role="alert" className="text-[0.6875rem] font-semibold" style={{ color: 'var(--accent-bad)' }}>
+              {obsError}
+            </div>
+          )}
           <div className="space-y-1.5 text-[0.75rem] text-app-secondary pt-1">
             <label className="flex items-center gap-2 cursor-pointer">
               <input

@@ -378,6 +378,13 @@ class SettingsDialog(QDialog):
         self.sp_obs_port.valueChanged.connect(self._refresh_obs_targets)
         obs_top.addWidget(self.sp_obs_port)
         lay.addLayout(obs_top)
+        # interface/obs-erro-na-tela: porta ocupada ou invalida aparece aqui, com o que fazer
+        obs_error = str(getattr(app.obs_server, "last_error", None) or "")
+        self.lbl_obs_error = QLabel(obs_error)
+        self.lbl_obs_error.setWordWrap(True)
+        self.lbl_obs_error.setStyleSheet("color: #f87171; font-size: 11px; font-weight: 700;")
+        self.lbl_obs_error.setVisible(bool(obs_error))
+        lay.addWidget(self.lbl_obs_error)
 
         obs_mode_row = QHBoxLayout()
         obs_mode_row.setSpacing(8)

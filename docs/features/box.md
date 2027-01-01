@@ -45,6 +45,8 @@
 - **erro-diz-o-que-fazer** — Recusa ou erro falado pelo roteador ou pela troca de voz diz o que o piloto pode fazer e traz um exemplo do pedido certo: sem média de consumo, valor de combustível inválido, pneus ou composto não reconhecidos, overlay ou voz desconhecidos, voz não baixada, chat em intervalo ou sem foco, nada para desfazer, rádio ininteligível (SPEC-20261231-1810)
 - **mesma-situacao-mesmo-texto** — A mesma situação tem um texto só: sem média de consumo, a recusa é a mesma em "até o fim" e em "só abastece"; o plano do box, os incidentes e o gap saem da mesma função no roteador e no modo sem IA (SPEC-20261231-1810)
 - **auto-fuel-fala-os-litros** — Quando o Auto-Fuel marca o combustível com aviso (entrada do pit, ou qualquer envio fora do modo contínuo), a fala diz os litros marcados ("Marquei 42 litros pro box."), ou que não precisa abastecer quando o valor é zero; no modo contínuo, fora do pit, ele segue calado. (SPEC-20261231-1846)
+- **diferenca-para-o-carro** — "Qual a diferença pro (para o) carro da frente (de trás)?" é respondida sem IA com a distância em segundos; "diferença" em qualquer outra pergunta continua indo à IA (SPEC-20261231-2328)
+- **all-in-one-com-hifen** — "Abrir painel All-in-One", escrito com hífen ou com espaços, abre o Painel All-in-One (SPEC-20261231-2328)
 
 ## Decisões arquiteturais ativas
 
@@ -62,6 +64,7 @@
 - **textos-em-spoken** — os textos falados que não dependem do roteador ficam em `src/actions/spoken.py` (quantidade, rodas, composto, confirmação, plano do box, incidentes, gap, pressão), e o modo sem IA e o `main.py` chamam as mesmas funções; perde-se ter a frase ao lado da ação que a gera (SPEC-20261231-1810)
 - **problemas-numa-frase** — depois da confirmação, todos os problemas vão juntos numa frase separada por ponto e vírgula, para caber em duas frases sem esconder recusa; por isso cada recusa é escrita como uma frase só, com dois-pontos no lugar do ponto (SPEC-20261231-1810)
 - **auto-fuel-fala-por-alerta-proprio** — o Auto-Fuel chama `set_fuel(..., say_liters=True)` e o controlador enfileira `auto_fuel_set` (com {litros}) ou `auto_fuel_none`; pedido do piloto segue com `pit_confirmed`. O cooldown de 5 s da chave vale: dois envios colados falam só o primeiro valor. (SPEC-20261231-1846)
+- **diferenca-so-a-pergunta-pura** — "diferença pro carro da frente" só é local quando o resto da frase é enchimento (qual, a, é, agora, em segundos); com qualquer outra palavra segue para a IA, inclusive pergunta composta com SOF ou combustível (SPEC-20261231-2328)
 
 ## Gotchas
 
@@ -82,9 +85,11 @@
 - **abertura-marca-o-phrase-book** — `spoken.confirmation` chama `PHRASE_BOOK.mark`, que zera o "a última fala levou o nome"; teste que confere texto de confirmação fixa o estilo "serio" por fixture ou aceita qualquer abertura de `phrase_versions("confirm_open", estilo)` (SPEC-20261231-1810)
 - **box-limpo-e-constante** — o "só X, o resto do box desmarcado" depende do sinal de box limpo e de a primeira descrição ser `_BOX_CLEARED_DESC`; trocar o texto é livre, mas pela constante (SPEC-20261231-1810)
 - **erro-no-pedido-numa-frase** — o erro no meio do pedido leva o que ficou feito dentro da própria frase e dispensa a confirmação à parte; voltar a usar `spoken.reply(done, ...)` aqui devolve as 3 frases. (SPEC-20261231-1846)
+- **diferenca-com-outra-preposicao** — "diferença pra o carro da frente", "pro carro à frente" e "pro carro atrás" continuam bloqueadas e vão à IA (SPEC-20261231-2328)
 
 ## Alternativas consideradas e rejeitadas
 
 - **macro-automatica-no-box** — "Quero entrar no box" já avisou no chat sozinho; o envio automático foi retirado e um teste impede a volta.
 - **negacao-por-lista-de-frases** — Acrescentar "sem X" e "não X" às listas de frases não resolve: a mesma negação vale para um serviço e não para o seguinte. (SPEC-20261231-1241)
 - **cortar-na-segunda-frase** — cortar a resposta depois de duas frases esconderia recusas, e `ia/fala-o-que-foi-feito` manda dizer o que não foi feito (SPEC-20261231-1810)
+- **atender-frases-sem-verbo** — fazer "pneu de chuva + fast repair" e "abrir tela de pneus" funcionarem pediria regra nova de composto sem verbo e uma aba que não existe; a Ajuda passou a ensinar as frases que já funcionam (SPEC-20261231-2328)

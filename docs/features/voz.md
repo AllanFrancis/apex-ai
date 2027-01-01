@@ -87,7 +87,6 @@
 - **apelidos-da-chamada** — Só "apex" e "engenheiro" têm variações aceitas (como "ápice", "alex", "engenheira"); palavra de chamada personalizada exige a transcrição exata.
 - **microfone-reserva-fica** — Se a reconexão funcionou no microfone padrão, a escuta segue nele até a próxima falha ou reinício, mesmo que o escolhido volte.
 - **esc-cancela-captura** — Esc cancela a captura do atalho; por isso não pode ser escolhido como tecla de Push-to-Talk por ela.
-- **ajuda-usa-critical** — Os exemplos da tela de ajuda entram na fila como CRITICAL. Se estiverem esperando, sobrevivem a uma interrupção.
 - **folga-do-winmm** — cada chamada ao `PlaySoundW` termina com 80 ms de folga para o dispositivo esvaziar; repartir uma fala em blocos pequenos transforma essa folga em silêncio audível. (SPEC-20261231-1409)
 - **escuta-antiga-ainda-viva** — parar a escuta espera só 2 s; uma transcrição mais longa continua na thread antiga, em paralelo com a nova, por isso nada que as duas usam para parar ou receber áudio pode ser compartilhado. (SPEC-20261231-1414)
 - **edge-close-espera-a-sintese** — `close()` da voz Edge espera a síntese em curso em vez de cancelar, porque `CancelledError` passaria pelo `except Exception` do player e mataria o worker de áudio. (SPEC-20261231-1522)

@@ -1,0 +1,8 @@
+# Journal
+
+O que aconteceu nesta SPEC e por quê, na ordem. Só cresce. O que vale hoje está no main.md e nas áreas.
+
+- 2026-12-31 23:28 · **modelo** — Achado que mudou o rumo: no Windows o servidor conseguia abrir uma porta que outro programa já escutava, então o `start()` dizia que deu certo e as fontes ficavam em branco sem erro nenhum. Erro na tela: `obs.error` traz uma frase com a causa e o que fazer, mostrada na tela Overlays e OBS com "Tentar de novo", nas Configurações embaixo do campo da porta e na interface antiga. Nova tentativa (suposto): ao trocar a porta, desligar e ligar, clicar em "Tentar de novo" ou sair do Modo Economia. Diverge da letra da demanda: o campo não entrou no serializador das páginas do OBS nem no do processo dos overlays, porque ali ficaria sempre vazio.
+- 2026-12-31 23:34 · **decisão** — fonte única da Ajuda em src/ui/help_content.py (Python), servida por /api/help/demos; a tela React e o diálogo antigo só desenham. Motivo: o teste precisa percorrer os exemplos pelo roteador, que é Python.
+- 2026-12-31 23:34 · **decisão** — áudio da demonstração continua sintetizado na hora pela rota /api/help/demos/{id}/audio (já existia e já usava a voz ativa), agora com o texto do catálogo; os 11 MP3 de assets/audio/help_demos saem do repositório. Rejeitado: tocar pela fila do player na tela React, porque tiraria o botão Parar e o teste de falha de áudio que já existem.
+- 2026-12-31 23:34 · **descoberta** — a demanda pede gap_rivals na mensagem de overlay não encontrado, mas desde a SPEC-1810 (box/resposta-em-duas-frases) essa mensagem não lista overlays; fica como está e vai para Fora.

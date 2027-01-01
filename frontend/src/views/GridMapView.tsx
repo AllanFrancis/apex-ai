@@ -27,7 +27,7 @@ export const GridMapView: React.FC<{
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-[1rem] font-semibold text-app-primary">
-              {mode === 'standings' ? 'Standings BO2 Completo' : 'Relative ao Redor'}
+              {mode === 'standings' ? 'Classificação' : 'Relativo'}
             </h2>
             <p className="text-[0.71875rem] text-app-muted tabular">
               {sess?.connected
@@ -75,7 +75,7 @@ export const GridMapView: React.FC<{
       <section className="lg:col-span-4 panel-card p-4 flex flex-col gap-3 min-h-[340px] lg:min-h-0 min-w-0">
         <div>
           <h2 className="text-[1rem] font-semibold text-app-primary">Mapa da Pista</h2>
-          <p className="text-[0.71875rem] text-app-muted">Projeção ao vivo + Pit Exit Ghost</p>
+          <p className="text-[0.71875rem] text-app-muted">Projeção ao vivo e saída do box</p>
         </div>
         <div className="flex-1 flex items-center justify-center panel-inset p-3 min-h-[240px]">
           <TrackMapCanvas

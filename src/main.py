@@ -1221,6 +1221,25 @@ class RaceEngineerApp:
         self._voice_test_used = True
         return text
 
+    def speak_help_demo(self, text: str, demo_id: str) -> bool:
+        """Ajuda da interface antiga: a frase ja resolvida do exemplo, na voz ativa.
+
+        Entra em HIGH e com a chave de teste: nao fura a fila como alerta critico, nao sobrevive a uma
+        interrupcao e fica fora do feed e do contexto da IA (interface/ajuda-antiga-mesma-fonte).
+        """
+        if self.tts is None or not getattr(self.tts, "is_configured", False):
+            return False
+        accepted = self.audio.enqueue_tts(
+            text=text,
+            key=f"{VOICE_TEST_KEY_PREFIX}help_{demo_id}",
+            priority=AlertPriority.HIGH,
+            cooldown_sec=0.0,
+            category="ai",  # pedido do usuario: nao espera o cooldown global
+        )
+        if accepted:
+            self._voice_test_used = True
+        return bool(accepted)
+
     def get_settings_catalog(self) -> dict[str, Any]:
         """Padroes de fabrica e catalogo dos alertas para a tela.
 
@@ -2274,7 +2293,7 @@ class RaceEngineerApp:
                 "  /status                  -> Exibe snapshot atual da telemetria\n"
                 "  /pit fuel auto|<litros>  -> Ajusta combustivel no box\n"
                 "  /pit tires all|left|right|none|lf rf -> Troca de pneus\n"
-                "  /pit ws | /pit fr | /pit clear       -> Para-brisa, Fast Repair ou limpar tudo\n"
+                "  /pit ws | /pit fr | /pit clear       -> Para-brisa, reparo rapido ou limpar tudo\n"
                 "  /chat <1-15>             -> Enviar macro de chat do iRacing\n"
                 "  /quit                    -> Encerrar o aplicativo\n"
             )
@@ -2407,7 +2426,7 @@ class RaceEngineerApp:
             msg = "Limpeza de para-brisa ativada."
         elif sub == "fr":
             self.pit.fast_repair()
-            msg = "Fast Repair ativado."
+            msg = "Reparo rápido marcado."  # interface/vocabulario-fora-do-react
         elif sub == "fuel":
             if len(parts) < 3 or parts[2] == "auto":
                 liters = self.pit.set_fuel_to_finish(state)

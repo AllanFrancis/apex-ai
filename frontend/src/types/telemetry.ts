@@ -489,4 +489,29 @@ export interface HelpDemo {
   prompt: string;
   url: string;
   available: boolean;
+  /** A fala do engenheiro, tirada do catálogo de falas ou da resposta do roteador, no estilo escolhido. */
+  text: string;
+  effect: string;
+  /** Resposta de IA: exemplo escrito, porque o texto real muda com a corrida. */
+  illustrative: boolean;
+}
+
+/** interface/ajuda-exemplos-atendidos: os comandos que a Ajuda ensina vêm de `src/ui/help_content.py`. */
+export interface HelpGroup {
+  id: string;
+  title: string;
+  note: string;
+  needs_ai: boolean;
+  examples: Array<{ say: string; does: string }>;
+}
+
+/** interface/ajuda-numeros-da-lista: nomes e quantidades lidos das listas do app. */
+export interface HelpFacts {
+  overlays: string[];
+  providers: string[];
+  free_providers: string[];
+  offline_voices: string[];
+  online_voices: string[];
+  first_question: string;
+  ai_example_note: string;
 }

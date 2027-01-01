@@ -40,6 +40,7 @@ from src.ui.desktop.settings_dialog import LEGACY_OVERLAY_LABELS, SettingsDialog
 from src.ui.desktop.track_map_widget import TrackMapWidget
 from src.ui.desktop.update_dialog import UpdateDialog
 from src.ui.radio_feed import feed_prefix
+from src.ui.vocabulary import ENVIRONMENT_LABELS
 from src.updater.integrity import IntegrityStatus, verify_self_integrity
 from src.updater.updater import ReleaseInfo, check_for_updates
 from src.version import __version__, get_resource_path
@@ -101,6 +102,8 @@ QLineEdit#radioInput:focus {{
 
 
 _FUEL_MARGIN_NEUTRAL = "#64748b"
+# interface/vocabulario-fora-do-react: a telemetria simulada e "demonstração", como nas telas React
+DEMO_TAG = ENVIRONMENT_LABELS["mock"].upper()
 
 
 def fuel_margin_label(state: RaceState) -> tuple[str, str]:
@@ -1362,9 +1365,9 @@ class PitWallWindow(QMainWindow):
                 "online_official": "ONLINE OFICIAL",
                 "online_unofficial": "ONLINE",
                 "offline": "OFFLINE",
-                "mock": "MOCK DATA",
+                "mock": DEMO_TAG,
             }
-            src_tag = env_labels.get(state.session_environment, "LIVE DATA" if state.source == "iracing" else "MOCK DATA")
+            src_tag = env_labels.get(state.session_environment, "LIVE DATA" if state.source == "iracing" else DEMO_TAG)
             laps_tot = (
                 state.timing.current_lap + state.session_laps_remain
                 if state.session_laps_remain is not None

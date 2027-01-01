@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import IntEnum
 import random
@@ -779,6 +780,15 @@ class PhraseBook:
         """A fila aceitou: guarda a versao dita e se ela levou o nome (fala recusada nao conta)."""
         self._last[key] = version
         self._named_last = named
+
+    @contextmanager
+    def untouched(self) -> Iterator[None]:
+        """O que for sorteado e marcado aqui dentro nao conta como dito (texto de exemplo da Ajuda)."""
+        saved = dict(self._last), self._named_last
+        try:
+            yield
+        finally:
+            self._last, self._named_last = saved
 
     def address(self, key: str, text: str) -> str:
         """Poe o nome na frente de parte das falas: nunca no critico, no "serio" ou em duas seguidas.

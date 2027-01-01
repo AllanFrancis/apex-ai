@@ -1,7 +1,7 @@
 # Feature: interface
 
 **Keywords:** interface, janela, WebView2, pywebview, React, frontend, API REST, WebSocket, configurações, settings.yaml, Companion Dash, LAN, PIN, modo foco, All-in-One, bandeja, minimizar, fechar, tema, boas-vindas, PySide6, legacy
-**Arquivos principais:** src/ui/desktop_v2.py, src/ui/web_bridge.py, src/ui/desktop/window.py, src/ui/desktop/settings_dialog.py, src/ui/desktop/dialogs.py, src/ui/desktop/help_dialog.py, src/ui/desktop/analytics_dialog.py, frontend/src/**, src/main.py, config/settings.default.yaml, tests/test_web_bridge_v2.py, tests/test_all_in_one_dashboard.py, tests/test_desktop_v2_tray.py, tests/test_onboarding_and_api_key.py, src/ui/desktop/settings_diff.py, src/audio/voice_state.py, src/ui/radio_feed.py, src/ui/vocabulary.py
+**Arquivos principais:** src/ui/desktop_v2.py, src/ui/web_bridge.py, src/ui/desktop/window.py, src/ui/desktop/settings_dialog.py, src/ui/desktop/dialogs.py, src/ui/desktop/help_dialog.py, src/ui/desktop/analytics_dialog.py, frontend/src/**, src/main.py, config/settings.default.yaml, tests/test_web_bridge_v2.py, tests/test_all_in_one_dashboard.py, tests/test_desktop_v2_tray.py, tests/test_onboarding_and_api_key.py, src/ui/desktop/settings_diff.py, src/audio/voice_state.py, src/ui/radio_feed.py, src/ui/vocabulary.py, src/ui/help_content.py
 **Resumo:** A janela do app e o caminho entre ela e o Python: servidor local REST e WebSocket, telas React, gravação das configurações, painel no celular pela rede local, bandeja e a interface antiga em PySide6.
 
 ## Regras vigentes
@@ -76,6 +76,12 @@
 - **atalhos-na-ajuda** — A Ajuda tem a seção "Atalhos" com a lista de `frontend/src/config/shortcuts.ts`: F1, Esc, Tab, Enter/Espaço e setas das abas valem só com a janela do Apex AI em foco, e o Push-to-Talk vale também com o iRacing em foco; nenhum texto chama o F1 de atalho global nem diz que ele funciona "a qualquer momento" (SPEC-20261231-2211)
 - **obs-erro-na-tela** — Com `obs.error` preenchido, a tela Overlays e OBS troca o "iniciando na porta..." pelo texto do erro, em cor de erro e com `role="alert"`, ao lado do botão "Tentar de novo"; as Configurações mostram o mesmo texto embaixo do campo da porta; a interface antiga o mostra na seção do OBS ao abrir as Configurações. Sem erro, nada disso aparece. (SPEC-20261231-2318)
 - **obs-erro-avisado-no-radio** — Cada tentativa de abrir o servidor do OBS que falha, inclusive a da abertura do app, põe um aviso de sistema com a etiqueta OBS e o texto do erro na lista de avisos, fora da conversa (SPEC-20261231-2318)
+- **ajuda-exemplos-atendidos** — Todo comando que a Ajuda ensina, na tela React e no diálogo antigo, está em `HELP_GROUPS` e `HELP_DEMOS` de `src/ui/help_content.py`, com a rota prometida (ação local, pergunta respondida sem IA, ou só com IA), as ações e os pedaços da resposta; um teste manda cada um pelo roteador local, sem IA e sem rede, e confere rota, ações, efeito e resposta, e nenhuma das duas Ajudas escreve frase de comando fora dessa fonte (SPEC-20261231-2328)
+- **ajuda-demonstracao-fala-real** — O texto mostrado e o áudio tocado em cada demonstração da Ajuda são o mesmo e saem de onde o engenheiro tira a fala, no estilo escolhido em `audio.engineer_style`: frase de teste de `PHRASES`, frase de exemplo de `ALERT_CATALOG` (combustível baixo e retorno à pista) ou a resposta do roteador local ao comando do exemplo; o áudio é sintetizado na hora na voz ativa, não existe MP3 gravado em `assets/audio/help_demos`, e sem voz configurada o botão fica indisponível; as respostas de IA são exemplo escrito e vão marcadas como "Exemplo de resposta", porque o texto real muda com a corrida (SPEC-20261231-2328)
+- **ajuda-antiga-mesma-fonte** — A Ajuda antiga (PySide) desenha os mesmos grupos de comandos e as mesmas demonstrações de `help_content.py` que a tela React, cita provedores, vozes e overlays pelas listas do app e não fala em "só Gemini"; o "Ouvir" dela põe a frase real na fila em prioridade HIGH com a chave de teste, fora do feed e do contexto da IA (SPEC-20261231-2328)
+- **ajuda-numeros-da-lista** — A Ajuda não escreve quantidade nem lista fixa de overlays, provedores de IA ou vozes: a contagem e os nomes vêm de `VALID_OVERLAY_IDS` com `OVERLAY_NAMES`, de `PROVIDER_CATALOG` e de `VOICE_CATALOG`, entregues em `facts` por `/api/help/demos` (SPEC-20261231-2328)
+- **ajuda-ensina-aceitos** — A Ajuda ensina os comandos aceitos "esquece", "repete", "o que tem no box?", "tenho reparo rápido?", "qual a pressão dos pneus?", "qual o balanço de freio?", "esconde todos os overlays", "troca para voz feminina", "tira do mudo" e "coloca 10 galões", e diz que "repete" por voz reformula a última resposta (sem IA, repete a última fala) enquanto o botão "ouvir de novo" repete o texto exato, e que dizer "Apex" por cima da fala ou apertar o Push-to-Talk a interrompe (SPEC-20261231-2328)
+- **vocabulario-fora-do-react** — Fora das telas React o vocabulário é o mesmo: o comando digitado `/pit fr` responde "Reparo rápido marcado.", a interface antiga mostra "DEMONSTRAÇÃO" no lugar de "MOCK DATA", e a tela Grid & Mapa chama as listas de "Classificação" e "Relativo" e o fantasma de "saída do box" (SPEC-20261231-2328)
 
 ## Decisões arquiteturais ativas
 
@@ -121,6 +127,10 @@
 - **faixa-sem-conexao-maior** — a faixa SEM CONEXÃO ficou em 0,9375 e 0,9 rem para dar 12 px também com o Tamanho da Fonte em 85%; na escala 100 ela é maior que antes (15 e 14,4 px) (SPEC-20261231-2211)
 - **celular-no-tema-escuro** — o painel do celular leva data-theme="dark" na raiz e o CSS aceita [data-theme='dark'] em qualquer elemento, porque o painel é escuro fixo e o tema claro salvo deixava as variáveis claras sobre fundo escuro (SPEC-20261231-2211)
 - **erro-do-obs-por-prop-nas-configuracoes** — a tela de Configurações recebe `obsError` do estado ao vivo pelo `App.tsx`, e não do rascunho `cfg`, que só é lido ao abrir a tela e ficaria com o erro velho depois de trocar a porta (SPEC-20261231-2318)
+- **ajuda-fonte-no-python** — os comandos e as demonstrações da Ajuda moram em src/ui/help_content.py e chegam à tela React por /api/help/demos (demos, groups, facts); perde-se a Ajuda com texto completo quando a rota falha, caso em que a tela mostra o aviso com Tentar de novo e frases genéricas sem número (SPEC-20261231-2328)
+- **demonstracao-roda-o-roteador** — o texto das demonstrações de comando é a resposta do roteador de verdade contra um MockTelemetryClient descartável, dentro de PHRASE_BOOK.untouched() e com o log do box calado, para não contar como fala dita nem escrever [MOCK PIT] no log (SPEC-20261231-2328)
+- **texto-da-demonstracao-por-estilo** — a ponte guarda o texto listado de cada demonstração enquanto o estilo não muda, e o áudio fala esse texto; trocar o estilo sorteia de novo na próxima lista (SPEC-20261231-2328)
+- **ia-na-ajuda-e-exemplo** — as quatro respostas de IA da Ajuda continuam escritas à mão e vão marcadas como Exemplo de resposta, porque não existe fonte determinística para elas (SPEC-20261231-2328)
 
 ## Gotchas
 
@@ -169,6 +179,9 @@
 - **edicao-por-script-e-crlf** — os arquivos de frontend/src estão em CRLF na pasta de trabalho; troca por regex que casa o \n e escreve \r\n deixa \r\r\n, e o Git passa a tratar o arquivo como binário (SPEC-20261231-2211)
 - **nomes-de-tela-antigos** — `GridMapView.tsx` ainda diz "Standings BO2 Completo", "Relative ao Redor" e "Pit Exit Ghost", e o README ainda fala em ajuste individual de escala e opacidade, que é geral (SPEC-20261231-2236)
 - **antiga-le-o-erro-so-ao-abrir** — o diálogo antigo lê `last_error` na construção e salva só a diferença; para tentar de novo ali é preciso trocar a porta ou desligar, salvar, ligar e salvar (SPEC-20261231-2318)
+- **ajuda-sem-voz-fica-muda** — sem MP3 gravado, com a voz não configurada todos os Ouvir da Ajuda ficam indisponíveis (available falso e 503 no áudio) (SPEC-20261231-2328)
+- **testes-antigos-liam-o-jsx-da-ajuda** — testes de overlays e legenda procuravam nomes e "11 overlays" no HelpView.tsx; agora o texto vem de facts e quem quiser provar nome na Ajuda confere help_facts() (SPEC-20261231-2328)
+- **antiga-so-guarda-gemini** — as Configurações da interface antiga só cadastram a chave do Gemini; a Ajuda antiga diz isso e manda os outros provedores para a interface nova (SPEC-20261231-2328)
 
 ## Alternativas consideradas e rejeitadas
 
@@ -188,3 +201,5 @@
 - **virgula-no-tempo-de-volta** — exigiria trocar `format_lap_time` do Python, que alimenta fala, overlays e OBS, fora desta SPEC (SPEC-20261231-2144)
 - **opacidade-maior-no-desativado** — subir a opacidade de 45% não dá contraste mensurável, porque o resultado depende do texto e do fundo de cada botão; com o texto secundário do tema claro só 80% chegaria a 3:1, e aí o botão não parece desativado (SPEC-20261231-2211)
 - **max-com-px-na-faixa** — text-[max(0.75rem,12px)] manteria os 12 px da faixa em qualquer escala, mas traz de volta o pixel fixo que texto-segue-escala-de-fonte proíbe (SPEC-20261231-2211)
+- **ajuda-react-pela-fila-do-player** — tocar a demonstração da tela React pela fila do rádio tiraria o botão Parar e o aviso de falha de áudio que já existiam; ficou a síntese na hora pela rota de áudio (SPEC-20261231-2328)
+- **exemplos-em-typescript** — guardar os exemplos em frontend/src/config obrigaria o teste a ler TypeScript para mandar ao roteador Python e deixaria a Ajuda antiga com outra cópia (SPEC-20261231-2328)

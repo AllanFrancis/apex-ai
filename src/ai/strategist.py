@@ -20,6 +20,7 @@ from dotenv import load_dotenv
 from src.actions import spoken
 from src.actions.command_router import (
     PAUSE_AUTO_FUEL_SIGNALS,
+    VALID_OVERLAY_IDS,
     CommandAction,
     CommandRouter,
     join_sentences,
@@ -148,7 +149,7 @@ REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
 - Se o piloto disser "box nessa volta" / "quero entrar no box" / "entrando no box", apenas confirme e resuma brevemente o que está em "scheduled_pit_service". NUNCA envie macro de chat automaticamente a menos que o piloto peça explicitamente para avisar ou mandar no chat.
 - Se o piloto pedir pneu de pista seca (Dry/Slick) ou chuva (Wet) no box, inclua {"name": "set_tire_compound", "params": {"compound": "dry|wet"}} junto com "change_tires".
 - Se o piloto pedir APENAS/SÓ/SOMENTE um serviço no box (ex: "apenas abastecer 50 litros" ou "só trocar os pneus"), inclua SEMPRE {"name": "clear_all", "params": {}} como PRIMEIRA ação em "actions" antes do serviço desejado para desmarcar o restante.
-- Você PODE ligar, ocultar, travar ou destravar os overlays do Monitor 1 ("standings", "relative", "spotter_rejoin", "inputs", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map", "apex_ai" ou "all") quando o piloto pedir; "apex_ai" é a legenda do rádio (o que o piloto pediu e o que você respondeu), "standings" é a classificação, "relative" é o relativo, "inputs" são os pedais e o volante, "pit_lane" é a barra do box e "delta_bar" é a barra de delta.
+- Você PODE ligar, ocultar, travar ou destravar os overlays do Monitor 1 (<<OVERLAY_IDS_QUOTED>> ou "all") quando o piloto pedir; "apex_ai" é a legenda do rádio (o que o piloto pediu e o que você respondeu), "standings" é a classificação, "relative" é o relativo, "inputs" são os pedais e o volante, "pit_lane" é a barra do box, "delta_bar" é a barra de delta e "gap_rivals" é o overlay Frente & Trás (os rivais mais próximos na pista).
 - Você PODE trocar a tela visível do programa Apex AI ("pitwall", "grid", "telemetry", "overlays", "discord", "help", "settings"; com sub_view opcional "standings"|"relative"|"map") quando o piloto pedir para ver uma aba ou painel no programa.
 - Você PODE ajustar o volume ("set_volume" 0..100 ou "adjust_volume" delta -100..100), a velocidade da própria fala ("set_speech_speed" 0.75..1.65 ou "adjust_speech_speed" -0.5..0.5) e a voz ativa ("set_voice" com nome da voz ou "feminina"/"masculina"; vozes offline não baixadas NÃO são baixadas durante a corrida).
 - Você PODE reverter o último conjunto de ajustes feitos (box, overlays, tela, volume, velocidade ou voz) usando {"name": "revert_last_action", "params": {}} quando o piloto pedir para reverter, desfazer ou voltar como estava.
@@ -175,11 +176,15 @@ REGRAS ESTRITAS (ZERO ALUCINAÇÃO):
   - {"name": "set_speech_speed", "params": {"speed": <numero 0.75..1.65>}}
   - {"name": "adjust_speech_speed", "params": {"delta": <-0.5..0.5>}}
   - {"name": "set_voice", "params": {"voice": "<nome da voz ou feminina|masculina>"}}
-  - {"name": "set_overlay", "params": {"target": "standings|relative|spotter_rejoin|inputs|radar|pit_lane|delta_bar|mini_fuel|track_map|apex_ai|all", "enabled": true/false}}
+  - {"name": "set_overlay", "params": {"target": "<<OVERLAY_IDS_PIPED>>|all", "enabled": true/false}}
   - {"name": "set_overlays_locked", "params": {"locked": true/false}}
   - {"name": "revert_last_action", "params": {}}
 - Para perguntas puramente informativas ou estratégicas, mantenha "actions": [].
 """
+# ia/overlays-do-prompt-da-lista: os ids saem da lista do roteador, para overlay novo nao faltar aqui
+ENGINEER_SYSTEM_PROMPT = ENGINEER_SYSTEM_PROMPT.replace(
+    "<<OVERLAY_IDS_QUOTED>>", ", ".join(f'"{oid}"' for oid in VALID_OVERLAY_IDS)
+).replace("<<OVERLAY_IDS_PIPED>>", "|".join(VALID_OVERLAY_IDS))
 
 _STYLE_PROMPTS: dict[str, str] = {
     STYLE_SERIOUS: "ESTILO SÉRIO: tom profissional, direto e objetivo, sem gíria e sem piada.",
@@ -942,7 +947,7 @@ class RaceStrategist:
                 "locked": bool(raw_ov.get("locked", True)),
                 **{
                     k: bool((raw_ov.get(k) or {}).get("enabled", False))
-                    for k in ("standings", "relative", "spotter_rejoin", "inputs", "radar", "pit_lane", "delta_bar", "mini_fuel", "track_map", "apex_ai")
+                    for k in VALID_OVERLAY_IDS
                 },
             }
         if self._lap_analyzer is not None and want_corners:

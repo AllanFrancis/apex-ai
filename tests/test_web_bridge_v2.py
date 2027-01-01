@@ -137,8 +137,10 @@ def test_web_bridge_rest_assets_and_websocket(tmp_path: Path, monkeypatch) -> No
                     assert r.status == 200
                     demos = await r.json()
                     assert len(demos["demos"]) == 11
-                    assert all(d["available"] for d in demos["demos"])
                     assert all("/api/help/demos/" in d["url"] and "/audio?v=" in d["url"] for d in demos["demos"])
+                    # interface/ajuda-exemplos-atendidos e ajuda-numeros-da-lista: comandos e nomes vêm junto
+                    assert [g["id"] for g in demos["groups"]] == ["box", "undo", "overlays", "voice", "questions", "ai"]
+                    assert len(demos["facts"]["overlays"]) == 11 and "Frente & Trás" in demos["facts"]["overlays"]
 
                 class _FakeTTS:
                     def __init__(self, voice_name: str, marker: bytes) -> None:
@@ -149,20 +151,34 @@ def test_web_bridge_rest_assets_and_websocket(tmp_path: Path, monkeypatch) -> No
                         self._marker = marker
                         self.calls = 0
 
-                    def synthesize_pcm(self, _text: str) -> bytes:
+                    def synthesize_pcm(self, text: str) -> bytes:
                         self.calls += 1
+                        self.texts = [*getattr(self, "texts", []), text]
                         return self._marker
 
                 orig_tts = app.tts
                 try:
                     t1 = _FakeTTS("pt_BR-faber-medium", b"\x00\x01" * 100)
                     app.tts = t1
+                    # interface/ajuda-demonstracao-fala-real: com voz, todos disponíveis; o áudio fala o texto listado
+                    async with session.get(f"{url}api/help/demos") as r:
+                        listed = {d["id"]: d for d in (await r.json())["demos"]}
+                    assert all(d["available"] for d in listed.values())
+                    from src.audio.alerts import PHRASE_BOOK, phrase_versions
+
+                    fuel_versions = [v.format(voltas="três voltas") for v in phrase_versions("fuel_low", PHRASE_BOOK.style)]
+                    assert listed["offline_fuel_low"]["text"] in fuel_versions
                     async with session.get(f"{url}api/help/demos/offline_fuel_low/audio") as r:
                         assert r.status == 200
                         assert r.content_type == "audio/wav"
                         wav1 = await r.read()
                         assert wav1[:4] == b"RIFF" and b"WAVE" in wav1[:16]
                     assert t1.calls == 1
+                    assert t1.texts == [listed["offline_fuel_low"]["text"]]
+                    # outra lista no mesmo estilo (outra aba, o celular) não troca a frase de quem já listou
+                    async with session.get(f"{url}api/help/demos") as r:
+                        again = {d["id"]: d["text"] for d in (await r.json())["demos"]}
+                    assert again == {k: d["text"] for k, d in listed.items()}
 
                     t2 = _FakeTTS("pt_BR-cadu-medium", b"\x00\x02" * 120)
                     app.tts = t2
@@ -175,6 +191,13 @@ def test_web_bridge_rest_assets_and_websocket(tmp_path: Path, monkeypatch) -> No
 
                     async with session.get(f"{url}api/help/demos/inexistente/audio") as r:
                         assert r.status == 404
+
+                    # sem voz configurada não há gravação pronta: indisponível na lista e 503 no áudio
+                    t2.is_configured = False
+                    async with session.get(f"{url}api/help/demos") as r:
+                        assert not any(d["available"] for d in (await r.json())["demos"])
+                    async with session.get(f"{url}api/help/demos/offline_fuel_tires/audio") as r:
+                        assert r.status == 503
                 finally:
                     app.tts = orig_tts
 

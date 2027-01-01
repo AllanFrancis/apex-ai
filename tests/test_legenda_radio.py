@@ -539,7 +539,10 @@ def test_nome_e_o_mesmo_em_todas_as_listas() -> None:
     assert f"desc: '{radio_caption.OVERLAY_DESC}'" in view
     assert "Cards dinâmicos na Legenda do Rádio" in view
     help_view = (ROOT / "frontend" / "src" / "views" / "HelpView.tsx").read_text(encoding="utf-8")
-    assert "Mini Combustível e Legenda do Rádio)" in help_view
+    # interface/ajuda-numeros-da-lista: a Ajuda lê os nomes da lista do app
+    from src.ui.help_content import help_facts
+
+    assert "joinNames(overlayNames)" in help_view and help_facts()["overlays"][-1] == "Legenda do Rádio"
     prompt = (ROOT / "src" / "ai" / "strategist.py").read_text(encoding="utf-8")
     assert '"apex_ai" é a legenda do rádio' in prompt
     assert "<title>Apex AI — Legenda do Rádio</title>" in _html_apex_ai()

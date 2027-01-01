@@ -35,7 +35,7 @@ from src.rules.engine import RulesEngine
 from src.telemetry.car_brands import detect_car_category
 from src.telemetry.irating_calc import format_irating_k
 from src.telemetry.session_store import SessionStore
-from src.ui import radio_feed
+from src.ui import help_content, radio_feed
 from src.telemetry.state import (
     RaceState,
     compute_fuel_strategy,
@@ -55,87 +55,6 @@ if TYPE_CHECKING:
     from src.main import RaceEngineerApp
 
 logger = logging.getLogger(__name__)
-
-HELP_DEMO_ITEMS: tuple[dict[str, str], ...] = (
-    {
-        "id": "intro",
-        "category": "intro",
-        "title": "Apresentação do Apex AI",
-        "prompt": "Como funciona o rádio offline + IA estratégica",
-        "text": "Olá piloto, eu sou o Apex AI, seu engenheiro de corrida offline e com IA estratégica.",
-    },
-    {
-        "id": "offline_fuel_low",
-        "category": "offline",
-        "title": "Alerta de Combustível Baixo",
-        "prompt": "Automático (0 tokens)",
-        "text": "Atenção, combustível baixo. Três voltas restantes.",
-    },
-    {
-        "id": "offline_rejoin_hold",
-        "category": "offline",
-        "title": "Assistente de Rejoin (Segurar)",
-        "prompt": "Automático ao sair da pista",
-        "text": "Segure! Tráfego se aproximando na pista.",
-    },
-    {
-        "id": "offline_fuel_tires",
-        "category": "offline",
-        "title": "Abastecer + Trocar Pneus",
-        "prompt": "“Coloca 40 litros e troca os quatro pneus”",
-        "text": "Confirmado: 40 litros de combustível, troca dos quatro pneus.",
-    },
-    {
-        "id": "offline_box_exclusive",
-        "category": "offline",
-        "title": "Box Exclusivo (Só Combustível)",
-        "prompt": "“Quero entrar no box e apenas abastecer 50”",
-        "text": "Confirmado: demais serviços desmarcados, apenas 50 litros de combustível.",
-    },
-    {
-        "id": "offline_wet_repair",
-        "category": "offline",
-        "title": "Pneus de Chuva + Fast Repair",
-        "prompt": "“Coloca pneu de chuva e ativa reparo rápido”",
-        "text": "Confirmado: composto chuva, quatro pneus e reparo rápido ativado.",
-    },
-    {
-        "id": "offline_overlay_hide",
-        "category": "offline",
-        "title": "Controlar Overlays por Voz",
-        "prompt": "“Oculta o overlay de classificação”",
-        "text": "Confirmado: classificação ocultada.",
-    },
-    {
-        "id": "ai_undercut",
-        "category": "ai",
-        "title": "Estratégia de Undercut (IA)",
-        "prompt": "“Vale a pena parar agora pro undercut no P3?”",
-        "text": "P3 está dois décimos mais lento. Parar agora abre uma janela limpa de undercut.",
-    },
-    {
-        "id": "ai_corners",
-        "category": "ai",
-        "title": "Análise de Curvas e Apex (IA)",
-        "prompt": "“Onde estou perdendo mais tempo na volta?”",
-        "text": "Maior perda na curva 3 por frear cedo demais. Ganho estimado de 0,35 s.",
-    },
-    {
-        "id": "ai_memory_tires",
-        "category": "ai",
-        "title": "Memória de Contexto — Pneus (IA)",
-        "prompt": "“E eles aguentam até o fim do stint?”",
-        "text": "Você já rodou 12 voltas neste jogo. Ainda mantém ritmo estável até o box.",
-    },
-    {
-        "id": "ai_sof_box",
-        "category": "ai",
-        "title": "SOF, iRating e Plano de Box (IA)",
-        "prompt": "“Qual o SOF e o que tá programado no box?”",
-        "text": "SOF em 2.200. No box estão marcados 45 litros sem troca de pneus.",
-    },
-)
-
 
 _ALLOWED_EXACT_URLS = {
     "https://aistudio.google.com/apikey",
@@ -361,6 +280,9 @@ class WebUIBridge:
         self._obs_specs_cache: tuple[int, list[dict[str, Any]]] | None = None
         self._track_map_cache: tuple[str, list[tuple[float, float]], list[list[float]]] | None = None
         self._help_audio_cache: OrderedDict[tuple[str, str, str, bool], bytes] = OrderedDict()
+        # interface/ajuda-demonstracao-fala-real: o texto mostrado na lista e o que o audio fala
+        self._help_demo_texts: dict[str, str] = {}
+        self._help_demo_style = ""
         self._help_audio_lock = threading.Lock()
 
         self._ws_clients: set[web.WebSocketResponse] = set()
@@ -1441,7 +1363,8 @@ class WebUIBridge:
         tts_voice_name = str(getattr(tts, "voice_name", "") or "")
         rate_sig = str(getattr(tts, "speed", getattr(tts, "rate", "")) or "")
         radio_filter = bool(getattr(getattr(self.app, "audio", None), "radio_filter", False))
-        cache_key = (demo_id, f"{voice_id}|{tts_voice_name}", rate_sig, radio_filter)
+        # o texto entra na chave: trocar o estilo muda a frase do mesmo exemplo
+        cache_key = (f"{demo_id}|{text}", f"{voice_id}|{tts_voice_name}", rate_sig, radio_filter)
         with self._help_audio_lock:
             cached = self._help_audio_cache.get(cache_key)
             if cached is not None:
@@ -1473,28 +1396,38 @@ class WebUIBridge:
                 self._help_audio_cache.popitem(last=False)
         return wav_bytes
 
-    async def _handle_help_demos(self, _request: web.Request) -> web.Response:
-        demos_dir = self.assets_dir / "audio" / "help_demos"
+    def _help_payload(self) -> dict[str, Any]:
+        """Demonstracoes com a fala real no estilo de agora, grupos de comandos e os numeros das listas."""
         active_voice_id = self._active_voice_id()
         tts_ready = bool(getattr(getattr(self.app, "tts", None), "is_configured", False))
-        items = []
-        for item in HELP_DEMO_ITEMS:
-            mp3 = demos_dir / f"{item['id']}.mp3"
-            items.append(
-                {
-                    "id": item["id"],
-                    "category": item["category"],
-                    "title": item["title"],
-                    "prompt": item["prompt"],
-                    "url": f"/api/help/demos/{item['id']}/audio?v={quote(active_voice_id)}",
-                    "available": tts_ready or mp3.is_file(),
-                }
-            )
-        return web.json_response({"demos": items})
+        demos = help_content.public_demos()
+        # Mesma frase enquanto o estilo nao muda: outra aba ou o celular nao trocam o texto de quem ja listou
+        style = str(help_content.alerts.PHRASE_BOOK.style)
+        if style == self._help_demo_style and len(self._help_demo_texts) == len(demos):
+            for demo in demos:
+                demo["text"] = self._help_demo_texts[demo["id"]]
+        else:
+            self._help_demo_texts = {demo["id"]: demo["text"] for demo in demos}
+            self._help_demo_style = style
+        for demo in demos:
+            demo["url"] = f"/api/help/demos/{demo['id']}/audio?v={quote(active_voice_id)}"
+            demo["available"] = tts_ready  # sem voz configurada nao ha audio: nao existe gravacao pronta
+        return {"demos": demos, "groups": help_content.public_groups(), "facts": help_content.help_facts()}
+
+    async def _handle_help_demos(self, _request: web.Request) -> web.Response:
+        loop = asyncio.get_running_loop()
+        return web.json_response(await loop.run_in_executor(None, self._help_payload))
+
+    def _help_demo_text(self, demo: help_content.HelpDemo) -> str:
+        """O texto que a tela mostrou para o exemplo; pedido direto, sem lista antes, resolve na hora."""
+        shown = self._help_demo_texts.get(demo.id)
+        if shown is None:
+            shown = self._help_demo_texts[demo.id] = help_content.demo_text(demo)
+        return shown
 
     async def _handle_help_demo_audio(self, request: web.Request) -> web.Response:
         demo_id = request.match_info.get("demo_id", "").strip()
-        demo = next((d for d in HELP_DEMO_ITEMS if d["id"] == demo_id), None)
+        demo = next((d for d in help_content.HELP_DEMOS if d.id == demo_id), None)
         if demo is None:
             return web.json_response({"error": "Exemplo não encontrado."}, status=404)
 
@@ -1502,9 +1435,7 @@ class WebUIBridge:
         try:
             wav_bytes = await loop.run_in_executor(
                 None,
-                self._synthesize_help_demo_wav,
-                demo_id,
-                demo["text"],
+                lambda: self._synthesize_help_demo_wav(demo_id, self._help_demo_text(demo)),
             )
         except Exception as exc:
             logger.warning("Falha ao sintetizar demo '%s' na voz ativa: %s", demo_id, exc)
@@ -1515,13 +1446,6 @@ class WebUIBridge:
                 body=wav_bytes,
                 content_type="audio/wav",
                 headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
-            )
-
-        mp3 = self.assets_dir / "audio" / "help_demos" / f"{demo_id}.mp3"
-        if mp3.is_file():
-            return web.FileResponse(
-                mp3,
-                headers={"Content-Type": "audio/mpeg", "Cache-Control": "no-store"},
             )
         return web.json_response({"error": "Áudio de exemplo indisponível."}, status=503)
 

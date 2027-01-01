@@ -728,9 +728,12 @@ def test_nomes_em_portugues_em_todas_as_listas() -> None:
     for (oid, _label, w, h) in OBS_OVERLAY_SPECS:
         if oid != "apex_ai":
             assert f"  * **{ovt.overlay_name(oid)}** (`{w} × {h}`): `obs/{oid}.html`" in readme, oid
-    help_view = _read("frontend/src/views/HelpView.tsx")
+    # interface/ajuda-numeros-da-lista: a Ajuda mostra os nomes que recebe em `facts.overlays`
+    from src.ui.help_content import help_facts
+
+    assert help_facts()["overlays"] == list(names.values())
+    assert "joinNames(overlayNames)" in _read("frontend/src/views/HelpView.tsx")
     for name in names.values():
-        assert name.replace("&", "&amp;") in help_view or name == "Mapa da Pista" and "Mapa da Pista" in help_view, name
         assert f"`{name}`" in readme, name
     sources = ("frontend/src/views/OverlaysObsView.tsx", "frontend/src/views/HelpView.tsx", "README.md",
                "src/obs/overlay_server.py", "src/ui/desktop/settings_dialog.py", "src/ui/desktop/overlays.py",

@@ -431,6 +431,26 @@ _FACTUAL_BLOCK_MARKERS = (
     "faco undercut",
 )
 
+# box/diferenca-para-o-carro: com estas, "diferenca" e pergunta de distancia e nao de comparacao
+_GAP_DIFFERENCE_PHRASES = (
+    "diferenca pro carro da frente",
+    "diferenca para o carro da frente",
+    "diferenca pro carro de tras",
+    "diferenca para o carro de tras",
+)
+# O que pode vir junto sem mudar a pergunta: "qual e a diferenca pro carro da frente agora"
+_GAP_DIFFERENCE_FILLER = frozenset(
+    {"qual", "quanto", "e", "a", "o", "ta", "esta", "de", "em", "agora", "segundos", "tempo", "me", "diz", "fala"}
+)
+
+
+def _is_gap_difference_question(norm: str) -> bool:
+    for phrase in _GAP_DIFFERENCE_PHRASES:
+        if phrase in norm:
+            return all(word in _GAP_DIFFERENCE_FILLER for word in norm.replace(phrase, " ").split())
+    return False
+
+
 _FACTUAL_ACTION_INTENT_RE = re.compile(
     r"\b("
     r"prepara|preparar|agenda|agendar|programa|programar|coloca|colocar|bota|botar|poe|por|"
@@ -933,7 +953,7 @@ class CommandRouter:
             return [CommandAction("navigate_ui", {"tab": "help"})]
         if any(p in norm for p in ("creditos", "credito", "agradecimentos", "contribuidores")):
             return [CommandAction("navigate_ui", {"tab": "credits"})]
-        if any(p in norm for p in ("all in one", "allinone", "painel superior", "tela superior", "dashboard superior")):
+        if any(p in norm for p in ("all in one", "all-in-one", "allinone", "painel superior", "tela superior", "dashboard superior")):
             return [CommandAction("navigate_ui", {"tab": "allinone"})]
 
         # Telas compartilhadas com overlays (exigem marcador de app/programa para preservar testes de overlay)
@@ -2156,7 +2176,10 @@ class CommandRouter:
             return RoutedExecution(handled=False, reply="")
 
         # Bloqueio estrito anti-falso-positivo para perguntas abertas / estrategicas
-        if any(marker in norm for marker in _FACTUAL_BLOCK_MARKERS) or re.search(r"\bdicas?\b", norm):
+        blockers = [marker for marker in _FACTUAL_BLOCK_MARKERS if marker in norm]
+        if blockers == ["diferenca"] and _is_gap_difference_question(norm):
+            blockers = []
+        if blockers or re.search(r"\bdicas?\b", norm):
             return RoutedExecution(handled=False, reply="")
 
         # Perguntas factuais misturadas com pedido de acao (ex: "esta chovendo, prepara pneu de chuva") vao para a IA
@@ -2426,10 +2449,7 @@ class CommandRouter:
                 "distancia para o carro da frente",
                 "distancia pro carro de tras",
                 "distancia para o carro de tras",
-                "diferenca pro carro da frente",
-                "diferenca para o carro da frente",
-                "diferenca pro carro de tras",
-                "diferenca para o carro de tras",
+                *_GAP_DIFFERENCE_PHRASES,
                 "quanto ta o carro da frente",
                 "quanto esta o carro da frente",
                 "quanto ta o carro de tras",

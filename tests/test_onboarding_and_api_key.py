@@ -200,16 +200,20 @@ def test_help_guide_dialog_pages_images_and_audio_demos(tmp_path: Path, monkeypa
 
         # Botoes de exemplo com som existem e reproduzem no AudioPlayer sem erro
         assert len(dlg._audio_buttons) >= 8
-        ok = dlg.play_audio_sample("Rádio checado, piloto! Teste de áudio da ajuda.")
+        # interface/ajuda-antiga-mesma-fonte: toca pela fila, e a fala não entra no feed nem no contexto da IA
+        feed_before = len(app.get_recent_feed())
+        ok = dlg.play_audio_sample("Teste de áudio da ajuda.", demo_id="intro")
         assert ok is True
         assert "Tocando no rádio" in dlg._lbl_audio_status.text()
         assert app.audio.wait_until_idle(timeout=5.0)
+        assert len(app.get_recent_feed()) == feed_before
+        assert app.strategist._get_latest_engineer_text() is None
 
         # Status sincroniza ao ativar IA
         assert "Modo Offline" in dlg._lbl_side_status.text()
         app.strategist.set_api_key("AIzaHelpDialogTest12345")
         dlg.refresh_ai_status()
-        assert "IA Gemini ATIVA" in dlg._lbl_side_status.text()
+        assert "IA ATIVA · Google Gemini" in dlg._lbl_side_status.text()
 
         # Botao de configurar chave API dispara callback
         dlg._trigger_api_settings()

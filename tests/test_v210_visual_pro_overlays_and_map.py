@@ -329,7 +329,7 @@ def test_frontend_static_contracts_v210() -> None:
     assert "pit_exit_pct" in map_txt
 
     help_txt = (REPO_ROOT / "frontend/src/views/HelpView.tsx").read_text(encoding="utf-8")
-    assert "11 overlays" in help_txt
+    assert "${overlayNames.length} overlays" in help_txt  # interface/ajuda-numeros-da-lista
     assert "Groq Whisper Turbo" in help_txt
 
 

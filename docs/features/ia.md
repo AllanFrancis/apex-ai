@@ -39,6 +39,7 @@
 - **sem-ia-fala-como-gente** — Sem IA, o tempo de volta é falado por extenso ("1 minuto e 30 ponto 5") e "ainda não registrada" quando não há volta, o desgaste sai como "perto de 65 por cento", e nenhuma resposta leva parêntese, til, símbolo de por cento ou "SDK" (SPEC-20261231-1810)
 - **sem-ia-avisa-e-segue** — Quando nenhum provedor atende e não há resposta local para a pergunta, o piloto ouve que está sem IA e que box e combustível seguem funcionando ("Tô sem IA agora, mas box e combustível seguem comigo."), sem mandar abrir Configurações, tenha ou não chave cadastrada. Quando os provedores falham e há resposta local, o mesmo aviso sai antes dela, no máximo uma vez a cada 5 minutos (SPEC-20261231-1846)
 - **erro-no-pedido-diz-o-que-ficou** — Se a execução de um pedido da IA quebra no meio, a fala diz numa frase só o que ficou feito antes do erro ("Deu erro no meio do pedido e parei: ficou só 40 litros.") ou que nada foi feito, e com as recusas continua em no máximo 2 frases. (SPEC-20261231-1846)
+- **overlays-do-prompt-da-lista** — As listas de overlays do prompt da IA (o que ela pode ligar e o alvo de `set_overlay`) e do `overlays_status` do contexto são montadas de `VALID_OVERLAY_IDS`, com os 11 ids, inclusive `gap_rivals` (Frente & Trás) (SPEC-20261231-2328)
 
 ## Decisões arquiteturais ativas
 
@@ -52,6 +53,7 @@
 - **chave-ruim-recusa-o-pedido** — uma chave com espaço ou quebra de linha recusa o salvamento inteiro, inclusive as outras chaves válidas do mesmo pedido; e se o `.env` não grava, a chave também não vale em memória. (SPEC-20261231-1522)
 - **prompt-montado-a-cada-pedido** — `engineer_system_prompt()` acrescenta estilo e nome ao fim de `ENGINEER_SYSTEM_PROMPT`, que fica intacto (os testes antigos o leem); os dois caminhos, OpenAI-compatível e Gemini, chamam a função a cada pedido. Respostas locais do roteador e o debriefing não levam estilo nem nome. (SPEC-20261231-1741)
 - **aviso-sem-ia-separado-da-resposta** — quando os provedores falham e há resposta local, o aviso de "sem IA" é uma fala à parte, antes da resposta, no máximo a cada 5 minutos; quando não há resposta local, o aviso é a própria resposta e não sai duas vezes. Com os provedores em espera e nenhum tentado, não há aviso novo. (SPEC-20261231-1846)
+- **overlays-do-prompt-por-replace** — ENGINEER_SYSTEM_PROMPT leva os marcadores <<OVERLAY_IDS_QUOTED>> e <<OVERLAY_IDS_PIPED>>, trocados logo depois da constante pela lista do roteador; o texto que explica cada id continua escrito à mão (SPEC-20261231-2328)
 
 ## Gotchas
 

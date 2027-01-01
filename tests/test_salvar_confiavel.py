@@ -409,7 +409,7 @@ def test_help_audio_and_list_tell_when_they_fail() -> None:
     stop = play[play.index("if (playingId === id || loadingId === id)"):play.index("const failed")]
     assert stop.index("audioRef.current = null;") < stop.index("current?.pause();")
     assert "Clique em Ouvir para tentar de novo." in view
-    assert "Não foi possível carregar os exemplos de áudio." in view and "onClick={loadDemos}" in view
+    assert "Não foi possível carregar os exemplos e comandos da Ajuda." in view and "onClick={loadDemos}" in view
 
 
 def test_paste_button_and_settings_actions_tell_when_they_fail() -> None:

@@ -13,7 +13,7 @@ import {
   Volume2,
   WifiOff,
 } from 'lucide-react';
-import type { ApexState, HelpDemo } from '../types/telemetry';
+import type { ApexState, HelpDemo, HelpFacts, HelpGroup } from '../types/telemetry';
 import { SHORTCUTS, SHORTCUT_SCOPE_LABELS } from '../config/shortcuts';
 
 type HelpSection = 'overview' | 'offline' | 'ai' | 'voice_obs' | 'quickstart' | 'shortcuts';
@@ -27,52 +27,11 @@ const SECTIONS: Array<{ id: HelpSection; label: string; sub: string }> = [
   { id: 'shortcuts', label: '6. Atalhos', sub: 'Teclado e Push-to-Talk' },
 ];
 
-const DEMO_DETAILS: Record<string, { engineer: string; effect: string }> = {
-  intro: {
-    engineer: 'Olá piloto, eu sou o Apex AI, seu engenheiro de corrida offline e com IA estratégica.',
-    effect: 'Apresentação curta com o filtro de rádio de equipe ativado.',
-  },
-  offline_fuel_low: {
-    engineer: 'Atenção, combustível baixo. Três voltas restantes.',
-    effect: 'Dispara automaticamente quando a autonomia atinge o limite configurado.',
-  },
-  offline_rejoin_hold: {
-    engineer: 'Segure! Tráfego se aproximando na pista.',
-    effect: 'Evita acidentes ao voltar de um off-track ou rodada.',
-  },
-  offline_fuel_tires: {
-    engineer: 'Confirmado: 40 litros de combustível, troca dos quatro pneus.',
-    effect: 'Executa os comandos oficiais via iRacing SDK em menos de 2 ms.',
-  },
-  offline_box_exclusive: {
-    engineer: 'Confirmado: demais serviços desmarcados, apenas 50 litros de combustível.',
-    effect: 'Limpa pneus, vidro e reparo antes de marcar somente o abastecimento.',
-  },
-  offline_wet_repair: {
-    engineer: 'Confirmado: composto chuva, quatro pneus e reparo rápido ativado.',
-    effect: 'Troca o composto e seleciona todos os pneus + Fast Repair em uma frase.',
-  },
-  offline_overlay_hide: {
-    engineer: 'Confirmado: classificação ocultada.',
-    effect: 'Liga, oculta, trava ou destrava qualquer um dos 11 overlays por voz.',
-  },
-  ai_undercut: {
-    engineer: 'P3 está dois décimos mais lento. Parar agora abre uma janela limpa de undercut.',
-    effect: 'Analisa telemetria real de ritmo, combustível e gaps com o provedor de IA ativo.',
-  },
-  ai_corners: {
-    engineer: 'Maior perda na curva 3 por frear cedo demais. Ganho estimado de 0,35 s.',
-    effect: 'Consulta o mapeamento automático de apex e saída do LapCornerAnalyzer.',
-  },
-  ai_memory_tires: {
-    engineer: 'Você já rodou 12 voltas neste jogo. Ainda mantém ritmo estável até o box.',
-    effect: 'Usa o histórico recente do rádio para responder perguntas de continuação.',
-  },
-  ai_sof_box: {
-    engineer: 'SOF em 2.200. No box estão marcados 45 litros sem troca de pneus.',
-    effect: 'Lê exatamente o que está programado na SDK sem alucinar.',
-  },
-};
+/** "A, B e C": a lista por extenso, com a palavra de ligação escolhida. */
+function joinNames(names: string[], last = 'e'): string {
+  if (names.length <= 1) return names.join('');
+  return `${names.slice(0, -1).join(', ')} ${last} ${names[names.length - 1]}`;
+}
 
 export const HelpView: React.FC<{
   state: ApexState | null;
@@ -86,6 +45,9 @@ export const HelpView: React.FC<{
 }> = ({ state, onOpenSettings, onCheckUpdates, onOpenUrl, onOpenVideo, onOpenTour, onOpenWizard }) => {
   const [section, setSection] = useState<HelpSection>('overview');
   const [demos, setDemos] = useState<HelpDemo[]>([]);
+  // interface/ajuda-exemplos-atendidos e ajuda-numeros-da-lista: comandos, nomes e quantidades vêm do app
+  const [groups, setGroups] = useState<HelpGroup[]>([]);
+  const [facts, setFacts] = useState<HelpFacts | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -98,8 +60,11 @@ export const HelpView: React.FC<{
       .then(async (r) => ({ ok: r.ok, body: await r.json().catch(() => null) }))
       .catch(() => ({ ok: false, body: null }))
       .then(({ ok, body }) => {
-        if (ok && Array.isArray(body?.demos)) setDemos(body.demos);
-        else setDemosError('Não foi possível carregar os exemplos de áudio.');
+        if (ok && Array.isArray(body?.demos)) {
+          setDemos(body.demos);
+          setGroups(Array.isArray(body.groups) ? body.groups : []);
+          setFacts(body.facts ?? null);
+        } else setDemosError('Não foi possível carregar os exemplos e comandos da Ajuda.');
       });
   };
 
@@ -150,26 +115,54 @@ export const HelpView: React.FC<{
     audio.play().catch(() => failed(audio));
   };
 
+  const overlayNames = facts?.overlays ?? [];
+  const overlayCount = overlayNames.length ? `${overlayNames.length} overlays` : 'overlays';
+  const providerNames = facts ? joinNames(facts.providers, 'ou') : 'os provedores das Configurações';
+  const freeProviders = facts ? joinNames(facts.free_providers, 'ou') : 'um provedor gratuito';
+  const offlineVoices = facts ? joinNames(facts.offline_voices, 'ou') : 'uma das vozes';
+  const intro = demos.find((d) => d.id === 'intro');
+  const NO_VOICE = 'Sem voz configurada: escolha uma em Configurações > Voz e microfone.';
+
+  const renderLoadError = () => (
+    <div role="alert" className="panel-card p-4 flex flex-wrap items-center justify-between gap-2.5 text-[0.75rem]">
+      <span style={{ color: 'var(--accent-bad)' }}>{demosError}</span>
+      <button
+        onClick={loadDemos}
+        className="h-8 px-3 rounded-lg action-tile text-[0.71875rem] font-semibold text-app-primary"
+      >
+        Tentar de novo
+      </button>
+    </div>
+  );
+
+  // Os comandos ensinados, grupo a grupo: a frase e o que ela faz
+  const renderGroups = (needsAi: boolean) => (
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[0.71875rem] text-app-secondary">
+      {groups
+        .filter((g) => g.needs_ai === needsAi)
+        .map((g) => (
+          <div key={g.id} className="panel-inset p-2.5 space-y-1">
+            <strong className="text-app-primary">{g.title}</strong>
+            <ul className="space-y-1">
+              {g.examples.map((ex) => (
+                <li key={ex.say}>
+                  <span className="font-medium text-app-primary">“{ex.say}”</span>: {ex.does}
+                </li>
+              ))}
+            </ul>
+            {g.note && <p className="text-app-muted">{g.note}</p>}
+          </div>
+        ))}
+    </div>
+  );
+
   const renderDemoCards = (category: 'offline' | 'ai') => {
     const list = demos.filter((d) => d.category === category);
-    if (demosError) {
-      return (
-        <div role="alert" className="panel-card p-4 flex flex-wrap items-center justify-between gap-2.5 text-[0.75rem]">
-          <span style={{ color: 'var(--accent-bad)' }}>{demosError}</span>
-          <button
-            onClick={loadDemos}
-            className="h-8 px-3 rounded-lg action-tile text-[0.71875rem] font-semibold text-app-primary"
-          >
-            Tentar de novo
-          </button>
-        </div>
-      );
-    }
+    if (demosError) return renderLoadError();
     return (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {list.map((d) => {
           const active = playingId === d.id;
-          const meta = DEMO_DETAILS[d.id];
           return (
             <div key={d.id} className="panel-card p-4 flex flex-col gap-2">
               <div className="flex items-start justify-between gap-2">
@@ -180,6 +173,7 @@ export const HelpView: React.FC<{
                 <button
                   onClick={() => togglePlay(d.id)}
                   disabled={!d.available}
+                  title={d.available ? undefined : NO_VOICE}
                   className="h-8 px-3 rounded-lg text-[0.6875rem] font-semibold flex items-center gap-1.5 shrink-0 transition"
                   style={
                     active
@@ -200,12 +194,15 @@ export const HelpView: React.FC<{
                   Não foi possível tocar este exemplo. Clique em Ouvir para tentar de novo.
                 </div>
               )}
-              {meta && (
-                <div className="panel-inset p-2.5 text-[0.71875rem] space-y-1">
-                  <div className="font-medium text-app-primary">“{meta.engineer}”</div>
-                  <div className="text-app-muted text-[0.6875rem]">→ {meta.effect}</div>
-                </div>
-              )}
+              {/* interface/ajuda-demonstracao-fala-real: o texto é o mesmo que o áudio fala */}
+              <div className="panel-inset p-2.5 text-[0.71875rem] space-y-1">
+                <div className="font-medium text-app-primary">“{d.text}”</div>
+                <div className="text-app-muted text-[0.6875rem]">→ {d.effect}</div>
+                {d.illustrative && (
+                  <div className="text-app-muted text-[0.6875rem]">{facts?.ai_example_note}</div>
+                )}
+                {!d.available && <div className="text-app-muted text-[0.6875rem]">{NO_VOICE}</div>}
+              </div>
             </div>
           );
         })}
@@ -329,6 +326,7 @@ export const HelpView: React.FC<{
                 </div>
               </div>
 
+              {demosError && renderLoadError()}
               <div className="panel-card p-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <span
@@ -344,12 +342,14 @@ export const HelpView: React.FC<{
                   <div>
                     <div className="text-[0.8125rem] font-semibold text-app-primary">Teste o som do rádio agora</div>
                     <div className="text-[0.71875rem] text-app-muted">
-                      Reproduz o exemplo ao vivo usando a voz ativa do engenheiro.
+                      {intro ? `“${intro.text}”` : 'A frase de teste, na voz e no estilo escolhidos.'}
                     </div>
                   </div>
                 </div>
                 <button
                   onClick={() => togglePlay('intro')}
+                  disabled={!intro?.available}
+                  title={intro ? (intro.available ? undefined : NO_VOICE) : 'Os exemplos ainda não foram carregados.'}
                   className="h-9 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-semibold text-[0.75rem] flex items-center gap-1.5 transition"
                 >
                   {playingId === 'intro' || loadingId === 'intro' ? (
@@ -357,7 +357,7 @@ export const HelpView: React.FC<{
                   ) : (
                     <Play className="w-3.5 h-3.5 fill-current" />
                   )}
-                  {playingId === 'intro' ? 'Parar' : loadingId === 'intro' ? 'Gerando...' : 'Ouvir apresentação'}
+                  {playingId === 'intro' ? 'Parar' : loadingId === 'intro' ? 'Gerando...' : 'Ouvir o teste do rádio'}
                 </button>
               </div>
 
@@ -367,7 +367,7 @@ export const HelpView: React.FC<{
                     <WifiOff className="w-4 h-4" /> Funciona 100% Offline (0 tokens)
                   </div>
                   <p className="text-[0.75rem] text-app-secondary leading-relaxed">
-                    Piper TTS, Whisper STT local, Silero VAD, <strong>11 overlays nativos/OBS</strong>, Auto-Fuel, alertas de bandeira,
+                    Piper TTS, Whisper STT local, Silero VAD, <strong>{overlayCount} nativos/OBS</strong>, Auto-Fuel, alertas de bandeira,
                     comandos de box/chat, <strong>reverter</strong>, controle de voz/volume e consultas factuais diretas não precisam de internet.
                   </p>
                 </div>
@@ -376,7 +376,7 @@ export const HelpView: React.FC<{
                     <Cpu className="w-4 h-4" /> Com IA Multi-Provedor (Opcional)
                   </div>
                   <p className="text-[0.75rem] text-app-secondary leading-relaxed">
-                    Cadastre uma ou mais chaves (Groq, Gemini, OpenRouter, xAI Grok, OpenAI ou Ollama local) com prioridade e failover automático em Configurações para estratégia aberta, undercut, multiclasse, leitura de curvas e conversa livre.
+                    Cadastre uma ou mais chaves ({providerNames}) com prioridade e failover automático em Configurações para estratégia aberta, undercut, multiclasse, leitura de curvas e conversa livre.
                   </p>
                 </div>
               </div>
@@ -412,27 +412,15 @@ export const HelpView: React.FC<{
                   Exemplos que funcionam grátis e em milissegundos
                 </h2>
                 <p className="text-[0.75rem] text-app-muted mt-0.5">
-                  Clique em “Ouvir” em qualquer card para escutar a resposta exata do engenheiro.
+                  Clique em “Ouvir” em qualquer card para escutar a frase que o engenheiro fala, no estilo escolhido
+                  em Configurações.
                 </p>
               </div>
               {renderDemoCards('offline')}
 
               <div className="panel-card p-4 space-y-2.5">
                 <div className="text-[0.8125rem] font-semibold text-app-primary">Comandos rápidos de voz (0 tokens · &lt; 2 ms)</div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[0.71875rem] text-app-secondary">
-                  <div className="panel-inset p-2.5">
-                    <strong className="text-app-primary">Box &amp; Pneus:</strong> “coloca 40 litros”, “só 30 litros sem pneus”, “desmarca tudo no box”, “trocar pneu dianteiro direito”, “pneu de chuva + fast repair”.
-                  </div>
-                  <div className="panel-inset p-2.5">
-                    <strong className="text-app-primary">Reverter &amp; Interrupção:</strong> fale “Apex” enquanto ele fala para interromper na hora, ou diga <strong>“Apex reverter”</strong> para desfazer o último comando de box/overlay.
-                  </div>
-                  <div className="panel-inset p-2.5">
-                    <strong className="text-app-primary">11 Overlays &amp; Telas:</strong> “ativar overlay frente e trás”, “ocultar mapa”, “mostrar a legenda do rádio”, “abrir tela de pneus”, “abrir painel All-in-One”.
-                  </div>
-                  <div className="panel-inset p-2.5">
-                    <strong className="text-app-primary">Voz, Volume &amp; Chat:</strong> “volume em 60%”, “falar mais rápido”, “trocar voz para Cadu”, “manda boa noite no chat”, “como está minha posição na classe?”.
-                  </div>
-                </div>
+                {demosError ? renderLoadError() : renderGroups(false)}
               </div>
             </>
           )}
@@ -452,7 +440,7 @@ export const HelpView: React.FC<{
                             ? ` (${state.ai.configured_count} provedores com failover)`
                             : ''
                         }`
-                      : 'Modo offline ativo — configure ao menos uma chave gratuita (Groq, Gemini ou OpenRouter) nas Configurações.'}
+                      : `Modo offline ativo — configure ao menos uma chave gratuita (${freeProviders}) nas Configurações.`}
                   </p>
                 </div>
                 <button
@@ -464,11 +452,12 @@ export const HelpView: React.FC<{
                 </button>
               </div>
               {renderDemoCards('ai')}
+              {!demosError && renderGroups(true)}
 
               <div className="panel-card p-4 space-y-2">
                 <div className="text-[0.8125rem] font-semibold text-app-primary">Como funciona o Multi-Provedor e Multiclasse</div>
                 <p className="text-[0.75rem] text-app-secondary leading-relaxed">
-                  <strong>Groq</strong> e <strong>Google Gemini</strong> possuem plano gratuito excelente para corridas (recomendamos Groq em 1º pela velocidade). Se um provedor atingir cota (429) ou falhar, o Apex tenta automaticamente o próximo da sua lista de prioridade. Em corridas <strong>multiclasse</strong>, a IA recebe sua posição na classe, líder da classe, rivais da classe e tráfego físico separado.
+                  <strong>{facts ? joinNames(facts.free_providers) : 'Alguns provedores'}</strong> têm plano gratuito que atende corridas. Se um provedor atingir cota (429) ou falhar, o Apex tenta automaticamente o próximo da sua lista de prioridade. Em corridas <strong>multiclasse</strong>, a IA recebe sua posição na classe, líder da classe, rivais da classe e tráfego físico separado.
                 </p>
               </div>
             </>
@@ -492,16 +481,16 @@ export const HelpView: React.FC<{
                   Groq Whisper Turbo vs Motor Offline (Piper + Whisper Local)
                 </div>
                 <p className="text-[0.75rem] text-app-secondary leading-relaxed">
-                  Por padrão o Apex funciona 100% offline com <strong>Whisper base INT8</strong> + <strong>Silero VAD v6</strong> + <strong>Piper Neural pt-BR</strong> (Faber, Cadu, Edresson).
+                  Por padrão o Apex funciona 100% offline com <strong>Whisper base INT8</strong> + <strong>Silero VAD v6</strong> + <strong>Piper Neural pt-BR</strong>{facts ? ` (${joinNames(facts.offline_voices)})` : ''}.
                   Se você cadastrar uma chave da <strong>Groq</strong> e deixar ligado <strong>Entender mais rápido pela internet</strong> em Configurações → Voz e microfone, o reconhecimento de voz usa o modelo gratuito <code>whisper-large-v3-turbo</code> (~300 ms e precisão muito superior em termos de corrida em português) com fallback automático para o Whisper local se a internet oscilar.
                 </p>
               </div>
               <div className="panel-card p-4 space-y-2">
                 <div className="text-[0.875rem] font-semibold text-app-primary">
-                  11 Overlays Nativos, Volante Real em Pedais e Volante &amp; OBS Studio
+                  Overlays Nativos, Volante Real em Pedais e Volante &amp; OBS Studio
                 </div>
                 <p className="text-[0.75rem] text-app-secondary leading-relaxed">
-                  Na aba <strong>Overlays &amp; OBS</strong>, você encontra <strong>11 overlays</strong> (Classificação multiclasse, Relativo, Frente &amp; Trás, Pedais e Volante com detecção do modelo do seu volante, Mapa da Pista, Spotter e Retorno, Radar de Proximidade, Barra do Box, Barra de Delta, Mini Combustível e Legenda do Rádio). Para transmissões, adicione a URL local ou <em>Arquivo HTML Local</em> no OBS e use o <em>Modo Preview</em> para posicionar com o iRacing fechado.
+                  Na aba <strong>Overlays &amp; OBS</strong>, você encontra <strong>{overlayCount}</strong>{overlayNames.length ? ` (${joinNames(overlayNames)})` : ''}; o Pedais e Volante detecta o modelo do seu volante. Para transmissões, adicione a URL local ou <em>Arquivo HTML Local</em> no OBS e use o <em>Modo Preview</em> para posicionar com o iRacing fechado.
                 </p>
               </div>
               <div className="panel-card p-4 space-y-2">
@@ -526,12 +515,14 @@ export const HelpView: React.FC<{
                   Abrir a configuração inicial passo a passo
                 </button>
                 {[
-                  'Abra Configurações e escolha seu microfone, saída de áudio e voz do engenheiro (Faber, Cadu ou Edresson).',
+                  `Abra Configurações e escolha seu microfone, saída de áudio e voz do engenheiro (${offlineVoices} sem internet).`,
                   'Opcional: grave um botão Push-to-Talk direto no seu volante em Configurações → Voz e microfone.',
-                  'Opcional: cadastre uma chave gratuita da Groq (libera IA ultrarrápida + Groq Whisper Turbo) e/ou Google Gemini como backup.',
-                  'Deixe o iRacing em Borderless Windowed para usar os 11 overlays transparentes no Monitor 1.',
+                  `Opcional: cadastre uma chave gratuita (${freeProviders}); a da Groq também libera o Groq Whisper Turbo.`,
+                  `Deixe o iRacing em Borderless Windowed para usar os ${overlayCount} transparentes no Monitor 1.`,
                   'Quer tela superior ou celular? Abra o Painel All-in-One (botão no topo) ou ative o Companion Mobile com PIN.',
-                  'Entre numa sessão (ou teste no modo demonstração) e diga “Apex, quanto combustível até o fim?”',
+                  facts
+                    ? `Entre numa sessão (ou teste no modo demonstração) e diga “Apex, ${facts.first_question}”`
+                    : 'Entre numa sessão (ou teste no modo demonstração) e faça uma pergunta ao engenheiro.',
                 ].map((step, i) => (
                   <div key={i} className="flex items-start gap-2.5 text-[0.75rem] text-app-secondary">
                     <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--accent-good)' }} />

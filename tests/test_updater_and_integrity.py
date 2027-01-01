@@ -199,7 +199,8 @@ def test_update_dialog_and_branding_assets_exist() -> None:
     assert Path("assets/branding/apex_ai.ico").is_file()
     assert Path("assets/branding/apex_ai_logo.png").is_file()
     assert Path("assets/branding/apex_ai_banner.png").is_file()
-    assert len(list(Path("assets/audio/help_demos").glob("*.mp3"))) == 11
+    # interface/ajuda-demonstracao-fala-real: a Ajuda sintetiza a frase real; não há gravação pronta
+    assert not Path("assets/audio/help_demos").exists()
 
     rel = ReleaseInfo(
         version="9.9.0",

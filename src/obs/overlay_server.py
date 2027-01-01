@@ -17,6 +17,7 @@ from src.audio.voice_state import VOICE_PHASE_LABELS
 from src.input.wheel_catalog import resolve_wheel_model
 from src.telemetry.car_brands import resolve_car_logo_filename
 from src.telemetry.irating_calc import format_irating_k
+from src.telemetry.track_map import MAP_FLIP_Y
 from src.telemetry.state import (
     RaceState,
     RivalInfo,
@@ -1134,6 +1135,9 @@ canvas {{ width:100%; height:100%; display:block; }}
 </style></head><body><canvas id="c"></canvas><script>
 {_shared_js_helpers(api_base, asset_base)}
 const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+// overlays/mapa-mesma-orientacao: valor de MAP_FLIP_Y em src/telemetry/track_map.py; nao mude aqui
+const MAP_FLIP_Y = {json.dumps(MAP_FLIP_Y)};
+const mapY = y => MAP_FLIP_Y ? 1 - y : y;
 let trackPts = [], lastTrack = '', isPreset = false, lastFetchTs = 0;
 async function ensureMap(trackName) {{
   const now = Date.now();
@@ -1173,7 +1177,7 @@ async function renderState(st) {{
   const pillH = 24*sc, pad = 14*sc;
   const ms = Math.max(60, Math.min(w-pad*2, h-pad*1.5-pillH-6*sc));
   const ox = (w-ms)/2, oy = pad*0.7 + ((h-pillH-pad*1.6)-ms)/2;
-  const mp = pt => [ox + pt[0]*ms, oy + pt[1]*ms];
+  const mp = pt => [ox + pt[0]*ms, oy + mapY(pt[1])*ms];
   ctx.lineCap='round'; ctx.lineJoin='round';
   ctx.beginPath(); trackPts.forEach((pt,i) => {{ const [x,y]=mp(pt); i?ctx.lineTo(x,y):ctx.moveTo(x,y); }}); ctx.closePath();
   ctx.strokeStyle='#0f172a'; ctx.lineWidth=9*sc; ctx.stroke();

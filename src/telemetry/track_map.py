@@ -17,8 +17,28 @@ from src.version import get_user_data_dir
 class TrackMapData:
     track_name: str
     track_slug: str
-    points: list[tuple[float, float]]  # 200 pontos normalizados em [0..1] x [0..1]
+    points: list[tuple[float, float]]  # 200 pontos normalizados em [0..1] x [0..1], y crescendo para baixo
     is_preset: bool = False
+
+
+# overlays/mapa-mesma-orientacao: o unico valor que decide a orientacao do mapa gravado nas telas do Python
+# e no HTML do OBS. Falso: o ponto guardado ja esta em coordenada de tela (y para baixo) e e desenhado como
+# esta. O React repete o valor em `frontend/src/config/mapOrientation.ts`; um teste cobra os dois iguais.
+MAP_FLIP_Y: bool = False
+
+# telemetria/mapa-da-pista: arquivo de mapa sem esta marca foi gravado antes da emenda corrigida
+MAP_FILE_VERSION = 2
+
+
+def map_y(y: float, lo: float = 0.0, hi: float = 1.0, flip: bool | None = None) -> float:
+    """Y de desenho de um ponto do mapa dentro da faixa [lo, hi] (a caixa do tracado ou 0..1)."""
+    return lo + hi - y if (MAP_FLIP_Y if flip is None else flip) else y
+
+
+def _preset_points(control: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """telemetria/mapa-em-coordenada-de-tela: o desenho pronto foi escrito com y para cima; aqui ele vira
+    ponto guardado, de modo que `map_y` o devolva sempre com o lado de cima em cima."""
+    return [(x, round(map_y(1.0 - y), 4)) for x, y in _catmull_rom_resample(control, target_n=200)]
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,20 +141,42 @@ def _normalize_points(pts: list[tuple[float, float]]) -> list[tuple[float, float
     return out
 
 
-def _close_and_normalize(raw_pts: list[tuple[float, float]], target_n: int = 200) -> list[tuple[float, float]]:
-    """Aplica correcao linear de deriva de fechamento e reamostra em target_n pontos."""
-    if len(raw_pts) < 12:
-        return []
+def _close_recording(raw_pts: list[tuple[float, float]], missing_pct: float = 0.0) -> list[tuple[float, float]]:
+    """telemetria/mapa-emenda-sem-degrau: distribui a deriva por igual da primeira a ultima amostra, na ordem
+    em que foram gravadas. O fim deveria estar `missing_pct` da volta antes do comeco, em linha reta."""
+    n = len(raw_pts)
+    if n < 3:
+        return list(raw_pts)
     sx, sy = raw_pts[0]
     ex, ey = raw_pts[-1]
+    missing = max(0.0, min(0.05, float(missing_pct)))
+    if missing > 0.0:
+        length = sum(math.hypot(raw_pts[i][0] - raw_pts[i - 1][0], raw_pts[i][1] - raw_pts[i - 1][1]) for i in range(1, n))
+        ahead = raw_pts[min(5, n - 1)]
+        span = math.hypot(ahead[0] - sx, ahead[1] - sy)
+        if span > 1e-6:
+            gap = length * missing / (1.0 - missing)
+            sx -= (ahead[0] - raw_pts[0][0]) / span * gap
+            sy -= (ahead[1] - raw_pts[0][1]) / span * gap
     drift_x = ex - sx
     drift_y = ey - sy
-    denom = float(max(1, len(raw_pts) - 1))
-    corrected = [
-        (x - drift_x * (i / denom), y - drift_y * (i / denom))
-        for i, (x, y) in enumerate(raw_pts)
-    ]
-    return _normalize_points(_resample_closed_polyline(corrected, target_n=target_n))
+    denom = float(n - 1)
+    return [(x - drift_x * (i / denom), y - drift_y * (i / denom)) for i, (x, y) in enumerate(raw_pts)]
+
+
+def _close_and_normalize(
+    raw_pts: list[tuple[float, float]],
+    target_n: int = 200,
+    *,
+    missing_pct: float = 0.0,
+    start_at: int = 0,
+) -> list[tuple[float, float]]:
+    """Fecha o contorno na ordem da gravacao, gira para comecar em `start_at` e reamostra em target_n pontos."""
+    if len(raw_pts) < 12:
+        return []
+    closed = _close_recording(raw_pts, missing_pct)
+    ordered = closed[start_at:] + closed[:start_at]
+    return _normalize_points(_resample_closed_polyline(ordered, target_n=target_n))
 
 
 def build_interlagos_preset() -> list[tuple[float, float]]:
@@ -157,7 +199,7 @@ def build_interlagos_preset() -> list[tuple[float, float]]:
         (0.76, 0.82),  # Cafe
         (0.50, 0.83),
     ]
-    return _catmull_rom_resample(ctrl, target_n=200)
+    return _preset_points(ctrl)
 
 
 _INTERLAGOS_PRESET: list[tuple[float, float]] = build_interlagos_preset()
@@ -166,7 +208,7 @@ _INTERLAGOS_PRESET: list[tuple[float, float]] = build_interlagos_preset()
 def _build_preset_catalog() -> tuple[tuple[tuple[str, ...], list[tuple[float, float]]], ...]:
     """Tracados vetoriais estilizados (200 pontos, substituidos automaticamente apos 1 volta real completa)."""
     def _cr(ctrl: list[tuple[float, float]]) -> list[tuple[float, float]]:
-        return _catmull_rom_resample(ctrl, target_n=200)
+        return _preset_points(ctrl)
 
     return (
         (("interlagos", "jose carlos pace", "jose_carlos_pace"), _INTERLAGOS_PRESET),
@@ -351,8 +393,11 @@ class TrackMapBuilder:
             except (OSError, ValueError, TypeError, AttributeError, KeyError):
                 continue
             if len(pts) >= 50 and all(math.isfinite(x) and math.isfinite(y) for x, y in pts):
-                # O mapa antigo pode ser de outro tracado: vale como desenho pronto, que a primeira volta substitui
-                return TrackMapData(track_name=track_name, track_slug=slug, points=pts, is_preset=file_slug != slug)
+                # O mapa antigo pode ser de outro tracado ou ter o degrau da emenda: vale como desenho pronto,
+                # que a primeira volta substitui
+                version = raw.get("version")
+                current = isinstance(version, int) and not isinstance(version, bool) and version >= MAP_FILE_VERSION
+                return TrackMapData(track_name=track_name, track_slug=slug, points=pts, is_preset=file_slug != slug or not current)
         return None
 
     def _save_map(self, data: TrackMapData) -> None:
@@ -365,6 +410,7 @@ class TrackMapBuilder:
                 "track_name": data.track_name,
                 "track_slug": data.track_slug,
                 "layout": split_track_name(data.track_name)[1],
+                "version": MAP_FILE_VERSION,
                 "points": [[round(x, 4), round(y, 4)] for x, y in data.points],
             }
             tmp_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -488,9 +534,13 @@ class TrackMapBuilder:
                     range(len(self._recording_samples)),
                     key=lambda i: min(self._recording_samples[i][0], 1.0 - self._recording_samples[i][0]),
                 )
-                ordered = self._recording_samples[sf_idx:] + self._recording_samples[:sf_idx]
-                pts_ordered = [(x, y) for _d, x, y in ordered]
-                norm_pts = _close_and_normalize(pts_ordered, target_n=200)
+                # telemetria/mapa-emenda-sem-degrau: fecha na ordem da gravacao e so depois gira para a linha
+                norm_pts = _close_and_normalize(
+                    [(x, y) for _d, x, y in self._recording_samples],
+                    target_n=200,
+                    missing_pct=1.0 - self._covered_pct,
+                    start_at=sf_idx,
+                )
                 if len(norm_pts) == 200:
                     saved = TrackMapData(
                         track_name=state.track_name,

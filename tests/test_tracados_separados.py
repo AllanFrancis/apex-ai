@@ -202,7 +202,9 @@ def test_mapa_antigo_e_provisorio_ate_gravar_o_do_tracado(tmp_path: Path) -> Non
     builder = TrackMapBuilder(cache_dir=tmp_path)
     old = builder.get_map(FULL)
     assert old is not None and old.is_preset and len(old.points) == 60
-    assert builder.get_map(BASE).is_preset is False  # pista sem tracado: o mapa e dela
+    assert builder.get_map(BASE).is_preset is True  # sem a marca da versao 2, tambem e provisorio na propria pista
+    _write_map(tmp_path, track_slug("Winton"), layout="", version=2)
+    assert builder.get_map("Winton").is_preset is False  # pista sem tracado, ja com a emenda corrigida: o mapa e dela
 
     builder._save_map(session_map := type(old)(track_name=FULL, track_slug=track_slug(FULL), points=old.points[::-1]))
     assert builder.get_map(FULL) is session_map

@@ -21,6 +21,7 @@ from src.telemetry.state import (
 from src.obs import overlay_text as ovt
 from src.obs.overlay_server import tire_wear_by_corner
 from src.telemetry.irating_calc import format_irating_k
+from src.telemetry.track_map import map_y
 from src.ui.desktop.assets import draw_fit, make_font
 from src.obs.radio_caption import (
     CAPTION_LINE_HEIGHT,
@@ -867,7 +868,8 @@ class ApexAIOverlayWidget(QWidget):
             off_y = inner.top() + (inner.height() - dy * fit) * 0.5
 
             def _map_pt(x: float, y: float) -> QPointF:
-                return QPointF(off_x + (x - min_x) * fit, off_y + (max_y - y) * fit)
+                # overlays/mapa-mesma-orientacao: o lado de cima sai de map_y, como nas outras telas
+                return QPointF(off_x + (x - min_x) * fit, off_y + (map_y(y, min_y, max_y) - min_y) * fit)
 
             tpath = QPainterPath()
             for i, (px, py) in enumerate(pts):

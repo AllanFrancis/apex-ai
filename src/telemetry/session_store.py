@@ -17,6 +17,9 @@ from src.telemetry.state import RaceState, format_lap_time
 VALID_ENVS = ("online_official", "online_unofficial", "offline", "mock")
 
 
+_ADOPT_WARNED: set[Path] = set()
+
+
 def slugify(text: str, max_len: int = 48) -> str:
     nfkd = unicodedata.normalize("NFKD", text.lower())
     ascii_txt = "".join(ch for ch in nfkd if not unicodedata.combining(ch))
@@ -80,7 +83,8 @@ class SessionStore:
 
     def car_track_dir(self, car_name: str, track_name: str, environment: str = "offline") -> Path:
         folder = self._root_for(environment) / slugify(car_name) / track_slug(track_name)
-        if split_track_name(track_name)[1] and not folder.exists():
+        # telemetria/historico-antigo-herdado: tenta ate o tracado ter o proprio profile.json
+        if split_track_name(track_name)[1] and not (folder / "profile.json").exists():
             self._adopt_legacy_history(folder, track_name)
         return folder
 
@@ -92,13 +96,38 @@ class SessionStore:
             profile = json.loads((legacy / "profile.json").read_text(encoding="utf-8"))
             if not isinstance(profile, dict) or "layout" in profile:
                 return  # gravado ja sabendo o tracado: e o historico de outro
-            os.replace(legacy, folder)
+            if folder.exists():
+                # a sessao em andamento ja criou a pasta numa tentativa recusada: leva arquivo por arquivo
+                SessionStore._move_legacy_files(legacy, folder)
+            else:
+                os.replace(legacy, folder)
             profile["track"], profile["layout"] = track_name, split_track_name(track_name)[1]
             _write_json(folder / "profile.json", profile)
         except FileNotFoundError:
             return
         except (OSError, ValueError):
-            logger.warning("Nao consegui passar o historico antigo de %s para o tracado atual.", legacy.name, exc_info=True)
+            if legacy not in _ADOPT_WARNED:  # a tentativa se repete a cada consulta; o aviso, nao
+                _ADOPT_WARNED.add(legacy)
+                logger.warning("Nao consegui passar o historico antigo de %s para o tracado atual.", legacy.name, exc_info=True)
+
+    @staticmethod
+    def _move_legacy_files(legacy: Path, folder: Path) -> None:
+        """Leva o conteudo de `legacy` para `folder`, que ja existe. O `profile.json` antigo sai por ultimo:
+        se algo for recusado no caminho, ele fica, sem marca, e a proxima chamada continua de onde parou."""
+        files = sorted(p for p in legacy.rglob("*") if p.is_file() and p != legacy / "profile.json")
+        for src in files:
+            dst = folder / src.relative_to(legacy)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if dst.exists():
+                continue  # nunca troca o que a sessao em andamento ja gravou
+            os.replace(src, dst)
+        leftovers = [p for p in legacy.rglob("*") if p.is_file() and p != legacy / "profile.json"]
+        if leftovers:
+            raise OSError(f"{len(leftovers)} arquivo(s) do historico antigo ja existem no tracado")
+        os.replace(legacy / "profile.json", folder / "profile.json")
+        for sub in sorted((p for p in legacy.rglob("*") if p.is_dir()), reverse=True):
+            sub.rmdir()
+        legacy.rmdir()
 
     def env_dir(self, car_name: str, track_name: str, environment: str) -> Path:
         env = environment if environment in VALID_ENVS else "offline"

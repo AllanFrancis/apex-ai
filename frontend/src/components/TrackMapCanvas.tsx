@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { mapY } from '../config/mapOrientation';
 import type { FastSubscriber } from '../hooks/useApexBridge';
 import type { FastTelemetry, PitExitProjection, RivalRow, ThemeMode } from '../types/telemetry';
 
@@ -205,14 +206,14 @@ export const TrackMapCanvas: React.FC<{
               const frac = norm - Math.floor(norm);
               const px = pts[i0][0] + (pts[i1][0] - pts[i0][0]) * frac;
               const py = pts[i0][1] + (pts[i1][1] - pts[i0][1]) * frac;
-              return [offX + (px - minX) * scale, h - (offY + (py - minY) * scale)];
+              return [offX + (px - minX) * scale, offY + (mapY(py, minY, maxY) - minY) * scale];
             };
 
             // Track ribbon
             ctx.beginPath();
             pts.forEach(([x, y], i) => {
               const sx = offX + (x - minX) * scale;
-              const sy = h - (offY + (y - minY) * scale);
+              const sy = offY + (mapY(y, minY, maxY) - minY) * scale;
               if (i === 0) ctx.moveTo(sx, sy);
               else ctx.lineTo(sx, sy);
             });

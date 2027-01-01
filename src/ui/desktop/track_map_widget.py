@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from src.obs import overlay_text as ovt
 from src.telemetry.state import RaceState
-from src.telemetry.track_map import build_interlagos_preset
+from src.telemetry.track_map import build_interlagos_preset, map_y
 from src.ui.desktop.assets import make_font
 
 _PREVIEW_POINTS = build_interlagos_preset()
@@ -141,7 +141,8 @@ class TrackMapWidget(QWidget):
         oy = pad * 0.7 + ((h - pill_h - pad * 1.6) - map_size) * 0.5
 
         def _map(pt: tuple[float, float]) -> QPointF:
-            return QPointF(ox + pt[0] * map_size, oy + pt[1] * map_size)
+            # overlays/mapa-mesma-orientacao: o lado de cima sai de map_y, como nas outras telas
+            return QPointF(ox + pt[0] * map_size, oy + map_y(pt[1]) * map_size)
 
         poly = QPolygonF([_map(pt) for pt in pts])
 

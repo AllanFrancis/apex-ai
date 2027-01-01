@@ -48,6 +48,7 @@
 - **obs-erro-guardado** — Quando o servidor do OBS não abre, `start()` devolve `False` e guarda em `last_error` uma frase em português com a causa e o que fazer: porta em uso por outro programa, porta recusada pelo Windows, porta fora de 1 a 65535 ou outra falha do sistema. Abrir com sucesso ou desligar o servidor limpa o erro. No Windows o servidor não reaproveita endereço (`allow_reuse_address` desligado), para a porta de outro programa ser recusada em vez de dividida com ele. (SPEC-20261231-2318)
 - **obs-erro-no-estado** — O erro do servidor do OBS vai em `obs.error` (texto, ou `null` sem erro) em `get_public_settings`, e dali para `/api/settings`, `/api/state` e o WebSocket, com o tipo em `frontend/src/types/telemetry.ts`. O serializador das páginas do OBS e `apply_bridge_messages_to_state` não levam o campo: as páginas só recebem estado com o servidor no ar, e os overlays nativos não mostram o servidor do OBS (SPEC-20261231-2318)
 - **obs-nova-tentativa** — Com o OBS ligado e o servidor parado, toda aplicação de configuração que traga a seção `obs` tenta abrir de novo: trocar a porta, desligar e ligar, o botão "Tentar de novo" da tela e a saída do Modo Economia. A tentativa roda fora do `_settings_lock`, como as outras operações lentas. Porta que fica livre depois não é percebida sozinha: o servidor só volta numa dessas tentativas (SPEC-20261231-2318)
+- **mapa-mesma-orientacao** — O overlay Mapa da Pista, o cartão "mapa" do Apex AI, a página do OBS e o mapa das telas React desenham o traçado pela mesma orientação: o mesmo ponto cai do mesmo lado nas quatro. O valor fica num lugar só por lado, `MAP_FLIP_Y` com `map_y` em `src/telemetry/track_map.py` (o HTML do OBS recebe o valor do Python) e `MAP_FLIP_Y` com `mapY` em `frontend/src/config/mapOrientation.ts`, iguais por teste; nenhuma tela inverte o eixo por conta própria. `MAP_FLIP_Y` é falso: o ponto guardado já está em coordenada de tela e é desenhado sem inverter, como o overlay Mapa da Pista e o OBS já faziam (SPEC-20270101-0005)
 
 ## Decisões arquiteturais ativas
 
@@ -67,6 +68,8 @@
 - **barra-do-box-na-base** — a posição de fábrica da Barra do Box é acima de Pedais e Volante, não mais no centro em y 190; na escala 1,50 em 1080p a coluna central e o radar ainda se cobrem, porque não cabem na altura (SPEC-20261231-2236)
 - **erro-do-obs-e-uma-frase-do-python** — `OBSOverlayServer.last_error` guarda a frase pronta (causa e o que fazer) e as três interfaces só a mostram; perde-se a tela poder redigir por causa, porque não há código de erro separado no estado (SPEC-20261231-2318)
 - **sem-nova-tentativa-automatica** — porta que fica livre depois só é reaberta quando chega uma aplicação de configuração com a seção `obs` (trocar a porta, religar, Tentar de novo) ou na saída do Modo Economia; não há temporizador sondando a porta (SPEC-20261231-2318)
+- **orientacao-e-valor-de-desenho** — a orientação do mapa é um valor de desenho (MAP_FLIP_Y em track_map.py e em mapOrientation.ts), não uma conversão dos pontos; mapa já gravado no disco do piloto muda junto, e o preço é o valor existir dos dois lados, iguais só por teste (SPEC-20270101-0005)
+- **orientacao-sem-inverter-conferida** — MAP_FLIP_Y falso veio da leitura do código (yaw anti-horário, VelocityY para a esquerda) e foi conferido pelo usuário no iRacing em 01/01/2027, seguindo o roteiro da entrega (SPEC-20270101-0005)
 
 ## Gotchas
 
@@ -89,6 +92,7 @@
 - **reuseaddr-no-windows-divide-a-porta** — com `allow_reuse_address` ligado o Windows deixa abrir a porta que outro programa já escuta e o `start()` devolvia `True` com as fontes em branco; por isso ele fica desligado no Windows, e o teste de porta ocupada usa um socket comum, sem `SO_EXCLUSIVEADDRUSE` (SPEC-20261231-2318)
 - **porta-em-0-0-0-0-nao-foi-provada** — os testes ocupam a porta só em 127.0.0.1; programa escutando a mesma porta em 0.0.0.0 não foi conferido (SPEC-20261231-2318)
 - **stop-limpa-o-erro** — `stop()` zera `last_error` mesmo com o servidor parado, então desligar (inclusive pelo Modo Economia) chama `stop()` sem olhar `is_running`; voltar a condicionar ao `is_running` deixa o erro antigo na tela de quem desligou (SPEC-20261231-2318)
+- **obs-le-o-valor-na-importacao** — a página do OBS recebe MAP_FLIP_Y quando o HTML é gerado; os obs/*.html versionados ficam com o valor antigo até o servidor subir, e não foram regravados aqui porque a regravação mexe nos 11 arquivos (SPEC-20270101-0005)
 
 ## Alternativas consideradas e rejeitadas
 
@@ -97,3 +101,4 @@
 - **tendencia-no-obs** — o OBS nunca mostrou tendência e calculá-la pede histórico no JavaScript; ficou fora (SPEC-20261231-2236)
 - **empilhar-barra-do-box-no-centro** — abaixo de Frente & Trás ela cobria o radar acima da escala 1,0 e em 1080p com barra de tarefas (SPEC-20261231-2236)
 - **erro-no-serializador-do-obs** — pôr o campo em `serialize_obs_state` e em `apply_bridge_messages_to_state` daria um campo sempre vazio, porque as páginas só recebem estado com o servidor no ar e os overlays nativos não mostram o servidor (SPEC-20261231-2318)
+- **inverter-na-gravacao** — trocar o sinal na gravação não alcança os mapas já salvos (SPEC-20270101-0005)

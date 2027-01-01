@@ -1,4 +1,4 @@
-"""Isola a suite das credenciais e da rede reais.
+"""Isola a suite das credenciais, da rede e dos jogos reais.
 
 Sem isto, `RaceStrategist()` e `RaceEngineerApp()` leem o .env do desenvolvedor e os testes chamam as APIs de IA
 de verdade, gastando cota e mudando de resultado conforme as chaves cadastradas.
@@ -24,6 +24,8 @@ _KEY_RE = re.compile(rf"(?:{'|'.join(_KEY_VARS)})(?:_\d+)?")
 _real_load_dotenv = dotenv.load_dotenv
 _real_getaddrinfo = socket.getaddrinfo
 _real_connect = socket.socket.connect
+_LMU_LOCAL_API_PORT = 6397
+_GAME_MAPPINGS = {"LMU_Data", "Local\\IRSDKMemMapFileName"}
 
 
 def _load_dotenv_except_repo(dotenv_path: Any = None, *args: Any, **kwargs: Any) -> bool:
@@ -70,6 +72,8 @@ def _guarded_connect(self: socket.socket, address: Any) -> Any:
     is_tcp_ip = self.family in (socket.AF_INET, socket.AF_INET6) and self.type == socket.SOCK_STREAM
     if is_tcp_ip and not _is_local(address[0]):
         raise OSError(f"Rede externa bloqueada nos testes: {address[0]}")
+    if is_tcp_ip and address[1] == _LMU_LOCAL_API_PORT:
+        raise OSError("API local do Le Mans Ultimate bloqueada nos testes")
     return _real_connect(self, address)
 
 
@@ -102,6 +106,20 @@ def _quiet_slang(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(strategist, "LOCAL_REPLY_NAME_CHANCE", 0.0)
     yield
     SLANG_BOOK.entries = saved
+
+
+@pytest.fixture(autouse=True)
+def _isolate_games(monkeypatch: pytest.MonkeyPatch) -> None:
+    """projeto/teste-sem-chave-nem-rede: jogo aberto na maquina nao muda teste, nem e lido por ele."""
+    from src.telemetry import game, named_mapping
+
+    real_open = named_mapping.NamedMapping.open.__func__
+
+    def _open(cls: type, name: str, size: int) -> Any:
+        return None if name in _GAME_MAPPINGS else real_open(cls, name, size)
+
+    monkeypatch.setattr(named_mapping.NamedMapping, "open", classmethod(_open))
+    monkeypatch.setattr(game, "process_is_running", lambda _exe: False)
 
 
 @pytest.fixture(autouse=True)

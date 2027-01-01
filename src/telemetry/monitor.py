@@ -10,8 +10,10 @@ from typing import Any
 
 from src.settings_store import SettingsStore, is_grouped, preferred_game
 from src.telemetry.base import TelemetryClient
-from src.telemetry.game import AUTO, GAMES, IRACING, GameSelector, game_name
+from src.telemetry.game import AUTO, GAMES, IRACING, LMU, GameSelector, game_name
 from src.telemetry.iracing_client import IRacingClient
+from src.telemetry.lmu_client import LMUClient
+from src.telemetry.lmu_mock import LMUMockClient
 from src.telemetry.mock_client import MockTelemetryClient
 from src.telemetry.state import RaceState, format_lap_time
 from src.version import get_resource_path
@@ -139,9 +141,23 @@ def _iracing_mock(settings: dict[str, Any]) -> TelemetryClient:
     )
 
 
+def _lmu_reader(settings: dict[str, Any]) -> TelemetryClient:
+    tel_cfg = settings.get("telemetry", {})
+    return LMUClient(
+        reconnect_interval_sec=float(tel_cfg.get("reconnect_interval_sec", 2.0)),
+        fuel_avg_window_laps=int(tel_cfg.get("fuel_avg_window_laps", 5)),
+    )
+
+
+def _lmu_mock(settings: dict[str, Any]) -> TelemetryClient:
+    # Pista, carro e consumo de `mock` descrevem a corrida do iRacing; aqui so o ritmo do relogio se aproveita
+    return LMUMockClient(speed_multiplier=float(settings.get("mock", {}).get("speed_multiplier", 6.0)))
+
+
 # Jogo -> (leitor do simulador de verdade, simulado)
 CLIENT_FACTORIES: dict[str, tuple[Callable[[dict[str, Any]], TelemetryClient], Callable[[dict[str, Any]], TelemetryClient]]] = {
     IRACING: (_iracing_reader, _iracing_mock),
+    LMU: (_lmu_reader, _lmu_mock),
 }
 
 # `iracing` e o nome antigo de `real`: diz a fonte, nao o jogo (telemetria/modo-auto)
@@ -168,6 +184,8 @@ def _format_gap(gap: float | None) -> str:
 
 
 def render_plain(state: RaceState) -> str:
+    if not state.connected and state.notice:
+        return f"[{state.source.upper()}] {state.notice}"
     if not state.connected:
         return f"[{state.source.upper()}] Aguardando conexao com o {game_name(state.game)}..."
 

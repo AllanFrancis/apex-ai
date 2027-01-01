@@ -13,6 +13,7 @@ from typing import Any
 from src.actions import spoken
 from src.audio.player import AudioPlayer
 from src.telemetry.base import TelemetryClient
+from src.telemetry.game import IRACING, game_profile
 from src.telemetry.state import RaceState, compute_fuel_strategy
 
 try:
@@ -143,6 +144,10 @@ def plan_after_commands(
     return flags, fuel_l, tire_compound
 
 
+class CommandsNotSupported(RuntimeError):
+    """O jogo ativo nao aceita comando do app; o texto e a recusa pronta para falar."""
+
+
 class PitController:
     """Controlador de comandos oficiais de box e chat via irsdk_BroadcastMsg.
 
@@ -173,12 +178,26 @@ class PitController:
     def _get_live_sdk(self) -> Any | None:
         return self._client.raw_sdk if self._client.is_connected else None
 
+    def refusal(self, *, chat: bool = False) -> str | None:
+        """box/lmu-recusa-com-fala: o que dizer quando o jogo ativo nao aceita comando de box (ou de chat)."""
+        profile = game_profile(getattr(self._client, "game", IRACING))
+        if ("pit.chat" if chat else "pit.commands") in profile.capabilities:
+            return None
+        return spoken.LMU_NO_CHAT if chat else spoken.LMU_NO_BOX
+
+    def _require_support(self, *, chat: bool = False) -> None:
+        """Ultima porta: nenhum caminho registra como enviado o que o jogo nao recebe."""
+        refusal = self.refusal(chat=chat)
+        if refusal is not None:
+            raise CommandsNotSupported(refusal)
+
     def set_client(self, client: TelemetryClient) -> None:
         """Passa a comandar outro leitor, depois de uma troca de jogo."""
         with self._lock:
             self._client = client
 
     def _send_pit_command(self, mode_name: str, value: int = 0) -> PitCommandRecord:
+        self._require_support()
         with self._lock:
             sdk = self._get_live_sdk()
             sent = False
@@ -378,6 +397,7 @@ class PitController:
         """Dispara uma macro de chat pre-configurada no iRacing (1 a 15) com protecao anti-spam."""
         if not 1 <= macro_index <= 15:
             raise ValueError("macro_index deve estar entre 1 e 15.")
+        self._require_support(chat=True)
 
         now = time.monotonic()
         with self._lock:
@@ -405,6 +425,7 @@ class PitController:
 
     def send_chat_text(self, message: str) -> PitCommandRecord | None:
         """Envia mensagem de texto livre no chat do iRacing (sanitizada e segura contra foco externo)."""
+        self._require_support(chat=True)
         raw = str(message or "")
         cleaned = "".join(ch if ch.isprintable() and ch not in "\r\n\t" else " " for ch in raw)
         cleaned = " ".join(cleaned.split())[:80].strip()

@@ -6,12 +6,12 @@
 
 ## Regras vigentes
 
-- **so-sdk-oficial** — Com o iRacing, o app só lê a memória compartilhada da SDK e envia `PitCommand` e `ChatCommand`; nada de memória privada do processo, DLL injetada ou controle de pilotagem. A única entrada simulada é a digitação do chat livre, com o jogo em foco.
+- **so-sdk-oficial** — O app só usa a SDK oficial de cada jogo. No iRacing, lê a memória compartilhada e envia `PitCommand` e `ChatCommand`; a única entrada simulada é a digitação do chat livre, com o jogo em foco. No Le Mans Ultimate, só lê `LMU_Data`, e não envia nada. Nos dois: nada de memória privada do processo, DLL injetada, plugin de terceiros ou controle de pilotagem. (SPEC-20270101-1911)
 - **chave-so-no-env** — Chave de API é gravada só no `.env` e aparece mascarada na interface e nos relatórios de erro; nunca em `config/`, `docs/`, teste ou log. O repositório é público.
 - **funciona-sem-ia** — Sem chave, sem cota ou sem internet, box, alertas, overlays, telemetria e voz local continuam funcionando, e o piloto recebe uma resposta local.
 - **dados-na-pasta-do-usuario** — Tudo o que o app grava parte de `get_user_data_dir()`, que é a raiz do repositório em desenvolvimento e `%LOCALAPPDATA%\ApexAI\user_data` no app instalado; escrever ao lado do executável se perde na atualização.
 - **estado-lido-por-copia-unica** — Só o `_telemetry_loop` lê o simulador; as outras partes usam `app.latest_state`, que pode ser trocado a qualquer momento: guarde a referência no começo da operação em vez de lê-lo várias vezes.
-- **teste-sem-chave-nem-rede** — Teste não usa o `.env` do usuário nem a rede externa; `tests/conftest.py` bloqueia os dois.
+- **teste-sem-chave-nem-rede** — Teste não usa o `.env` do usuário, a rede externa nem um jogo aberto; `tests/conftest.py` bloqueia os três: as chaves, a rede (e a porta 6397, da API local do LMU) e a memória e o processo dos jogos. (SPEC-20270101-1911)
 
 ## Decisões arquiteturais ativas
 
@@ -31,6 +31,7 @@
 - **fluxo-erro-do-obs** — overlays (`OBSOverlayServer.last_error`) → main (`get_public_settings` e aviso de sistema OBS em `_start_obs_server`) → web_bridge (`obs.error` no estado) → telas React e diálogo antigo (SPEC-20261231-2318)
 - **fluxo-jogo-ativo** — preferência e sondas (`GameSelector`) → `_game_stage` no ramo desconectado → leitor novo e `pit.set_client` → `RaceState.game` → quadro `state` → telas e overlays. Sem `game` no quadro, quem lê assume iRacing. (SPEC-20270101-1841)
 - **fluxo-configuracao-por-jogo** — telemetria (jogo ativo) → SettingsStore.view → regras, coach, Auto-Fuel, atalhos e overlays; gravação: visão → absorb → settings.yaml em grupos (SPEC-20270101-1856)
+- **fluxo-aviso-do-leitor** — o leitor preenche RaceState.notice → aviso de sistema, uma vez por motivo, e faixa na tela e nos overlays; sem ele a tela só diz que espera a sessão (SPEC-20270101-1911)
 
 ## Gotchas
 

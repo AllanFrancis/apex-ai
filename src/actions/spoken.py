@@ -31,6 +31,15 @@ _ENGINE_WARNINGS = {
     "temp_oleo_alta": "temperatura do óleo alta",
 }
 NO_FUEL_AVERAGE = "Ainda não tenho média de consumo: diga a quantidade, como 'coloca 30 litros'."
+LMU_NO_BOX = (
+    "No Le Mans Ultimate eu não mexo no box: marque no menu de box do jogo "
+    "e, se quiser a conta, pergunte 'quanto de combustível eu preciso'."
+)
+LMU_NO_CHAT = (
+    "No Le Mans Ultimate eu não escrevo no chat: use o chat do próprio jogo "
+    "e me peça algo como 'quem está na minha frente'."
+)
+LMU_NO_PLAN = "No Le Mans Ultimate eu não vejo o que está marcado no box: confira no menu de box do jogo."
 NOTHING_TO_UNDO = "Não tenho nada para desfazer: só volto atrás no que você me pediu, como 'coloca 30 litros'."
 
 
@@ -180,6 +189,8 @@ def pit_plan_items(state: RaceState) -> list[str]:
 
 
 def pit_plan_reply(state: RaceState) -> str:
+    if not state.supports("pit.plan"):
+        return LMU_NO_PLAN  # "nada marcado" seria mentira: o jogo nao informa o plano
     items = pit_plan_items(state)
     return f"Marcado no box: {join_and(items)}." if items else "Nada marcado no box agora."
 

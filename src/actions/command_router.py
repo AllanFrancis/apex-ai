@@ -519,6 +519,23 @@ _CLEAR_ACTION_BY_SERVICE = {
 }
 
 _BOX_ACTIONS = {name for name, domain in REVERSIBLE_ACTION_DOMAINS.items() if domain == "pit"}
+_CHAT_ACTIONS = {"send_chat_macro", "send_chat_text"}
+
+
+def _drop_unsupported(
+    actions: list[CommandAction], pit: PitController | None, executed: list[str], errors: list[str]
+) -> list[CommandAction]:
+    """box/lmu-recusa-com-fala: tira o que o jogo ativo nao aceita e diz isso uma vez; o resto do pedido segue."""
+    for names, chat in ((_BOX_ACTIONS, False), (_CHAT_ACTIONS, True)):
+        if pit is None or not any(a.name in names for a in actions):
+            continue
+        refusal = pit.refusal(chat=chat)
+        if refusal is not None:
+            actions = [a for a in actions if a.name not in names]
+            executed.append(refusal)
+            errors.append(refusal)
+    return actions
+
 
 _NEG_HELPERS = r"(?:(?:quero|queria|precisa|preciso|vai|vou|pode|e\s+pra|e\s+para|era\s+pra|que|voce|me)\s+)*"
 
@@ -1621,6 +1638,7 @@ class CommandRouter:
         executed: list[str] = out_executed if out_executed is not None else []
         errors = out_errors if out_errors is not None else []
         changed = out_changed if out_changed is not None else []
+        actions = _drop_unsupported(actions, pit, executed, errors)
         reversible_succeeded: list[str] = []
         reversible_actions = [a for a in actions if a.name in REVERSIBLE_ACTION_DOMAINS]
         commit_snapshot = (

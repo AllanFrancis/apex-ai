@@ -144,6 +144,8 @@ class AutoFuelController:
 
     def evaluate(self, state: RaceState) -> float | None:
         """Avalia o estado atual e retorna litros enviados (ou None se nenhuma acao ocorreu)."""
+        if self._pit.refusal() is not None:
+            return None  # box/lmu-recusa-com-fala: o jogo ativo nao recebe comando de box
         if not state.connected or not state.is_on_track:
             with self._lock:
                 self._forget_scheduled()

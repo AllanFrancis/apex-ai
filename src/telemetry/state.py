@@ -176,6 +176,34 @@ class TireCornerState:
     # Desgaste que as telas mostram (telemetria/desgaste-num-campo-so); no processo dos overlays chega pela ponte
     wear_pct: float | None = None
     wear_estimated: bool = False
+    # Leitura na pista, so no jogo que tem `live_tires` (telemetria/lmu-dados-proprios)
+    live_temp_c: float | None = None
+    live_wear_pct: float | None = None  # porcentagem restante
+    compound: str | None = None  # S, M, H, W
+
+
+@dataclass(slots=True)
+class EnergyState:
+    """Energia virtual do LMU, em porcentagem do que cabe no carro."""
+
+    level_pct: float = 0.0
+    avg_per_lap_pct: float | None = None
+    laps_remaining: float | None = None
+
+
+@dataclass(slots=True)
+class TrackLimitsState:
+    points: float = 0.0
+    points_per_penalty: float | None = None
+    pending_penalties: int = 0
+
+
+@dataclass(slots=True)
+class DamageState:
+    dents: list[int] = field(default_factory=list)  # 8 pontos em volta do carro: 0 nada, 1 leve, 2 forte
+    parts_detached: bool = False
+    wheels_detached: int = 0
+    flat_tires: int = 0
 
 
 @dataclass(slots=True)
@@ -222,6 +250,7 @@ class RivalInfo:
     has_meatball: bool = False
     out_lap: bool = False
     lap_rel: int = 0  # -1 = retardatario, 0 = mesma volta, +1 = volta a frente
+    driver_swaps: int = 0  # trocas de piloto vistas neste carro, na sessao
 
 
 @dataclass(slots=True)
@@ -230,6 +259,7 @@ class RaceState:
     source: str = "disconnected"  # o jogo lido ("iracing", "lmu") | "mock" | "disconnected"
     game: str = IRACING  # jogo ativo, carimbado ate no estado vazio (telemetria/jogo-carimbado-no-estado)
     connected: bool = False
+    notice: str = ""  # por que o jogo aberto nao conecta, quando o piloto pode resolver
     is_on_track: bool = False
     session_type: str = "Unknown"
     session_environment: str = "offline"  # "online_official" | "online_unofficial" | "offline" | "mock"
@@ -279,6 +309,13 @@ class RaceState:
     inputs: DriverInputState = field(default_factory=DriverInputState)
     diagnostics: CarDiagnosticsState = field(default_factory=CarDiagnosticsState)
     tires: TiresState = field(default_factory=TiresState)
+
+    # So no jogo que informa cada um; None nos outros (telemetria/lmu-dados-proprios)
+    energy: EnergyState | None = None
+    fcy: str | None = None  # "none", "active" ou a etapa: pending, pits_closed, pit_lead_lap, pits_open, last_lap, resume
+    track_limits: TrackLimitsState | None = None
+    damage: DamageState | None = None
+    player_at_wheel: bool | None = None  # False quando outro piloto da equipe esta com o carro
 
     rival_ahead: RivalInfo | None = None
     rival_behind: RivalInfo | None = None
@@ -765,13 +802,16 @@ def display_fuel_margin_laps(state: RaceState) -> float | None:
 
 
 def display_tire_wear(
-    pit_wear_pct: float | None, estimated_pct: float | None, stint_laps: int
+    pit_wear_pct: float | None, estimated_pct: float | None, stint_laps: int, live_pct: float | None = None
 ) -> tuple[int | None, bool]:
     """Desgaste de uma roda como as telas mostram: (porcentagem restante, se e estimativa).
 
-    Vale a ultima leitura do box; a estimativa do stint entra quando nao ha leitura, ou quando a leitura
+    `live_pct` e a leitura na pista, e vence quando o jogo a informa.
+    Sem ela, vale a ultima leitura do box; a estimativa do stint entra quando nao ha leitura, ou quando a leitura
     ainda e a de pneu novo (99,5% ou mais) com 1 volta ou mais de stint e estimativa abaixo de 99.
     """
+    if live_pct is not None:
+        return int(round(float(live_pct))), False
     has_estimate = estimated_pct is not None and math.isfinite(float(estimated_pct))
     if pit_wear_pct is None:
         return (int(round(float(estimated_pct))), True) if has_estimate else (None, False)

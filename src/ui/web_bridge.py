@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict, deque
 from collections.abc import Callable
+from dataclasses import asdict
 import hmac
 import io
 import json
@@ -214,6 +215,8 @@ def _heard_age(voice: Any) -> float | None:
 
 
 def _build_banner(state: RaceState) -> dict[str, str]:
+    if not state.connected and state.notice:
+        return {"level": "warning", "text": state.notice, "sub": ""}
     if not state.connected:
         return {"level": "idle", "text": f"AGUARDANDO SESSÃO DO {game_name(state.game).upper()}", "sub": "Entre na pista ou abra o app no modo demonstração"}
     if "repair" in state.active_flags:
@@ -464,7 +467,10 @@ class WebUIBridge:
             # telemetria/desgaste-num-campo-so: as telas leem so wear_pct e wear_estimated
             # sem simulador nao ha stint para estimar: a roda fica sem dado em vez de "~100% est."
             wear_pct, wear_estimated = display_tire_wear(
-                corner.last_pit_wear_pct, stint.estimated_wear_pct if s.connected else None, stint.stint_laps
+                corner.last_pit_wear_pct,
+                stint.estimated_wear_pct if s.connected else None,
+                stint.stint_laps,
+                live_pct=corner.live_wear_pct,
             )
             return {
                 "cold_pressure_bar": round(corner.cold_pressure_bar, 2) if corner.cold_pressure_bar is not None else None,
@@ -472,6 +478,9 @@ class WebUIBridge:
                 "last_pit_wear_pct": round(corner.last_pit_wear_pct, 0) if corner.last_pit_wear_pct is not None else None,
                 "wear_pct": wear_pct,
                 "wear_estimated": wear_estimated,
+                "live_temp_c": corner.live_temp_c,
+                "live_wear_pct": corner.live_wear_pct,
+                "compound": corner.compound,
             }
 
         player_row = next((r for r in s.standings if r.is_player), None)
@@ -559,6 +568,7 @@ class WebUIBridge:
                 "connected": s.connected,
                 "is_on_track": s.is_on_track,
                 "source": s.source,
+                "notice": s.notice,
                 "session_type": s.session_type,
                 "environment": s.session_environment,
                 "track_name": s.track_name,
@@ -601,6 +611,12 @@ class WebUIBridge:
                 "track_rubber": s.weather.track_rubber_state,
                 "skies": s.weather.skies_label,
             },
+            # telemetria/lmu-dados-proprios: None no jogo que nao informa
+            "energy": asdict(s.energy) if s.energy is not None else None,
+            "fcy": s.fcy,
+            "track_limits": asdict(s.track_limits) if s.track_limits is not None else None,
+            "damage": asdict(s.damage) if s.damage is not None else None,
+            "player_at_wheel": s.player_at_wheel,
             "banner": _build_banner(s),
             "diagnostics": {
                 "water_temp_c": round(s.diagnostics.water_temp_c, 1) if s.diagnostics.water_temp_c is not None else None,
@@ -1092,6 +1108,10 @@ class WebUIBridge:
         # interface/botao-sem-acao-desabilitado: sem simulador nada e enviado, e a resposta diz isso
         if not state.connected:
             return web.json_response({"ok": False, "error": pit_no_sim_error(self.app.active_game), "reason": "disconnected"}, status=409)
+
+        refusal = self.app.refuse_box_command(chat=action in ("chat", "box_this_lap"))
+        if refusal is not None:
+            return web.json_response({"ok": False, "error": refusal, "reason": "unsupported"}, status=409)
 
         def _exec() -> str:
             if action == "fuel_auto":

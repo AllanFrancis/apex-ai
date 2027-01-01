@@ -8,7 +8,8 @@ from pathlib import Path
 import threading
 from typing import Any
 
-from src.telemetry.session_store import slugify, split_track_name, track_slug
+from src.telemetry.game import IRACING
+from src.telemetry.session_store import game_folder, slugify, split_track_name, track_slug
 from src.telemetry.state import RaceState
 from src.version import get_user_data_dir
 
@@ -316,8 +317,11 @@ def compute_pit_exit_projection(
 class TrackMapBuilder:
     """Constroi e armazena em cache o contorno 2D da pista usando VelocityX/Y + Yaw da SDK oficial."""
 
-    def __init__(self, cache_dir: Path | None = None, default_pit_loss_sec: float = 24.0) -> None:
-        self.cache_dir = cache_dir or (get_user_data_dir() / "cache" / "track_maps")
+    def __init__(
+        self, cache_dir: Path | None = None, default_pit_loss_sec: float = 24.0, game: str = IRACING
+    ) -> None:
+        self._root = cache_dir or (get_user_data_dir() / "cache" / "track_maps")
+        self.cache_dir = game_folder(self._root, game)
         self._default_pit_loss_sec = max(5.0, float(default_pit_loss_sec))
         self._lock = threading.RLock()
         self._measured_pit_loss: dict[str, float] = {}
@@ -348,6 +352,15 @@ class TrackMapBuilder:
             self._pit_entered_at = None
             self._pit_entry_dist_pct = None
             self._was_on_pit = False
+
+    def set_game(self, game: str) -> None:
+        """telemetria/historico-por-jogo: mapa e perda no box de um jogo nao valem na mesma pista do outro."""
+        with self._lock:
+            self.cache_dir = game_folder(self._root, game)
+            self._maps_cache.clear()
+            self._measured_pit_loss.clear()
+            self._active_track_slug = None
+            self.reset()
 
     def get_recording_progress(self) -> int:
         with self._lock:

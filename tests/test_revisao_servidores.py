@@ -59,6 +59,9 @@ class _FakeApp:
         self.auto_fuel = SimpleNamespace(notify_manual_override=lambda: None)
         self.strategist = SimpleNamespace(test_provider=lambda *a, **k: self.calls.append(("ai_test", a)) or {"ok": True})
 
+    def refuse_box_command(self, *, chat: bool = False) -> None:
+        return None
+
     def get_companion_settings(self) -> dict[str, Any]:
         return dict(self.companion)
 

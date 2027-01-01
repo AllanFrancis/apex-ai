@@ -104,6 +104,8 @@ export interface RivalRow {
   out_lap?: boolean;
   is_player: boolean;
   lap_rel: number;
+  /** Trocas de piloto vistas no carro, na sessão. */
+  swaps?: number;
   dist_pct: number;
   class_color: string;
   class_name: string;
@@ -117,6 +119,10 @@ export interface TireCorner {
   wear_pct?: number | null;
   /** `true` quando `wear_pct` é a estimativa do stint, e não a leitura do box. */
   wear_estimated?: boolean;
+  /** telemetria/lmu-dados-proprios: leitura na pista, nula no jogo que não a informa. */
+  live_temp_c?: number | null;
+  live_wear_pct?: number | null;
+  compound?: string | null;
 }
 
 export interface FeedItem {
@@ -224,6 +230,8 @@ export interface ApexState {
     connected: boolean;
     is_on_track: boolean;
     source: string;
+    /** Por que o jogo aberto não conecta, quando o piloto pode resolver. */
+    notice?: string;
     session_type: string;
     environment: string;
     track_name: string;
@@ -260,6 +268,12 @@ export interface ApexState {
     track_rubber?: string | null;
     skies: string | null;
   };
+  /** telemetria/lmu-dados-proprios: nulos no jogo que não informa. */
+  energy?: { level_pct: number; avg_per_lap_pct: number | null; laps_remaining: number | null } | null;
+  fcy?: string | null;
+  track_limits?: { points: number; points_per_penalty: number | null; pending_penalties: number } | null;
+  damage?: { dents: number[]; parts_detached: boolean; wheels_detached: number; flat_tires: number } | null;
+  player_at_wheel?: boolean | null;
   banner: {
     level: 'idle' | 'clear' | 'info' | 'warning' | 'critical' | string;
     text: string;

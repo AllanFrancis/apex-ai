@@ -10,6 +10,12 @@ import ctypes
 import sys
 
 _FILE_MAP_READ = 0x0004
+_PAGE = 4096
+
+
+def page_rounded(size: int) -> int:
+    """Tamanho que o Windows reserva de fato: paginas inteiras."""
+    return (size + _PAGE - 1) // _PAGE * _PAGE
 
 
 class NamedMapping:
@@ -22,7 +28,10 @@ class NamedMapping:
 
     @classmethod
     def open(cls, name: str, size: int) -> NamedMapping | None:
-        """Abre os primeiros `size` bytes; None quando ninguem o publicou ou ele e menor que isso."""
+        """Abre os primeiros `size` bytes (0 = tudo, e `size` vira o tamanho publicado, em paginas).
+
+        None quando ninguem o publicou ou ele e menor que isso.
+        """
         if sys.platform != "win32":
             return None
         k32 = _kernel32()
@@ -33,7 +42,7 @@ class NamedMapping:
         if not view:
             k32.CloseHandle(handle)
             return None
-        return cls(handle, view, size)
+        return cls(handle, view, size or _region_size(k32, view))
 
     def read(self, offset: int = 0, size: int | None = None) -> bytes:
         """Copia de um trecho; fora da vista aberta e erro de quem chama."""
@@ -59,6 +68,67 @@ def read_named_mapping(name: str, size: int) -> bytes | None:
         return mapping.read()
     finally:
         mapping.close()
+
+
+def process_is_running(exe_name: str) -> bool:
+    """Ha um processo com esse nome? Le so a lista de processos do Windows, sem abrir nenhum."""
+    if sys.platform != "win32":
+        return False
+    from ctypes import wintypes as wt
+
+    class ProcessEntry(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wt.DWORD),
+            ("cntUsage", wt.DWORD),
+            ("th32ProcessID", wt.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wt.DWORD),
+            ("cntThreads", wt.DWORD),
+            ("th32ParentProcessID", wt.DWORD),
+            ("pcPriClassBase", wt.LONG),
+            ("dwFlags", wt.DWORD),
+            ("szExeFile", wt.WCHAR * 260),
+        ]
+
+    k32 = _kernel32()
+    k32.CreateToolhelp32Snapshot.argtypes = [wt.DWORD, wt.DWORD]
+    k32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+    k32.Process32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ProcessEntry)]
+    k32.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ProcessEntry)]
+    snapshot = k32.CreateToolhelp32Snapshot(0x2, 0)
+    if snapshot is None or snapshot == ctypes.c_void_p(-1).value:
+        return False
+    try:
+        entry = ProcessEntry(dwSize=ctypes.sizeof(ProcessEntry))
+        more = k32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            if entry.szExeFile.lower() == exe_name.lower():
+                return True
+            more = k32.Process32NextW(snapshot, ctypes.byref(entry))
+        return False
+    finally:
+        k32.CloseHandle(snapshot)
+
+
+def _region_size(k32: ctypes.WinDLL, view: int) -> int:
+    from ctypes import wintypes as wt
+
+    class MemoryInfo(ctypes.Structure):
+        _fields_ = [
+            ("BaseAddress", ctypes.c_void_p),
+            ("AllocationBase", ctypes.c_void_p),
+            ("AllocationProtect", wt.DWORD),
+            ("PartitionId", wt.WORD),
+            ("RegionSize", ctypes.c_size_t),
+            ("State", wt.DWORD),
+            ("Protect", wt.DWORD),
+            ("Type", wt.DWORD),
+        ]
+
+    k32.VirtualQuery.argtypes = [ctypes.c_void_p, ctypes.POINTER(MemoryInfo), ctypes.c_size_t]
+    k32.VirtualQuery.restype = ctypes.c_size_t
+    info = MemoryInfo()
+    return int(info.RegionSize) if k32.VirtualQuery(view, ctypes.byref(info), ctypes.sizeof(info)) else 0
 
 
 def _kernel32() -> ctypes.WinDLL:

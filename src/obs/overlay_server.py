@@ -94,6 +94,7 @@ def _serialize_rival(r: RivalInfo) -> dict[str, Any]:
         "out_lap": bool(r.out_lap),
         "is_player": r.is_player,
         "lap_rel": r.lap_rel,
+        "swaps": r.driver_swaps,
         "dist_pct": round(r.lap_dist_pct, 4),
         "class_color": r.car_class_color or "#38bdf8",
         "class_name": r.car_class_name or r.car_screen_name,
@@ -109,7 +110,10 @@ def tire_wear_by_corner(state: RaceState) -> dict[str, dict[str, Any]]:
     for key in ovt.TIRE_CORNERS:
         corner = getattr(state.tires, key)
         wear_pct, estimated = display_tire_wear(
-            corner.last_pit_wear_pct, stint.estimated_wear_pct if state.connected else None, stint.stint_laps
+            corner.last_pit_wear_pct,
+            stint.estimated_wear_pct if state.connected else None,
+            stint.stint_laps,
+            live_pct=corner.live_wear_pct,
         )
         out[key] = {"wear_pct": wear_pct, "wear_estimated": estimated}
     return out

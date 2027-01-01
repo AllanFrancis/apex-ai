@@ -16,6 +16,8 @@ cache/audio/*.wav
 cache/telemetry/
 cache/mock_sessions/
 data/sessions/
+data/sessions_lmu/
+data/lmu_frames/
 exports/
 .vscode/
 .idea/

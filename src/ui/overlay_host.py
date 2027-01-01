@@ -13,7 +13,7 @@ import aiohttp
 from src.audio.voice_state import VOICE_PHASES
 from src.diagnostics.gc_guard import QtMainThreadGCGuard
 from src.telemetry.game import IRACING
-from src.telemetry.state import RaceState, RivalInfo, TrackWetness
+from src.telemetry.state import DamageState, EnergyState, RaceState, RivalInfo, TrackLimitsState, TrackWetness
 from src.obs.radio_caption import CaptionTracker
 
 logger = logging.getLogger(__name__)
@@ -73,6 +73,7 @@ def _deserialize_rival(d: dict[str, Any]) -> RivalInfo:
         has_meatball=bool(d.get("meatball", False)),
         out_lap=bool(d.get("out_lap", False)),
         lap_rel=int(d.get("lap_rel") or 0),
+        driver_swaps=int(d.get("swaps") or 0),
     )
 
 
@@ -186,6 +187,7 @@ def apply_bridge_messages_to_state(state: RaceState, msg: dict[str, Any]) -> Non
     state.connected = bool(sess.get("connected", False))
     state.is_on_track = bool(sess.get("is_on_track", False))
     state.source = str(sess.get("source") or "disconnected")
+    state.notice = str(sess.get("notice") or "")
     state.session_type = str(sess.get("session_type") or "Unknown")
     state.session_environment = str(sess.get("environment") or "offline")
     state.track_name = str(sess.get("track_name") or "Unknown")
@@ -253,6 +255,17 @@ def apply_bridge_messages_to_state(state: RaceState, msg: dict[str, Any]) -> Non
                 # telemetria/desgaste-num-campo-so: o mesmo desgaste que as telas mostram
                 target_c.wear_pct = float(raw_c["wear_pct"]) if raw_c.get("wear_pct") is not None else None
                 target_c.wear_estimated = bool(raw_c.get("wear_estimated"))
+                target_c.live_temp_c = _opt_float(raw_c.get("live_temp_c"))
+                target_c.live_wear_pct = _opt_float(raw_c.get("live_wear_pct"))
+                target_c.compound = raw_c.get("compound")
+
+    # telemetria/lmu-dados-proprios
+    energy, limits, damage = msg.get("energy"), msg.get("track_limits"), msg.get("damage")
+    state.energy = EnergyState(**energy) if isinstance(energy, dict) else None
+    state.track_limits = TrackLimitsState(**limits) if isinstance(limits, dict) else None
+    state.damage = DamageState(**damage) if isinstance(damage, dict) else None
+    state.fcy = msg.get("fcy")
+    state.player_at_wheel = msg.get("player_at_wheel")
 
     diag = msg.get("diagnostics") or {}
     state.diagnostics.pit_repair_left_sec = float(diag.get("pit_repair_left_sec") or 0.0)

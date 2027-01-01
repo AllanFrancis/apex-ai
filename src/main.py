@@ -131,6 +131,7 @@ class _TelemetryLoopState:
     standby_unloaded: bool = False
     last_session_key: tuple[str, str, str, int] | None = None
     read_failures: int = 0
+    last_notice: str = ""
 
 
 SETTINGS_SCHEMA_VERSION = 2
@@ -504,6 +505,7 @@ class RaceEngineerApp:
         self.session_store = SessionStore(
             base_dir=data_root / "data" / "sessions",
             mock_dir=data_root / "cache" / "mock_sessions",
+            game=self._game,
         )
         self._fallback_radio_log = (
             data_root / "cache" / "mock_sessions" / f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_radio.jsonl"
@@ -553,7 +555,7 @@ class RaceEngineerApp:
         self._base_coach_interval_sec = self.lap_analyzer.min_callout_interval_sec
         self._settings_defaults: dict[str, Any] | None = None
         self._apply_chatter(alert_cfg.get("chatter"))
-        self.track_map = TrackMapBuilder(cache_dir=data_root / "cache" / "track_maps")
+        self.track_map = TrackMapBuilder(cache_dir=data_root / "cache" / "track_maps", game=self._game)
 
         self._settings_lock = threading.RLock()
         # Fila das aplicacoes de configuracao; sempre pego ANTES do _settings_lock, nunca o contrario
@@ -744,6 +746,9 @@ class RaceEngineerApp:
         self.telemetry.disconnect()
         self.telemetry = client
         self.pit.set_client(client)
+        self.lap_analyzer.reset()  # fecha o relatorio do jogo antigo antes de as pastas mudarem
+        self.session_store.game = game
+        self.track_map.set_game(game)
         with self._state_lock:
             self._latest_state = RaceState(game=game)
         self.add_system_notice("JOGO", f"Jogo ativo: {game_name(game)}", audit=False)
@@ -1178,6 +1183,14 @@ class RaceEngineerApp:
         with self._undo_lock:
             self._undo_epoch += 1
             self._undo_stack.clear()
+
+    def refuse_box_command(self, *, chat: bool = False) -> str | None:
+        """box/lmu-recusa-com-fala: se o jogo ativo nao aceita, fala e registra a recusa, e a devolve."""
+        refusal = self.pit.refusal(chat=chat)
+        if refusal is not None:
+            self.audio.enqueue_tts(text=refusal, key="box_refused", category="ai", cooldown_sec=3.0)
+            self._add_feed("pit", "CHAT" if chat else "PIT", refusal)
+        return refusal
 
     def run_direct_pit_change(self, change: Callable[[], _T]) -> _T:
         """Executa um ajuste de box feito por botao ou /pit; desfazer a ultima fala nao o apaga."""
@@ -2465,6 +2478,7 @@ class RaceEngineerApp:
         self._run_stage("sessao", lambda: self._session_stage(loop, state, now))
 
         if not state.connected:
+            self._run_stage("aviso", lambda: self._notice_stage(loop, state.notice))
             self._run_stage("jogo", self._game_stage)
             self._run_stage("espera", lambda: self._standby_stage(loop, now))
             return _READ_RETRY_SEC if loop.read_failures else 0.5
@@ -2503,6 +2517,12 @@ class RaceEngineerApp:
             self.on_background_error(exc, f"Telemetria/{stage}")
         else:
             traceback.print_exception(exc)
+
+    def _notice_stage(self, loop: _TelemetryLoopState, notice: str) -> None:
+        """O que impede o jogo aberto de conectar vira aviso de sistema, uma vez enquanto for o mesmo."""
+        if notice and notice != loop.last_notice:
+            self.add_system_notice("SIMULADOR", notice, audit=False)
+        loop.last_notice = notice
 
     def _track_map_stage(self, state: RaceState) -> None:
         self.track_map.ingest_state(state)
@@ -2623,6 +2643,10 @@ class RaceEngineerApp:
 
         if self.audio.is_speaking:
             self.audio.interrupt_speech(clear_pending=True)
+
+        is_chat = low.startswith("/chat")
+        if (is_chat or low.startswith("/pit")) and self.refuse_box_command(chat=is_chat) is not None:
+            return True
 
         if low.startswith("/pit"):
             self.run_direct_pit_change(lambda: self._handle_pit_command(cmd, state))

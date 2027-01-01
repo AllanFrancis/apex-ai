@@ -4,11 +4,14 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from typing import Any
 
+from src.telemetry.game import IRACING, game_profile
 from src.telemetry.state import RaceState
 
 
 class TelemetryClient(ABC):
     """Interface comum para leitura de telemetria: um leitor por jogo, real ou simulado."""
+
+    game: str = IRACING  # jogo que este leitor le ou simula
 
     # (carro, pista, ambiente) -> consumo medio salvo; ligado pelo app ao SessionStore
     fuel_history_lookup: Callable[[str, str, str], float | None] | None = None
@@ -17,6 +20,9 @@ class TelemetryClient(ABC):
     def raw_sdk(self) -> Any:
         """Canal de comandos do jogo para o PitController; None quando o leitor nao tem."""
         return None
+
+    def supports(self, capability: str) -> bool:
+        return capability in game_profile(self.game).capabilities
 
     @property
     @abstractmethod

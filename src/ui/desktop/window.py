@@ -1299,7 +1299,7 @@ class PitWallWindow(QMainWindow):
         def _worker() -> None:
             if command == "__BOX_THIS_LAP__":
                 state = self.app.latest_state
-                if not state.connected:
+                if not state.connected or self.app.refuse_box_command() is not None:
                     return
 
                 def _mark_box() -> float | None:
@@ -1340,8 +1340,8 @@ class PitWallWindow(QMainWindow):
             self._ui_cache["ai_banner_sig"] = banner_sig
             self._sync_ai_banner()
 
-        if self._ui_cache.get("controls_for") != (is_conn, state.game):
-            self._ui_cache["controls_for"] = (is_conn, state.game)
+        if self._ui_cache.get("controls_for") != (is_conn, state.game, state.notice):
+            self._ui_cache["controls_for"] = (is_conn, state.game, state.notice)
             self._set_title_for(state.game)
             for tile in self._tiles.values():
                 tile.setEnabled(is_conn)
@@ -1352,7 +1352,8 @@ class PitWallWindow(QMainWindow):
             self._ed_cmd.setPlaceholderText(
                 "Fale 'Apex...' ou 'Engenheiro...' ou digite um comando (ex: apenas abastecer 50)..."
                 if is_conn
-                else f"Aguardando sessão no {game_name(state.game)} (IA e comandos em standby para não gastar tokens)..."
+                else state.notice
+                or f"Aguardando sessão no {game_name(state.game)} (IA e comandos em standby para não gastar tokens)..."
             )
             if not is_conn:
                 self._delta_frame.setStyleSheet(

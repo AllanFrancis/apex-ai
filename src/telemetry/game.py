@@ -8,13 +8,14 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from src.telemetry.named_mapping import read_named_mapping
+from src.telemetry.named_mapping import process_is_running, read_named_mapping
 
 IRACING = "iracing"
 LMU = "lmu"
 AUTO = "auto"
 
 _IRSDK_MAPPING = "Local\\IRSDKMemMapFileName"
+LMU_EXE = "Le Mans Ultimate.exe"
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +60,6 @@ GAMES: dict[str, GameProfile] = {
             "driver_swap",
             "damage",
         }),
-        has_reader=False,
     ),
 }
 
@@ -87,7 +87,12 @@ def iracing_is_open() -> bool:
     return header is not None and bool(int.from_bytes(header[4:8], "little") & 1)
 
 
-GAME_PROBES: dict[str, Callable[[], bool]] = {IRACING: iracing_is_open}
+def lmu_is_open() -> bool:
+    """Pelo processo, e nao pela memoria: sem "Enable Plugins" ela nao existe, e outro programa pode segura-la aberta."""
+    return process_is_running(LMU_EXE)
+
+
+GAME_PROBES: dict[str, Callable[[], bool]] = {IRACING: iracing_is_open, LMU: lmu_is_open}
 
 
 @dataclass(frozen=True, slots=True)

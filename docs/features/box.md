@@ -47,6 +47,7 @@
 - **auto-fuel-fala-os-litros** — Quando o Auto-Fuel marca o combustível com aviso (entrada do pit, ou qualquer envio fora do modo contínuo), a fala diz os litros marcados ("Marquei 42 litros pro box."), ou que não precisa abastecer quando o valor é zero; no modo contínuo, fora do pit, ele segue calado. (SPEC-20261231-1846)
 - **diferenca-para-o-carro** — "Qual a diferença pro (para o) carro da frente (de trás)?" é respondida sem IA com a distância em segundos; "diferença" em qualquer outra pergunta continua indo à IA (SPEC-20261231-2328)
 - **all-in-one-com-hifen** — "Abrir painel All-in-One", escrito com hífen ou com espaços, abre o Painel All-in-One (SPEC-20261231-2328)
+- **lmu-recusa-com-fala** — No LMU nenhum comando de box ou de chat é enviado nem registrado como enviado, por voz, IA, texto, botão, `/pit`, `/chat`, desfazer ou Auto-Fuel: o engenheiro recusa com fala, diz para marcar no menu do próprio jogo e dá um exemplo do que pode pedir. Num pedido misto, o que não é de box é feito. `PitController` também recusa na última porta, com erro, para nenhum caminho novo escapar (SPEC-20270101-1911)
 
 ## Decisões arquiteturais ativas
 
@@ -86,6 +87,7 @@
 - **box-limpo-e-constante** — o "só X, o resto do box desmarcado" depende do sinal de box limpo e de a primeira descrição ser `_BOX_CLEARED_DESC`; trocar o texto é livre, mas pela constante (SPEC-20261231-1810)
 - **erro-no-pedido-numa-frase** — o erro no meio do pedido leva o que ficou feito dentro da própria frase e dispensa a confirmação à parte; voltar a usar `spoken.reply(done, ...)` aqui devolve as 3 frases. (SPEC-20261231-1846)
 - **diferenca-com-outra-preposicao** — "diferença pra o carro da frente", "pro carro à frente" e "pro carro atrás" continuam bloqueadas e vão à IA (SPEC-20261231-2328)
+- **lmu-plano-desconhecido** — o LMU não informa o que está marcado; sem a capacidade pit.plan, a resposta é que não dá para ver, e nunca "nada marcado" (SPEC-20270101-1911)
 
 ## Alternativas consideradas e rejeitadas
 

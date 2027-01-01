@@ -85,6 +85,10 @@ def test_free_chat_vs_macros_and_safety() -> None:
             return object()
 
         @staticmethod
+        def refusal(*, chat: bool = False) -> None:
+            return None
+
+        @staticmethod
         def send_chat_text(message: str):
             return PitCommandRecord(
                 timestamp_sec=0.0,

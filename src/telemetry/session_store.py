@@ -11,6 +11,7 @@ import statistics
 from typing import Any
 import unicodedata
 
+from src.telemetry.game import IRACING
 from src.telemetry.state import RaceState, format_lap_time
 
 
@@ -57,6 +58,11 @@ def track_slug(track_name: str) -> str:
     return f"{slugify(base)}_{slugify(layout)}" if layout else slugify(base)
 
 
+def game_folder(root: Path, game: str) -> Path:
+    """Pasta de dados do jogo: a do iRacing e a de sempre, e a dos outros leva o nome do jogo no fim."""
+    return root if game == IRACING else root.with_name(f"{root.name}_{game}")
+
+
 class SessionStore:
     """Gerencia o historico persistente organizado por Carro / Pista / Ambiente (Online Oficial vs Offline).
 
@@ -68,18 +74,26 @@ class SessionStore:
         online_unofficial/...
         offline/...
     Sessoes em modo mock vao para cache/mock_sessions/ para nunca poluir o historico real.
+    As pastas sao do iRacing; cada outro jogo tem as suas, ao lado (telemetria/historico-por-jogo).
     """
 
     def __init__(
         self,
         base_dir: Path = Path("data/sessions"),
         mock_dir: Path = Path("cache/mock_sessions"),
+        game: str = IRACING,
     ) -> None:
         self.base_dir = base_dir
         self.mock_dir = mock_dir
+        self.game = game  # o jogo ativo; quem troca de jogo muda aqui
+
+    @property
+    def root(self) -> Path:
+        """Historico de sessoes reais do jogo ativo."""
+        return self._root_for("offline")
 
     def _root_for(self, environment: str) -> Path:
-        return self.mock_dir if environment == "mock" else self.base_dir
+        return game_folder(self.mock_dir if environment == "mock" else self.base_dir, self.game)
 
     def car_track_dir(self, car_name: str, track_name: str, environment: str = "offline") -> Path:
         folder = self._root_for(environment) / slugify(car_name) / track_slug(track_name)
@@ -204,6 +218,7 @@ class SessionStore:
         p_path = ct_dir / "profile.json"
 
         profile = self.load_profile(car_name, track_name, env)
+        profile["game"] = self.game
         profile["car"] = car_name
         profile["track"] = track_name
         profile["layout"] = split_track_name(track_name)[1]
@@ -375,11 +390,11 @@ class SessionStore:
         }
 
     def print_career_report(self) -> None:
-        if not self.base_dir.exists():
+        if not self.root.exists():
             print("Nenhuma sessao salva ainda em data/sessions/.")
             return
 
-        profiles = sorted(self.base_dir.glob("*/*/profile.json"))
+        profiles = sorted(self.root.glob("*/*/profile.json"))
         if not profiles:
             print("Nenhum perfil encontrado em data/sessions/.")
             return
@@ -408,10 +423,10 @@ class SessionStore:
 
     def list_car_track_catalog(self) -> list[dict[str, Any]]:
         """Lista todos os pares Carro + Pista com sessoes registradas em base_dir."""
-        if not self.base_dir.exists():
+        if not self.root.exists():
             return []
         catalog: list[dict[str, Any]] = []
-        for p_path in sorted(self.base_dir.glob("*/*/profile.json")):
+        for p_path in sorted(self.root.glob("*/*/profile.json")):
             try:
                 prof = json.loads(p_path.read_text(encoding="utf-8"))
             except Exception:
@@ -447,7 +462,7 @@ class SessionStore:
         if not car_slug or not track_slug or ".." in (car_slug, track_slug):
             return []
         try:
-            base_resolved = self.base_dir.resolve()
+            base_resolved = self.root.resolve()
             ct_dir = (base_resolved / car_slug / track_slug).resolve()
             ct_dir.relative_to(base_resolved)
         except (OSError, ValueError):

@@ -912,6 +912,7 @@ class LapCornerAnalyzer:
             corner_summary = self._build_corner_summary_unlocked()
             laps_dicts = [asdict(l) for l in self._laps]
             payload = {
+                "game": self.store.game,
                 "track": self._track_name,
                 "car": self._car_name,
                 "session_type": self._session_type,

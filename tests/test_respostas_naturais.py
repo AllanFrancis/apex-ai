@@ -517,6 +517,9 @@ class _NoFocusPit:
     def _get_live_sdk(self) -> object:
         return object()
 
+    def refusal(self, *, chat: bool = False) -> None:
+        return None
+
     def send_chat_text(self, text: str):
         from types import SimpleNamespace
 

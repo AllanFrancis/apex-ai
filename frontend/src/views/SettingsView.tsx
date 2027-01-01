@@ -21,6 +21,7 @@ import {
 import { AIProvidersCard } from '../components/AIProvidersCard';
 import { AlertsSection } from '../components/AlertsSection';
 import { Advanced, RestoreDefaultsButton, SettingsTabs } from '../components/SettingsParts';
+import { SlangSection } from '../components/SlangSection';
 import { QrCodeBox } from '../components/QrCodeBox';
 import { MicLevelMeter, SpeakSomethingTest, VoiceTestButton } from '../components/MicTestTools';
 import { DEFAULT_THRESHOLD, sensitivityPct, thresholdFromSensitivity } from '../config/firstRun';
@@ -38,6 +39,7 @@ import {
   onlyChanges,
   refreshDraft,
   saveStatusOf,
+  slangOf,
   withoutSentKeys,
   type AiDraft,
 } from '../config/settingsDraft';
@@ -115,6 +117,7 @@ const buildSettingsPayload = (cfg: any, wakeWords: string[]) => ({
   audio: {
     radio_filter: Boolean(cfg.audio.radio_filter),
     engineer_style: cfg.audio.engineer_style ?? DEFAULT_ENGINEER_STYLE,
+    engineer_slang: slangOf(cfg.audio.engineer_slang),
     volume: Number(cfg.audio.volume ?? 100),
     tts_provider: cfg.audio.tts_provider,
     piper_speed: Number(cfg.audio.piper_speed ?? 1.18),
@@ -1041,6 +1044,11 @@ export const SettingsView: React.FC<{
             />
             Som de rádio de equipe (voz abafada, com o chiado do rádio)
           </label>
+          <SlangSection
+            items={slangOf(cfg.audio.engineer_slang)}
+            seriousStyle={(cfg.audio.engineer_style ?? DEFAULT_ENGINEER_STYLE) === 'serio'}
+            onChange={(items) => updateSection('audio', { engineer_slang: items })}
+          />
           <Advanced>
             <div className="text-app-muted leading-relaxed">
               O som de rádio é um filtro passa-faixa de 300 a 3400 Hz com squelch. O motor da voz (TTS) vem da voz

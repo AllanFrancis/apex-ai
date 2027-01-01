@@ -82,6 +82,8 @@
 - **ajuda-numeros-da-lista** — A Ajuda não escreve quantidade nem lista fixa de overlays, provedores de IA ou vozes: a contagem e os nomes vêm de `VALID_OVERLAY_IDS` com `OVERLAY_NAMES`, de `PROVIDER_CATALOG` e de `VOICE_CATALOG`, entregues em `facts` por `/api/help/demos` (SPEC-20261231-2328)
 - **ajuda-ensina-aceitos** — A Ajuda ensina os comandos aceitos "esquece", "repete", "o que tem no box?", "tenho reparo rápido?", "qual a pressão dos pneus?", "qual o balanço de freio?", "esconde todos os overlays", "troca para voz feminina", "tira do mudo" e "coloca 10 galões", e diz que "repete" por voz reformula a última resposta (sem IA, repete a última fala) enquanto o botão "ouvir de novo" repete o texto exato, e que dizer "Apex" por cima da fala ou apertar o Push-to-Talk a interrompe (SPEC-20261231-2328)
 - **vocabulario-fora-do-react** — Fora das telas React o vocabulário é o mesmo: o comando digitado `/pit fr` responde "Reparo rápido marcado.", a interface antiga mostra "DEMONSTRAÇÃO" no lugar de "MOCK DATA", e a tela Grid & Mapa chama as listas de "Classificação" e "Relativo" e o fantasma de "saída do box" (SPEC-20261231-2328)
+- **dicionario-validado** — O dicionário enviado em `audio.engineer_slang` é recusado inteiro, antes de aplicar qualquer parte do pedido, se não for lista, tiver mais de 40 expressões, item que não é objeto, expressão vazia ou com mais de 40 caracteres, "quando usar" vazio ou com mais de 80, quebra de linha ou barra vertical em qualquer dos dois, estilo fora de "parceiro" e "resenha", `enabled` que não é booleano ou expressão repetida sem contar maiúsculas; aceito, vale na pergunta seguinte, sem reiniciar, é gravado no `settings.yaml` e volta em `get_public_settings` (SPEC-20270101-1605)
+- **dicionario-na-tela** — A seção "Voz do engenheiro" das Configurações (tela React) tem o bloco "Gírias do engenheiro": cada expressão com caixa de ligar, texto, quando usar, estilo a partir do qual vale e botão de remover; uma linha para adicionar, cujo botão só acende com expressão e "quando usar" preenchidos e apaga ao chegar em 40; tudo grava pelo salvamento automático de sempre, o "Restaurar padrão" da seção devolve a lista de fábrica e, com o estilo "Sério" escolhido, a tela avisa que as gírias não são usadas; os limites 40, 40 e 80 da tela são os mesmos do Python e um teste os compara (SPEC-20270101-1605)
 
 ## Decisões arquiteturais ativas
 
@@ -131,6 +133,8 @@
 - **demonstracao-roda-o-roteador** — o texto das demonstrações de comando é a resposta do roteador de verdade contra um MockTelemetryClient descartável, dentro de PHRASE_BOOK.untouched() e com o log do box calado, para não contar como fala dita nem escrever [MOCK PIT] no log (SPEC-20261231-2328)
 - **texto-da-demonstracao-por-estilo** — a ponte guarda o texto listado de cada demonstração enquanto o estilo não muda, e o áudio fala esse texto; trocar o estilo sorteia de novo na próxima lista (SPEC-20261231-2328)
 - **ia-na-ajuda-e-exemplo** — as quatro respostas de IA da Ajuda continuam escritas à mão e vão marcadas como Exemplo de resposta, porque não existe fonte determinística para elas (SPEC-20261231-2328)
+- **linha-nova-fora-do-rascunho** — a linha de adicionar tem estado próprio no componente e só entra em `cfg` completa; linha incompleta dentro do rascunho sumiria no primeiro salvamento, porque `refreshDraft` adota o valor do app quando o rascunho é igual ao que foi enviado (SPEC-20270101-1605)
+- **lista-rolavel-por-dentro** — as 24 linhas ocupavam 1146 px e empurravam o "Avançado" para fora da aba; a lista rola dentro de 21 rem, com folga de 4 px para não cortar o contorno de foco (SPEC-20270101-1605)
 
 ## Gotchas
 
@@ -182,6 +186,8 @@
 - **ajuda-sem-voz-fica-muda** — sem MP3 gravado, com a voz não configurada todos os Ouvir da Ajuda ficam indisponíveis (available falso e 503 no áudio) (SPEC-20261231-2328)
 - **testes-antigos-liam-o-jsx-da-ajuda** — testes de overlays e legenda procuravam nomes e "11 overlays" no HelpView.tsx; agora o texto vem de facts e quem quiser provar nome na Ajuda confere help_facts() (SPEC-20261231-2328)
 - **antiga-so-guarda-gemini** — as Configurações da interface antiga só cadastram a chave do Gemini; a Ajuda antiga diz isso e manda os outros provedores para a interface nova (SPEC-20261231-2328)
+- **lista-e-folha-no-pedido** — `onlyChanges` trata a lista como folha e manda as 40 linhas a cada mudança; apagar o texto de uma expressão existente não a remove, o app recusa com "a gíria N precisa de uma expressão" e a edição fica bloqueada no cabeçalho até ser corrigida (SPEC-20270101-1605)
+- **campo-de-texto-sem-altura** — `.input-field` sozinho não dá altura nem recuo a `input` de texto (só o `select` tem); sem `h-9 px-3` o campo sai com 16 px de altura (SPEC-20270101-1605)
 
 ## Alternativas consideradas e rejeitadas
 
@@ -203,3 +209,4 @@
 - **max-com-px-na-faixa** — text-[max(0.75rem,12px)] manteria os 12 px da faixa em qualquer escala, mas traz de volta o pixel fixo que texto-segue-escala-de-fonte proíbe (SPEC-20261231-2211)
 - **ajuda-react-pela-fila-do-player** — tocar a demonstração da tela React pela fila do rádio tiraria o botão Parar e o aviso de falha de áudio que já existiam; ficou a síntese na hora pela rota de áudio (SPEC-20261231-2328)
 - **exemplos-em-typescript** — guardar os exemplos em frontend/src/config obrigaria o teste a ler TypeScript para mandar ao roteador Python e deixaria a Ajuda antiga com outra cópia (SPEC-20261231-2328)
+- **filtrar-linha-incompleta-no-pedido** — mandar só as linhas completas foi descartado porque apagar o texto de uma expressão viraria remoção silenciosa ao sair do campo (SPEC-20270101-1605)

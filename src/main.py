@@ -38,6 +38,7 @@ from src.ai.env_config import (
     save_env_api_keys,
 )
 from src.ai.providers import PROVIDER_MAP, normalize_provider_priority, validate_ollama_base_url
+from src.ai.slang import SLANG_BOOK, normalize_slang, slang_problem
 from src.ai.strategist import RaceStrategist
 from src.audio.alerts import (
     ENGINEER_STYLE_LABELS,
@@ -324,6 +325,10 @@ def _check_settings_patch(patch: Any) -> None:
     style = patch.get("audio", {}).get("engineer_style")
     if "engineer_style" in patch.get("audio", {}) and (not isinstance(style, str) or style not in ENGINEER_STYLE_LABELS):
         refuse("'audio.engineer_style' deve ser " + ", ".join(f"'{s}'" for s in ENGINEER_STYLE_LABELS))
+    if "engineer_slang" in patch.get("audio", {}):
+        slang_refusal = slang_problem(patch["audio"]["engineer_slang"])
+        if slang_refusal:
+            refuse(slang_refusal)
     for section, field in (("voice", "mic_device"), ("audio", "output_device")):
         if field in patch.get(section, {}) and not check_device_value(patch[section][field]):
             refuse(f"'{section}.{field}' deve ser o nome do dispositivo (texto de até {MAX_DEVICE_NAME} caracteres) ou nulo")
@@ -341,6 +346,12 @@ def _check_settings_patch(patch: Any) -> None:
         if oid in patch.get("overlays", {}) and not isinstance(patch["overlays"][oid], dict):
             refuse(f"'overlays.{oid}' deve ser um objeto")
     _check_ai_keys_patch(patch.get("ai", {}))
+
+
+def _factory_slang() -> object:
+    """ia/dicionario-de-fabrica: a lista de `settings.default.yaml`, para o `settings.yaml` sem a chave."""
+    audio = load_settings(get_resource_path("config", "settings.default.yaml")).get("audio")
+    return audio.get("engineer_slang") if isinstance(audio, dict) else None
 
 
 def first_run_wizard_seen(ui_cfg: Any) -> bool:
@@ -400,6 +411,10 @@ class RaceEngineerApp:
         # Estilo do engenheiro: frases fixas, prompt da IA e voz Gemini leem de PHRASE_BOOK.
         PHRASE_BOOK.style = normalize_style(audio_cfg.get("engineer_style"))
         PHRASE_BOOK.driver_name = ""  # sem nome ate a telemetria trazer o do piloto: vale "piloto"
+        # Dicionario de girias: o prompt da IA le de SLANG_BOOK a cada pedido.
+        SLANG_BOOK.entries = normalize_slang(
+            audio_cfg["engineer_slang"] if "engineer_slang" in audio_cfg else _factory_slang()
+        )
 
         self.capture_hz = float(tel_cfg.get("capture_hz", 60))
         self.rules_hz = float(tel_cfg.get("rules_hz", 2))
@@ -1480,6 +1495,7 @@ class RaceEngineerApp:
                 "edge_rate": self.tts.rate if isinstance(self.tts, EdgeTTSClient) else str(audio_raw.get("edge_rate") or "+40%"),
                 "output_device": self.audio.output_device,
                 "engineer_style": PHRASE_BOOK.style,
+                "engineer_slang": SLANG_BOOK.public(),
             },
             "alerts": {
                 "rules": dict(self.rules.config.enabled_rules),
@@ -1554,6 +1570,9 @@ class RaceEngineerApp:
             if "engineer_style" in audio_patch:
                 PHRASE_BOOK.style = str(audio_patch["engineer_style"])
                 self.settings.setdefault("audio", {})["engineer_style"] = PHRASE_BOOK.style
+            if "engineer_slang" in audio_patch:
+                SLANG_BOOK.entries = normalize_slang(audio_patch["engineer_slang"])
+                self.settings.setdefault("audio", {})["engineer_slang"] = SLANG_BOOK.public()
             if "radio_filter" in audio_patch:
                 self.audio.radio_filter = bool(audio_patch["radio_filter"])
                 self.settings.setdefault("audio", {})["radio_filter"] = self.audio.radio_filter

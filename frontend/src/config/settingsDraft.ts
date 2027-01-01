@@ -45,6 +45,46 @@ export const ENGINEER_STYLES = [
 ] as const;
 export const DEFAULT_ENGINEER_STYLE = 'parceiro';
 
+// --- Gírias do engenheiro (`audio.engineer_slang`)
+
+/** Limites do dicionário; os mesmos de `src/ai/slang.py`, conferidos por teste. */
+export const SLANG_LIMITS = { entries: 40, text: 40, when: 80 } as const;
+
+/** Estilo a partir do qual a expressão vale (`SLANG_STYLES` no Python); o "Sério" não usa nenhuma. */
+export const SLANG_STYLES = [
+  { value: 'parceiro', label: 'Parceiro e Resenha' },
+  { value: 'resenha', label: 'Só no Resenha' },
+] as const;
+
+export interface SlangItem {
+  text: string;
+  when: string;
+  style: string;
+  enabled: boolean;
+}
+
+/** A lista que o app mandou, ou vazia se o campo não veio. */
+export const slangOf = (value: unknown): SlangItem[] => (Array.isArray(value) ? (value as SlangItem[]) : []);
+
+/** O texto como o app o guarda: sem espaço nas pontas nem espaço repetido no meio. */
+export const slangClean = (text: string): string => text.trim().split(/\s+/).join(' ');
+
+/** Por que a linha de adicionar ainda não pode entrar na lista; vazio quando pode. */
+export function slangAddProblem(items: SlangItem[], text: string, when: string): string {
+  if (items.length >= SLANG_LIMITS.entries) return `O dicionário já tem ${SLANG_LIMITS.entries} expressões.`;
+  const wanted = slangClean(text).toLowerCase();
+  if (!wanted || !slangClean(when)) return 'Preencha a expressão e quando usar.';
+  if (text.includes('|') || when.includes('|')) return 'A barra vertical (|) não pode ser usada.';
+  if (items.some((item) => slangClean(item.text).toLowerCase() === wanted)) return 'Essa expressão já está na lista.';
+  return '';
+}
+
+/** A lista com a expressão nova no fim, ligada; a mesma lista se ela ainda não pode entrar. */
+export function withNewSlang(items: SlangItem[], text: string, when: string, style: string): SlangItem[] {
+  if (slangAddProblem(items, text, when)) return items;
+  return [...items, { text: slangClean(text), when: slangClean(when), style, enabled: true }];
+}
+
 export const DEFAULT_AI_PRIORITY = ['groq', 'gemini', 'openrouter', 'xai', 'openai', 'ollama'];
 
 /** Campo em que se digita: grava ao sair dele ou no Enter, nunca a cada tecla. */

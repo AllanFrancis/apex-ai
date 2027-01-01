@@ -48,6 +48,103 @@ audio:
   volume: 100
   radio_filter: true
   engineer_style: parceiro
+  engineer_slang:
+  - text: "Tá voando!"
+    when: "última volta no recorde ou perto dele"
+    style: parceiro
+    enabled: true
+  - text: "Voltaça!"
+    when: "melhor volta pessoal batida"
+    style: parceiro
+    enabled: true
+  - text: "Tá no trilho!"
+    when: "última volta perto do recorde e sem incidente novo"
+    style: parceiro
+    enabled: true
+  - text: "Mega lap!"
+    when: "recorde pessoal batido"
+    style: parceiro
+    enabled: true
+  - text: "Senta a bota!"
+    when: "pista livre à frente"
+    style: parceiro
+    enabled: true
+  - text: "Push, push!"
+    when: "rival ao alcance e fim de corrida perto"
+    style: parceiro
+    enabled: true
+  - text: "Vai pra cima!"
+    when: "rival da frente a menos de 1 segundo"
+    style: parceiro
+    enabled: true
+  - text: "Send it!"
+    when: "rival da frente a menos de 1 segundo"
+    style: resenha
+    enabled: true
+  - text: "Pau na máquina!"
+    when: "precisa tirar diferença para o carro da frente"
+    style: resenha
+    enabled: true
+  - text: "Ele tá na pressão!"
+    when: "você colado no rival da frente"
+    style: parceiro
+    enabled: true
+  - text: "Traz pra casa!"
+    when: "últimas voltas, posição boa e folga atrás"
+    style: parceiro
+    enabled: true
+  - text: "Segura a sua linha!"
+    when: "rival de trás a menos de 1 segundo"
+    style: parceiro
+    enabled: true
+  - text: "Faz ele trabalhar!"
+    when: "rival de trás colado tentando passar"
+    style: parceiro
+    enabled: true
+  - text: "Segura a onda."
+    when: "piloto forçando demais ou incidentes subindo"
+    style: parceiro
+    enabled: true
+  - text: "Carro limpo agora."
+    when: "perto do limite de incidentes"
+    style: parceiro
+    enabled: true
+  - text: "Sem pânico."
+    when: "logo depois de erro ou rodada"
+    style: parceiro
+    enabled: true
+  - text: "Reseta e vai!"
+    when: "depois de erro, com corrida pela frente"
+    style: parceiro
+    enabled: true
+  - text: "Faz parte da corrida."
+    when: "incidente sem culpa do piloto"
+    style: parceiro
+    enabled: true
+  - text: "Limita o prejuízo."
+    when: "dano ou corrida comprometida"
+    style: parceiro
+    enabled: true
+  - text: "Dá pra recuperar."
+    when: "só quando gap e voltas restantes mostram que dá"
+    style: parceiro
+    enabled: true
+  - text: "P1!"
+    when: "posição 1 na classe"
+    style: parceiro
+    enabled: true
+  - text: "Que pilotagem!"
+    when: "corrida encerrada com posições ganhas"
+    style: parceiro
+    enabled: true
+  - text: "É assim que se faz!"
+    when: "estratégia ou parada que deu certo"
+    style: parceiro
+    enabled: true
+  - text: "Let's go!"
+    when: "vitória ou pódio"
+    style: resenha
+    enabled: true
   cache_dir: cache/audio
   tts_provider: piper
   piper_voice: pt_BR-faber-medium

@@ -235,7 +235,9 @@ _DEFAULT_FIELDS: dict[str, tuple[str, ...]] = {
         "enabled", "mode", "stt_provider", "groq_whisper_auto", "wake_words", "mic_device",
         "energy_threshold", "silence_timeout_sec",
     ),
-    "audio": ("volume", "engineer_style", "radio_filter", "output_device", "piper_speed", "edge_rate"),
+    "audio": (
+        "volume", "engineer_style", "engineer_slang", "radio_filter", "output_device", "piper_speed", "edge_rate",
+    ),
     "alerts": ("rules", "chatter"),
     "auto_fuel": ("enabled", "safety_margin_laps", "trigger_mode"),
     "companion": ("enabled", "port", "allow_controls"),

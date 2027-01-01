@@ -96,7 +96,9 @@ export const SECTION_DEFAULT_FIELDS = {
       'silence_timeout_sec',
     ],
   },
-  voz: { audio: ['volume', 'engineer_style', 'radio_filter', 'output_device', 'piper_speed', 'edge_rate'] },
+  voz: {
+    audio: ['volume', 'engineer_style', 'engineer_slang', 'radio_filter', 'output_device', 'piper_speed', 'edge_rate'],
+  },
   alertas: { alerts: ['rules', 'chatter'] },
   box: { auto_fuel: ['enabled', 'safety_margin_laps', 'trigger_mode'] },
   celular: { companion: ['enabled', 'port', 'allow_controls'] },

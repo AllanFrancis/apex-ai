@@ -1,0 +1,9 @@
+# Journal
+
+O que aconteceu nesta SPEC e por quê, na ordem. Só cresce. O que vale hoje está no main.md e nas áreas.
+
+- 2027-01-01 16:20 · **aviso automático** — Background command "Sobe a interface em segundo plano com configuração temporária" failed with exit code 127
+- 2027-01-01 16:21 · **modelo** — Validação: lista inválida é recusada inteira antes de aplicar qualquer coisa, com o motivo no cabeçalho da tela. Três pontos que decidi sem você e que aparecem no fechamento como suposição: Limites: 40 expressões, 40 caracteres na expressão e 80 no "quando usar".
+- 2027-01-01 16:26 · **aviso automático** — Revisão da SPEC-20270101-1605 (personalidade do engenheiro e dicionário de gírias): não encontrei defeito que bloqueie ou importe. Conferir, nesta ordem: pedido × contrato × código; cada regra nos limites; regras antigas quebradas ou reimplementadas; o que se paga caro depois. Confirmar o que bloqueia ou importa lendo o código ou com um caso curto fora do repositório, registrar pelo próprio `review` e responder com a mesma lista. A recusa acontece antes de aplicar qualquer parte do pedido, e quebra de linha (inclusive U+2028 e NEL) nunca chega ao prompt. Se o limite do modelo padrão do Groq for baixo, isto sobe para "importa".
+- 2027-01-01 16:27 · **modelo** — A revisão não achou defeito que bloqueie; corrigi quatro das seis observações menores dela e os testes da área passam de novo.
+- 2027-01-01 16:27 · **decisão** — da revisão, corrigidos exemplos sem frase de efeito, proibição de palavrão de volta à lista de tratamento, caractere invisível e separador de linha Unicode recusados, linha de adicionar com a mesma limpeza do app e número visível por linha; ficam como estão o tamanho do prompt (+42% no parceiro de fábrica) e a linha de adicionar que se perde ao trocar de aba

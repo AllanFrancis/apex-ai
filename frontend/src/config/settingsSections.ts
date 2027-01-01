@@ -18,6 +18,10 @@ export const SETTINGS_TABS = [
 export type SettingsTabId = (typeof SETTINGS_TABS)[number]['id'];
 export const FIRST_SETTINGS_TAB: SettingsTabId = SETTINGS_TABS[0].id;
 
+/** interface/leitor-de-tela-voz-e-chaves: os ids que ligam cada aba ao painel dela. */
+export const SETTINGS_PANEL_ID = 'settings-tabpanel';
+export const settingsTabDomId = (id: SettingsTabId): string => `settings-tab-${id}`;
+
 // --- Velocidade da fala (interface/velocidade-num-controle-so)
 
 export const SPEED_MIN = 0.8;

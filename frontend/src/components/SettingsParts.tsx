@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronDown, RotateCcw } from 'lucide-react';
-import { SETTINGS_TABS, type SettingsTabId } from '../config/settingsSections';
+import { SETTINGS_PANEL_ID, SETTINGS_TABS, settingsTabDomId, type SettingsTabId } from '../config/settingsSections';
+import { tabKeyTarget } from '../config/uiGuards';
 
 /** Prazo para o segundo clique que confirma o "Restaurar padrão". */
 export const RESTORE_CONFIRM_MS = 4000;
@@ -11,14 +12,25 @@ export const SettingsTabs: React.FC<{ active: SettingsTabId; onChange: (tab: Set
   onChange,
 }) => (
   <div role="tablist" aria-label="Assuntos das configurações" className="flex flex-wrap gap-1 p-1 rounded-xl panel-inset">
-    {SETTINGS_TABS.map((tab) => (
+    {SETTINGS_TABS.map((tab, index) => (
       <button
         key={tab.id}
         type="button"
         role="tab"
+        id={settingsTabDomId(tab.id)}
         aria-selected={active === tab.id}
+        aria-controls={SETTINGS_PANEL_ID}
+        // interface/leitor-de-tela-voz-e-chaves: só a aba ativa entra na ordem do Tab; as setas trocam de aba
+        tabIndex={active === tab.id ? 0 : -1}
+        onKeyDown={(e) => {
+          const target = tabKeyTarget(index, e.key, SETTINGS_TABS.length);
+          if (target === null) return;
+          e.preventDefault();
+          onChange(SETTINGS_TABS[target].id);
+          document.getElementById(settingsTabDomId(SETTINGS_TABS[target].id))?.focus();
+        }}
         onClick={() => onChange(tab.id)}
-        className="h-8 px-3 rounded-lg text-[11.5px] font-semibold transition"
+        className="h-8 px-3 rounded-lg text-[0.71875rem] font-semibold transition"
         style={
           active === tab.id
             ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
@@ -73,7 +85,7 @@ export const RestoreDefaultsButton: React.FC<{
           ? 'Esta seção já está no padrão de fábrica.'
           : `Volta esta seção aos valores de fábrica.${keeps ? ` ${keeps}` : ''}`
       }
-      className="h-7 px-2.5 rounded-md chip-btn text-[10.5px] font-semibold flex items-center gap-1 shrink-0 disabled:opacity-40"
+      className="h-7 px-2.5 rounded-md chip-btn text-min font-semibold flex items-center gap-1 shrink-0"
       style={confirming ? { color: 'var(--accent-warn)', borderColor: 'var(--accent-warn-border)' } : undefined}
     >
       <RotateCcw className="w-3 h-3" />
@@ -88,7 +100,7 @@ export const Advanced: React.FC<{ children: React.ReactNode; title?: string; cla
   title = 'Avançado',
   className = '',
 }) => (
-  <details data-advanced className={`panel-inset px-3 py-2 text-[11.5px] group ${className}`}>
+  <details data-advanced className={`panel-inset px-3 py-2 text-[0.71875rem] group ${className}`}>
     <summary className="cursor-pointer select-none list-none flex items-center gap-1.5 font-semibold text-app-muted">
       <ChevronDown className="w-3.5 h-3.5 transition-transform group-open:rotate-180" />
       {title}

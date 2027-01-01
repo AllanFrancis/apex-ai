@@ -29,7 +29,7 @@ export const ReleaseVideoModal: React.FC<{
             <div className="space-y-1 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span
-                  className="px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wider border inline-flex items-center gap-1"
+                  className="px-2.5 py-0.5 rounded-full text-min font-bold tracking-wider border inline-flex items-center gap-1"
                   style={{
                     background: 'var(--accent-sky-soft)',
                     borderColor: 'var(--accent-sky-border)',
@@ -41,7 +41,7 @@ export const ReleaseVideoModal: React.FC<{
                 </span>
                 <button
                   onClick={() => onOpenUrl(ytUrl)}
-                  className="text-[11px] font-semibold hover:underline truncate max-w-[280px]"
+                  className="text-[0.6875rem] font-semibold hover:underline truncate max-w-[280px]"
                   style={{ color: 'var(--accent-sky)' }}
                   title={ytUrl}
                 >
@@ -50,11 +50,11 @@ export const ReleaseVideoModal: React.FC<{
               </div>
               <h3
                 id="release-video-title"
-                className="text-[17px] sm:text-[19px] font-bold text-app-primary leading-snug"
+                className="text-[1.0625rem] sm:text-[1.1875rem] font-bold text-app-primary leading-snug"
               >
                 {RELEASE_VIDEO.title}
               </h3>
-              <p className="text-[12px] text-app-muted">{RELEASE_VIDEO.subtitle}</p>
+              <p className="text-[0.75rem] text-app-muted">{RELEASE_VIDEO.subtitle}</p>
             </div>
             <button
               onClick={onWatched}
@@ -92,7 +92,7 @@ export const ReleaseVideoModal: React.FC<{
                   </span>
                 </div>
                 <div className="absolute bottom-3 inset-x-0 flex justify-center px-3">
-                  <span className="px-3 py-1 rounded-full bg-black/75 border border-white/15 text-[11.5px] font-semibold text-white backdrop-blur-sm">
+                  <span className="px-3 py-1 rounded-full bg-black/75 border border-white/15 text-[0.71875rem] font-semibold text-white backdrop-blur-sm">
                     Abrir vídeo de apresentação no canal @PerviousEight47
                   </span>
                 </div>
@@ -100,19 +100,19 @@ export const ReleaseVideoModal: React.FC<{
             )}
           </div>
 
-          <p className="text-[12px] text-app-secondary leading-relaxed">{RELEASE_VIDEO.description}</p>
+          <p className="text-[0.75rem] text-app-secondary leading-relaxed">{RELEASE_VIDEO.description}</p>
 
           <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
             <button
               onClick={() => onOpenUrl(ytUrl)}
-              className="flex-1 min-w-[200px] h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold text-[12.5px] flex items-center justify-center gap-2 transition active:scale-[0.99]"
+              className="flex-1 min-w-[200px] h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold text-[0.78125rem] flex items-center justify-center gap-2 transition active:scale-[0.99]"
             >
               <ExternalLink className="w-4 h-4" />
               Assistir no YouTube
             </button>
             <button
               onClick={onWatched}
-              className="h-10 px-5 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-semibold text-[12.5px] flex items-center justify-center gap-1.5 transition active:scale-[0.99]"
+              className="h-10 px-5 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-semibold text-[0.78125rem] flex items-center justify-center gap-1.5 transition active:scale-[0.99]"
             >
               <Check className="w-4 h-4" />
               Já assisti

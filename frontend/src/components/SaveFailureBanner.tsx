@@ -17,7 +17,7 @@ export const SaveFailureBanner: React.FC<{
   return (
     <div
       role="alert"
-      className={`fixed ${second ? 'top-16' : 'top-3'} left-1/2 -translate-x-1/2 z-[60] max-w-[92vw] px-3.5 py-2 rounded-xl border flex flex-wrap items-center gap-2.5 text-[12px] font-medium shadow-lg`}
+      className={`fixed ${second ? 'top-16' : 'top-3'} left-1/2 -translate-x-1/2 z-[60] max-w-[92vw] px-3.5 py-2 rounded-xl border flex flex-wrap items-center gap-2.5 text-[0.75rem] font-medium shadow-lg`}
       style={{
         background: 'var(--bg-sticky)',
         borderColor: 'var(--accent-bad-border)',
@@ -30,7 +30,7 @@ export const SaveFailureBanner: React.FC<{
       </span>
       <button
         onClick={onRetry}
-        className="h-7 px-2.5 rounded-lg action-tile text-[11.5px] font-semibold text-app-primary flex items-center gap-1"
+        className="h-7 px-2.5 rounded-lg action-tile text-[0.71875rem] font-semibold text-app-primary flex items-center gap-1"
       >
         <RefreshCw className="w-3 h-3" /> Tentar de novo
       </button>

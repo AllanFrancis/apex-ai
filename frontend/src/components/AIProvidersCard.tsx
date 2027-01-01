@@ -251,7 +251,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
       type="button"
       onClick={onClick}
       disabled={testingId !== null || disabled}
-      className="h-9 px-2.5 rounded-lg chip-btn text-[11.5px] font-medium flex items-center gap-1 disabled:opacity-50 shrink-0"
+      className="h-9 px-2.5 rounded-lg chip-btn text-[0.71875rem] font-medium flex items-center gap-1 shrink-0"
     >
       {testingId === rowId ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Activity className="w-3.5 h-3.5" />}
       {testingId === rowId ? 'Testando...' : 'Testar'}
@@ -263,7 +263,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
     if (!tr) return null;
     return (
       <div
-        className="text-[11px] font-medium flex items-center gap-1 break-words min-w-0"
+        className="text-[0.6875rem] font-medium flex items-center gap-1 break-words min-w-0"
         style={{ color: tr.ok ? 'var(--accent-good)' : 'var(--accent-bad)' }}
       >
         {tr.ok ? (
@@ -288,13 +288,13 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
   return (
     <section className="panel-card p-4 space-y-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
+        <div className="flex items-center gap-2 text-[0.8125rem] font-semibold text-app-primary">
           <KeyRound className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-sky)' }} />
           Inteligência artificial: quem responde às suas perguntas
         </div>
         {headerExtra}
         <span
-          className="px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold border whitespace-nowrap"
+          className="px-2.5 py-0.5 rounded-full text-min font-semibold border whitespace-nowrap"
           style={
             configuredCount > 0
               ? {
@@ -315,7 +315,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
         </span>
       </div>
 
-      <p className="text-[11.5px] text-app-muted leading-relaxed">
+      <p className="text-[0.71875rem] text-app-muted leading-relaxed">
         Cadastre uma ou mais chaves por serviço (guardadas só neste PC) e defina a ordem de prioridade com as setas. Se um serviço falhar ou atingir o limite, o próximo da lista responde; quem atingiu o limite volta sozinho depois de uma espera. Para usar <strong>100% grátis</strong>, priorize <strong>Groq</strong> (funciona em US$ 0 e é o mais rápido), <strong>Google Gemini</strong> e <strong>OpenRouter</strong> (usando <code>openrouter/free</code> ou modelos <code>:free</code>) — <strong>xAI Grok</strong> e <strong>OpenAI</strong> são pagos e exigem créditos pré-pagos.
       </p>
 
@@ -363,7 +363,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
               <div className="px-3 py-2.5 flex flex-wrap items-center gap-2 min-w-0">
                 <div className="flex items-center gap-1 shrink-0">
                   <span
-                    className="w-7 text-center text-[11px] font-bold tabular rounded-md py-0.5 border border-app"
+                    className="w-7 text-center text-[0.6875rem] font-bold tabular rounded-md py-0.5 border border-app"
                     style={{ color: idx === 0 && isEnabled ? 'var(--accent-sky)' : 'var(--text-muted)' }}
                   >
                     #{idx + 1}
@@ -374,7 +374,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                     disabled={idx === 0}
                     aria-label={`Subir prioridade de ${p.name}`}
                     title="Subir prioridade"
-                    className="w-7 h-7 rounded-md action-tile flex items-center justify-center disabled:opacity-35"
+                    className="w-7 h-7 rounded-md action-tile flex items-center justify-center"
                   >
                     <ChevronUp className="w-3.5 h-3.5" />
                   </button>
@@ -384,13 +384,13 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                     disabled={idx === ordered.length - 1}
                     aria-label={`Descer prioridade de ${p.name}`}
                     title="Descer prioridade"
-                    className="w-7 h-7 rounded-md action-tile flex items-center justify-center disabled:opacity-35"
+                    className="w-7 h-7 rounded-md action-tile flex items-center justify-center"
                   >
                     <ChevronDown className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
-                <label className="inline-flex items-center gap-1.5 text-[11.5px] text-app-secondary cursor-pointer shrink-0 ml-1">
+                <label className="inline-flex items-center gap-1.5 text-[0.71875rem] text-app-secondary cursor-pointer shrink-0 ml-1">
                   <input
                     type="checkbox"
                     checked={isEnabled}
@@ -406,28 +406,28 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                   className="flex-1 min-w-[140px] flex flex-wrap items-center justify-between gap-2 text-left py-0.5"
                 >
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    <span className="text-[12.5px] font-semibold text-app-primary truncate">{p.name}</span>
+                    <span className="text-[0.78125rem] font-semibold text-app-primary truncate">{p.name}</span>
                     <span
-                      className="px-2 py-0.5 rounded-md text-[10px] font-semibold border whitespace-nowrap"
+                      className="px-2 py-0.5 rounded-md text-min font-semibold border whitespace-nowrap"
                       style={getBillingBadgeStyle(p.billing_tier)}
                     >
                       {p.badge}
                     </span>
                     {keptKeys.length > 0 && (
-                      <span className="text-[10.5px] font-mono text-app-muted hidden md:inline">
+                      <span className="text-min font-mono text-app-muted hidden md:inline">
                         {keptKeys[0].masked}
                         {keptKeys.length > 1 ? ` +${keptKeys.length - 1}` : ''}
                       </span>
                     )}
                     {pendingClear && (
-                      <span className="text-[10.5px] font-semibold" style={{ color: 'var(--accent-warn)' }}>
+                      <span className="text-min font-semibold" style={{ color: 'var(--accent-warn)' }}>
                         Remoção pendente
                       </span>
                     )}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span
-                      className="px-2 py-0.5 rounded-full text-[10px] font-semibold border whitespace-nowrap"
+                      className="px-2 py-0.5 rounded-full text-min font-semibold border whitespace-nowrap"
                       style={pill.style}
                     >
                       {statusLabel}
@@ -446,7 +446,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                   {p.billing_note && (
                     p.billing_tier === 'paid' ? (
                       <div
-                        className="px-2.5 py-2 rounded-lg border text-[11px] flex items-start gap-2 leading-relaxed"
+                        className="px-2.5 py-2 rounded-lg border text-[0.6875rem] flex items-start gap-2 leading-relaxed"
                         style={{
                           background: 'var(--accent-warn-soft)',
                           borderColor: 'var(--accent-warn-border)',
@@ -459,14 +459,14 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                         </span>
                       </div>
                     ) : (
-                      <div className="panel-inset px-2.5 py-1.5 rounded-lg border border-app text-[11px] text-app-secondary leading-relaxed">
+                      <div className="panel-inset px-2.5 py-1.5 rounded-lg border border-app text-[0.6875rem] text-app-secondary leading-relaxed">
                         {p.billing_note}
                       </div>
                     )
                   )}
                   {p.error && (effStatus === 'error' || effStatus === 'cooldown') && (
                     <div
-                      className="px-2.5 py-1.5 rounded-lg border text-[11px] flex items-center gap-1.5"
+                      className="px-2.5 py-1.5 rounded-lg border text-[0.6875rem] flex items-center gap-1.5"
                       style={{
                         background:
                           effStatus === 'error' ? 'var(--accent-bad-soft)' : 'var(--accent-warn-soft)',
@@ -480,9 +480,9 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[12px]">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[0.75rem]">
                     <label className="flex flex-col gap-1">
-                      <span className="text-[10.5px] text-app-muted">Modelo</span>
+                      <span className="text-min text-app-muted">Modelo</span>
                       <select
                         value={showCustomModel ? '__custom__' : curModel}
                         onChange={(e) => {
@@ -494,7 +494,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                             onChangeModel(p.id, e.target.value);
                           }
                         }}
-                        className="input-field w-full h-9 px-2.5 rounded-lg text-[12px]"
+                        className="input-field w-full h-9 px-2.5 rounded-lg text-[0.75rem]"
                       >
                         {p.suggested_models.map((m) => (
                           <option key={m} value={m}>
@@ -507,7 +507,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
 
                     {showCustomModel ? (
                       <label className="flex flex-col gap-1">
-                        <span className="text-[10.5px] text-app-muted">ID do modelo personalizado</span>
+                        <span className="text-min text-app-muted">ID do modelo personalizado</span>
                         <input
                           type="text"
                           value={curModel}
@@ -516,12 +516,12 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                             onChangeModel(p.id, e.target.value);
                           }}
                           placeholder="ex.: nvidia/nemotron-3.5-lightning:free"
-                          className="input-field w-full h-9 px-2.5 rounded-lg text-[12px]"
+                          className="input-field w-full h-9 px-2.5 rounded-lg text-[0.75rem]"
                         />
                       </label>
                     ) : p.id === 'ollama' ? (
                       <label className="flex flex-col gap-1">
-                        <span className="text-[10.5px] text-app-muted">Endereço do Ollama neste PC</span>
+                        <span className="text-min text-app-muted">Endereço do Ollama neste PC</span>
                         <input
                           type="text"
                           value={baseUrlDrafts[p.id] ?? p.base_url}
@@ -530,12 +530,12 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                             onChangeBaseUrl(p.id, e.target.value);
                           }}
                           placeholder="http://127.0.0.1:11434/v1"
-                          className="input-field w-full h-9 px-2.5 rounded-lg text-[12px]"
+                          className="input-field w-full h-9 px-2.5 rounded-lg text-[0.75rem]"
                         />
                       </label>
                     ) : (
                       <Advanced className="self-end">
-                        <span className="text-[11px] text-app-muted">
+                        <span className="text-[0.6875rem] text-app-muted">
                           Variável no <code>.env</code>: <code>{p.env_var}</code> (extras: <code>_2</code>, <code>_3</code>...)
                         </span>
                       </Advanced>
@@ -543,14 +543,14 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                   </div>
 
                   {p.id === 'ollama' && showCustomModel && (
-                    <label className="flex flex-col gap-1 text-[12px]">
-                      <span className="text-[10.5px] text-app-muted">Endereço do Ollama neste PC</span>
+                    <label className="flex flex-col gap-1 text-[0.75rem]">
+                      <span className="text-min text-app-muted">Endereço do Ollama neste PC</span>
                       <input
                         type="text"
                         value={baseUrlDrafts[p.id] ?? p.base_url}
                         onChange={(e) => onChangeBaseUrl(p.id, e.target.value)}
                         placeholder="http://127.0.0.1:11434/v1"
-                        className="input-field w-full h-9 px-2.5 rounded-lg text-[12px]"
+                        className="input-field w-full h-9 px-2.5 rounded-lg text-[0.75rem]"
                       />
                     </label>
                   )}
@@ -570,19 +570,19 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                         return (
                           <div key={k.id} className="panel-inset rounded-lg border border-app px-2.5 py-2 space-y-1.5">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-[11px] font-semibold text-app-secondary shrink-0">Chave {i + 1}</span>
+                              <span className="text-[0.6875rem] font-semibold text-app-secondary shrink-0">Chave {i + 1}</span>
                               <span
-                                className={`text-[11px] font-mono text-app-muted ${removed ? 'line-through' : ''}`}
+                                className={`text-[0.6875rem] font-mono text-app-muted ${removed ? 'line-through' : ''}`}
                               >
                                 {k.masked}
                               </span>
                               {removed ? (
-                                <span className="text-[10.5px] font-semibold" style={{ color: 'var(--accent-warn)' }}>
+                                <span className="text-min font-semibold" style={{ color: 'var(--accent-warn)' }}>
                                   Removendo...
                                 </span>
                               ) : (
                                 <span
-                                  className="px-2 py-0.5 rounded-full text-[10px] font-semibold border whitespace-nowrap"
+                                  className="px-2 py-0.5 rounded-full text-min font-semibold border whitespace-nowrap"
                                   style={keyPill.style}
                                   title={k.error ?? undefined}
                                 >
@@ -595,7 +595,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                                   type="button"
                                   onClick={() => onToggleRemoveKey(p.id, k.id)}
                                   aria-label={`${removed ? 'Manter' : 'Remover'} chave ${i + 1} de ${p.name}`}
-                                  className="h-9 px-2.5 rounded-lg action-tile text-[11.5px] font-medium flex items-center gap-1"
+                                  className="h-9 px-2.5 rounded-lg action-tile text-[0.71875rem] font-medium flex items-center gap-1"
                                 >
                                   {removed ? <RotateCcw className="w-3.5 h-3.5" /> : <Trash2 className="w-3.5 h-3.5" />}
                                   {removed ? 'Desfazer' : 'Remover'}
@@ -603,7 +603,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                               </div>
                             </div>
                             {!removed && k.models.length > 1 && (
-                              <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10.5px] text-app-muted">
+                              <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-min text-app-muted">
                                 {k.models.map((m) => (
                                   <span
                                     key={m.model}
@@ -638,12 +638,12 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                                 placeholder={p.placeholder || `Cole sua chave ${p.name}`}
                                 aria-label={`Nova chave ${savedKeys.length + i + 1} de ${p.name}`}
                                 autoComplete="off"
-                                className="input-field flex-1 min-w-[180px] h-9 px-3 rounded-lg text-[12px]"
+                                className="input-field flex-1 min-w-[180px] h-9 px-3 rounded-lg text-[0.75rem]"
                               />
                               <button
                                 type="button"
                                 onClick={() => setShowKeyIds((prev) => ({ ...prev, [p.id]: !prev[p.id] }))}
-                                className="h-9 px-2.5 rounded-lg action-tile text-[11.5px] flex items-center gap-1"
+                                className="h-9 px-2.5 rounded-lg action-tile text-[0.71875rem] flex items-center gap-1"
                                 title="Mostrar / ocultar"
                               >
                                 {showKeyIds[p.id] ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -651,7 +651,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                               <button
                                 type="button"
                                 onClick={() => pasteKey(rowId, (txt) => setDraft(i, txt))}
-                                className="h-9 px-2.5 rounded-lg action-tile text-[11.5px] font-medium flex items-center gap-1"
+                                className="h-9 px-2.5 rounded-lg action-tile text-[0.71875rem] font-medium flex items-center gap-1"
                               >
                                 <ClipboardPaste className="w-3.5 h-3.5" /> Colar
                               </button>
@@ -664,13 +664,13 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                                 }}
                                 disabled={savedKeys.length === 0 && draftKeys.length === 1 && !value}
                                 aria-label={`Descartar nova chave ${savedKeys.length + i + 1} de ${p.name}`}
-                                className="h-9 px-2.5 rounded-lg action-tile disabled:opacity-40 text-[11.5px] font-medium flex items-center gap-1"
+                                className="h-9 px-2.5 rounded-lg action-tile text-[0.71875rem] font-medium flex items-center gap-1"
                               >
                                 <Trash2 className="w-3.5 h-3.5" /> Remover
                               </button>
                             </div>
                             {pasteErrors[rowId] && (
-                              <div role="alert" className="text-[11px] font-medium" style={{ color: 'var(--accent-bad)' }}>
+                              <div role="alert" className="text-[0.6875rem] font-medium" style={{ color: 'var(--accent-bad)' }}>
                                 {pasteErrors[rowId]}
                               </div>
                             )}
@@ -682,12 +682,12 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                       <button
                         type="button"
                         onClick={() => onChangeNewKeys(p.id, [...draftKeys, ''])}
-                        className="h-8 px-3 rounded-lg chip-btn text-[11px] font-semibold flex items-center gap-1.5"
+                        className="h-8 px-3 rounded-lg chip-btn text-[0.6875rem] font-semibold flex items-center gap-1.5"
                       >
                         <Plus className="w-3.5 h-3.5" /> Adicionar chave
                       </button>
 
-                      <p className="text-[10.5px] text-app-muted leading-relaxed">
+                      <p className="text-min text-app-muted leading-relaxed">
                         {p.rotates_models &&
                           'Ao atingir o limite de um modelo, o app usa os outros modelos da mesma chave antes de passar para a próxima. '}
                         {p.shared_rate_limit
@@ -711,7 +711,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenUrl(p.console_url)}
-                      className="text-[11px] font-semibold flex items-center gap-1 hover:underline shrink-0"
+                      className="text-[0.6875rem] font-semibold flex items-center gap-1 hover:underline shrink-0"
                       style={{ color: 'var(--accent-sky)' }}
                     >
                       <ExternalLink className="w-3 h-3" />
@@ -725,7 +725,7 @@ export const AIProvidersCard: React.FC<AIProvidersCardProps> = ({
         })}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-app-muted pt-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[0.6875rem] text-app-muted pt-1">
         <span>Chaves, modelos e prioridade são salvos sozinhos; o topo da tela mostra quando foi salvo ou recusado.</span>
         {!isDefaultOrder && (
           <button

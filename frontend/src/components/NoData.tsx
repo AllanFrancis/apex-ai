@@ -14,7 +14,7 @@ export const NoData: React.FC<{ reason: string | null | undefined; text?: string
 /** Linha visível com o motivo, para tela de toque, onde o `title` não aparece. */
 export const NoDataHint: React.FC<{ text: string | null | undefined; className?: string }> = ({ text, className = '' }) =>
   text ? (
-    <div data-no-data-hint className={`text-[0.68rem] leading-snug text-app-muted ${className}`}>
+    <div data-no-data-hint className={`text-min leading-snug text-app-muted ${className}`}>
       {text}
     </div>
   ) : null;

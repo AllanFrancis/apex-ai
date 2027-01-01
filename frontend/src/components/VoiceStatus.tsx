@@ -8,6 +8,7 @@ import {
   voicePhaseOf,
   type VoiceLike,
 } from '../config/voiceState';
+import { lastSpokenAnnouncement, type FeedRow } from '../config/radioFeed';
 
 interface FeedLike {
   kind: string;
@@ -17,7 +18,7 @@ interface FeedLike {
 /** A fase da voz com o rótulo e a cor do mapa único; é a mesma etiqueta em todas as telas. */
 export const VoicePhaseChip: React.FC<{ voice: VoiceLike | null | undefined; className?: string }> = ({
   voice,
-  className = 'px-2 py-0.5 rounded-full text-[0.68rem] font-bold border shrink-0 whitespace-nowrap',
+  className = 'px-2 py-0.5 rounded-full text-min font-bold border shrink-0 whitespace-nowrap',
 }) => (
   <span className={className} style={VOICE_TONE_STYLES[VOICE_PHASE_TONES[voicePhaseOf(voice)]]} data-voice-phase={voicePhaseOf(voice)}>
     {voicePhaseLabel(voice)}
@@ -71,5 +72,23 @@ export const VoiceStatusStrip: React.FC<{
       className="text-xs min-w-0 flex-1 truncate"
       errorClassName="text-xs min-w-0 basis-full whitespace-normal break-words leading-snug"
     />
+  </div>
+);
+
+/**
+ * interface/leitor-de-tela-voz-e-chaves: a fase da voz e a última fala, ditas pelo leitor de tela.
+ * Ficam fora da vista e em regiões separadas, para a troca de fase não repetir a fala.
+ */
+export const VoiceAnnouncer: React.FC<{
+  voice: VoiceLike | null | undefined;
+  feed: FeedRow[] | null | undefined;
+}> = ({ voice, feed }) => (
+  <div className="visually-hidden" data-voice-announcer>
+    <div role="status" aria-live="polite" aria-atomic="true">
+      {voicePhaseLabel(voice)}
+    </div>
+    <div aria-live="polite" aria-atomic="true">
+      {lastSpokenAnnouncement(feed)}
+    </div>
   </div>
 );

@@ -56,6 +56,8 @@ import {
   type RestorableSection,
   type SettingsCatalog,
   type SettingsTabId,
+  SETTINGS_PANEL_ID,
+  settingsTabDomId,
 } from '../config/settingsSections';
 import { deviceOptions, isSettingsPayload, readSaveResult, readSettingsLoad, saveWarningOf } from '../config/uiGuards';
 
@@ -486,11 +488,11 @@ export const SettingsView: React.FC<{
 
   if (!cfg && loadError) {
     return (
-      <div className="h-full flex flex-col items-center justify-center gap-2.5 text-[13px]">
+      <div className="h-full flex flex-col items-center justify-center gap-2.5 text-[0.8125rem]">
         <div style={{ color: 'var(--accent-bad)' }}>{loadError}</div>
         <button
           onClick={() => setLoadSeq((n) => n + 1)}
-          className="h-8 px-3 rounded-lg action-tile text-[11.5px] font-semibold text-app-primary"
+          className="h-8 px-3 rounded-lg action-tile text-[0.71875rem] font-semibold text-app-primary"
         >
           Tentar de novo
         </button>
@@ -500,7 +502,7 @@ export const SettingsView: React.FC<{
 
   if (!cfg) {
     return (
-      <div className="h-full flex items-center justify-center text-[13px] text-app-muted">
+      <div className="h-full flex items-center justify-center text-[0.8125rem] text-app-muted">
         Carregando configurações...
       </div>
     );
@@ -644,7 +646,7 @@ export const SettingsView: React.FC<{
 
   const inlineError = (where: string) =>
     inlineErrors[where] ? (
-      <span role="alert" className="text-[10.5px] font-medium" style={{ color: 'var(--accent-bad)' }}>
+      <span role="alert" className="text-min font-medium" style={{ color: 'var(--accent-bad)' }}>
         {inlineErrors[where]}
       </span>
     ) : null;
@@ -667,27 +669,27 @@ export const SettingsView: React.FC<{
         style={{ background: 'var(--bg-sticky)' }}
       >
         <div>
-          <h2 className="text-[17px] font-semibold text-app-primary">Configurações</h2>
-          <p className="text-[11.5px] text-app-muted">
+          <h2 className="text-[1.0625rem] font-semibold text-app-primary">Configurações</h2>
+          <p className="text-[0.71875rem] text-app-muted">
             Tudo é salvo sozinho e vale na hora, sem reiniciar. Campo de texto grava ao sair dele ou no Enter.
           </p>
         </div>
         <div className="flex items-center gap-3">
           {saveStatus === 'pending' && (
-            <span className="text-[11.5px] font-medium" style={{ color: 'var(--accent-warn)' }}>
+            <span className="text-[0.71875rem] font-medium" style={{ color: 'var(--accent-warn)' }}>
               Alterações pendentes
             </span>
           )}
-          {saveStatus === 'saving' && <span className="text-[11.5px] font-medium text-app-muted">Salvando...</span>}
+          {saveStatus === 'saving' && <span className="text-[0.71875rem] font-medium text-app-muted">Salvando...</span>}
           {savedMsg && saveStatus !== 'pending' && saveStatus !== 'saving' && (
-            <span className="text-[11.5px] font-medium flex items-center gap-1" style={{ color: 'var(--accent-good)' }}>
+            <span className="text-[0.71875rem] font-medium flex items-center gap-1" style={{ color: 'var(--accent-good)' }}>
               <CheckCircle2 className="w-3.5 h-3.5" /> {savedMsg}
             </span>
           )}
           {saveStatus === 'error' && (
             <span
               role="alert"
-              className="text-[11.5px] font-medium flex items-center gap-1"
+              className="text-[0.71875rem] font-medium flex items-center gap-1"
               style={{ color: 'var(--accent-bad)' }}
             >
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> {saveError}
@@ -696,7 +698,7 @@ export const SettingsView: React.FC<{
           {saveStatus === 'error' && changesKey && (
             <button
               onClick={retrySave}
-              className="h-8 px-3 rounded-lg action-tile text-[11.5px] font-semibold text-app-primary flex items-center gap-1.5"
+              className="h-8 px-3 rounded-lg action-tile text-[0.71875rem] font-semibold text-app-primary flex items-center gap-1.5"
             >
               <RefreshCw className="w-3.5 h-3.5" /> Tentar de novo
             </button>
@@ -705,12 +707,12 @@ export const SettingsView: React.FC<{
         <div className="w-full space-y-1.5">
           <SettingsTabs active={tab} onChange={setTab} />
           {catalogError && (
-            <div role="alert" className="flex flex-wrap items-center gap-2 text-[11px]" style={{ color: 'var(--accent-bad)' }}>
+            <div role="alert" className="flex flex-wrap items-center gap-2 text-[0.6875rem]" style={{ color: 'var(--accent-bad)' }}>
               {catalogError} Sem eles o “Restaurar padrão” fica indisponível.
               <button
                 type="button"
                 onClick={() => setCatalogSeq((n) => n + 1)}
-                className="h-6 px-2 rounded-md chip-btn text-[10.5px] font-semibold"
+                className="h-6 px-2 rounded-md chip-btn text-min font-semibold"
               >
                 Tentar de novo
               </button>
@@ -719,15 +721,17 @@ export const SettingsView: React.FC<{
         </div>
       </div>
 
+      {/* interface/leitor-de-tela-voz-e-chaves: o painel da aba; as seções de dentro mantêm o recuo que as provas leem */}
+      <div role="tabpanel" id={SETTINGS_PANEL_ID} aria-labelledby={settingsTabDomId(tab)} className="space-y-3.5">
       {/* Voz e microfone vêm primeiro: é o que o piloto acerta antes de ir para a pista */}
       {tab === 'voz' && (
         <section className="panel-card p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
+            <div className="flex items-center gap-2 text-[0.8125rem] font-semibold text-app-primary">
               <Mic className="w-4 h-4" style={{ color: 'var(--accent-good)' }} /> Microfone e Push-to-Talk
             </div>
             {restoreButton('microfone', 'O atalho Push-to-Talk gravado fica como está.')}
-            <label className="inline-flex items-center gap-2 text-[12px] text-app-secondary cursor-pointer">
+            <label className="inline-flex items-center gap-2 text-[0.75rem] text-app-secondary cursor-pointer">
               <input
                 type="checkbox"
                 checked={Boolean(cfg.voice.enabled)}
@@ -738,9 +742,9 @@ export const SettingsView: React.FC<{
             </label>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[12px]">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[0.75rem]">
             <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] text-app-muted">Como chamar o engenheiro</span>
+              <span className="text-[0.6875rem] text-app-muted">Como chamar o engenheiro</span>
               <select
                 value={cfg.voice.mode}
                 onChange={(e) => updateSection('voice', { mode: e.target.value })}
@@ -752,7 +756,7 @@ export const SettingsView: React.FC<{
               </select>
             </label>
             <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] text-app-muted">Como o app entende a sua fala</span>
+              <span className="text-[0.6875rem] text-app-muted">Como o app entende a sua fala</span>
               <select
                 value={cfg.voice.stt_provider ?? 'whisper'}
                 onChange={(e) => updateSection('voice', { stt_provider: e.target.value })}
@@ -771,10 +775,10 @@ export const SettingsView: React.FC<{
                   className="accent-emerald-500 mt-0.5 shrink-0"
                 />
                 <div className="min-w-0">
-                  <div className="text-[12px] font-medium text-app-primary leading-snug">
+                  <div className="text-[0.75rem] font-medium text-app-primary leading-snug">
                     Entender mais rápido pela internet, quando ela estiver disponível
                   </div>
-                  <div className="text-[11px] text-app-muted leading-snug mt-0.5">
+                  <div className="text-[0.6875rem] text-app-muted leading-snug mt-0.5">
                     {Boolean(cfg.voice.groq_whisper_auto ?? true)
                       ? cfg.voice.groq_key_available
                         ? 'Ligado: a sua fala é entendida em cerca de um quarto de segundo e, se a internet cair, o app continua entendendo no PC.'
@@ -785,7 +789,7 @@ export const SettingsView: React.FC<{
               </label>
             )}
             <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] text-app-muted">Nomes que chamam o engenheiro (separados por vírgula)</span>
+              <span className="text-[0.6875rem] text-app-muted">Nomes que chamam o engenheiro (separados por vírgula)</span>
               <input
                 type="text"
                 value={wakeText}
@@ -794,7 +798,7 @@ export const SettingsView: React.FC<{
               />
             </label>
             <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] text-app-muted" title="Mais alto capta voz mais baixa (e mais ruído)">
+              <span className="text-[0.6875rem] text-app-muted" title="Mais alto capta voz mais baixa (e mais ruído)">
                 Sensibilidade do microfone ({sensitivityPct(Number(cfg.voice.energy_threshold ?? DEFAULT_THRESHOLD))}%)
               </span>
               <input
@@ -810,7 +814,7 @@ export const SettingsView: React.FC<{
               />
             </label>
             <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] text-app-muted">
+              <span className="text-[0.6875rem] text-app-muted">
                 Pausa antes de enviar ({Number(cfg.voice.silence_timeout_sec ?? 1.15).toFixed(2)}s)
               </span>
               <input
@@ -824,7 +828,7 @@ export const SettingsView: React.FC<{
               />
             </label>
             <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] text-app-muted">Microfone</span>
+              <span className="text-[0.6875rem] text-app-muted">Microfone</span>
               <select
                 value={cfg.voice.mic_device ?? ''}
                 onChange={(e) => updateSection('voice', { mic_device: e.target.value === '' ? null : e.target.value })}
@@ -838,10 +842,10 @@ export const SettingsView: React.FC<{
               </select>
             </label>
             <div className="flex flex-col gap-1.5">
-              <span className="text-[11px] text-app-muted">Atalho Push-to-Talk (botão do volante ou tecla)</span>
+              <span className="text-[0.6875rem] text-app-muted">Atalho Push-to-Talk (botão do volante ou tecla)</span>
               <div className="flex gap-2">
                 <div
-                  className="flex-1 h-9 px-3 rounded-lg panel-inset flex items-center font-semibold text-[11.5px] truncate"
+                  className="flex-1 h-9 px-3 rounded-lg panel-inset flex items-center font-semibold text-[0.71875rem] truncate"
                   style={{ color: 'var(--accent-sky)' }}
                   title={cfg.voice.ptt_binding || ''}
                 >
@@ -852,7 +856,7 @@ export const SettingsView: React.FC<{
                 <button
                   onClick={capturePtt}
                   disabled={capturingPtt}
-                  className="h-9 px-3 rounded-lg action-tile text-[11.5px] font-semibold shrink-0"
+                  className="h-9 px-3 rounded-lg action-tile text-[0.71875rem] font-semibold shrink-0"
                 >
                   {capturingPtt ? 'Segure e solte...' : 'Gravar'}
                 </button>
@@ -861,14 +865,14 @@ export const SettingsView: React.FC<{
                     updateSection('voice', { ptt_binding: null });
                     setPttMsg(null);
                   }}
-                  className="h-9 px-2.5 rounded-lg action-tile text-[11px] shrink-0"
+                  className="h-9 px-2.5 rounded-lg action-tile text-[0.6875rem] shrink-0"
                 >
                   Limpar
                 </button>
               </div>
               {pttMsg && (
                 <span
-                  className="text-[10.5px] font-medium"
+                  className="text-min font-medium"
                   style={{
                     color: pttMsg.ok ? 'var(--accent-good)' : pttMsg.failed ? 'var(--accent-bad)' : 'var(--accent-warn)',
                   }}
@@ -876,7 +880,7 @@ export const SettingsView: React.FC<{
                   {pttMsg.text}
                 </span>
               )}
-              <div className="flex items-center gap-2 text-[10.5px] text-app-muted min-w-0">
+              <div className="flex items-center gap-2 text-min text-app-muted min-w-0">
                 <span className="truncate flex-1">
                   {controllers.length > 0
                     ? `Controles detectados (${controllers.length}): ${controllers.map((c) => `${c.name} [${c.backend}]`).join(', ')}`
@@ -886,7 +890,7 @@ export const SettingsView: React.FC<{
                   type="button"
                   onClick={refreshControllers}
                   disabled={refreshingCtrls}
-                  className="px-2 py-0.5 rounded-md chip-btn text-[10px] font-semibold shrink-0 flex items-center gap-1 disabled:opacity-50"
+                  className="px-2 py-0.5 rounded-md chip-btn text-min font-semibold shrink-0 flex items-center gap-1"
                 >
                   <RefreshCw className={`w-2.5 h-2.5 ${refreshingCtrls ? 'animate-spin' : ''}`} />
                   Atualizar
@@ -907,11 +911,11 @@ export const SettingsView: React.FC<{
 
           <div className="panel-inset p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="text-[11.5px] font-semibold text-app-primary">Testar microfone e voz</div>
+              <div className="text-[0.71875rem] font-semibold text-app-primary">Testar microfone e voz</div>
               <button
                 type="button"
                 onClick={() => setMicMeterOn((on) => !on)}
-                className="px-2.5 py-1 rounded-md chip-btn text-[10.5px] font-semibold"
+                className="px-2.5 py-1 rounded-md chip-btn text-min font-semibold"
               >
                 {micMeterOn ? 'Parar medidor' : 'Medir nível do microfone'}
               </button>
@@ -927,7 +931,7 @@ export const SettingsView: React.FC<{
               <VoiceTestButton />
               <SpeakSomethingTest />
             </div>
-            <div className="text-[10.5px] text-app-muted">
+            <div className="text-min text-app-muted">
               Os testes funcionam sem o simulador aberto. O “Fale algo” só mostra o que o app entendeu: não executa
               comando nem consulta a IA.
             </div>
@@ -938,14 +942,14 @@ export const SettingsView: React.FC<{
       {tab === 'voz' && (
         <section className="panel-card p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
+            <div className="flex items-center gap-2 text-[0.8125rem] font-semibold text-app-primary">
               <Volume2 className="w-4 h-4" style={{ color: 'var(--accent-sky)' }} /> Voz do engenheiro
             </div>
             {restoreButton('voz', 'A voz escolhida fica como está.')}
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-[12px]">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-[0.75rem]">
             <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] text-app-muted">Voz do Engenheiro</span>
+              <span className="text-[0.6875rem] text-app-muted">Voz do Engenheiro</span>
               <select
                 value={selectedVoiceId}
                 disabled={Boolean(selectingVoiceId)}
@@ -966,7 +970,7 @@ export const SettingsView: React.FC<{
               {inlineError('voice')}
             </label>
             <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] text-app-muted">
+              <span className="text-[0.6875rem] text-app-muted">
                 Volume do Engenheiro ({Number(cfg.audio.volume ?? 100)}%)
               </span>
               <input
@@ -980,7 +984,7 @@ export const SettingsView: React.FC<{
               />
             </label>
             <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] text-app-muted">Estilo do engenheiro</span>
+              <span className="text-[0.6875rem] text-app-muted">Estilo do engenheiro</span>
               <select
                 value={cfg.audio.engineer_style ?? DEFAULT_ENGINEER_STYLE}
                 onChange={(e) => updateSection('audio', { engineer_style: e.target.value })}
@@ -996,7 +1000,7 @@ export const SettingsView: React.FC<{
             {/* Um controle só: grava no campo do motor da voz escolhida; voz sem velocidade esconde o controle */}
             {speechSpeed !== null && (
               <label className="flex flex-col gap-1.5">
-                <span className="text-[11px] text-app-muted">Velocidade da fala ({speechSpeed.toFixed(2)}×)</span>
+                <span className="text-[0.6875rem] text-app-muted">Velocidade da fala ({speechSpeed.toFixed(2)}×)</span>
                 <input
                   type="range"
                   min={SPEED_MIN}
@@ -1009,7 +1013,7 @@ export const SettingsView: React.FC<{
               </label>
             )}
             <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] text-app-muted">Saída de áudio</span>
+              <span className="text-[0.6875rem] text-app-muted">Saída de áudio</span>
               <select
                 value={cfg.audio.output_device ?? ''}
                 onChange={(e) =>
@@ -1025,7 +1029,7 @@ export const SettingsView: React.FC<{
               </select>
             </label>
           </div>
-          <label className="inline-flex items-center gap-2 text-[12px] text-app-secondary cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-[0.75rem] text-app-secondary cursor-pointer">
             <input
               type="checkbox"
               checked={Boolean(cfg.audio.radio_filter)}
@@ -1099,12 +1103,12 @@ export const SettingsView: React.FC<{
       {tab === 'box' && (
         <section className="panel-card p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
+            <div className="flex items-center gap-2 text-[0.8125rem] font-semibold text-app-primary">
               <Fuel className="w-4 h-4" style={{ color: 'var(--accent-good)' }} /> Combustível automático no box
             </div>
             {restoreButton('box')}
           </div>
-          <label className="inline-flex items-center gap-2.5 text-[12px] font-semibold text-app-primary cursor-pointer">
+          <label className="inline-flex items-center gap-2.5 text-[0.75rem] font-semibold text-app-primary cursor-pointer">
             <input
               type="checkbox"
               checked={Boolean(cfg.auto_fuel?.enabled)}
@@ -1113,13 +1117,13 @@ export const SettingsView: React.FC<{
             />
             Calcular e pedir o combustível sozinho (Auto-Fuel)
           </label>
-          <div className="text-[11.5px] text-app-muted">
+          <div className="text-[0.71875rem] text-app-muted">
             O engenheiro calcula quanto falta para o fim da corrida, soma a margem de segurança e deixa o pedido pronto
             no box.
           </div>
-          <div className="grid grid-cols-2 gap-3 text-[12px]">
+          <div className="grid grid-cols-2 gap-3 text-[0.75rem]">
             <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] text-app-muted">Margem de segurança (voltas)</span>
+              <span className="text-[0.6875rem] text-app-muted">Margem de segurança (voltas)</span>
               <input
                 type="number"
                 min={0.0}
@@ -1131,7 +1135,7 @@ export const SettingsView: React.FC<{
               />
             </label>
             <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] text-app-muted">Quando calcular</span>
+              <span className="text-[0.6875rem] text-app-muted">Quando calcular</span>
               <select
                 value={cfg.auto_fuel?.trigger_mode ?? 'on_pit_entry'}
                 onChange={(e) => updateSection('auto_fuel', { trigger_mode: e.target.value })}
@@ -1148,13 +1152,13 @@ export const SettingsView: React.FC<{
       {tab === 'telas' && (
         <section className="panel-card p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
+            <div className="flex items-center gap-2 text-[0.8125rem] font-semibold text-app-primary">
               <Smartphone className="w-4 h-4" style={{ color: 'var(--accent-sky)' }} />
               Painel no celular, tablet ou segunda tela
             </div>
             {restoreButton('celular', 'O PIN fica como está.')}
             <span
-              className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold border"
+              className="px-2.5 py-0.5 rounded-full text-min font-semibold border"
               style={
                 compInfo?.active
                   ? {
@@ -1175,13 +1179,13 @@ export const SettingsView: React.FC<{
             </span>
           </div>
 
-          <p className="text-[11.5px] text-app-muted leading-relaxed">
+          <p className="text-[0.71875rem] text-app-muted leading-relaxed">
             Use um celular, tablet ou monitor secundário como painel de corrida (<code>/dash</code>) ou tela limpa da orbe IA (<code>/focus</code>). Desativado por padrão por privacidade — quando ativado, aceita conexões apenas na sua rede local.
           </p>
 
           <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_auto] gap-4 items-start">
             <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-4 text-[12px]">
+              <div className="flex flex-wrap items-center gap-4 text-[0.75rem]">
                 <label className="inline-flex items-center gap-2 font-semibold text-app-primary cursor-pointer">
                   <input
                     type="checkbox"
@@ -1207,7 +1211,7 @@ export const SettingsView: React.FC<{
 
               {compInfo?.error && (
                 <div
-                  className="px-3 py-2 rounded-lg border text-[11.5px] font-medium"
+                  className="px-3 py-2 rounded-lg border text-[0.71875rem] font-medium"
                   style={{
                     background: 'var(--accent-bad-soft)',
                     borderColor: 'var(--accent-bad-border)',
@@ -1220,7 +1224,7 @@ export const SettingsView: React.FC<{
 
               <div className="panel-inset p-3 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="inline-flex items-center gap-2 text-[12px] font-semibold text-app-primary cursor-pointer">
+                  <label className="inline-flex items-center gap-2 text-[0.75rem] font-semibold text-app-primary cursor-pointer">
                     <input
                       type="checkbox"
                       checked={Boolean(cfg.companion?.allow_controls ?? false)}
@@ -1233,13 +1237,13 @@ export const SettingsView: React.FC<{
 
                   {Boolean(cfg.companion?.allow_controls) && (
                     <div className="flex items-center gap-2">
-                      <span className="text-[11px] text-app-muted">PIN:</span>
+                      <span className="text-[0.6875rem] text-app-muted">PIN:</span>
                       <span className="px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-500/30 text-sm font-bold tracking-[0.25em] tabular text-app-primary">
                         {compInfo?.pin || cfg.companion?.pin || '----'}
                       </span>
                       <button
                         onClick={regeneratePin}
-                        className="h-8 px-2.5 rounded-lg action-tile text-[11px] font-semibold flex items-center gap-1"
+                        className="h-8 px-2.5 rounded-lg action-tile text-[0.6875rem] font-semibold flex items-center gap-1"
                         title="Gerar novo PIN de 4 dígitos"
                       >
                         <RefreshCw className="w-3.5 h-3.5" /> Novo PIN
@@ -1248,7 +1252,7 @@ export const SettingsView: React.FC<{
                   )}
                 </div>
                 {inlineError('pin')}
-                <div className="text-[11px] text-app-muted">
+                <div className="text-[0.6875rem] text-app-muted">
                   {Boolean(cfg.companion?.allow_controls)
                     ? 'Pelo celular não dá para mudar configurações, ver chaves nem baixar nada: só este PC faz isso.'
                     : 'Modo somente leitura ativo: celulares podem visualizar telemetria em tempo real sem enviar comandos.'}
@@ -1277,7 +1281,7 @@ export const SettingsView: React.FC<{
                   return (
                     <div
                       key={item.id}
-                      className="panel-inset px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px]"
+                      className="panel-inset px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[0.71875rem]"
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         <Icon className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-sky)' }} />
@@ -1287,14 +1291,14 @@ export const SettingsView: React.FC<{
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           onClick={() => copyUrl(item.id, displayUrl)}
-                          className="h-7 px-2 rounded-md chip-btn text-[10.5px] font-semibold flex items-center gap-1"
+                          className="h-7 px-2 rounded-md chip-btn text-min font-semibold flex items-center gap-1"
                         >
                           {copiedUrl === item.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                           {copiedUrl === item.id ? 'Copiado' : 'Copiar'}
                         </button>
                         <button
                           onClick={() => window.open(item.localUrl, '_blank', 'noopener')}
-                          className="h-7 px-2 rounded-md action-tile text-[10.5px] font-semibold flex items-center gap-1"
+                          className="h-7 px-2 rounded-md action-tile text-min font-semibold flex items-center gap-1"
                         >
                           <ExternalLink className="w-3 h-3" /> Preview
                         </button>
@@ -1310,7 +1314,7 @@ export const SettingsView: React.FC<{
               <div className="flex p-0.5 rounded-lg bg-black/20 border border-app w-full">
                 <button
                   onClick={() => setQrTab('dash')}
-                  className="flex-1 py-1 rounded-md text-[10.5px] font-bold transition"
+                  className="flex-1 py-1 rounded-md text-min font-bold transition"
                   style={
                     qrTab === 'dash'
                       ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
@@ -1321,7 +1325,7 @@ export const SettingsView: React.FC<{
                 </button>
                 <button
                   onClick={() => setQrTab('focus')}
-                  className="flex-1 py-1 rounded-md text-[10.5px] font-bold transition"
+                  className="flex-1 py-1 rounded-md text-min font-bold transition"
                   style={
                     qrTab === 'focus'
                       ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
@@ -1356,12 +1360,12 @@ export const SettingsView: React.FC<{
       {tab === 'telas' && (
         <section className="panel-card p-4 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
+            <div className="flex items-center gap-2 text-[0.8125rem] font-semibold text-app-primary">
               <Tv className="w-4 h-4" style={{ color: 'var(--accent-sky)' }} /> OBS e janela
             </div>
             {restoreButton('janela')}
           </div>
-          <div className="flex flex-wrap items-center gap-3 text-[12px]">
+          <div className="flex flex-wrap items-center gap-3 text-[0.75rem]">
             <label className="inline-flex items-center gap-2 text-app-secondary cursor-pointer">
               <input
                 type="checkbox"
@@ -1383,7 +1387,7 @@ export const SettingsView: React.FC<{
               />
             </label>
           </div>
-          <div className="space-y-1.5 text-[12px] text-app-secondary pt-1">
+          <div className="space-y-1.5 text-[0.75rem] text-app-secondary pt-1">
             <label className="flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
@@ -1419,8 +1423,8 @@ export const SettingsView: React.FC<{
         <section className="panel-card p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div className="text-[13px] font-semibold text-app-primary">Aparência</div>
-              <div className="text-[11.5px] text-app-muted">
+              <div className="text-[0.8125rem] font-semibold text-app-primary">Aparência</div>
+              <div className="text-[0.71875rem] text-app-muted">
                 Escolha entre o modo escuro (ideal no simulador) ou claro (estúdio diurno).
               </div>
             </div>
@@ -1435,7 +1439,7 @@ export const SettingsView: React.FC<{
             <div className="flex p-1 rounded-xl panel-inset gap-1">
               <button
                 onClick={() => onSetTheme('dark')}
-                className="h-8 px-3 rounded-lg text-[11.5px] font-semibold flex items-center gap-1.5 transition"
+                className="h-8 px-3 rounded-lg text-[0.71875rem] font-semibold flex items-center gap-1.5 transition"
                 style={
                   theme === 'dark'
                     ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
@@ -1446,7 +1450,7 @@ export const SettingsView: React.FC<{
               </button>
               <button
                 onClick={() => onSetTheme('light')}
-                className="h-8 px-3 rounded-lg text-[11.5px] font-semibold flex items-center gap-1.5 transition"
+                className="h-8 px-3 rounded-lg text-[0.71875rem] font-semibold flex items-center gap-1.5 transition"
                 style={
                   theme === 'light'
                     ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
@@ -1460,8 +1464,8 @@ export const SettingsView: React.FC<{
 
           <div className="pt-3 border-t border-app flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div className="text-[12.5px] font-semibold text-app-primary">Tamanho da Fonte ({fontScale}%)</div>
-              <div className="text-[11px] text-app-muted">
+              <div className="text-[0.78125rem] font-semibold text-app-primary">Tamanho da Fonte ({fontScale}%)</div>
+              <div className="text-[0.6875rem] text-app-muted">
                 Ajuste a leitura global do painel para monitor/TV mais distante (85% a 135%).
               </div>
             </div>
@@ -1489,7 +1493,7 @@ export const SettingsView: React.FC<{
               </button>
               <button
                 onClick={() => onChangeFontScale(100)}
-                className="h-8 px-2.5 rounded-lg chip-btn text-[11px] font-semibold"
+                className="h-8 px-2.5 rounded-lg chip-btn text-[0.6875rem] font-semibold"
               >
                 100%
               </button>
@@ -1502,18 +1506,18 @@ export const SettingsView: React.FC<{
         <section className="panel-card p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-0.5">
-              <div className="flex items-center gap-2 text-[13px] font-semibold text-app-primary">
+              <div className="flex items-center gap-2 text-[0.8125rem] font-semibold text-app-primary">
                 <Cpu className="w-4 h-4" style={{ color: cfg.performance?.economy_mode ? 'var(--accent-good)' : 'var(--accent-sky)' }} />
                 Desempenho e Modo Economia (PC fraco)
               </div>
-              <div className="text-[11.5px] text-app-muted">
+              <div className="text-[0.71875rem] text-app-muted">
                 Ideal para notebooks ou PCs com 8 GB de RAM: reduz o uso de memória e CPU durante a corrida.
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
               <span
-                className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold border"
+                className="px-2.5 py-0.5 rounded-full text-min font-semibold border"
                 style={
                   cfg.performance?.economy_mode
                     ? {
@@ -1533,7 +1537,7 @@ export const SettingsView: React.FC<{
               <button
                 onClick={() => toggleEconomyMode(!Boolean(cfg.performance?.economy_mode))}
                 disabled={ecoBusy}
-                className="h-9 px-3.5 rounded-xl border text-[12px] font-semibold flex items-center gap-2 transition active:scale-95 disabled:opacity-50"
+                className="h-9 px-3.5 rounded-xl border text-[0.75rem] font-semibold flex items-center gap-2 transition active:scale-95"
                 style={
                   cfg.performance?.economy_mode
                     ? {
@@ -1553,7 +1557,7 @@ export const SettingsView: React.FC<{
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[11.5px]">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[0.71875rem]">
             <div className="panel-inset p-3 space-y-1">
               <div className="font-semibold text-app-primary">O que é ajustado automaticamente</div>
               <div className="text-app-muted leading-relaxed">
@@ -1579,7 +1583,7 @@ export const SettingsView: React.FC<{
             </div>
           </div>
 
-          <div className="text-[11px] text-app-muted">
+          <div className="text-[0.6875rem] text-app-muted">
             Mesmo no modo padrão o app já economiza sozinho: libera memória depois de{' '}
             {Number(cfg.performance?.auto_unload_standby_sec ?? 45)}s parado e só abre os overlays que você ligar.
           </div>
@@ -1593,6 +1597,7 @@ export const SettingsView: React.FC<{
           </Advanced>
         </section>
       )}
+      </div>
     </div>
   );
 };

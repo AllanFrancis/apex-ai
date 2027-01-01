@@ -71,7 +71,7 @@ export const MicLevelMeter: React.FC<{
 
   return (
     <div className="flex flex-col gap-1">
-      <div className="flex items-center justify-between text-[11px] text-app-muted">
+      <div className="flex items-center justify-between text-[0.6875rem] text-app-muted">
         <span>Nível do microfone</span>
         <span>a barra fica verde quando a sua voz passa da marca</span>
       </div>
@@ -89,7 +89,7 @@ export const MicLevelMeter: React.FC<{
         />
       </div>
       {error && (
-        <span role="alert" className="text-[10.5px] font-medium" style={errorStyle}>
+        <span role="alert" className="text-min font-medium" style={errorStyle}>
           {error}
         </span>
       )}
@@ -116,12 +116,12 @@ export const VoiceTestButton: React.FC<{ label?: string }> = ({ label = 'Testar 
         type="button"
         onClick={run}
         disabled={busy}
-        className="h-9 px-3 rounded-lg action-tile text-[11.5px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+        className="h-9 px-3 rounded-lg action-tile text-[0.71875rem] font-semibold flex items-center justify-center gap-1.5"
       >
         <Volume2 className="w-3.5 h-3.5" /> {label}
       </button>
       {error && (
-        <span role="alert" className="text-[10.5px] font-medium" style={errorStyle}>
+        <span role="alert" className="text-min font-medium" style={errorStyle}>
           {error}
         </span>
       )}
@@ -155,14 +155,14 @@ export const SpeakSomethingTest: React.FC<{ reply?: boolean; label?: string }> =
         type="button"
         onClick={run}
         disabled={busy}
-        className="h-9 px-3 rounded-lg action-tile text-[11.5px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-70"
+        className="h-9 px-3 rounded-lg action-tile text-[0.71875rem] font-semibold flex items-center justify-center gap-1.5"
       >
         <Mic className="w-3.5 h-3.5" /> {busy ? `Fale agora... (${left} s)` : label}
       </button>
       {outcome && (
         <div
           role={outcome.kind === 'ok' ? 'status' : 'alert'}
-          className="panel-inset px-3 py-2 text-[12px] leading-snug"
+          className="panel-inset px-3 py-2 text-[0.75rem] leading-snug"
           style={{
             color:
               outcome.kind === 'ok'

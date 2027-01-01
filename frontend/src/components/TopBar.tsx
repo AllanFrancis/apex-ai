@@ -53,13 +53,13 @@ export const TopBar: React.FC<{
           />
           <div className="min-w-0">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="text-[13px] font-semibold text-app-primary truncate">
+              <span className="text-[0.8125rem] font-semibold text-app-primary truncate">
                 {connected ? sess?.track_name : 'Aguardando sessão do iRacing'}
               </span>
               {sess?.source === 'mock' && (
                 <span
                   title="Modo demonstração: os dados são simulados pelo app, sem o iRacing"
-                  className="px-1.5 py-[1px] rounded text-[9px] font-bold tracking-wider shrink-0 border"
+                  className="px-1.5 py-[1px] rounded text-min font-bold tracking-wider shrink-0 border"
                   style={{
                     background: 'var(--accent-sky-soft)',
                     borderColor: 'var(--accent-sky-border)',
@@ -73,7 +73,7 @@ export const TopBar: React.FC<{
                 <button
                   onClick={onOpenSettings}
                   title="Modo Economia (PC Fraco) ativo — clique para configurar"
-                  className="px-1.5 py-[1px] rounded text-[9px] font-bold tracking-wider shrink-0 border cursor-pointer hover:opacity-85 transition"
+                  className="px-1.5 py-[1px] rounded text-min font-bold tracking-wider shrink-0 border cursor-pointer hover:opacity-85 transition"
                   style={{
                     background: 'var(--accent-good-soft)',
                     borderColor: 'var(--accent-good-border)',
@@ -85,14 +85,14 @@ export const TopBar: React.FC<{
               )}
               {!wsConnected && (
                 <span
-                  className="px-1.5 py-[1px] rounded text-[12px] font-bold shrink-0"
+                  className="px-1.5 py-[1px] rounded text-[0.75rem] font-bold shrink-0"
                   style={{ background: 'var(--accent-bad-soft)', color: 'var(--accent-bad)' }}
                 >
                   SEM CONEXÃO
                 </span>
               )}
             </div>
-            <div className="text-[10.5px] text-app-muted truncate">
+            <div className="text-min text-app-muted truncate">
               {connected
                 ? `${sess?.car_name} · ${sess?.session_type}`
                 : `Entre na pista ou abra o app no ${DEMO_MODE_LABEL}`}
@@ -103,22 +103,22 @@ export const TopBar: React.FC<{
         <div className="flex-1 flex items-center justify-center gap-2 min-w-0">
           {connected && (
             <>
-              <span className="px-2.5 py-1 rounded-lg panel-inset text-[11px] tabular text-app-secondary whitespace-nowrap">
+              <span className="px-2.5 py-1 rounded-lg panel-inset text-[0.6875rem] tabular text-app-secondary whitespace-nowrap">
                 Volta <strong className="text-app-primary">{sess?.lap}</strong>
                 {sess?.laps_total ? `/${sess.laps_total}` : ''}
               </span>
-              <span className="px-2.5 py-1 rounded-lg panel-inset text-[11px] tabular text-app-secondary whitespace-nowrap">
+              <span className="px-2.5 py-1 rounded-lg panel-inset text-[0.6875rem] tabular text-app-secondary whitespace-nowrap">
                 {sess?.time_str}
               </span>
               {sess && sess.sof > 0 && (
                 <span
                   title="Força do grid: iRating médio dos pilotos da sessão"
-                  className="px-2.5 py-1 rounded-lg panel-inset text-[11px] tabular text-app-secondary whitespace-nowrap hidden xl:inline-flex"
+                  className="px-2.5 py-1 rounded-lg panel-inset text-[0.6875rem] tabular text-app-secondary whitespace-nowrap hidden xl:inline-flex"
                 >
                   SOF <strong className="ml-1 text-app-primary">{sess.sof_k}</strong>
                 </span>
               )}
-              <span className="px-2.5 py-1 rounded-lg panel-inset text-[11px] tabular text-app-secondary whitespace-nowrap hidden lg:inline-flex items-center gap-1.5">
+              <span className="px-2.5 py-1 rounded-lg panel-inset text-[0.6875rem] tabular text-app-secondary whitespace-nowrap hidden lg:inline-flex items-center gap-1.5">
                 <CloudRain className="w-3 h-3" style={{ color: 'var(--accent-sky)' }} />
                 <span title="Temperatura da pista">{fmtTemp(state?.weather.track_temp_c)}</span> ·{' '}
                 <span title="Chuva">{fmtPercent(state?.weather.precipitation_pct)}</span>
@@ -137,11 +137,11 @@ export const TopBar: React.FC<{
               disabled={fontScale <= 85}
               aria-label="Diminuir fonte"
               title="Diminuir fonte (A-)"
-              className="h-full px-2 text-[0.7rem] font-bold text-app-secondary hover:bg-[var(--bg-hover)] disabled:opacity-40 transition"
+              className="h-full px-2 text-[0.7rem] font-bold text-app-secondary hover:bg-[var(--bg-hover)] transition"
             >
               A-
             </button>
-            <span className="px-1 text-[0.65rem] font-semibold tabular text-app-muted select-none">
+            <span className="px-1 text-min font-semibold tabular text-app-muted select-none">
               {fontScale}%
             </span>
             <button
@@ -149,7 +149,7 @@ export const TopBar: React.FC<{
               disabled={fontScale >= 135}
               aria-label="Aumentar fonte"
               title="Aumentar fonte (A+)"
-              className="h-full px-2 text-[0.7rem] font-bold text-app-secondary hover:bg-[var(--bg-hover)] disabled:opacity-40 transition"
+              className="h-full px-2 text-[0.7rem] font-bold text-app-secondary hover:bg-[var(--bg-hover)] transition"
             >
               A+
             </button>
@@ -208,7 +208,7 @@ export const TopBar: React.FC<{
       <div className="space-y-1.5 empty:hidden pb-2">
         {integrityBad && (
           <div
-            className="animate-msg-enter px-3 py-1 rounded-lg border flex items-center gap-2 text-[11px] font-medium"
+            className="animate-msg-enter px-3 py-1 rounded-lg border flex items-center gap-2 text-[0.6875rem] font-medium"
             style={{
               background: 'var(--accent-bad-soft)',
               borderColor: 'var(--accent-bad-border)',
@@ -224,7 +224,7 @@ export const TopBar: React.FC<{
 
         {hasApiError && (
           <div
-            className="animate-msg-enter px-3 py-1.5 rounded-lg border flex items-center justify-between gap-3 text-[11.5px]"
+            className="animate-msg-enter px-3 py-1.5 rounded-lg border flex items-center justify-between gap-3 text-[0.71875rem]"
             style={{
               background: 'var(--accent-bad-soft)',
               borderColor: 'var(--accent-bad-border)',
@@ -237,7 +237,7 @@ export const TopBar: React.FC<{
             </div>
             <button
               onClick={onOpenSettings}
-              className="text-[11px] font-semibold underline shrink-0"
+              className="text-[0.6875rem] font-semibold underline shrink-0"
             >
               Corrigir IA
             </button>
@@ -246,7 +246,7 @@ export const TopBar: React.FC<{
 
         {showOfflineBanner && (
           <div
-            className="animate-msg-enter px-3 py-1.5 rounded-lg border flex items-center justify-between gap-3 text-[11.5px]"
+            className="animate-msg-enter px-3 py-1.5 rounded-lg border flex items-center justify-between gap-3 text-[0.71875rem]"
             style={{
               background: 'var(--accent-warn-soft)',
               borderColor: 'var(--accent-warn-border)',
@@ -260,7 +260,7 @@ export const TopBar: React.FC<{
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <button onClick={onOpenSettings} className="text-[11px] font-semibold underline">
+              <button onClick={onOpenSettings} className="text-[0.6875rem] font-semibold underline">
                 Configurar IA
               </button>
               <button
@@ -276,7 +276,7 @@ export const TopBar: React.FC<{
 
         {showTrackBanner && (
           <div
-            className="animate-msg-enter px-3 py-1 rounded-lg border flex items-center gap-2 text-[11px] font-semibold"
+            className="animate-msg-enter px-3 py-1 rounded-lg border flex items-center gap-2 text-[0.6875rem] font-semibold"
             style={
               banner.level === 'critical'
                 ? {

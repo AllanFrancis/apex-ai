@@ -36,12 +36,13 @@ export const StaleDataBanner: React.FC<{ wsConnected: boolean; lastDataAt: numbe
       />
       <div
         role="alert"
-        className="fixed top-0 inset-x-0 z-[58] pointer-events-none px-3 py-1.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-[13px] font-bold text-white text-center"
+        className="fixed top-0 inset-x-0 z-[58] pointer-events-none px-3 py-1.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-[0.9375rem] font-bold text-white text-center"
         style={{ background: '#be123c', paddingTop: 'max(0.375rem, env(safe-area-inset-top))' }}
       >
         <WifiOff className="w-4 h-4 shrink-0" />
         <span>{notice.title}</span>
-        <span className="text-[12px] font-semibold tabular">{notice.detail}</span>
+        {/* interface/dado-antigo-sem-conexao: 0,9 rem ainda dá 12 px com o Tamanho da Fonte em 85% */}
+        <span className="text-[0.9rem] font-semibold tabular">{notice.detail}</span>
       </div>
     </>
   );

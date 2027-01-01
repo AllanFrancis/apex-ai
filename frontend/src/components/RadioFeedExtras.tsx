@@ -32,12 +32,12 @@ export const ReplayButton: React.FC<{ getPin?: () => string | undefined; disable
   };
 
   return (
-    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[0.65rem]">
+    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-min">
       <button
         type="button"
         onClick={replay}
         disabled={busy || disabled}
-        className="chip-btn inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md font-semibold disabled:opacity-45 disabled:cursor-not-allowed"
+        className="chip-btn inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md font-semibold disabled:cursor-not-allowed"
       >
         <RotateCcw className="w-3 h-3" />
         {REPLAY_LABEL}
@@ -61,7 +61,7 @@ export const DiscardNote: React.FC<{ discard: DiscardLike | null | undefined; cl
   if (!line) return null;
   return (
     <div
-      className={`flex items-center gap-1.5 text-[0.65rem] italic text-app-muted opacity-80 ${className}`}
+      className={`flex items-center gap-1.5 text-min italic text-app-muted opacity-80 ${className}`}
       title={line}
       data-feed-discard={discard?.reason ?? ''}
     >
@@ -84,7 +84,7 @@ export const SystemNoticeLine: React.FC<{ notices: NoticeLike[] | null | undefin
     .join('\n');
   return (
     <div
-      className={`flex items-center gap-1.5 text-[0.65rem] text-app-muted ${className}`}
+      className={`flex items-center gap-1.5 text-min text-app-muted ${className}`}
       title={history}
       data-feed-system
     >

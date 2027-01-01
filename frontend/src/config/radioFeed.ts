@@ -20,6 +20,7 @@ const ENGINEER_KEY_PREFIXES = ['ai_reply_', 'feedback_', 'voice_sample_', 'repla
 const OLD_RADIO_TAG = /^R[ÁA]DIO\s*·\s*(.*)$/i;
 
 export interface FeedRow {
+  id?: unknown;
   kind?: unknown;
   type?: unknown;
   tag?: unknown;
@@ -111,4 +112,32 @@ export function discardLine(discard: DiscardLike | null | undefined): string | n
 export function latestSystemNotice<T extends FeedRow>(notices: T[] | null | undefined): T | null {
   const list = notices ?? [];
   return list.length ? list[list.length - 1] : null;
+}
+
+/** interface/leitor-de-tela-voz-e-chaves: a última fala do engenheiro ou alerta, que o leitor de tela anuncia; '' se não houver. */
+export function lastSpokenText(feed: FeedRow[] | null | undefined): string {
+  const list = feed ?? [];
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const type = feedTypeOf(list[i]);
+    const text = String(list[i]?.text ?? '').trim();
+    if ((type === 'engineer' || type === 'alert') && text) return text;
+  }
+  return '';
+}
+
+/**
+ * O texto da região `aria-live`: a última fala, com um espaço invisível no fim quando o número da
+ * mensagem é ímpar. Sem isso, a mesma frase dita duas vezes seguidas não muda o texto e não é anunciada.
+ */
+export function lastSpokenAnnouncement(feed: FeedRow[] | null | undefined): string {
+  const list = feed ?? [];
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const type = feedTypeOf(list[i]);
+    const text = String(list[i]?.text ?? '').trim();
+    if ((type === 'engineer' || type === 'alert') && text) {
+      const id = Number(list[i]?.id);
+      return Number.isInteger(id) && Math.abs(id) % 2 === 1 ? `${text}\u00a0` : text;
+    }
+  }
+  return '';
 }

@@ -41,7 +41,7 @@ export const StandingsTable: React.FC<{
     <div className="overflow-auto h-full pr-1">
       <table className="w-full border-collapse text-[0.8125rem] 2xl:text-[0.875rem] tabular">
         <thead
-          className="sticky top-0 z-10 text-[0.65rem] uppercase tracking-wider text-app-muted border-b border-app"
+          className="sticky top-0 z-10 text-min uppercase tracking-wider text-app-muted border-b border-app"
           style={{ background: 'var(--bg-surface)' }}
         >
           <tr>
@@ -95,7 +95,7 @@ export const StandingsTable: React.FC<{
                 <td className="py-1.5 pl-1.5 font-bold text-app-primary">{r.pos}</td>
                 <td className="py-1.5">
                   <span
-                    className="inline-block px-1 py-[1px] rounded text-[0.68rem] font-semibold text-app-secondary"
+                    className="inline-block px-1 py-[1px] rounded text-min font-semibold text-app-secondary"
                     style={{ background: 'var(--bg-tile)' }}
                   >
                     {r.num}
@@ -130,7 +130,7 @@ export const StandingsTable: React.FC<{
                     <span className={`truncate max-w-[110px] xl:max-w-[155px] 2xl:max-w-[230px] ${nameColor}`}>{r.name}</span>
                     {r.towing && (
                       <span
-                        className={`px-1 rounded text-[0.6rem] font-bold ${
+                        className={`px-1 rounded text-min font-bold ${
                           isLight ? 'bg-rose-100 text-rose-700' : 'bg-rose-500/20 text-rose-300'
                         }`}
                       >
@@ -139,7 +139,7 @@ export const StandingsTable: React.FC<{
                     )}
                     {r.in_pit && !r.towing && (
                       <span
-                        className={`px-1 rounded text-[0.6rem] font-bold ${
+                        className={`px-1 rounded text-min font-bold ${
                           isLight ? 'bg-sky-100 text-sky-700' : 'bg-sky-500/20 text-sky-300'
                         }`}
                       >
@@ -172,7 +172,7 @@ export const StandingsTable: React.FC<{
                 <td className="py-2 pr-2 text-right">
                   <span className="inline-flex items-center justify-end gap-1">
                     <span
-                      className={`inline-flex items-center justify-center min-w-4 h-4 px-0.5 rounded-full border text-[0.55rem] font-bold ${tireCls}`}
+                      className={`inline-flex items-center justify-center min-w-4 h-4 px-0.5 rounded-full border text-min font-bold ${tireCls}`}
                       title={`Pneu: ${tire.full}`}
                     >
                       {tire.short}

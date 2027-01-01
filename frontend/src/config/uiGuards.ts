@@ -207,3 +207,35 @@ export function hexDraftToColor(text: string): string | null {
 export function heldSliderValue(local: number, server: number, held: boolean): number {
   return held || !Number.isFinite(server) ? local : server;
 }
+
+// --- Teclado (interface/leitor-de-tela-voz-e-chaves)
+
+/** A aba que recebe o foco com as setas, Home e End; `null` quando a tecla não é de navegação. */
+export function tabKeyTarget(index: number, key: string, count: number): number | null {
+  if (!(count > 0)) return null;
+  if (key === 'ArrowRight') return (index + 1) % count;
+  if (key === 'ArrowLeft') return (index - 1 + count) % count;
+  if (key === 'Home') return 0;
+  if (key === 'End') return count - 1;
+  return null;
+}
+
+// --- Contraste (interface/desativado-com-contraste)
+
+/** Piso do contraste entre o texto e o fundo do controle desativado. */
+export const DISABLED_MIN_CONTRAST = 3;
+
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
+function luminance(hex: string): number {
+  const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  const ch = (at: number) => lin(parseInt(hex.slice(at, at + 2), 16) / 255);
+  return 0.2126 * ch(1) + 0.7152 * ch(3) + 0.0722 * ch(5);
+}
+
+/** Contraste WCAG entre duas cores `#rrggbb`, de 1 a 21; cor fora do formato devolve `null`. */
+export function contrastRatio(a: string, b: string): number | null {
+  if (typeof a !== 'string' || typeof b !== 'string' || !HEX_COLOR.test(a) || !HEX_COLOR.test(b)) return null;
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}

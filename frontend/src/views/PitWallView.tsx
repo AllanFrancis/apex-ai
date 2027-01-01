@@ -97,7 +97,7 @@ export const TireCell: React.FC<{
     >
       <div className="flex items-center justify-between">
         <span
-          className="text-[0.625rem] 2xl:text-[0.68rem] font-bold tracking-wider text-app-muted"
+          className="text-min font-bold tracking-wider text-app-muted"
           title={TIRE_CORNERS[cornerKey].full}
         >
           {TIRE_CORNERS[cornerKey].short}
@@ -114,9 +114,9 @@ export const TireCell: React.FC<{
         } font-bold tabular text-app-primary leading-tight`}
       >
         {fmtPressure(corner.cold_pressure_bar, false)}
-        <span className="text-[0.6rem] 2xl:text-[0.7rem] text-app-muted font-medium ml-0.5">{UNITS.pressure.short}</span>
+        <span className="text-min 2xl:text-[0.7rem] text-app-muted font-medium ml-0.5">{UNITS.pressure.short}</span>
       </div>
-      <div className={`${compact ? 'text-[0.68rem]' : 'text-[0.7rem] 2xl:text-sm'} font-medium tabular text-app-secondary flex justify-between leading-tight`}>
+      <div className={`${compact ? 'text-min' : 'text-[0.7rem] 2xl:text-sm'} font-medium tabular text-app-secondary flex justify-between leading-tight`}>
         <span title="Temperatura na última parada no box">{fmtTemp(corner.last_pit_temp_c)}</span>
         <span style={{ color: wear !== null ? wearColor : 'var(--text-muted)' }} title={wearTitle}>
           {wearView.text}
@@ -245,13 +245,13 @@ export const PitWallView: React.FC<{
                 <span
                   key={b.text}
                   title={b.title}
-                  className="px-1.5 py-[2px] rounded panel-inset text-[0.6rem] 2xl:text-[0.65rem] font-semibold tabular text-app-secondary leading-none"
+                  className="px-1.5 py-[2px] rounded panel-inset text-min font-semibold tabular text-app-secondary leading-none"
                 >
                   {b.text}
                 </span>
               ))}
               <span
-                className="text-[0.65rem] 2xl:text-[0.68rem] font-semibold tabular"
+                className="text-min font-semibold tabular"
                 style={{ color: 'var(--accent-good)' }}
                 title="Pedais e volante atualizados 30 vezes por segundo"
               >
@@ -262,20 +262,20 @@ export const PitWallView: React.FC<{
           <InputsCanvas subscribeFast={subscribeFast} theme={theme} />
           <div className="grid grid-cols-3 gap-1.5 2xl:gap-2 pt-1 2xl:pt-1.5 border-t border-app shrink-0">
             <div className="panel-inset px-2 py-1 2xl:px-2.5 2xl:py-1.5">
-              <div className="text-[0.6rem] 2xl:text-[0.65rem] text-app-muted leading-tight">Água</div>
+              <div className="text-min text-app-muted leading-tight">Água</div>
               <div className="text-xs 2xl:text-base font-bold tabular text-app-primary leading-tight">
                 {fmtTemp(diag?.water_temp_c)}
               </div>
             </div>
             <div className="panel-inset px-2 py-1 2xl:px-2.5 2xl:py-1.5">
-              <div className="text-[0.6rem] 2xl:text-[0.65rem] text-app-muted leading-tight">Óleo</div>
+              <div className="text-min text-app-muted leading-tight">Óleo</div>
               <div className="text-xs 2xl:text-base font-bold tabular text-app-primary leading-tight">
                 {fmtTemp(diag?.oil_temp_c)}
               </div>
             </div>
             <div className="panel-inset px-2 py-1 2xl:px-2.5 2xl:py-1.5">
               <div
-                className="text-[0.6rem] 2xl:text-[0.65rem] text-app-muted leading-tight"
+                className="text-min text-app-muted leading-tight"
                 title="Balanço de freio: quanto da frenagem vai para as rodas dianteiras"
               >
                 Freio
@@ -308,7 +308,7 @@ export const PitWallView: React.FC<{
             <span className="panel-label" title="Stint: voltas desde a última parada no box">
               Pneus · Stint {fmtLapCount(tires?.stint_laps ?? 0)}
             </span>
-            <span className="text-[0.65rem] 2xl:text-[0.7rem] font-semibold text-app-muted uppercase">
+            <span className="text-min 2xl:text-[0.7rem] font-semibold text-app-muted uppercase">
               {tires?.wear_level ?? 'baixo'} · {tires?.compound === 'W' ? 'CHUVA' : 'SECO'}
             </span>
           </div>
@@ -368,13 +368,13 @@ export const PitWallView: React.FC<{
 
           <div className="grid grid-cols-2 gap-2 pt-1 2xl:pt-1.5 border-t border-app">
             <div>
-              <div className="text-[0.6rem] 2xl:text-[0.65rem] uppercase tracking-wider text-app-muted">Última</div>
+              <div className="text-min uppercase tracking-wider text-app-muted">Última</div>
               <div className="text-base 2xl:text-[1.45rem] font-bold tabular text-app-primary leading-tight">
                 {lastLapReason ? <NoData reason={lastLapReason} text={fmtLapTime(null)} /> : fmtLapTime(timing?.last_lap_sec)}
               </div>
             </div>
             <div className="text-right">
-              <div className="text-[0.6rem] 2xl:text-[0.65rem] uppercase tracking-wider text-app-muted">Melhor</div>
+              <div className="text-min uppercase tracking-wider text-app-muted">Melhor</div>
               <div className="text-base 2xl:text-[1.45rem] font-bold tabular leading-tight" style={{ color: 'var(--accent-sky)' }}>
                 {bestLapReason ? <NoData reason={bestLapReason} text={fmtLapTime(null)} /> : fmtLapTime(timing?.best_lap_sec)}
               </div>
@@ -420,7 +420,7 @@ export const PitWallView: React.FC<{
             </span>
             {fuel?.auto_fuel?.enabled && (
               <span
-                className="px-1.5 py-0.5 rounded text-[0.6rem] font-bold border"
+                className="px-1.5 py-0.5 rounded text-min font-bold border"
                 title="Auto-Fuel ligado: o app marca sozinho o combustível para chegar ao fim"
                 style={{
                   background: 'var(--accent-good-soft)',
@@ -435,16 +435,16 @@ export const PitWallView: React.FC<{
 
           <div className="grid grid-cols-4 gap-1.5 2xl:gap-2 items-end">
             <div>
-              <div className="text-[0.6rem] 2xl:text-[0.65rem] text-app-muted">Tanque</div>
+              <div className="text-min text-app-muted">Tanque</div>
               <div className="text-lg 2xl:text-[1.75rem] font-bold tabular text-app-primary leading-tight">
                 {fmtLiters(fuel?.level_l, false)}
-                <span className="text-[0.65rem] 2xl:text-xs font-normal text-app-muted ml-0.5" title={UNITS.liters.full}>
+                <span className="text-min 2xl:text-xs font-normal text-app-muted ml-0.5" title={UNITS.liters.full}>
                   {UNITS.liters.short}
                 </span>
               </div>
             </div>
             <div>
-              <div className="text-[0.6rem] 2xl:text-[0.65rem] text-app-muted" title="Voltas que o tanque ainda dá">
+              <div className="text-min text-app-muted" title="Voltas que o tanque ainda dá">
                 Autonomia
               </div>
               <div
@@ -456,14 +456,14 @@ export const PitWallView: React.FC<{
                 ) : (
                   fmtLaps(fuel?.laps_remaining, false)
                 )}
-                <span className="text-[0.65rem] 2xl:text-xs font-normal text-app-muted ml-0.5" title={UNITS.laps.full}>
+                <span className="text-min 2xl:text-xs font-normal text-app-muted ml-0.5" title={UNITS.laps.full}>
                   {UNITS.laps.short}
                 </span>
               </div>
             </div>
             <div>
               <div
-                className="text-[0.6rem] 2xl:text-[0.65rem] text-app-muted"
+                className="text-min text-app-muted"
                 title="Voltas de sobra (ou de falta) do tanque até o fim"
               >
                 Margem
@@ -487,7 +487,7 @@ export const PitWallView: React.FC<{
               </div>
             </div>
             <div className="text-right">
-              <div className="text-[0.6rem] 2xl:text-[0.65rem] text-app-muted" title="Consumo médio por volta">
+              <div className="text-min text-app-muted" title="Consumo médio por volta">
                 Média por volta
               </div>
               <div className="text-sm 2xl:text-lg font-bold tabular text-app-secondary leading-tight">
@@ -552,7 +552,7 @@ export const PitWallView: React.FC<{
               </span>
               <div className="min-w-0">
                 <div className="text-xs 2xl:text-sm font-semibold text-app-primary leading-tight">Rádio do Engenheiro</div>
-                <div className="text-[0.625rem] 2xl:text-[0.68rem] text-app-muted truncate">
+                <div className="text-min text-app-muted truncate">
                   {state?.voice.active_stt_engine === 'groq_whisper'
                     ? 'groq whisper'
                     : state?.voice.active_stt_engine === 'google'
@@ -587,7 +587,7 @@ export const PitWallView: React.FC<{
                 <div className="text-xs 2xl:text-sm font-medium text-app-secondary mb-0.5">
                   {isConnected ? 'Pronto no rádio, piloto.' : 'Simulador em espera'}
                 </div>
-                <div className="text-[0.68rem] 2xl:text-xs text-app-muted max-w-xs">
+                <div className="text-min 2xl:text-xs text-app-muted max-w-xs">
                   {isConnected
                     ? `${voiceHowTo(state?.voice)}, ou use um atalho abaixo.`
                     : `Entre em uma sessão no iRacing (ou abra o app no ${DEMO_MODE_LABEL}) para conversar com o engenheiro.`}
@@ -626,7 +626,7 @@ export const PitWallView: React.FC<{
                             }
                       }
                     >
-                      <div className="flex items-center gap-2 mb-0.5 text-[0.6rem] font-semibold tracking-wider text-app-muted">
+                      <div className="flex items-center gap-2 mb-0.5 text-min font-semibold tracking-wider text-app-muted">
                         <span className="uppercase">{feedLabel(item)}</span>
                         <span className="tabular">{item.time}</span>
                       </div>
@@ -648,7 +648,7 @@ export const PitWallView: React.FC<{
                 key={q.label}
                 onClick={() => submitCommand(q.prompt)}
                 disabled={!isConnected || sending}
-                className="chip-btn px-1.5 py-1 2xl:py-1.5 rounded-lg text-[0.68rem] 2xl:text-xs font-medium whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
+                className="chip-btn px-1.5 py-1 2xl:py-1.5 rounded-lg text-min 2xl:text-xs font-medium whitespace-nowrap disabled:cursor-not-allowed"
                 title={isConnected ? q.prompt : 'Aguardando sessão do iRacing'}
               >
                 {q.label}
@@ -669,7 +669,7 @@ export const PitWallView: React.FC<{
               onChange={(e) => setCmdText(e.target.value)}
               disabled={!isConnected}
               placeholder={isConnected ? 'Pergunte ao Apex ou peça box...' : 'Aguardando sessão do iRacing (chat bloqueado)...'}
-              className="input-field flex-1 min-w-0 h-8 2xl:h-9 px-2.5 2xl:px-3 rounded-xl text-xs 2xl:text-sm disabled:opacity-55 disabled:cursor-not-allowed"
+              className="input-field flex-1 min-w-0 h-8 2xl:h-9 px-2.5 2xl:px-3 rounded-xl text-xs 2xl:text-sm disabled:cursor-not-allowed"
             />
             <button
               type="submit"
@@ -683,7 +683,7 @@ export const PitWallView: React.FC<{
         </section>
 
         <section className="panel-card p-2 2xl:p-3 flex flex-col gap-1.5 2xl:gap-2 shrink-0">
-          <div className="flex items-center justify-between gap-2 text-[0.68rem] 2xl:text-xs">
+          <div className="flex items-center justify-between gap-2 text-min 2xl:text-xs">
             <span className="panel-label shrink-0">Box e chat rápido</span>
             <span className="text-app-muted truncate">{boxSummaryText}</span>
           </div>
@@ -703,7 +703,7 @@ export const PitWallView: React.FC<{
                   title={reason ?? spec.title}
                   className={`${
                     isCall ? 'border font-semibold transition active:scale-95' : 'action-tile font-medium'
-                  } h-7 2xl:h-8 rounded-lg text-[0.68rem] 2xl:text-xs flex items-center justify-center gap-1 whitespace-nowrap px-1 disabled:opacity-45 disabled:cursor-not-allowed`}
+                  } h-7 2xl:h-8 rounded-lg text-min 2xl:text-xs flex items-center justify-center gap-1 whitespace-nowrap px-1 disabled:cursor-not-allowed`}
                   style={
                     isCall
                       ? {
@@ -730,7 +730,7 @@ export const PitWallView: React.FC<{
                 onClick={() => onPitAction({ action: 'chat', macro: m.macro })}
                 disabled={pitReason('chat') !== null}
                 title={pitReason('chat') ?? m.title}
-                className="chip-btn h-6 2xl:h-7 rounded-md text-[0.625rem] 2xl:text-[0.68rem] font-medium whitespace-nowrap px-0.5 truncate disabled:opacity-45 disabled:cursor-not-allowed"
+                className="chip-btn h-6 2xl:h-7 rounded-md text-min font-medium whitespace-nowrap px-0.5 truncate disabled:cursor-not-allowed"
               >
                 {m.label}
               </button>
@@ -745,7 +745,7 @@ export const PitWallView: React.FC<{
               <div className="text-xs text-app-muted">Sem eventos registrados.</div>
             ) : (
               [...(state?.race_control ?? [])].reverse().slice(0, 12).map((ev, i) => (
-                <div key={`${ev.time}-${i}`} className="flex items-center gap-2 text-[0.68rem] 2xl:text-xs leading-snug tabular">
+                <div key={`${ev.time}-${i}`} className="flex items-center gap-2 text-min 2xl:text-xs leading-snug tabular">
                   <span className="text-app-muted shrink-0">{ev.time}</span>
                   <span className="text-app-secondary truncate">{ev.text}</span>
                 </div>
@@ -764,7 +764,7 @@ export const PitWallView: React.FC<{
                 <button
                   key={t}
                   onClick={() => setRightTab(t)}
-                  className="px-2.5 py-1 rounded-md text-[0.68rem] font-bold uppercase tracking-wider transition"
+                  className="px-2.5 py-1 rounded-md text-min font-bold uppercase tracking-wider transition"
                   style={
                     rightTab === t
                       ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
@@ -804,13 +804,13 @@ export const PitWallView: React.FC<{
               <span className="panel-label">Mapa</span>
               {proj?.projected_position ? (
                 <span
-                  className="text-[0.64rem] font-bold tabular whitespace-nowrap shrink-0"
+                  className="text-min font-bold tabular whitespace-nowrap shrink-0"
                   style={{ color: proj.traffic_status === 'TRÁFEGO' ? 'var(--accent-warn)' : 'var(--accent-good)' }}
                 >
                   P{proj.projected_position} · {proj.traffic_status === 'TRÁFEGO' ? 'Tráfego' : 'Limpo'}
                 </span>
               ) : (
-                <span className="text-[0.65rem] text-app-muted">Ao vivo</span>
+                <span className="text-min text-app-muted">Ao vivo</span>
               )}
             </div>
             <div className="flex-1 min-h-0 panel-inset p-1.5 flex items-center justify-center">
@@ -830,7 +830,7 @@ export const PitWallView: React.FC<{
               <span className="panel-label flex items-center gap-1">
                 <CloudRain className="w-3.5 h-3.5" style={{ color: 'var(--accent-sky)' }} /> Pista e sessão
               </span>
-              <span className="text-[0.68rem] font-semibold tabular text-app-secondary">
+              <span className="text-min font-semibold tabular text-app-secondary">
                 {sess?.position ? (
                   <span title="Sua posição / carros na sessão">{`P${sess.position}/${sess.total_cars}`}</span>
                 ) : (
@@ -841,7 +841,7 @@ export const PitWallView: React.FC<{
 
             <div className="grid grid-cols-2 gap-1.5">
               <div className="panel-inset px-2.5 py-1.5">
-                <div className="text-[0.625rem] text-app-muted" title="Temperatura da pista e do ar">
+                <div className="text-min text-app-muted" title="Temperatura da pista e do ar">
                   {TRACK_AIR_LABEL}
                 </div>
                 <div className="text-sm font-bold tabular text-app-primary">
@@ -849,14 +849,14 @@ export const PitWallView: React.FC<{
                 </div>
               </div>
               <div className="panel-inset px-2.5 py-1.5">
-                <div className="text-[0.625rem] text-app-muted">Chuva</div>
+                <div className="text-min text-app-muted">Chuva</div>
                 <div className="text-sm font-bold tabular" style={{ color: 'var(--accent-sky)' }}>
                   {fmtPercent(weather?.precipitation_pct)}
                 </div>
               </div>
               <div className="panel-inset px-2.5 py-1.5 flex items-center justify-between gap-1">
                 <div className="min-w-0">
-                  <div className="text-[0.625rem] text-app-muted">Vento</div>
+                  <div className="text-min text-app-muted">Vento</div>
                   <div className="text-sm font-bold tabular text-app-primary truncate">
                     {fmtWind(weather?.wind_vel_kph)}
                   </div>
@@ -865,7 +865,7 @@ export const PitWallView: React.FC<{
               </div>
               <div className="panel-inset px-2.5 py-1.5">
                 <div
-                  className="text-[0.625rem] text-app-muted"
+                  className="text-min text-app-muted"
                   title="Força do grid (iRating médio dos pilotos) e os seus incidentes"
                 >
                   Força do grid · Incidentes
@@ -897,7 +897,7 @@ export const PitWallView: React.FC<{
             </div>
 
             {(timing?.recent_laps ?? []).length > 0 && (
-              <div className="flex items-center justify-between text-[0.68rem] tabular text-app-secondary border-t border-app pt-1">
+              <div className="flex items-center justify-between text-min tabular text-app-secondary border-t border-app pt-1">
                 <span className="text-app-muted">Últimas:</span>
                 <div className="flex items-center gap-2 font-semibold">
                   {(timing?.recent_laps ?? []).slice(-2).map((sec, idx) => (

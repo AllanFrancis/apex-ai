@@ -128,7 +128,7 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
     <div className="min-h-full lg:h-full grid grid-cols-1 lg:grid-cols-12 gap-3.5 min-w-0">
       <section className="lg:col-span-4 panel-card p-3.5 flex flex-col gap-3 min-h-[280px] lg:min-h-0 min-w-0">
         <div className="flex items-center justify-between">
-          <h2 className="text-[14px] font-semibold text-app-primary">Minhas Corridas</h2>
+          <h2 className="text-[0.875rem] font-semibold text-app-primary">Minhas Corridas</h2>
           <button
             onClick={loadSessions}
             className="p-1.5 rounded-lg action-tile text-app-muted"
@@ -143,7 +143,7 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
             <button
               key={val}
               onClick={() => setEnvFilter(val)}
-              className="px-2.5 py-1 rounded-lg text-[10.5px] font-semibold border transition"
+              className="px-2.5 py-1 rounded-lg text-min font-semibold border transition"
               style={
                 envFilter === val
                   ? { background: 'var(--accent-sky-soft)', borderColor: 'var(--accent-sky-border)', color: 'var(--accent-sky)' }
@@ -157,17 +157,17 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
 
         <div className="flex-1 overflow-auto space-y-2 pr-1 min-h-0">
           {listError ? (
-            <div className="py-10 text-center text-[12px] space-y-2.5">
+            <div className="py-10 text-center text-[0.75rem] space-y-2.5">
               <div style={{ color: 'var(--accent-bad)' }}>{listError}</div>
               <button
                 onClick={loadSessions}
-                className="h-8 px-3 rounded-lg action-tile text-[11.5px] font-semibold text-app-primary"
+                className="h-8 px-3 rounded-lg action-tile text-[0.71875rem] font-semibold text-app-primary"
               >
                 Tentar de novo
               </button>
             </div>
           ) : filtered.length === 0 ? (
-            <div className="py-10 text-center text-[12px] text-app-muted">
+            <div className="py-10 text-center text-[0.75rem] text-app-muted">
               Nenhuma sessão salva ainda para este filtro.
             </div>
           ) : (
@@ -183,16 +183,16 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
                 }
               >
                 <div className="flex items-center justify-between gap-2 mb-1">
-                  <span className="text-[12px] font-semibold text-app-primary truncate">{s.track}</span>
+                  <span className="text-[0.75rem] font-semibold text-app-primary truncate">{s.track}</span>
                   <span
-                    className="px-1.5 py-[1px] rounded border text-[9px] font-semibold shrink-0"
+                    className="px-1.5 py-[1px] rounded border text-min font-semibold shrink-0"
                     style={envStyle(s.environment)}
                   >
                     {environmentLabel(s.environment)}
                   </span>
                 </div>
-                <div className="text-[10.5px] text-app-muted truncate">{s.car}</div>
-                <div className="mt-1.5 flex items-center justify-between text-[10.5px] text-app-secondary tabular">
+                <div className="text-min text-app-muted truncate">{s.car}</div>
+                <div className="mt-1.5 flex items-center justify-between text-min text-app-secondary tabular">
                   <span>Melhor volta {fmtLap(s.best_lap_sec)}</span>
                   <span title="Voltas completadas e incidentes">
                     {fmtLapCount(s.laps_completed)} · {s.incidents}x
@@ -206,17 +206,17 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
 
       <section className="lg:col-span-8 panel-card p-4 flex flex-col gap-3.5 min-h-[380px] lg:min-h-0 overflow-auto min-w-0">
         {detailError ? (
-          <div className="h-full flex flex-col items-center justify-center gap-2.5 text-[13px]">
+          <div className="h-full flex flex-col items-center justify-center gap-2.5 text-[0.8125rem]">
             <div style={{ color: 'var(--accent-bad)' }}>{detailError}</div>
             <button
               onClick={() => setDetailRetry((n) => n + 1)}
-              className="h-8 px-3 rounded-lg action-tile text-[11.5px] font-semibold text-app-primary"
+              className="h-8 px-3 rounded-lg action-tile text-[0.71875rem] font-semibold text-app-primary"
             >
               Tentar de novo
             </button>
           </div>
         ) : !detail ? (
-          <div className="h-full flex items-center justify-center text-[13px] text-app-muted">
+          <div className="h-full flex items-center justify-center text-[0.8125rem] text-app-muted">
             {selectedId
               ? 'Carregando sessão...'
               : 'Selecione uma sessão ao lado para ver o resumo, as voltas, as curvas e o rádio gravado.'}
@@ -225,14 +225,14 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
           <>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-[16px] font-semibold text-app-primary">{detail.track}</h2>
-                <p className="text-[11.5px] text-app-muted">{detail.car}</p>
+                <h2 className="text-[1rem] font-semibold text-app-primary">{detail.track}</h2>
+                <p className="text-[0.71875rem] text-app-muted">{detail.car}</p>
               </div>
               <div className="flex items-center gap-2">
                 <div className="flex p-0.5 rounded-lg panel-inset">
                   <button
                     onClick={() => setSubTab('summary')}
-                    className="px-2.5 py-1 rounded-md text-[10.5px] font-semibold transition"
+                    className="px-2.5 py-1 rounded-md text-min font-semibold transition"
                     style={
                       subTab === 'summary'
                         ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
@@ -243,7 +243,7 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
                   </button>
                   <button
                     onClick={() => setSubTab('radio')}
-                    className="px-2.5 py-1 rounded-md text-[10.5px] font-semibold transition"
+                    className="px-2.5 py-1 rounded-md text-min font-semibold transition"
                     style={
                       subTab === 'radio'
                         ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
@@ -257,7 +257,7 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
                 <button
                   onClick={requestDebrief}
                   disabled={loadingDebrief}
-                  className="h-9 px-3.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-white font-semibold text-[12px] flex items-center gap-1.5 transition"
+                  className="h-9 px-3.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-semibold text-[0.75rem] flex items-center gap-1.5 transition"
                 >
                   <FileBarChart2 className="w-3.5 h-3.5" />
                   {loadingDebrief ? 'Analisando...' : 'Gerar Debriefing IA'}
@@ -270,13 +270,13 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
                   <div className="panel-inset p-3">
                     <div className="panel-label">Melhor volta</div>
-                    <div className="text-[18px] font-bold tabular mt-1" style={{ color: 'var(--accent-sky)' }}>
+                    <div className="text-[1.125rem] font-bold tabular mt-1" style={{ color: 'var(--accent-sky)' }}>
                       {fmtLap(detail.kpis.best_lap_sec)}
                     </div>
                   </div>
                   <div className="panel-inset p-3">
                     <div className="panel-label" title="Média das voltas sem incidente">Ritmo limpo</div>
-                    <div className="text-[18px] font-bold tabular text-app-primary mt-1">
+                    <div className="text-[1.125rem] font-bold tabular text-app-primary mt-1">
                       {fmtLap(detail.kpis.avg_clean_lap_sec)}
                     </div>
                   </div>
@@ -284,7 +284,7 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
                     <div className="panel-label" title="Quanto as suas voltas limpas variam entre si (desvio padrão); menor é melhor">
                       Regularidade
                     </div>
-                    <div className="text-[18px] font-bold tabular mt-1" style={{ color: 'var(--accent-good)' }}>
+                    <div className="text-[1.125rem] font-bold tabular mt-1" style={{ color: 'var(--accent-good)' }}>
                       {detail.kpis.consistency_sigma_sec !== null ? (
                         `±${fmtSeconds(detail.kpis.consistency_sigma_sec)}`
                       ) : (
@@ -296,7 +296,7 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
                     <div className="panel-label" title="Tempo que dá para ganhar somando a melhor passagem de cada curva, e os incidentes da sessão">
                       Ganho possível · Incidentes
                     </div>
-                    <div className="text-[18px] font-bold tabular mt-1" style={{ color: 'var(--accent-warn)' }}>
+                    <div className="text-[1.125rem] font-bold tabular mt-1" style={{ color: 'var(--accent-warn)' }}>
                       {fmtSeconds(detail.kpis.potential_gain_total_sec)} · {detail.kpis.incidents}x
                     </div>
                   </div>
@@ -304,13 +304,13 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
 
                 {debriefError && (
                   <div
-                    className="animate-msg-enter rounded-xl border p-3.5 text-[12px] flex flex-wrap items-center justify-between gap-2.5"
+                    className="animate-msg-enter rounded-xl border p-3.5 text-[0.75rem] flex flex-wrap items-center justify-between gap-2.5"
                     style={{ borderColor: 'var(--border-app)', color: 'var(--accent-bad)' }}
                   >
                     <span>{debriefError}</span>
                     <button
                       onClick={requestDebrief}
-                      className="h-8 px-3 rounded-lg action-tile text-[11.5px] font-semibold text-app-primary"
+                      className="h-8 px-3 rounded-lg action-tile text-[0.71875rem] font-semibold text-app-primary"
                     >
                       Tentar de novo
                     </button>
@@ -319,7 +319,7 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
 
                 {debrief && (
                   <div
-                    className="animate-msg-enter rounded-xl border p-3.5 text-[12px] text-app-primary whitespace-pre-line leading-relaxed"
+                    className="animate-msg-enter rounded-xl border p-3.5 text-[0.75rem] text-app-primary whitespace-pre-line leading-relaxed"
                     style={{
                       background: 'var(--accent-sky-soft)',
                       borderColor: 'var(--accent-sky-border)',
@@ -369,10 +369,10 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
                 <div className="panel-inset p-3.5 overflow-auto">
                   <div className="panel-label mb-2">Resumo por curva (ápice e saída)</div>
                   {detail.corner_summary.length === 0 ? (
-                    <div className="text-[11.5px] text-app-muted">Sem zonas de curva salvas nesta sessão.</div>
+                    <div className="text-[0.71875rem] text-app-muted">Sem zonas de curva salvas nesta sessão.</div>
                   ) : (
-                    <table className="w-full text-[11.5px] tabular border-collapse">
-                      <thead className="text-[9.5px] uppercase text-app-muted border-b border-app">
+                    <table className="w-full text-[0.71875rem] tabular border-collapse">
+                      <thead className="text-min uppercase text-app-muted border-b border-app">
                         <tr>
                           <th className="py-1.5 text-left">Curva</th>
                           <th className="py-1.5 text-right">Melhor</th>
@@ -407,13 +407,13 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
             ) : (
               <div key="radio" className="space-y-2 animate-view-enter">
                 {detail.radio.length === 0 ? (
-                  <div className="panel-inset p-6 text-center text-[12px] text-app-muted">
+                  <div className="panel-inset p-6 text-center text-[0.75rem] text-app-muted">
                     Nenhum registro de rádio salvo nesta sessão.
                   </div>
                 ) : (
                   detail.radio.map((row, idx) => (
-                    <div key={idx} className="panel-inset px-3 py-2 text-[11.5px]">
-                      <div className="flex items-center justify-between text-[9.5px] font-semibold text-app-muted mb-0.5 tabular">
+                    <div key={idx} className="panel-inset px-3 py-2 text-[0.71875rem]">
+                      <div className="flex items-center justify-between text-min font-semibold text-app-muted mb-0.5 tabular">
                         <span>{recordLabel(row).toUpperCase()}</span>
                         <span>{String(row.ts || '')}</span>
                       </div>
@@ -425,7 +425,7 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
                             <span className="font-semibold" style={{ color: 'var(--accent-sky)' }}>Resposta:</span>{' '}
                             {String(row.reply || '')}
                             {row.total_e2e_ms ? (
-                              <span className="ml-2 text-[10px] text-app-muted" title="Tempo entre a pergunta e a resposta">
+                              <span className="ml-2 text-min text-app-muted" title="Tempo entre a pergunta e a resposta">
                                 (respondeu em {fmtResponseTime(Number(row.total_e2e_ms))})
                               </span>
                             ) : null}

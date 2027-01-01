@@ -824,7 +824,7 @@ def test_abas_por_assunto_com_voz_primeiro() -> None:
     assert "const [tab, setTab] = useState<SettingsTabId>(FIRST_SETTINGS_TAB);" in view
     assert "<SettingsTabs active={tab} onChange={setTab} />" in view
     parts = _source("components/SettingsParts.tsx")
-    assert "{SETTINGS_TABS.map((tab) => (" in parts and 'role="tab"' in parts and "onClick={() => onChange(tab.id)}" in parts
+    assert "{SETTINGS_TABS.map((tab, index) => (" in parts and 'role="tab"' in parts and "onClick={() => onChange(tab.id)}" in parts
 
 
 def test_cada_secao_aparece_so_na_sua_aba_e_na_ordem() -> None:

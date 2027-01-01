@@ -29,6 +29,7 @@ import { PitWallView } from './views/PitWallView';
 import { SettingsView } from './views/SettingsView';
 import { SaveFailureBanner } from './components/SaveFailureBanner';
 import { StaleDataBanner } from './components/StaleDataBanner';
+import { VoiceAnnouncer } from './components/VoiceStatus';
 import { TelemetryView } from './views/TelemetryView';
 
 function detectStandaloneRoute(): 'app' | 'dash' | 'focus' | 'allinone' {
@@ -165,6 +166,8 @@ export function App() {
       if (e.key === 'F1') {
         e.preventDefault();
         setFocusModeDesktop(false);
+        // interface/atalhos-na-ajuda: a Ajuda não abre escondida atrás do All-in-One
+        setAllInOneDesktop(false);
         setActiveTab('help');
       } else if (e.key === 'Escape') {
         setUpdateOpen(false);
@@ -297,11 +300,14 @@ export function App() {
 
   // interface/dado-antigo-sem-conexao: toda tela marca o dado parado quando a conexão com o app cai
   const staleBanner = <StaleDataBanner wsConnected={wsConnected} lastDataAt={lastDataAt} />;
+  // interface/leitor-de-tela-voz-e-chaves: em toda rota, como a faixa de conexão
+  const voiceAnnouncer = <VoiceAnnouncer voice={state?.voice} feed={state?.feed} />;
 
   if (route === 'dash') {
     return (
       <>
         {staleBanner}
+        {voiceAnnouncer}
         <CompanionDashView
           state={state}
           wsConnected={wsConnected}
@@ -317,6 +323,7 @@ export function App() {
     return (
       <>
         {staleBanner}
+        {voiceAnnouncer}
         <FocusModeView
           state={state}
           theme={theme}
@@ -338,6 +345,7 @@ export function App() {
     return (
       <>
         {staleBanner}
+        {voiceAnnouncer}
         {saveBanner}
         <AllInOneDashboardView
           state={state}
@@ -353,6 +361,7 @@ export function App() {
     return (
       <>
         {staleBanner}
+        {voiceAnnouncer}
         {saveBanner}
         <AllInOneDashboardView
           state={state}
@@ -368,6 +377,7 @@ export function App() {
     return (
       <>
         {staleBanner}
+        {voiceAnnouncer}
         <FocusModeView
           state={state}
           theme={theme}
@@ -488,6 +498,7 @@ export function App() {
       />
       <CrashNotice seq={state?.crash_seq ?? 0} onOpenUrl={handleOpenUrl} />
       {staleBanner}
+      {voiceAnnouncer}
       {saveBanner}
       <SaveFailureBanner
         failure={linkFailure}

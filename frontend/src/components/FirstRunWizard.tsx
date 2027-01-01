@@ -137,7 +137,7 @@ export const FirstRunWizard: React.FC<{
               Configuração inicial · Passo {step + 1} de {WIZARD_STEPS.length}
               {cur.optional ? ' · opcional' : ''}
             </div>
-            <h3 id="first-run-title" className="text-[18px] font-bold text-app-primary leading-tight">
+            <h3 id="first-run-title" className="text-[1.125rem] font-bold text-app-primary leading-tight">
               {cur.title}
             </h3>
           </div>
@@ -153,9 +153,9 @@ export const FirstRunWizard: React.FC<{
           />
         </div>
 
-        <div key={cur.id} className="space-y-3 animate-view-enter text-[12.5px] text-app-secondary leading-relaxed min-h-[170px]">
+        <div key={cur.id} className="space-y-3 animate-view-enter text-[0.78125rem] text-app-secondary leading-relaxed min-h-[170px]">
           {loadError && (
-            <div role="alert" className="text-[12px] font-medium" style={errorStyle}>
+            <div role="alert" className="text-[0.75rem] font-medium" style={errorStyle}>
               {loadError} Você pode pular e ajustar tudo depois em Configurações.
             </div>
           )}
@@ -188,7 +188,7 @@ export const FirstRunWizard: React.FC<{
               </p>
               <div className="flex gap-2">
                 <div
-                  className="flex-1 h-9 px-3 rounded-lg panel-inset flex items-center font-semibold text-[11.5px] truncate"
+                  className="flex-1 h-9 px-3 rounded-lg panel-inset flex items-center font-semibold text-[0.71875rem] truncate"
                   style={{ color: 'var(--accent-sky)' }}
                 >
                   {pttText || cfg?.voice?.ptt_binding || 'Não configurado'}
@@ -197,7 +197,7 @@ export const FirstRunWizard: React.FC<{
                   type="button"
                   onClick={capturePtt}
                   disabled={capturing || !cfg}
-                  className="h-9 px-3 rounded-lg action-tile text-[11.5px] font-semibold shrink-0"
+                  className="h-9 px-3 rounded-lg action-tile text-[0.71875rem] font-semibold shrink-0"
                 >
                   {capturing ? 'Aperte o botão...' : 'Gravar'}
                 </button>
@@ -219,7 +219,7 @@ export const FirstRunWizard: React.FC<{
             <>
               <p>{WITHOUT_AI_TEXT}</p>
               {keyMask && (
-                <div className="panel-inset px-3 py-2 text-[12px] text-app-primary">
+                <div className="panel-inset px-3 py-2 text-[0.75rem] text-app-primary">
                   Chave do Gemini salva: <strong>{keyMask}</strong>
                 </div>
               )}
@@ -238,7 +238,7 @@ export const FirstRunWizard: React.FC<{
                   type="button"
                   onClick={saveKey}
                   disabled={!keyDraft.trim() || savingKey}
-                  className="h-9 px-3 rounded-lg action-tile text-[11.5px] font-semibold shrink-0 disabled:opacity-50"
+                  className="h-9 px-3 rounded-lg action-tile text-[0.71875rem] font-semibold shrink-0"
                 >
                   {savingKey ? 'Salvando...' : 'Salvar chave'}
                 </button>
@@ -246,12 +246,12 @@ export const FirstRunWizard: React.FC<{
               <button
                 type="button"
                 onClick={() => onOpenUrl(GEMINI_KEY_URL)}
-                className="text-[11.5px] font-semibold flex items-center gap-1 hover:underline"
+                className="text-[0.71875rem] font-semibold flex items-center gap-1 hover:underline"
                 style={{ color: 'var(--accent-sky)' }}
               >
                 <ExternalLink className="w-3.5 h-3.5" /> Criar uma chave gratuita no Google AI Studio
               </button>
-              <p className="text-[11px] text-app-muted">Outros provedores (Groq, OpenRouter e mais) ficam em Configurações.</p>
+              <p className="text-[0.6875rem] text-app-muted">Outros provedores (Groq, OpenRouter e mais) ficam em Configurações.</p>
             </>
           )}
 
@@ -266,35 +266,35 @@ export const FirstRunWizard: React.FC<{
           )}
 
           {stepError && (
-            <div role="alert" className="text-[11.5px] font-medium" style={errorStyle}>
+            <div role="alert" className="text-[0.71875rem] font-medium" style={errorStyle}>
               {stepError}
             </div>
           )}
         </div>
 
         <div className="flex items-center justify-between gap-2 pt-2 border-t border-app">
-          <button onClick={onClose} className="h-9 px-3 rounded-lg text-[12px] font-medium text-app-muted hover:text-app-primary transition">
+          <button onClick={onClose} className="h-9 px-3 rounded-lg text-[0.75rem] font-medium text-app-muted hover:text-app-primary transition">
             Pular
           </button>
           <div className="flex items-center gap-2">
             <button
               onClick={() => goTo(step - 1)}
               disabled={step === 0}
-              className="h-9 px-3 rounded-xl action-tile text-[12px] font-semibold flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="h-9 px-3 rounded-xl action-tile text-[0.75rem] font-semibold flex items-center gap-1 disabled:cursor-not-allowed"
             >
               <ChevronLeft className="w-4 h-4" /> Anterior
             </button>
             {isLast ? (
               <button
                 onClick={onClose}
-                className="h-9 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-white text-[12px] font-semibold transition active:scale-95"
+                className="h-9 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-white text-[0.75rem] font-semibold transition active:scale-95"
               >
                 Concluir
               </button>
             ) : (
               <button
                 onClick={() => goTo(step + 1)}
-                className="h-9 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-white text-[12px] font-semibold flex items-center gap-1 transition active:scale-95"
+                className="h-9 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-white text-[0.75rem] font-semibold flex items-center gap-1 transition active:scale-95"
               >
                 Próximo <ChevronRight className="w-4 h-4" />
               </button>

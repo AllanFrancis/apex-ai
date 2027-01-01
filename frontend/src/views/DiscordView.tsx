@@ -58,7 +58,7 @@ export const DiscordView: React.FC<{
         <div className="lg:col-span-7 p-5 lg:p-6 flex flex-col justify-center gap-3.5">
           <div className="flex flex-wrap items-center gap-2">
             <span
-              className="px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wider border"
+              className="px-2.5 py-0.5 rounded-full text-min font-bold tracking-wider border"
               style={{
                 background: 'var(--accent-good-soft)',
                 borderColor: 'var(--accent-good-border)',
@@ -67,16 +67,16 @@ export const DiscordView: React.FC<{
             >
               COMUNIDADE OFICIAL · PADDOCK 47
             </span>
-            <span className="text-[11px] font-semibold tabular" style={{ color: 'var(--accent-good)' }}>
+            <span className="text-[0.6875rem] font-semibold tabular" style={{ color: 'var(--accent-good)' }}>
               discord.gg/dFawEuKMbr
             </span>
           </div>
 
           <div>
-            <h2 className="text-[22px] font-bold text-app-primary leading-tight">
+            <h2 className="text-[1.375rem] font-bold text-app-primary leading-tight">
               Ponto de encontro nos bastidores das pistas
             </h2>
-            <p className="text-[12.5px] text-app-secondary mt-1.5 leading-relaxed max-w-2xl">
+            <p className="text-[0.78125rem] text-app-secondary mt-1.5 leading-relaxed max-w-2xl">
               O Apex AI nasceu junto com o Paddock 47, a comunidade brasileira de @PerviousEight47 para
               quem curte acelerar em simuladores (iRacing, F1, Assetto Corsa, AMS2) e jogos arcade —
               volante, controle ou teclado.
@@ -86,7 +86,7 @@ export const DiscordView: React.FC<{
           <div className="flex flex-wrap items-center gap-2.5 pt-1">
             <button
               onClick={() => onOpenUrl(DISCORD_URL)}
-              className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[12.5px] flex items-center gap-2 transition active:scale-95"
+              className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[0.78125rem] flex items-center gap-2 transition active:scale-95"
             >
               <ExternalLink className="w-4 h-4" />
               Entrar no Discord Paddock 47
@@ -94,14 +94,14 @@ export const DiscordView: React.FC<{
 
             <button
               onClick={copyInvite}
-              className="h-10 px-3.5 rounded-xl action-tile font-semibold text-[12px] flex items-center gap-1.5"
+              className="h-10 px-3.5 rounded-xl action-tile font-semibold text-[0.75rem] flex items-center gap-1.5"
             >
               {copied ? <Check className="w-4 h-4" style={{ color: 'var(--accent-good)' }} /> : <Copy className="w-4 h-4" />}
               {copied ? 'Convite copiado!' : 'Copiar convite'}
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-app text-[11.5px]">
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-app text-[0.71875rem]">
             <button
               onClick={() => onOpenUrl(YOUTUBE_URL)}
               className="chip-btn px-3 py-1.5 rounded-lg font-medium flex items-center gap-1.5"
@@ -138,9 +138,9 @@ export const DiscordView: React.FC<{
                 >
                   <Icon className="w-3.5 h-3.5" />
                 </span>
-                <span className="text-[12.5px] font-semibold text-app-primary truncate">{name}</span>
+                <span className="text-[0.78125rem] font-semibold text-app-primary truncate">{name}</span>
               </div>
-              <p className="text-[11.5px] text-app-muted leading-snug">{desc}</p>
+              <p className="text-[0.71875rem] text-app-muted leading-snug">{desc}</p>
             </div>
           ))}
         </div>

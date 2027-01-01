@@ -70,7 +70,7 @@ const DashTire: React.FC<{ cornerKey: TireCornerKey; corner: TireCorner; compoun
   return (
     <div className="panel-inset px-2.5 py-1.5 landscape:px-2 landscape:py-1 flex flex-col gap-0.5 landscape:gap-0 min-w-0">
       <div className="flex items-center justify-between">
-        <span className="text-[0.65rem] font-bold tracking-wider text-app-muted" title={TIRE_CORNERS[cornerKey].full}>
+        <span className="text-min font-bold tracking-wider text-app-muted" title={TIRE_CORNERS[cornerKey].full}>
           {TIRE_CORNERS[cornerKey].short}
         </span>
         <span
@@ -81,9 +81,9 @@ const DashTire: React.FC<{ cornerKey: TireCornerKey; corner: TireCorner; compoun
       </div>
       <div className="text-lg landscape:text-base font-bold tabular text-app-primary leading-tight">
         {fmtPressure(corner.cold_pressure_bar, false)}
-        <span className="text-[0.6rem] text-app-muted font-normal ml-0.5">{UNITS.pressure.short}</span>
+        <span className="text-min text-app-muted font-normal ml-0.5">{UNITS.pressure.short}</span>
       </div>
-      <div className="flex justify-between text-[0.7rem] landscape:text-[0.65rem] tabular font-semibold leading-tight">
+      <div className="flex justify-between text-[0.7rem] landscape:text-min tabular font-semibold leading-tight">
         <span className="text-app-secondary">
           {fmtTemp(corner.last_pit_temp_c)}
         </span>
@@ -122,6 +122,20 @@ export const CompanionDashView: React.FC<{
   const [pinDraft, setPinDraft] = useState('');
   const [pinError, setPinError] = useState('');
   const [pendingAction, setPendingAction] = useState<Record<string, unknown> | null>(null);
+
+  // interface/esc-fecha-menus: Esc faz o mesmo que o "Cancelar" do pedido de PIN
+  const cancelPin = () => {
+    setPinModalOpen(false);
+    setPendingAction(null);
+  };
+  useEffect(() => {
+    if (!pinModalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') cancelPin();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pinModalOpen]);
   const [actionToast, setActionToast] = useState('');
 
   const isLocalHost =
@@ -280,7 +294,8 @@ export const CompanionDashView: React.FC<{
   ];
 
   return (
-    <div className="relative mobile-app-shell bg-[#06080c] text-slate-100 flex flex-col select-none">
+    // O painel do celular é escuro fixo: as cores do tema (inclusive as do botão desativado) são as do escuro
+    <div data-theme="dark" className="relative mobile-app-shell bg-[#06080c] text-slate-100 flex flex-col select-none">
       <div
         ref={leftGlowRef}
         className="pointer-events-none fixed inset-y-0 left-0 w-10 z-20 transition-opacity duration-100 opacity-0"
@@ -363,7 +378,7 @@ export const CompanionDashView: React.FC<{
         <section className="landscape:col-span-5 flex flex-col justify-between gap-1.5 panel-card p-2.5 border-white/10 bg-[#0d121a] shrink-0">
           <div className="flex items-center justify-around gap-3 my-auto">
             <div className="text-center">
-              <div className="text-[0.65rem] uppercase tracking-widest text-slate-400">Marcha</div>
+              <div className="text-min uppercase tracking-widest text-slate-400">Marcha</div>
               <div
                 ref={gearRef}
                 className="text-6xl sm:text-7xl landscape:text-6xl font-extrabold leading-none tabular text-white"
@@ -372,7 +387,7 @@ export const CompanionDashView: React.FC<{
               </div>
             </div>
             <div className="text-center">
-              <div className="text-[0.65rem] uppercase tracking-widest text-slate-400">km/h</div>
+              <div className="text-min uppercase tracking-widest text-slate-400">km/h</div>
               <div
                 ref={speedRef}
                 className="text-4xl sm:text-6xl landscape:text-4xl font-bold leading-none tabular text-sky-400"
@@ -384,7 +399,7 @@ export const CompanionDashView: React.FC<{
 
           <div className="space-y-1">
             <div className="flex items-center justify-between">
-              <span className="text-[0.65rem] uppercase tracking-wider text-slate-400">Delta</span>
+              <span className="text-min uppercase tracking-wider text-slate-400">Delta</span>
               <div
                 ref={deltaTextRef}
                 title={deltaReason ?? 'Diferença para a sua melhor volta'}
@@ -402,13 +417,13 @@ export const CompanionDashView: React.FC<{
 
           <div className="grid grid-cols-2 gap-2 pt-1.5 landscape:pt-1 border-t border-white/10 tabular">
             <div>
-              <div className="text-[0.625rem] uppercase text-slate-400">Última</div>
+              <div className="text-min uppercase text-slate-400">Última</div>
               <div className="text-base sm:text-lg landscape:text-base font-bold text-white leading-tight">
                 {lastLapReason ? <NoData reason={lastLapReason} text={fmtLapTime(null)} /> : fmtLapTime(timing?.last_lap_sec)}
               </div>
             </div>
             <div className="text-right">
-              <div className="text-[0.625rem] uppercase text-slate-400">Melhor</div>
+              <div className="text-min uppercase text-slate-400">Melhor</div>
               <div className="text-base sm:text-lg landscape:text-base font-bold text-sky-400 leading-tight">
                 {bestLapReason ? <NoData reason={bestLapReason} text={fmtLapTime(null)} /> : fmtLapTime(timing?.best_lap_sec)}
               </div>
@@ -419,7 +434,7 @@ export const CompanionDashView: React.FC<{
         <section className="landscape:col-span-7 flex flex-col gap-2 landscape:gap-1.5 min-h-0 shrink-0 landscape:shrink">
           <div className="panel-card p-2.5 landscape:p-2 border-white/10 bg-[#0d121a] grid grid-cols-3 gap-2 text-center tabular shrink-0">
             <div>
-              <div className="text-[0.625rem] uppercase text-slate-400 flex items-center justify-center gap-1">
+              <div className="text-min uppercase text-slate-400 flex items-center justify-center gap-1">
                 <Flame className="w-3 h-3 text-amber-400" /> Tanque
               </div>
               <div className="text-xl sm:text-2xl landscape:text-xl font-bold text-white leading-tight">
@@ -427,7 +442,7 @@ export const CompanionDashView: React.FC<{
               </div>
             </div>
             <div>
-              <div className="text-[0.625rem] uppercase text-slate-400">Autonomia</div>
+              <div className="text-min uppercase text-slate-400">Autonomia</div>
               <div className="text-xl sm:text-2xl landscape:text-xl font-bold text-sky-400 leading-tight">
                 {fuelMissingReason('range', fuelCtx) ? (
                   <NoData reason={fuelMissingReason('range', fuelCtx)} />
@@ -437,7 +452,7 @@ export const CompanionDashView: React.FC<{
               </div>
             </div>
             <div>
-              <div className="text-[0.625rem] uppercase text-slate-400">Margem</div>
+              <div className="text-min uppercase text-slate-400">Margem</div>
               <div
                 className="text-xl sm:text-2xl landscape:text-xl font-bold leading-tight"
                 style={{
@@ -460,7 +475,7 @@ export const CompanionDashView: React.FC<{
           </div>
 
           <div className="panel-card p-2.5 landscape:p-2 border-white/10 bg-[#0d121a] flex-1 flex flex-col justify-center gap-1.5 landscape:gap-1 min-h-0">
-            <div className="flex items-center justify-between text-[0.68rem] landscape:text-[0.62rem] uppercase text-slate-400 shrink-0">
+            <div className="flex items-center justify-between text-min uppercase text-slate-400 shrink-0">
               <span title="Stint: voltas desde a última parada no box">Pneus · Stint {fmtLapCount(tires?.stint_laps ?? 0)}</span>
               <span>{tires?.compound === 'W' ? 'CHUVA' : 'SECO'}</span>
             </div>
@@ -493,7 +508,7 @@ export const CompanionDashView: React.FC<{
               <div className="text-center text-xs font-semibold text-sky-300">{actionToast}</div>
             )}
             {pitHint && (
-              <div data-no-data-hint className="text-center text-[0.68rem] text-slate-400">
+              <div data-no-data-hint className="text-center text-min text-slate-400">
                 {pitHint}
               </div>
             )}
@@ -507,7 +522,7 @@ export const CompanionDashView: React.FC<{
                     onClick={() => executePit(b.payload)}
                     disabled={reason !== null}
                     title={reason ?? b.spec.title}
-                    className={`h-9 landscape:h-8 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1 px-1 active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed ${
+                    className={`h-9 landscape:h-8 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1 px-1 active:scale-95 disabled:cursor-not-allowed ${
                       b.tone === 'call'
                         ? 'bg-rose-500/20 hover:bg-rose-500/30 border-rose-500/40 text-rose-200'
                         : 'bg-white/10 hover:bg-white/15 border-white/10'
@@ -527,7 +542,12 @@ export const CompanionDashView: React.FC<{
 
       {pinModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className="w-full max-w-xs rounded-2xl border border-white/15 bg-[#101620] p-5 space-y-3">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Digite o PIN de 4 dígitos"
+            className="w-full max-w-xs rounded-2xl border border-white/15 bg-[#101620] p-5 space-y-3"
+          >
             <div className="flex items-center gap-2 text-base font-bold">
               <Lock className="w-4 h-4 text-sky-400" /> Digite o PIN de 4 dígitos
             </div>
@@ -546,10 +566,7 @@ export const CompanionDashView: React.FC<{
             {pinError && <div className="text-xs text-rose-400 font-medium">{pinError}</div>}
             <div className="flex gap-2 pt-1">
               <button
-                onClick={() => {
-                  setPinModalOpen(false);
-                  setPendingAction(null);
-                }}
+                onClick={cancelPin}
                 className="flex-1 h-10 rounded-xl bg-white/10 text-xs font-semibold"
               >
                 Cancelar

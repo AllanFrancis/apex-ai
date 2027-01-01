@@ -42,13 +42,13 @@ export const QrCodeBox: React.FC<{
         {dataUrl ? (
           <img src={dataUrl} alt={label ?? 'QR Code'} width={size} height={size} className="block rounded" />
         ) : error ? (
-          <span className="text-[11px] text-slate-600 text-center px-2">Erro ao gerar QR</span>
+          <span className="text-[0.6875rem] text-slate-600 text-center px-2">Erro ao gerar QR</span>
         ) : (
-          <span className="text-[11px] text-slate-500">Gerando...</span>
+          <span className="text-[0.6875rem] text-slate-500">Gerando...</span>
         )}
       </div>
       {label && (
-        <span className="text-[0.68rem] leading-tight text-app-muted text-center max-w-[190px]">
+        <span className="text-min leading-tight text-app-muted text-center max-w-[190px]">
           {label}
         </span>
       )}

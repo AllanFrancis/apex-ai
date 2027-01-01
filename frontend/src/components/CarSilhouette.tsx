@@ -129,7 +129,7 @@ export const CarSilhouette: React.FC<{
         )}
       </svg>
       <span
-        className="px-2 py-0.5 rounded text-[10px] font-bold tracking-wider leading-none border shrink-0"
+        className="px-2 py-0.5 rounded text-min font-bold tracking-wider leading-none border shrink-0"
         style={{
           color: statusColor,
           borderColor: statusColor,

@@ -29,6 +29,9 @@ const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ComponentType<{ c
   { id: 'credits', label: 'Créditos', icon: Award },
 ];
 
+/** interface/barra-lateral-com-nome: o nome aparece também para quem chega pelo teclado. */
+const FOCUS_TIP = 'group-focus-visible:opacity-100 group-focus-visible:translate-x-0';
+
 export const Sidebar: React.FC<{
   activeTab: TabId;
   onSelect: (tab: TabId) => void;
@@ -42,13 +45,24 @@ export const Sidebar: React.FC<{
       <button
         onClick={() => onSelect('pitwall')}
         title="Apex AI — Pit Wall"
-        className="w-10 h-10 rounded-xl overflow-hidden mb-4 ring-1 ring-[var(--border-strong)] hover:ring-[var(--accent-sky)] transition-all duration-150"
+        aria-label="Apex AI — Pit Wall"
+        className="group relative w-10 h-10 rounded-xl mb-4 ring-1 ring-[var(--border-strong)] hover:ring-[var(--accent-sky)] transition-all duration-150"
       >
         <img
           src="/assets/branding/apex_ai_logo.png"
-          alt="Apex AI"
-          className="w-full h-full object-cover"
+          alt=""
+          className="w-full h-full object-cover rounded-xl"
         />
+        <span
+          className={`pointer-events-none opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 group-hover:delay-300 transition-all duration-150 absolute left-[52px] top-1.5 z-50 px-2.5 py-1.5 rounded-lg text-[0.6875rem] font-medium whitespace-nowrap shadow-lg ${FOCUS_TIP}`}
+          style={{
+            background: 'var(--bg-surface)',
+            color: 'var(--text-primary)',
+            border: '1px solid var(--border-strong)',
+          }}
+        >
+          Pit Wall
+        </span>
       </button>
 
       <nav className="flex-1 flex flex-col gap-1.5 w-full px-2.5">
@@ -86,9 +100,9 @@ export const Sidebar: React.FC<{
               )}
               <Icon className="w-[18px] h-[18px] transition-colors group-hover:text-[var(--text-primary)]" />
               <span
-                className={`pointer-events-none opacity-0 translate-x-1 transition-all duration-150 absolute left-[58px] z-50 px-2.5 py-1.5 rounded-lg text-[11px] font-medium whitespace-nowrap shadow-lg ${
+                className={`pointer-events-none opacity-0 translate-x-1 transition-all duration-150 absolute left-[58px] z-50 px-2.5 py-1.5 rounded-lg text-[0.6875rem] font-medium whitespace-nowrap shadow-lg ${
                   dismissedTip === id ? '' : 'group-hover:opacity-100 group-hover:translate-x-0 group-hover:delay-300'
-                }`}
+                } ${FOCUS_TIP}`}
                 style={{
                   background: 'var(--bg-surface)',
                   color: 'var(--text-primary)',
@@ -115,7 +129,7 @@ export const Sidebar: React.FC<{
             <Moon className="w-[17px] h-[17px] text-slate-600" />
           )}
           <span
-            className="pointer-events-none opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 group-hover:delay-300 transition-all duration-150 absolute left-[52px] z-50 px-2.5 py-1.5 rounded-lg text-[11px] font-medium whitespace-nowrap shadow-lg"
+            className={`pointer-events-none opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 group-hover:delay-300 transition-all duration-150 absolute left-[52px] z-50 px-2.5 py-1.5 rounded-lg text-[0.6875rem] font-medium whitespace-nowrap shadow-lg ${FOCUS_TIP}`}
             style={{
               background: 'var(--bg-surface)',
               color: 'var(--text-primary)',
@@ -127,7 +141,7 @@ export const Sidebar: React.FC<{
         </button>
 
         <div
-          title={aiConfigured ? 'IA ativa' : 'Modo offline (sem provedor de IA)'}
+          title={aiConfigured ? 'IA ativa' : 'Sem IA (nenhum provedor configurado): respostas locais'}
           className="flex flex-col items-center gap-1"
         >
           <span
@@ -137,8 +151,8 @@ export const Sidebar: React.FC<{
               boxShadow: aiConfigured ? '0 0 8px var(--accent-good-border)' : 'none',
             }}
           />
-          <span className="text-[9px] font-semibold tracking-wider text-app-muted">
-            {aiConfigured ? 'IA' : 'OFF'}
+          <span className="text-min font-semibold text-app-muted whitespace-nowrap">
+            {aiConfigured ? 'IA' : 'SEM IA'}
           </span>
         </div>
       </div>

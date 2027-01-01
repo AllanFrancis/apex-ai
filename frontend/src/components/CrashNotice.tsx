@@ -44,7 +44,7 @@ export const CrashNotice: React.FC<{ seq: number; onOpenUrl: (url: string) => vo
     >
       <div className="flex items-start gap-2.5">
         <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" style={{ color: 'var(--accent-warn)' }} />
-        <div className="min-w-0 flex-1 text-[12px]">
+        <div className="min-w-0 flex-1 text-[0.75rem]">
           <div className="font-semibold text-app-primary">O Apex AI encontrou um erro</div>
           <div className="text-app-secondary mt-1 break-words line-clamp-4">{crash.summary}</div>
           <div className="text-app-muted mt-1 break-words">
@@ -58,7 +58,7 @@ export const CrashNotice: React.FC<{ seq: number; onOpenUrl: (url: string) => vo
       </div>
       <button
         onClick={() => onOpenUrl(crash.issue_url)}
-        className="w-full h-9 rounded-xl action-tile text-[12px] font-semibold flex items-center justify-center gap-2"
+        className="w-full h-9 rounded-xl action-tile text-[0.75rem] font-semibold flex items-center justify-center gap-2"
       >
         <ExternalLink className="w-3.5 h-3.5" />
         Relatar no GitHub (abre a issue preenchida)

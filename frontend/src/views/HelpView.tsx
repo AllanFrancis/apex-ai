@@ -14,8 +14,9 @@ import {
   WifiOff,
 } from 'lucide-react';
 import type { ApexState, HelpDemo } from '../types/telemetry';
+import { SHORTCUTS, SHORTCUT_SCOPE_LABELS } from '../config/shortcuts';
 
-type HelpSection = 'overview' | 'offline' | 'ai' | 'voice_obs' | 'quickstart';
+type HelpSection = 'overview' | 'offline' | 'ai' | 'voice_obs' | 'quickstart' | 'shortcuts';
 
 const SECTIONS: Array<{ id: HelpSection; label: string; sub: string }> = [
   { id: 'overview', label: '1. Visão Geral', sub: 'Como funciona e som' },
@@ -23,6 +24,7 @@ const SECTIONS: Array<{ id: HelpSection; label: string; sub: string }> = [
   { id: 'ai', label: '3. Com IA (Multi-Provedor)', sub: 'Estratégia & memória' },
   { id: 'voice_obs', label: '4. Voz, Volante & OBS', sub: 'PTT, Whisper e live' },
   { id: 'quickstart', label: '5. Guia Rápido', sub: 'Checklist & Paddock 47' },
+  { id: 'shortcuts', label: '6. Atalhos', sub: 'Teclado e Push-to-Talk' },
 ];
 
 const DEMO_DETAILS: Record<string, { engineer: string; effect: string }> = {
@@ -152,11 +154,11 @@ export const HelpView: React.FC<{
     const list = demos.filter((d) => d.category === category);
     if (demosError) {
       return (
-        <div role="alert" className="panel-card p-4 flex flex-wrap items-center justify-between gap-2.5 text-[12px]">
+        <div role="alert" className="panel-card p-4 flex flex-wrap items-center justify-between gap-2.5 text-[0.75rem]">
           <span style={{ color: 'var(--accent-bad)' }}>{demosError}</span>
           <button
             onClick={loadDemos}
-            className="h-8 px-3 rounded-lg action-tile text-[11.5px] font-semibold text-app-primary"
+            className="h-8 px-3 rounded-lg action-tile text-[0.71875rem] font-semibold text-app-primary"
           >
             Tentar de novo
           </button>
@@ -172,13 +174,13 @@ export const HelpView: React.FC<{
             <div key={d.id} className="panel-card p-4 flex flex-col gap-2">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="text-[13px] font-semibold text-app-primary">{d.title}</div>
-                  <div className="text-[11px] text-app-muted mt-0.5">{d.prompt}</div>
+                  <div className="text-[0.8125rem] font-semibold text-app-primary">{d.title}</div>
+                  <div className="text-[0.6875rem] text-app-muted mt-0.5">{d.prompt}</div>
                 </div>
                 <button
                   onClick={() => togglePlay(d.id)}
                   disabled={!d.available}
-                  className="h-8 px-3 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 shrink-0 transition"
+                  className="h-8 px-3 rounded-lg text-[0.6875rem] font-semibold flex items-center gap-1.5 shrink-0 transition"
                   style={
                     active
                       ? { background: '#0ea5e9', color: '#fff' }
@@ -194,14 +196,14 @@ export const HelpView: React.FC<{
                 </button>
               </div>
               {audioErrorId === d.id && (
-                <div role="alert" className="text-[11px] font-medium" style={{ color: 'var(--accent-bad)' }}>
+                <div role="alert" className="text-[0.6875rem] font-medium" style={{ color: 'var(--accent-bad)' }}>
                   Não foi possível tocar este exemplo. Clique em Ouvir para tentar de novo.
                 </div>
               )}
               {meta && (
-                <div className="panel-inset p-2.5 text-[11.5px] space-y-1">
+                <div className="panel-inset p-2.5 text-[0.71875rem] space-y-1">
                   <div className="font-medium text-app-primary">“{meta.engineer}”</div>
-                  <div className="text-app-muted text-[11px]">→ {meta.effect}</div>
+                  <div className="text-app-muted text-[0.6875rem]">→ {meta.effect}</div>
                 </div>
               )}
             </div>
@@ -216,7 +218,7 @@ export const HelpView: React.FC<{
       <aside className="lg:col-span-3 panel-card p-3.5 flex flex-col gap-2 shrink-0">
         <div className="px-1 pb-1">
           <div className="panel-label">Manual Interativo</div>
-          <div className="text-[15px] font-semibold text-app-primary mt-0.5">
+          <div className="text-[0.9375rem] font-semibold text-app-primary mt-0.5">
             Apex AI v{state?.version ?? '2.0.0'}
           </div>
         </div>
@@ -243,8 +245,8 @@ export const HelpView: React.FC<{
                       }
                 }
               >
-                <div className="text-[12px] font-semibold">{s.label}</div>
-                <div className="text-[10.5px] text-app-muted mt-0.5">{s.sub}</div>
+                <div className="text-[0.75rem] font-semibold">{s.label}</div>
+                <div className="text-min text-app-muted mt-0.5">{s.sub}</div>
               </button>
             );
           })}
@@ -253,31 +255,31 @@ export const HelpView: React.FC<{
         <div className="mt-auto pt-3 space-y-2 border-t border-app">
           <button
             onClick={onOpenWizard}
-            className="w-full h-9 rounded-xl action-tile text-[11.5px] font-semibold flex items-center justify-center gap-1.5"
+            className="w-full h-9 rounded-xl action-tile text-[0.71875rem] font-semibold flex items-center justify-center gap-1.5"
           >
             Configuração inicial (microfone, voz e IA)
           </button>
           <button
             onClick={onOpenVideo}
-            className="w-full h-9 rounded-xl action-tile text-[11.5px] font-semibold flex items-center justify-center gap-1.5"
+            className="w-full h-9 rounded-xl action-tile text-[0.71875rem] font-semibold flex items-center justify-center gap-1.5"
           >
             Assistir vídeo de novidades (v2)
           </button>
           <button
             onClick={onOpenTour}
-            className="w-full h-9 rounded-xl action-tile text-[11.5px] font-semibold flex items-center justify-center gap-1.5"
+            className="w-full h-9 rounded-xl action-tile text-[0.71875rem] font-semibold flex items-center justify-center gap-1.5"
           >
             Rever guia das novidades (v2)
           </button>
           <button
             onClick={onCheckUpdates}
-            className="w-full h-9 rounded-xl action-tile text-[11.5px] font-semibold flex items-center justify-center gap-1.5"
+            className="w-full h-9 rounded-xl action-tile text-[0.71875rem] font-semibold flex items-center justify-center gap-1.5"
           >
             <RefreshCw className="w-3.5 h-3.5" /> Verificar Atualizações
           </button>
 
           <div
-            className="rounded-xl border p-2.5 text-[10.5px] space-y-0.5"
+            className="rounded-xl border p-2.5 text-min space-y-0.5"
             style={
               state?.integrity.verified !== false
                 ? {
@@ -296,7 +298,7 @@ export const HelpView: React.FC<{
               <ShieldCheck className="w-3.5 h-3.5" />
               {state?.integrity.verified !== false ? 'Integridade verificada' : 'Alerta de integridade'}
             </div>
-            <div className="opacity-85">Atalho global: F1 abre a Ajuda.</div>
+            <div className="opacity-85">F1 abre a Ajuda, com a janela do Apex AI em foco.</div>
           </div>
         </div>
       </aside>
@@ -313,13 +315,13 @@ export const HelpView: React.FC<{
                 />
                 <div className="absolute inset-0 bg-gradient-to-r from-[#090C10]/95 via-[#090C10]/88 to-[#090C10]/55 flex items-center px-6">
                   <div>
-                    <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-sky-300 mb-1">
+                    <div className="inline-flex items-center gap-1.5 text-min font-bold uppercase tracking-widest text-sky-300 mb-1">
                       <Volume2 className="w-3.5 h-3.5" /> Documentação Interativa
                     </div>
-                    <h2 className="text-[21px] font-bold text-white">
+                    <h2 className="text-[1.3125rem] font-bold text-white">
                       Seu engenheiro de corrida nativo para iRacing
                     </h2>
-                    <p className="text-[12px] text-slate-200 mt-1 max-w-xl">
+                    <p className="text-[0.75rem] text-slate-200 mt-1 max-w-xl">
                       Voz offline (Piper + Whisper), overlays transparentes, comandos de box e
                       estratégia avançada com IA multi-provedor — tudo em um único app desktop.
                     </p>
@@ -340,15 +342,15 @@ export const HelpView: React.FC<{
                     <Headphones className="w-5 h-5" />
                   </span>
                   <div>
-                    <div className="text-[13px] font-semibold text-app-primary">Teste o som do rádio agora</div>
-                    <div className="text-[11.5px] text-app-muted">
+                    <div className="text-[0.8125rem] font-semibold text-app-primary">Teste o som do rádio agora</div>
+                    <div className="text-[0.71875rem] text-app-muted">
                       Reproduz o exemplo ao vivo usando a voz ativa do engenheiro.
                     </div>
                   </div>
                 </div>
                 <button
                   onClick={() => togglePlay('intro')}
-                  className="h-9 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-semibold text-[12px] flex items-center gap-1.5 transition"
+                  className="h-9 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-semibold text-[0.75rem] flex items-center gap-1.5 transition"
                 >
                   {playingId === 'intro' || loadingId === 'intro' ? (
                     <Square className="w-3.5 h-3.5 fill-current" />
@@ -361,19 +363,19 @@ export const HelpView: React.FC<{
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="panel-card p-4 space-y-1.5">
-                  <div className="flex items-center gap-2 text-[13px] font-semibold" style={{ color: 'var(--accent-good)' }}>
+                  <div className="flex items-center gap-2 text-[0.8125rem] font-semibold" style={{ color: 'var(--accent-good)' }}>
                     <WifiOff className="w-4 h-4" /> Funciona 100% Offline (0 tokens)
                   </div>
-                  <p className="text-[12px] text-app-secondary leading-relaxed">
+                  <p className="text-[0.75rem] text-app-secondary leading-relaxed">
                     Piper TTS, Whisper STT local, Silero VAD, <strong>11 overlays nativos/OBS</strong>, Auto-Fuel, alertas de bandeira,
                     comandos de box/chat, <strong>reverter</strong>, controle de voz/volume e consultas factuais diretas não precisam de internet.
                   </p>
                 </div>
                 <div className="panel-card p-4 space-y-1.5">
-                  <div className="flex items-center gap-2 text-[13px] font-semibold" style={{ color: 'var(--accent-warn)' }}>
+                  <div className="flex items-center gap-2 text-[0.8125rem] font-semibold" style={{ color: 'var(--accent-warn)' }}>
                     <Cpu className="w-4 h-4" /> Com IA Multi-Provedor (Opcional)
                   </div>
-                  <p className="text-[12px] text-app-secondary leading-relaxed">
+                  <p className="text-[0.75rem] text-app-secondary leading-relaxed">
                     Cadastre uma ou mais chaves (Groq, Gemini, OpenRouter, xAI Grok, OpenAI ou Ollama local) com prioridade e failover automático em Configurações para estratégia aberta, undercut, multiclasse, leitura de curvas e conversa livre.
                   </p>
                 </div>
@@ -381,20 +383,20 @@ export const HelpView: React.FC<{
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div className="panel-card p-3.5 space-y-1">
-                  <div className="text-[12.5px] font-semibold text-app-primary">Dashboard All-in-One</div>
-                  <p className="text-[11.5px] text-app-secondary leading-relaxed">
+                  <div className="text-[0.78125rem] font-semibold text-app-primary">Dashboard All-in-One</div>
+                  <p className="text-[0.71875rem] text-app-secondary leading-relaxed">
                     Painel completo para tela superior com Standings multiclasse, mapa 60 FPS, delta frente/trás, pneus, combustível e <strong>Temas &amp; Cores</strong> (incl. OLED Preto Puro e escala de fonte).
                   </p>
                 </div>
                 <div className="panel-card p-3.5 space-y-1">
-                  <div className="text-[12.5px] font-semibold text-app-primary">Companion Mobile &amp; Modo Foco IA</div>
-                  <p className="text-[11.5px] text-app-secondary leading-relaxed">
+                  <div className="text-[0.78125rem] font-semibold text-app-primary">Companion Mobile &amp; Modo Foco IA</div>
+                  <p className="text-[0.71875rem] text-app-secondary leading-relaxed">
                     Acompanhe a corrida pelo celular/tablet na rede local protegido por <strong>PIN</strong>, ou use o <strong>Modo Foco IA</strong> com apenas a orbe animada e cards dinâmicos.
                   </p>
                 </div>
                 <div className="panel-card p-3.5 space-y-1">
-                  <div className="text-[12.5px] font-semibold text-app-primary">Desgaste Estimado de Pneus</div>
-                  <p className="text-[11.5px] text-app-secondary leading-relaxed">
+                  <div className="text-[0.78125rem] font-semibold text-app-primary">Desgaste Estimado de Pneus</div>
+                  <p className="text-[0.71875rem] text-app-secondary leading-relaxed">
                     A SDK oficial do iRacing só mede desgaste real ao parar no box; por isso o Apex calcula uma estimativa volta a volta (<code>~XX% est.</code>) pelo composto e queda de ritmo.
                   </p>
                 </div>
@@ -406,18 +408,18 @@ export const HelpView: React.FC<{
             <>
               <div className="panel-card p-4">
                 <div className="panel-label" style={{ color: 'var(--accent-good)' }}>Sem IA · 100% Local</div>
-                <h2 className="text-[18px] font-semibold text-app-primary mt-0.5">
+                <h2 className="text-[1.125rem] font-semibold text-app-primary mt-0.5">
                   Exemplos que funcionam grátis e em milissegundos
                 </h2>
-                <p className="text-[12px] text-app-muted mt-0.5">
+                <p className="text-[0.75rem] text-app-muted mt-0.5">
                   Clique em “Ouvir” em qualquer card para escutar a resposta exata do engenheiro.
                 </p>
               </div>
               {renderDemoCards('offline')}
 
               <div className="panel-card p-4 space-y-2.5">
-                <div className="text-[13px] font-semibold text-app-primary">Comandos rápidos de voz (0 tokens · &lt; 2 ms)</div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11.5px] text-app-secondary">
+                <div className="text-[0.8125rem] font-semibold text-app-primary">Comandos rápidos de voz (0 tokens · &lt; 2 ms)</div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[0.71875rem] text-app-secondary">
                   <div className="panel-inset p-2.5">
                     <strong className="text-app-primary">Box &amp; Pneus:</strong> “coloca 40 litros”, “só 30 litros sem pneus”, “desmarca tudo no box”, “trocar pneu dianteiro direito”, “pneu de chuva + fast repair”.
                   </div>
@@ -440,10 +442,10 @@ export const HelpView: React.FC<{
               <div className="panel-card p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="panel-label" style={{ color: 'var(--accent-warn)' }}>Com IA (Multi-Provedor)</div>
-                  <h2 className="text-[18px] font-semibold text-app-primary mt-0.5">
+                  <h2 className="text-[1.125rem] font-semibold text-app-primary mt-0.5">
                     Estratégia aberta, multiclasse, curvas e memória de rádio
                   </h2>
-                  <p className="text-[12px] text-app-muted mt-0.5">
+                  <p className="text-[0.75rem] text-app-muted mt-0.5">
                     {state?.ai.configured
                       ? `IA ativa · 1º ${state.ai.active_provider_label || state.ai.api_key_masked}${
                           (state.ai.configured_count ?? 1) > 1
@@ -455,7 +457,7 @@ export const HelpView: React.FC<{
                 </div>
                 <button
                   onClick={onOpenSettings}
-                  className="h-9 px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-[12px] flex items-center gap-1.5 transition"
+                  className="h-9 px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-[0.75rem] flex items-center gap-1.5 transition"
                 >
                   <KeyRound className="w-3.5 h-3.5" />
                   {state?.ai.configured ? 'Gerenciar Provedores' : 'Configurar IA'}
@@ -464,8 +466,8 @@ export const HelpView: React.FC<{
               {renderDemoCards('ai')}
 
               <div className="panel-card p-4 space-y-2">
-                <div className="text-[13px] font-semibold text-app-primary">Como funciona o Multi-Provedor e Multiclasse</div>
-                <p className="text-[12px] text-app-secondary leading-relaxed">
+                <div className="text-[0.8125rem] font-semibold text-app-primary">Como funciona o Multi-Provedor e Multiclasse</div>
+                <p className="text-[0.75rem] text-app-secondary leading-relaxed">
                   <strong>Groq</strong> e <strong>Google Gemini</strong> possuem plano gratuito excelente para corridas (recomendamos Groq em 1º pela velocidade). Se um provedor atingir cota (429) ou falhar, o Apex tenta automaticamente o próximo da sua lista de prioridade. Em corridas <strong>multiclasse</strong>, a IA recebe sua posição na classe, líder da classe, rivais da classe e tráfego físico separado.
                 </p>
               </div>
@@ -475,38 +477,38 @@ export const HelpView: React.FC<{
           {section === 'voice_obs' && (
             <div className="space-y-3">
               <div className="panel-card p-4 space-y-2">
-                <div className="flex items-center gap-2 text-[14px] font-semibold text-app-primary">
+                <div className="flex items-center gap-2 text-[0.875rem] font-semibold text-app-primary">
                   <Mic className="w-4 h-4" style={{ color: 'var(--accent-sky)' }} />
                   Wake Word vs Push-to-Talk (Volante)
                 </div>
-                <p className="text-[12px] text-app-secondary leading-relaxed">
+                <p className="text-[0.75rem] text-app-secondary leading-relaxed">
                   Você pode falar dizendo <strong>“Apex”</strong> ou <strong>“Engenheiro”</strong>, ou gravar
                   qualquer botão/combinação do volante (via Raw Input / DirectInput / XInput, ex.: <strong>Botão 5</strong> ou <strong>RSB + A</strong>) em <em>Configurações → Gravar</em>.
                   No modo PTT o engenheiro captura ~560 ms antes do clique para nunca cortar o início da frase e responde ainda mais rápido.
                 </p>
               </div>
               <div className="panel-card p-4 space-y-2">
-                <div className="text-[14px] font-semibold text-app-primary">
+                <div className="text-[0.875rem] font-semibold text-app-primary">
                   Groq Whisper Turbo vs Motor Offline (Piper + Whisper Local)
                 </div>
-                <p className="text-[12px] text-app-secondary leading-relaxed">
+                <p className="text-[0.75rem] text-app-secondary leading-relaxed">
                   Por padrão o Apex funciona 100% offline com <strong>Whisper base INT8</strong> + <strong>Silero VAD v6</strong> + <strong>Piper Neural pt-BR</strong> (Faber, Cadu, Edresson).
                   Se você cadastrar uma chave da <strong>Groq</strong> e deixar ligado <strong>Entender mais rápido pela internet</strong> em Configurações → Voz e microfone, o reconhecimento de voz usa o modelo gratuito <code>whisper-large-v3-turbo</code> (~300 ms e precisão muito superior em termos de corrida em português) com fallback automático para o Whisper local se a internet oscilar.
                 </p>
               </div>
               <div className="panel-card p-4 space-y-2">
-                <div className="text-[14px] font-semibold text-app-primary">
+                <div className="text-[0.875rem] font-semibold text-app-primary">
                   11 Overlays Nativos, Volante Real no Inputs 60 Hz &amp; OBS Studio
                 </div>
-                <p className="text-[12px] text-app-secondary leading-relaxed">
+                <p className="text-[0.75rem] text-app-secondary leading-relaxed">
                   Na aba <strong>Overlays &amp; OBS</strong>, você encontra <strong>11 overlays</strong> (Standings multiclasse, Relative, Delta Frente &amp; Trás, Inputs 60 Hz com detecção do modelo do seu volante, Mapa 60 FPS, Spotter/Rejoin, Radar, Pit Lane, Delta F1, Mini Combustível e Legenda do Rádio). Para transmissões, adicione a URL local ou <em>Arquivo HTML Local</em> no OBS e use o <em>Modo Preview</em> para posicionar com o iRacing fechado.
                 </p>
               </div>
               <div className="panel-card p-4 space-y-2">
-                <div className="text-[14px] font-semibold text-app-primary">
+                <div className="text-[0.875rem] font-semibold text-app-primary">
                   Modo Economia (PCs com menos RAM)
                 </div>
-                <p className="text-[12px] text-app-secondary leading-relaxed">
+                <p className="text-[0.75rem] text-app-secondary leading-relaxed">
                   Em <em>Configurações → Aparência e desempenho</em>, ative o <strong>Modo Economia</strong> para reduzir o uso de memória RAM (desliga pré-carregamento do Whisper local quando desnecessário, pausa servidores OBS/Companion sem uso e reduz frequência secundária).
                 </p>
               </div>
@@ -516,10 +518,10 @@ export const HelpView: React.FC<{
           {section === 'quickstart' && (
             <div className="space-y-3">
               <div className="panel-card p-4 space-y-2.5">
-                <h2 className="text-[16px] font-semibold text-app-primary">Checklist de Primeiro Uso</h2>
+                <h2 className="text-[1rem] font-semibold text-app-primary">Checklist de Primeiro Uso</h2>
                 <button
                   onClick={onOpenWizard}
-                  className="h-9 px-3 rounded-xl action-tile text-[11.5px] font-semibold"
+                  className="h-9 px-3 rounded-xl action-tile text-[0.71875rem] font-semibold"
                 >
                   Abrir a configuração inicial passo a passo
                 </button>
@@ -531,7 +533,7 @@ export const HelpView: React.FC<{
                   'Quer tela superior ou celular? Abra o Painel All-in-One (botão no topo) ou ative o Companion Mobile com PIN.',
                   'Entre numa sessão (ou teste no modo demonstração) e diga “Apex, quanto combustível até o fim?”',
                 ].map((step, i) => (
-                  <div key={i} className="flex items-start gap-2.5 text-[12px] text-app-secondary">
+                  <div key={i} className="flex items-start gap-2.5 text-[0.75rem] text-app-secondary">
                     <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--accent-good)' }} />
                     <span>{step}</span>
                   </div>
@@ -550,22 +552,56 @@ export const HelpView: React.FC<{
                   <div className="panel-label" style={{ color: 'var(--accent-good)' }}>
                     Comunidade Oficial · Paddock 47
                   </div>
-                  <h3 className="text-[18px] font-bold text-app-primary">
+                  <h3 className="text-[1.125rem] font-bold text-app-primary">
                     Suporte, setups, clips e lobbies com a galera
                   </h3>
-                  <p className="text-[12px] text-app-secondary leading-relaxed">
+                  <p className="text-[0.75rem] text-app-secondary leading-relaxed">
                     Encontrou algum bug ou quer sugerir ideias para o Apex AI? Cole no nosso Discord brasileiro
                     de simulação!
                   </p>
                   <button
                     onClick={() => onOpenUrl('https://discord.gg/dFawEuKMbr')}
-                    className="self-start h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[12px] flex items-center gap-2 transition"
+                    className="self-start h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[0.75rem] flex items-center gap-2 transition"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                     Entrar no Discord Paddock 47
                   </button>
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* interface/atalhos-na-ajuda: a lista inteira, com onde cada atalho vale */}
+          {section === 'shortcuts' && (
+            <div className="panel-card p-5 space-y-3">
+              <h3 className="text-[1.125rem] font-bold text-app-primary">Atalhos</h3>
+              <p className="text-[0.75rem] text-app-secondary leading-relaxed">
+                Os atalhos de teclado só funcionam com a janela do Apex AI em foco: com o iRacing na frente, o
+                teclado é do simulador. Na pista, fale com o engenheiro pela palavra de chamada ou pelo Push-to-Talk.
+              </p>
+              <table className="w-full text-left text-[0.75rem]">
+                <thead>
+                  <tr className="text-app-muted">
+                    <th scope="col" className="py-1.5 pr-3 font-semibold">Atalho</th>
+                    <th scope="col" className="py-1.5 pr-3 font-semibold">O que faz</th>
+                    <th scope="col" className="py-1.5 font-semibold">Onde vale</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {SHORTCUTS.map((s) => (
+                    <tr key={s.keys} className="border-t border-app align-top">
+                      <td className="py-2 pr-3 font-semibold text-app-primary whitespace-nowrap">{s.keys}</td>
+                      <td className="py-2 pr-3 text-app-secondary leading-relaxed">{s.does}</td>
+                      <td
+                        className="py-2 font-medium"
+                        style={{ color: s.scope === 'window' ? 'var(--text-muted)' : 'var(--accent-good)' }}
+                      >
+                        {SHORTCUT_SCOPE_LABELS[s.scope]}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </div>

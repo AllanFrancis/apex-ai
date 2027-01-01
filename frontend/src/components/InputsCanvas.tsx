@@ -143,7 +143,7 @@ export const InputsCanvas: React.FC<{
             <span ref={speedRef} className="text-xl 2xl:text-[1.85rem] leading-none font-bold text-app-primary tabular">
               0
             </span>
-            <span className="text-[0.65rem] 2xl:text-[0.7rem] text-app-muted font-medium">km/h</span>
+            <span className="text-min 2xl:text-[0.7rem] text-app-muted font-medium">km/h</span>
           </div>
         </div>
         <span ref={rpmRef} className="text-[0.7rem] 2xl:text-sm font-semibold text-app-muted tabular">

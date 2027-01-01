@@ -70,7 +70,7 @@ const TOUR_STEPS: Array<{
     title: 'Comunidade Paddock 47 & Ajuda (F1)',
     subtitle: 'Suporte, setups e demos com som',
     description:
-      'A nova aba Discord reúne todos os canais do Paddock 47, atalho direto para o YouTube e Issues no GitHub. Pressione F1 a qualquer momento para abrir o manual com exemplos em áudio.',
+      'A nova aba Discord reúne todos os canais do Paddock 47, atalho direto para o YouTube e Issues no GitHub. Com a janela do Apex AI em foco, pressione F1 para abrir o manual com exemplos em áudio.',
     highlights: [
       'Você pode rever este guia das novidades quando quiser dentro da aba Ajuda.',
     ],
@@ -124,7 +124,7 @@ export const WhatsNewTourModal: React.FC<{
               <div className="panel-label">
                 Novidades da v2 · Passo {step + 1} de {TOUR_STEPS.length}
               </div>
-              <h3 id="tour-modal-title" className="text-[18px] font-bold text-app-primary leading-tight">
+              <h3 id="tour-modal-title" className="text-[1.125rem] font-bold text-app-primary leading-tight">
                 {cur.title}
               </h3>
             </div>
@@ -146,13 +146,13 @@ export const WhatsNewTourModal: React.FC<{
         </div>
 
         <div key={step} className="space-y-3 animate-view-enter">
-          <div className="text-[12px] font-semibold" style={{ color: cur.accent }}>
+          <div className="text-[0.75rem] font-semibold" style={{ color: cur.accent }}>
             {cur.subtitle}
           </div>
-          <p className="text-[13px] text-app-secondary leading-relaxed">{cur.description}</p>
+          <p className="text-[0.8125rem] text-app-secondary leading-relaxed">{cur.description}</p>
           <div className="space-y-2">
             {cur.highlights.map((h, i) => (
-              <div key={i} className="panel-inset px-3 py-2 text-[12px] text-app-primary leading-snug">
+              <div key={i} className="panel-inset px-3 py-2 text-[0.75rem] text-app-primary leading-snug">
                 {h}
               </div>
             ))}
@@ -162,7 +162,7 @@ export const WhatsNewTourModal: React.FC<{
         <div className="flex items-center justify-between gap-2 pt-2 border-t border-app">
           <button
             onClick={onFinish}
-            className="h-9 px-3 rounded-lg text-[12px] font-medium text-app-muted hover:text-app-primary transition"
+            className="h-9 px-3 rounded-lg text-[0.75rem] font-medium text-app-muted hover:text-app-primary transition"
           >
             Pular guia
           </button>
@@ -171,21 +171,21 @@ export const WhatsNewTourModal: React.FC<{
             <button
               onClick={() => setStep((s) => Math.max(0, s - 1))}
               disabled={step === 0}
-              className="h-9 px-3 rounded-xl action-tile text-[12px] font-semibold flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="h-9 px-3 rounded-xl action-tile text-[0.75rem] font-semibold flex items-center gap-1 disabled:cursor-not-allowed"
             >
               <ChevronLeft className="w-4 h-4" /> Anterior
             </button>
             {isLast ? (
               <button
                 onClick={onFinish}
-                className="h-9 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-white text-[12px] font-semibold transition active:scale-95"
+                className="h-9 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-white text-[0.75rem] font-semibold transition active:scale-95"
               >
                 Começar a usar
               </button>
             ) : (
               <button
                 onClick={() => setStep((s) => Math.min(TOUR_STEPS.length - 1, s + 1))}
-                className="h-9 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-white text-[12px] font-semibold flex items-center gap-1 transition active:scale-95"
+                className="h-9 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-white text-[0.75rem] font-semibold flex items-center gap-1 transition active:scale-95"
               >
                 Próximo <ChevronRight className="w-4 h-4" />
               </button>

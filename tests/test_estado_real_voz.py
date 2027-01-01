@@ -715,8 +715,9 @@ def test_faixa_legivel_e_veu_em_todas_as_telas() -> None:
     """interface/dado-antigo-sem-conexao: faixa em 12 px ou mais, veu acinzentado, e a faixa montada em toda rota da tela."""
     banner = _source("components/StaleDataBanner.tsx")
     assert "staleNotice(wsConnected, lastDataAt, now)" in banner and "if (!notice) return null;" in banner
-    sizes = [int(n) for n in re.findall(r"text-\[(\d+)px\]", banner)]
-    assert sizes and min(sizes) >= 12
+    # interface/texto-segue-escala-de-fonte: a medida e em rem, e os 12 px valem ate na menor escala (85%)
+    sizes = [float(n) * 16 for n in re.findall(r"text-\[(\d*\.?\d+)rem\]", banner)]
+    assert len(sizes) == 2 and min(sizes) * 0.85 >= 12 and "px]" not in banner
     assert "backdropFilter: 'grayscale(1)'" in banner and 'role="alert"' in banner
     # nem o veu nem a faixa seguram o clique: os botoes do cabecalho continuam alcancaveis durante a queda
     assert banner.count("pointer-events-none") == 2
@@ -729,4 +730,4 @@ def test_faixa_legivel_e_veu_em_todas_as_telas() -> None:
     top = _source("components/TopBar.tsx")
     assert "RECONECTANDO" not in top
     chip = top[top.index("{!wsConnected && (") :][:400]
-    assert "text-[12px]" in chip and "SEM CONEXÃO" in chip
+    assert "text-[0.75rem]" in chip and "SEM CONEXÃO" in chip

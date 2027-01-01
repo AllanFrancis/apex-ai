@@ -110,7 +110,7 @@ export const FlagBadge: React.FC<{ code: string }> = ({ code }) => {
     );
   }
   return (
-    <span className="inline-flex items-center justify-center w-[18px] h-[12px] rounded-[2px] bg-slate-700/80 text-[8px] font-bold text-slate-200 shrink-0">
+    <span className="inline-flex items-center justify-center w-[18px] h-[12px] rounded-[2px] bg-slate-700/80 text-min font-bold text-slate-200 shrink-0">
       {cc.slice(0, 2)}
     </span>
   );

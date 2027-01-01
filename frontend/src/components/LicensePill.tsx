@@ -40,7 +40,7 @@ export const LicensePill: React.FC<{
 
   return (
     <span
-      className={`inline-flex items-center justify-center px-1.5 py-[2px] rounded text-[10px] font-medium border tabular whitespace-nowrap ${cls}`}
+      className={`inline-flex items-center justify-center px-1.5 py-[2px] rounded text-min font-medium border tabular whitespace-nowrap ${cls}`}
     >
       {licStr} · {irK}
       {deltaStr && <span className={`ml-1 ${deltaColor}`}>{deltaStr}</span>}

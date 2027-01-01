@@ -424,7 +424,7 @@ export const CreditsView: React.FC<{
         <header className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div
-              className="w-10 h-10 rounded-xl border flex items-center justify-center font-bold text-[12.5px] shrink-0"
+              className="w-10 h-10 rounded-xl border flex items-center justify-center font-bold text-[0.78125rem] shrink-0"
               style={{
                 background: avatar.bg,
                 borderColor: avatar.border,
@@ -434,12 +434,12 @@ export const CreditsView: React.FC<{
               {contributor.initials}
             </div>
             <div className="min-w-0">
-              <h3 className="text-[14px] font-bold text-app-primary truncate">{contributor.name}</h3>
-              <p className="text-[11.5px] text-app-muted truncate">{contributor.origin}</p>
+              <h3 className="text-[0.875rem] font-bold text-app-primary truncate">{contributor.name}</h3>
+              <p className="text-[0.71875rem] text-app-muted truncate">{contributor.origin}</p>
             </div>
           </div>
           <span
-            className="px-2.5 py-1 rounded-full text-[10.5px] font-semibold border shrink-0 tabular"
+            className="px-2.5 py-1 rounded-full text-min font-semibold border shrink-0 tabular"
             style={{
               background: 'var(--bg-inset)',
               borderColor: 'var(--border-app)',
@@ -461,7 +461,7 @@ export const CreditsView: React.FC<{
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span
-                      className="px-2 py-0.5 rounded-md text-[10px] font-bold border inline-flex items-center gap-1"
+                      className="px-2 py-0.5 rounded-md text-min font-bold border inline-flex items-center gap-1"
                       style={{
                         background: cat.bg,
                         borderColor: cat.border,
@@ -473,7 +473,7 @@ export const CreditsView: React.FC<{
                     </span>
                     {item.versionTag && (
                       <span
-                        className="px-2 py-0.5 rounded-md text-[10px] font-semibold border"
+                        className="px-2 py-0.5 rounded-md text-min font-semibold border"
                         style={{
                           background: 'var(--bg-surface)',
                           borderColor: 'var(--border-app)',
@@ -486,7 +486,7 @@ export const CreditsView: React.FC<{
                   </div>
 
                   <span
-                    className="px-2 py-0.5 rounded-full text-[10px] font-bold border inline-flex items-center gap-1"
+                    className="px-2 py-0.5 rounded-full text-min font-bold border inline-flex items-center gap-1"
                     style={
                       isPlanned
                         ? {
@@ -510,10 +510,10 @@ export const CreditsView: React.FC<{
                   </span>
                 </div>
 
-                <div className="text-[12.5px] font-semibold text-app-primary leading-snug">
+                <div className="text-[0.78125rem] font-semibold text-app-primary leading-snug">
                   {item.title}
                 </div>
-                <p className="text-[11.5px] text-app-secondary leading-relaxed">
+                <p className="text-[0.71875rem] text-app-secondary leading-relaxed">
                   {item.description}
                 </p>
               </div>
@@ -531,7 +531,7 @@ export const CreditsView: React.FC<{
           <div className="space-y-2 max-w-3xl">
             <div className="flex flex-wrap items-center gap-2">
               <span
-                className="px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wider border inline-flex items-center gap-1.5"
+                className="px-2.5 py-0.5 rounded-full text-min font-bold tracking-wider border inline-flex items-center gap-1.5"
                 style={{
                   background: 'var(--accent-good-soft)',
                   borderColor: 'var(--accent-good-border)',
@@ -543,10 +543,10 @@ export const CreditsView: React.FC<{
               </span>
             </div>
 
-            <h2 className="text-[22px] font-bold text-app-primary leading-tight">
+            <h2 className="text-[1.375rem] font-bold text-app-primary leading-tight">
               Créditos — Ideias, Bugs & Correções
             </h2>
-            <p className="text-[12.5px] text-app-secondary leading-relaxed">
+            <p className="text-[0.78125rem] text-app-secondary leading-relaxed">
               O Apex AI evolui com testes de pista, relatos reais de bugs e sugestões práticas da comunidade{' '}
               <strong className="text-app-primary">Paddock 47</strong> e dos inscritos do canal{' '}
               <strong className="text-app-primary">@PerviousEight47</strong>. Aqui ficam registrados todos
@@ -556,30 +556,30 @@ export const CreditsView: React.FC<{
 
           <div className="grid grid-cols-3 gap-2.5 shrink-0 w-full sm:w-auto">
             <div className="panel-inset px-3.5 py-2.5 min-w-[96px]">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-app-muted">
+              <div className="text-min font-semibold uppercase tracking-wider text-app-muted">
                 Contribuidores
               </div>
-              <div className="text-[20px] font-bold tabular text-app-primary leading-tight mt-0.5">
+              <div className="text-[1.25rem] font-bold tabular text-app-primary leading-tight mt-0.5">
                 {stats.contributors}
               </div>
             </div>
             <div className="panel-inset px-3.5 py-2.5 min-w-[96px]">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-app-muted">
+              <div className="text-min font-semibold uppercase tracking-wider text-app-muted">
                 Ideias
               </div>
               <div
-                className="text-[20px] font-bold tabular leading-tight mt-0.5"
+                className="text-[1.25rem] font-bold tabular leading-tight mt-0.5"
                 style={{ color: 'var(--accent-sky)' }}
               >
                 {stats.ideas}
               </div>
             </div>
             <div className="panel-inset px-3.5 py-2.5 min-w-[96px]">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-app-muted">
+              <div className="text-min font-semibold uppercase tracking-wider text-app-muted">
                 Bugs & Fix
               </div>
               <div
-                className="text-[20px] font-bold tabular leading-tight mt-0.5"
+                className="text-[1.25rem] font-bold tabular leading-tight mt-0.5"
                 style={{ color: 'var(--accent-good)' }}
               >
                 {stats.bugs}
@@ -592,14 +592,14 @@ export const CreditsView: React.FC<{
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => onOpenUrl(DISCORD_URL)}
-              className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[12px] flex items-center gap-2 transition active:scale-95"
+              className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[0.75rem] flex items-center gap-2 transition active:scale-95"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               Entrar no Discord Paddock 47
             </button>
             <button
               onClick={() => onOpenUrl(ISSUES_URL)}
-              className="h-9 px-3.5 rounded-xl action-tile font-semibold text-[12px] flex items-center gap-2"
+              className="h-9 px-3.5 rounded-xl action-tile font-semibold text-[0.75rem] flex items-center gap-2"
             >
               <MessageSquarePlus className="w-3.5 h-3.5" style={{ color: 'var(--accent-sky)' }} />
               Sugerir ideia / Reportar bug
@@ -614,7 +614,7 @@ export const CreditsView: React.FC<{
                   key={opt.id}
                   onClick={() => setFilter(opt.id)}
                   aria-pressed={active}
-                  className="px-2.5 py-1.5 rounded-lg text-[11.5px] font-semibold border transition-all duration-150 inline-flex items-center gap-1.5 active:scale-95"
+                  className="px-2.5 py-1.5 rounded-lg text-[0.71875rem] font-semibold border transition-all duration-150 inline-flex items-center gap-1.5 active:scale-95"
                   style={
                     active
                       ? {
@@ -631,7 +631,7 @@ export const CreditsView: React.FC<{
                 >
                   <span>{opt.label}</span>
                   <span
-                    className="px-1.5 py-0.2 rounded-full text-[10px] tabular"
+                    className="px-1.5 py-0.2 rounded-full text-min tabular"
                     style={{
                       background: active ? 'var(--bg-surface)' : 'var(--bg-inset)',
                       color: active ? 'var(--accent-sky)' : 'var(--text-muted)',
@@ -668,12 +668,12 @@ export const CreditsView: React.FC<{
           </span>
           <div className="min-w-0 space-y-0.5">
             <h3
-              className="text-[13px] font-bold leading-snug"
+              className="text-[0.8125rem] font-bold leading-snug"
               style={{ color: 'var(--accent-warn)' }}
             >
               Privacidade — Não quer seu nome ou @ exibido aqui?
             </h3>
-            <p className="text-[12px] text-app-secondary leading-relaxed">
+            <p className="text-[0.75rem] text-app-secondary leading-relaxed">
               Se você é inscrito ou piloto citado nos créditos e prefere não aparecer no Apex AI,
               basta solicitar a remoção no grupo do Discord{' '}
               <strong className="text-app-primary">Paddock 47</strong> apresentando uma comprovação
@@ -685,7 +685,7 @@ export const CreditsView: React.FC<{
 
         <button
           onClick={() => onOpenUrl(DISCORD_URL)}
-          className="h-9 px-3.5 rounded-xl border font-semibold text-[12px] flex items-center justify-center gap-2 shrink-0 transition active:scale-95 hover:brightness-110"
+          className="h-9 px-3.5 rounded-xl border font-semibold text-[0.75rem] flex items-center justify-center gap-2 shrink-0 transition active:scale-95 hover:brightness-110"
           style={{
             background: 'var(--bg-surface)',
             borderColor: 'var(--accent-warn-border)',
@@ -700,7 +700,7 @@ export const CreditsView: React.FC<{
       <section className="space-y-2.5">
         <div className="px-0.5 flex items-center justify-between gap-2">
           <div className="panel-label">Contribuidores da Comunidade</div>
-          <div className="text-[11px] text-app-muted tabular">
+          <div className="text-[0.6875rem] text-app-muted tabular">
             Exibindo {filteredContributors.reduce((acc, c) => acc + c.contributions.length, 0)} de {stats.total}{' '}
             registros
           </div>
@@ -734,8 +734,8 @@ export const CreditsView: React.FC<{
                   <Icon className="w-4 h-4" />
                 </span>
                 <div className="min-w-0">
-                  <div className="text-[12px] font-semibold text-app-primary leading-snug">{title}</div>
-                  <div className="text-[11px] text-app-muted leading-snug mt-0.5">{detail}</div>
+                  <div className="text-[0.75rem] font-semibold text-app-primary leading-snug">{title}</div>
+                  <div className="text-[0.6875rem] text-app-muted leading-snug mt-0.5">{detail}</div>
                 </div>
               </div>
             );

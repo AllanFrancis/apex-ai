@@ -369,7 +369,7 @@ export const FocusModeView: React.FC<{
             <div className="text-sm font-bold truncate">
               {sess?.connected ? sess.track_name : 'Apex AI · Modo Foco'}
             </div>
-            <div className="text-[0.68rem] text-app-muted truncate">
+            <div className="text-min text-app-muted truncate">
               {sess?.connected
                 ? `P${sess.position}/${sess.total_cars} · V${sess.lap} · ${sess.car_name}`
                 : 'Aguardando sessão do iRacing'}
@@ -379,7 +379,7 @@ export const FocusModeView: React.FC<{
 
         <div className="flex items-center gap-2 shrink-0">
           <span
-            className="px-2.5 py-1 rounded-full text-[0.68rem] font-bold border"
+            className="px-2.5 py-1 rounded-full text-min font-bold border"
             style={{
               borderColor: statusColor,
               color: statusColor,
@@ -489,11 +489,11 @@ export const FocusModeView: React.FC<{
                       </div>
                       <div className="grid grid-cols-3 gap-2 tabular">
                         <div>
-                          <div className="text-[0.65rem] text-app-muted">Tanque</div>
+                          <div className="text-min text-app-muted">Tanque</div>
                           <div className="text-2xl font-bold">{fmtLiters(fuel?.level_l)}</div>
                         </div>
                         <div>
-                          <div className="text-[0.65rem] text-app-muted">Autonomia</div>
+                          <div className="text-min text-app-muted">Autonomia</div>
                           <div className="text-2xl font-bold" style={{ color: 'var(--accent-sky)' }}>
                             {fuelMissingReason('range', fuelCtx) ? (
                               <NoData reason={fuelMissingReason('range', fuelCtx)} />
@@ -503,7 +503,7 @@ export const FocusModeView: React.FC<{
                           </div>
                         </div>
                         <div>
-                          <div className="text-[0.65rem] text-app-muted">Margem</div>
+                          <div className="text-min text-app-muted">Margem</div>
                           <div
                             className="text-2xl font-bold"
                             style={{
@@ -601,7 +601,7 @@ export const FocusModeView: React.FC<{
                       </div>
                       <div className="grid grid-cols-2 gap-2 tabular">
                         <div className="panel-inset p-2.5">
-                          <div className="text-[0.65rem] text-app-muted" title="Temperatura da pista e do ar">
+                          <div className="text-min text-app-muted" title="Temperatura da pista e do ar">
                             {TRACK_AIR_LABEL}
                           </div>
                           <div className="text-lg font-bold">
@@ -609,14 +609,14 @@ export const FocusModeView: React.FC<{
                           </div>
                         </div>
                         <div className="panel-inset p-2.5">
-                          <div className="text-[0.65rem] text-app-muted">Chuva</div>
+                          <div className="text-min text-app-muted">Chuva</div>
                           <div className="text-lg font-bold" style={{ color: 'var(--accent-sky)' }}>
                             {fmtPercent(weather?.precipitation_pct)}
                           </div>
                         </div>
                         <div className="panel-inset p-2.5 col-span-2 flex items-center justify-between">
                           <div>
-                            <div className="text-[0.65rem] text-app-muted">Vento</div>
+                            <div className="text-min text-app-muted">Vento</div>
                             <div className="text-lg font-bold">
                               {fmtWind(weather?.wind_vel_kph)}
                             </div>
@@ -667,7 +667,7 @@ export const FocusModeView: React.FC<{
                     data-feed-type={feedTypeOf(item)}
                     className="text-sm border-b border-app pb-1.5 last:border-0"
                   >
-                    <span className="text-[0.65rem] font-bold text-app-muted mr-2 tabular uppercase">
+                    <span className="text-min font-bold text-app-muted mr-2 tabular uppercase">
                       {item.time} · {feedLabel(item)}
                     </span>
                     <span className="text-app-primary">{item.text}</span>
@@ -735,12 +735,12 @@ export const FocusModeView: React.FC<{
                 onChange={(e) => setCmdText(e.target.value)}
                 disabled={!isConnected}
                 placeholder={isConnected ? 'Pergunte ao Apex sobre combustível, pneus, mapa ou box...' : 'Entre no iRacing para enviar mensagens...'}
-                className="input-field flex-1 min-w-0 h-11 px-4 rounded-xl text-sm disabled:opacity-55 disabled:cursor-not-allowed"
+                className="input-field flex-1 min-w-0 h-11 px-4 rounded-xl text-sm disabled:cursor-not-allowed"
               />
               <button
                 type="submit"
                 disabled={!isConnected || sending || !cmdText.trim()}
-                className="h-11 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-semibold text-sm flex items-center gap-1.5 shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+                className="h-11 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-semibold text-sm flex items-center gap-1.5 shrink-0 disabled:cursor-not-allowed"
               >
                 <Send className="w-4 h-4" /> Enviar
               </button>

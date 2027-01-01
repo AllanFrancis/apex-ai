@@ -26,10 +26,10 @@ export const GridMapView: React.FC<{
       <section className="lg:col-span-8 panel-card p-4 flex flex-col gap-3 min-h-[380px] lg:min-h-0 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-[16px] font-semibold text-app-primary">
+            <h2 className="text-[1rem] font-semibold text-app-primary">
               {mode === 'standings' ? 'Standings BO2 Completo' : 'Relative ao Redor'}
             </h2>
-            <p className="text-[11.5px] text-app-muted tabular">
+            <p className="text-[0.71875rem] text-app-muted tabular">
               {sess?.connected
                 ? `${sess.track_name} · ${sess.total_cars} carros · Força do grid ${sess.sof_k} · Incidentes ${sess.incidents}${
                     sess.incident_limit ? `/${sess.incident_limit}` : ''
@@ -40,7 +40,7 @@ export const GridMapView: React.FC<{
           <div className="flex p-0.5 rounded-lg panel-inset">
             <button
               onClick={() => setMode('standings')}
-              className="px-3 py-1.5 rounded-md text-[11px] font-semibold transition"
+              className="px-3 py-1.5 rounded-md text-[0.6875rem] font-semibold transition"
               style={
                 mode === 'standings'
                   ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
@@ -51,7 +51,7 @@ export const GridMapView: React.FC<{
             </button>
             <button
               onClick={() => setMode('relative')}
-              className="px-3 py-1.5 rounded-md text-[11px] font-semibold transition"
+              className="px-3 py-1.5 rounded-md text-[0.6875rem] font-semibold transition"
               style={
                 mode === 'relative'
                   ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
@@ -74,8 +74,8 @@ export const GridMapView: React.FC<{
 
       <section className="lg:col-span-4 panel-card p-4 flex flex-col gap-3 min-h-[340px] lg:min-h-0 min-w-0">
         <div>
-          <h2 className="text-[16px] font-semibold text-app-primary">Mapa da Pista</h2>
-          <p className="text-[11.5px] text-app-muted">Projeção ao vivo + Pit Exit Ghost</p>
+          <h2 className="text-[1rem] font-semibold text-app-primary">Mapa da Pista</h2>
+          <p className="text-[0.71875rem] text-app-muted">Projeção ao vivo + Pit Exit Ghost</p>
         </div>
         <div className="flex-1 flex items-center justify-center panel-inset p-3 min-h-[240px]">
           <TrackMapCanvas
@@ -88,7 +88,7 @@ export const GridMapView: React.FC<{
             recordingProgress={state?.track_map_progress ?? 0}
           />
         </div>
-        <div className="panel-inset p-3.5 text-[12px] space-y-1.5">
+        <div className="panel-inset p-3.5 text-[0.75rem] space-y-1.5">
           <div className="panel-label">Projeção de Saída do Box</div>
           {proj && proj.projected_position ? (
             <div className="flex items-center justify-between text-app-primary tabular">

@@ -23,6 +23,19 @@ function contrastText(hex: string): string {
   return 0.299 * r + 0.587 * g + 0.114 * b > 135 ? '#090b0f' : '#f8fafc';
 }
 
+/** interface/letra-minima-11px: o menor texto do mapa (número do carro e etiqueta da saída do box), em rem. */
+const MAP_LABEL_REM = 0.6875;
+
+/** interface/texto-segue-escala-de-fonte: a escala que o app grava no `:root`; o canvas não herda rem sozinho. */
+function rootFontScale(): number {
+  const scale = parseFloat(document.documentElement.style.getPropertyValue('--font-scale'));
+  return Number.isFinite(scale) && scale > 0 ? scale : 1;
+}
+
+function canvasFont(weight: string, rem: number, scale: number): string {
+  return `${weight} ${rem * 16 * scale}px "Google Sans", sans-serif`;
+}
+
 function modDelta(target: number, current: number): number {
   let d = (target - current) % 1;
   if (d > 0.5) d -= 1;
@@ -159,10 +172,11 @@ export const TrackMapCanvas: React.FC<{
         if (ctx) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           ctx.clearRect(0, 0, w, h);
+          const fs = rootFontScale();
 
           if (!pts || pts.length < 6) {
             ctx.fillStyle = pal?.mutedText ?? (isLight ? '#64748b' : '#7d8ea3');
-            ctx.font = '600 12px "Google Sans", sans-serif';
+            ctx.font = canvasFont('600', 0.75, fs);
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             const msg = recProg > 0 ? `Mapeando traçado da pista... ${recProg}%` : 'Mapeando traçado da pista...';
@@ -248,15 +262,15 @@ export const TrackMapCanvas: React.FC<{
               ctx.lineWidth = 2;
               ctx.setLineDash([3, 2]);
               ctx.beginPath();
-              ctx.arc(gx, gy, 8.5, 0, Math.PI * 2);
+              ctx.arc(gx, gy, 8.5 * fs, 0, Math.PI * 2);
               ctx.fill();
               ctx.stroke();
               ctx.setLineDash([]);
               ctx.fillStyle = pal?.pitGhostText ?? (isLight ? '#0369a1' : '#bae6fd');
-              ctx.font = 'bold 9.5px "Google Sans", sans-serif';
+              ctx.font = canvasFont('bold', MAP_LABEL_REM, fs);
               ctx.textAlign = 'center';
               ctx.textBaseline = 'bottom';
-              ctx.fillText(pExit.projected_position ? `P${pExit.projected_position}` : 'PIT', gx, gy - 10);
+              ctx.fillText(pExit.projected_position ? `P${pExit.projected_position}` : 'PIT', gx, gy - 10 * fs);
               ctx.restore();
             }
 
@@ -284,14 +298,14 @@ export const TrackMapCanvas: React.FC<{
               if (r.in_pit) ctx.globalAlpha = 0.65;
               ctx.fillStyle = fill;
               ctx.beginPath();
-              ctx.arc(rx, ry, showNums ? 8.2 : 4.5, 0, Math.PI * 2);
+              ctx.arc(rx, ry, (showNums ? 10.5 : 4.5) * fs, 0, Math.PI * 2);
               ctx.fill();
               if (showNums) {
                 ctx.strokeStyle = pal?.playerStroke ?? (isLight ? '#ffffff' : '#090b0f');
                 ctx.lineWidth = 1.25;
                 ctx.stroke();
                 ctx.fillStyle = contrastText(fill);
-                ctx.font = 'bold 8.5px "Google Sans", sans-serif';
+                ctx.font = canvasFont('bold', MAP_LABEL_REM, fs);
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
                 ctx.fillText(String(r.class_pos || r.pos || r.num || ''), rx, ry + 0.5);
@@ -316,12 +330,12 @@ export const TrackMapCanvas: React.FC<{
               ctx.strokeStyle = pal?.playerStroke ?? (isLight ? '#ffffff' : '#090c10');
               ctx.lineWidth = 2;
               ctx.beginPath();
-              ctx.arc(mx, my, showNums ? 10.5 : 6.4, 0, Math.PI * 2);
+              ctx.arc(mx, my, (showNums ? 12 : 6.4) * fs, 0, Math.PI * 2);
               ctx.fill();
               ctx.stroke();
               if (showNums) {
                 ctx.fillStyle = contrastText(pFill);
-                ctx.font = 'bold 9.5px "Google Sans", sans-serif';
+                ctx.font = canvasFont('bold', MAP_LABEL_REM, fs);
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
                 ctx.fillText(String(me.class_pos || me.pos || me.num || ''), mx, my + 0.5);

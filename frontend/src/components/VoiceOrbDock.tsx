@@ -139,6 +139,7 @@ export const VoiceOrbDock: React.FC<{
   const localVol = volume.value;
   const lastNonZeroVolRef = useRef<number>(85);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     themeRef.current = theme;
@@ -161,8 +162,18 @@ export const VoiceOrbDock: React.FC<{
         setMenuOpen(false);
       }
     };
+    // interface/esc-fecha-menus: Esc fecha o menu e devolve o foco ao botão que o abriu
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setMenuOpen(false);
+      menuButtonRef.current?.focus();
+    };
     document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
   }, [menuOpen]);
 
   useEffect(() => {
@@ -362,7 +373,9 @@ export const VoiceOrbDock: React.FC<{
         <button
           onClick={onToggleMic}
           title="Ligar / Pausar Microfone"
-          className="h-9 px-3 rounded-xl flex items-center gap-1.5 text-[11px] font-semibold border transition active:scale-95 shrink-0"
+          aria-label="Ligar ou pausar o microfone"
+          aria-pressed={micOn}
+          className="h-9 px-3 rounded-xl flex items-center gap-1.5 text-[0.6875rem] font-semibold border transition active:scale-95 shrink-0"
           style={
             micOn
               ? {
@@ -385,8 +398,11 @@ export const VoiceOrbDock: React.FC<{
           <button
             onClick={() => setMenuOpen((o) => !o)}
             disabled={Boolean(selectingVoiceId)}
+            ref={menuButtonRef}
             aria-label="Trocar voz da IA"
-            className="h-9 px-3 rounded-xl action-tile flex items-center gap-2 text-[11.5px] font-medium max-w-[195px]"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            className="h-9 px-3 rounded-xl action-tile flex items-center gap-2 text-[0.71875rem] font-medium max-w-[195px]"
           >
             {selectingVoiceId ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" style={{ color: 'var(--accent-sky)' }} />
@@ -407,7 +423,7 @@ export const VoiceOrbDock: React.FC<{
               className="animate-modal-enter absolute bottom-12 left-0 w-72 panel-card p-1.5 shadow-xl z-50 space-y-0.5"
               role="menu"
             >
-              <div className="px-2 py-1 text-[9.5px] font-semibold uppercase tracking-wider text-app-muted">
+              <div className="px-2 py-1 text-min font-semibold uppercase tracking-wider text-app-muted">
                 Escolher Voz do Engenheiro
               </div>
               {voices.map((v) => {
@@ -421,7 +437,7 @@ export const VoiceOrbDock: React.FC<{
                       setMenuOpen(false);
                       await onSelectVoice(v.id);
                     }}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 text-[11.5px] transition hover:bg-[var(--bg-hover)]"
+                    className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 text-[0.71875rem] transition hover:bg-[var(--bg-hover)]"
                     style={
                       active
                         ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' }
@@ -430,12 +446,12 @@ export const VoiceOrbDock: React.FC<{
                   >
                     <div className="min-w-0">
                       <div className="font-semibold truncate">{v.label}</div>
-                      <div className="text-[9.5px] text-app-muted">
+                      <div className="text-min text-app-muted">
                         {v.mode === 'offline' ? 'Offline local' : 'Online Edge'} · {v.lang}
                       </div>
                     </div>
                     {!v.installed && v.provider === 'piper' ? (
-                      <span className="inline-flex items-center gap-1 text-[9.5px] font-semibold text-app-muted shrink-0">
+                      <span className="inline-flex items-center gap-1 text-min font-semibold text-app-muted shrink-0">
                         <Download className="w-3 h-3" /> {v.size_mb}MB
                       </span>
                     ) : active ? (
@@ -456,13 +472,13 @@ export const VoiceOrbDock: React.FC<{
       >
         <canvas ref={canvasRef} className="w-14 h-14 shrink-0 block" />
         <div className="text-left min-w-0 max-w-[260px] lg:max-w-[420px] xl:max-w-[520px] hidden sm:block">
-          <div className="text-[11px] font-bold tracking-widest leading-none" style={statusStyle}>
+          <div className="text-[0.6875rem] font-bold tracking-widest leading-none" style={statusStyle}>
             {statusLabel}
           </div>
           <div
             role={captionIsError ? 'alert' : undefined}
             title={captionHeard ? `“${captionHeard}” ${caption}` : caption}
-            className={`text-[12.5px] leading-snug mt-1 ${captionIsError ? 'line-clamp-2 font-semibold' : 'truncate'}`}
+            className={`text-[0.78125rem] leading-snug mt-1 ${captionIsError ? 'line-clamp-2 font-semibold' : 'truncate'}`}
             style={{ color: captionIsError ? 'var(--accent-bad)' : 'var(--text-secondary)' }}
           >
             {captionHeard && (
@@ -501,7 +517,7 @@ export const VoiceOrbDock: React.FC<{
           onChange={(e) => handleSlider(Number(e.target.value))}
           className="w-24 lg:w-32 accent-sky-500 cursor-pointer"
         />
-        <span className="text-[12px] font-semibold tabular text-app-secondary w-10 text-right shrink-0">
+        <span className="text-[0.75rem] font-semibold tabular text-app-secondary w-10 text-right shrink-0">
           {localVol}%
         </span>
       </div>

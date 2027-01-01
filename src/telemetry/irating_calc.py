@@ -230,6 +230,31 @@ def format_irating_k(irating: int | None) -> str:
 REJOIN_SLOW_KPH = 22.0
 
 
+def rejoin_traffic(
+    cars: list[tuple[int, float, bool]],
+    track_surfaces: list,
+    session_type: str,
+) -> list[tuple[float, bool, float]]:
+    """Carros que contam como trafego para o Rejoin: so os que estao no mundo do piloto.
+
+    Na qualificacao solo ("Lone Qualify") os outros andam ao mesmo tempo, cada um na sua pista,
+    e a SDK segue informando a posicao deles na volta; nenhum conta.
+
+    Args:
+        cars: lista de (car_idx, lap_dist_pct, on_pit_road) dos outros carros
+        track_surfaces: CarIdxTrackSurface da SDK (-1 = fora do mundo)
+    """
+    if "lone" in (session_type or "").lower():
+        return []
+    out: list[tuple[float, bool, float]] = []
+    for car_idx, dist, in_pit in cars:
+        surf = track_surfaces[car_idx] if 0 <= car_idx < len(track_surfaces) else None
+        if surf is None or int(surf) == -1:
+            continue
+        out.append((dist, in_pit, 1.0))
+    return out
+
+
 def compute_rejoin_status(
     player_lap_dist_pct: float,
     player_speed_kph: float,

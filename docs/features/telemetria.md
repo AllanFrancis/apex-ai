@@ -35,6 +35,7 @@
 - **relatorio-gravado-inteiro** — O relatório da sessão é escrito num arquivo temporário e trocado de uma vez, como o `profile.json`; fechar o app no meio da gravação não deixa o arquivo pela metade. (SPEC-20261231-1514)
 - **desgaste-num-campo-so** — O desgaste de cada roda que as telas mostram sai de uma conta só, `display_tire_wear` em `src/telemetry/state.py`: a última leitura do box, ou a estimativa do stint quando não há leitura ou quando a leitura ainda é a de pneu novo (99,5% ou mais) com 1 volta ou mais de stint e estimativa abaixo de 99. A ponte manda em cada roda `wear_pct` e `wear_estimated`; Pit Wall, Modo Foco, painel do celular e All-in-One leem só esses dois campos e marcam a estimativa com "~" e "est." ou com `title` (SPEC-20261231-2144)
 - **margem-num-campo-so** — A margem de combustível das telas vem só de `fuel.margin_laps` do `state`, que é `display_fuel_margin_laps`; o `state` da ponte não leva `fuel.fuel_margin_laps`, e Pit Wall, Modo Foco, painel do celular e All-in-One leem o mesmo campo (SPEC-20261231-2144)
+- **rejoin-so-carro-no-mundo** — O Rejoin só conta como tráfego o carro que está no mundo do piloto: carro com `CarIdxTrackSurface` igual a -1 (fora do mundo) não conta, e em sessão "Lone Qualify" nenhum carro conta, porque cada piloto anda sozinho na pista; sem carro contado o Rejoin fica em "clear" e não fala (SPEC-20270101-0158)
 
 ## Decisões arquiteturais ativas
 
@@ -52,6 +53,7 @@
 - **terminou-quem-foi-visto** — carro fora do mundo só conta como quem terminou se foi visto no mundo ou com a bandeirada depois de `SessionState` 5; abrir o app com a corrida já encerrada deixa quem já saiu atrás dos que ainda estão na pista. (SPEC-20261231-1514)
 - **desgaste-decidido-no-python** — a escolha entre leitura do box e estimativa saiu do React e foi para `display_tire_wear`; a ponte manda `wear_pct` e `wear_estimated` por roda e não manda estimativa sem simulador, para a tela mostrar "--" em vez de "~100% est."; `TireCornerState` ganhou os dois campos, que só são preenchidos no processo dos overlays, por `apply_bridge_messages_to_state` (SPEC-20261231-2144)
 - **margem-so-em-margin-laps** — `fuel.fuel_margin_laps` saiu do `state` da ponte; o contexto da IA e o OBS têm serializadores próprios e continuam com o nome deles (SPEC-20261231-2144)
+- **rejoin-qualificacao-solo-por-nome** — a qualificação solo é reconhecida pelo nome da sessão conter "lone" (a SDK manda "Lone Qualify"); nela nenhum carro conta, mesmo que a SDK informe posição e superfície válidas dos outros. Se o iRacing mudar o nome, volta a valer só o filtro da superfície. (SPEC-20270101-0158)
 
 ## Gotchas
 
@@ -69,6 +71,7 @@
 - **tracado-nao-visto-na-sdk** — Os arquivos salvos mostram que `TrackDisplayName` não traz o traçado, mas o texto real de `TrackConfigName` ainda não foi conferido com o simulador aberto. (SPEC-20261231-1405)
 - **identidade-da-sessao-num-lugar-so** — `ensure_session_files` e `record_frame` passam por `_sync_session_identity`; gravar carro, pista ou tipo de sessão fora dela esconde a troca e mistura voltas de duas sessões. (SPEC-20261231-1514)
 - **estimativa-nunca-e-nula** — `estimate_stint_status` sempre devolve um inteiro (100 sem voltas), então "sem estimativa" precisa ser decidido por quem chama, olhando `connected` (SPEC-20261231-2144)
+- **sdk-informa-carro-de-outra-pista** — na qualificação solo a SDK segue informando `CarIdxLapDistPct` dos outros pilotos, que andam ao mesmo tempo cada um na sua pista; nas sessões gravadas do usuário isso fazia o Rejoin falar "vem carro em 2.4 segundos" sozinho na pista. O Relativo, o radar e os alertas de rival leem a mesma lista e não foram conferidos nesta SPEC. (SPEC-20270101-0158)
 
 ## Alternativas consideradas e rejeitadas
 

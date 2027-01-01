@@ -14,6 +14,7 @@ from src.telemetry.irating_calc import (
     compute_live_irating_deltas,
     REJOIN_SLOW_KPH,
     compute_rejoin_status,
+    rejoin_traffic,
     compute_sof,
     parse_license_compact,
     resolve_country_iso,
@@ -1143,7 +1144,11 @@ class IRacingClient(TelemetryClient):
         elif speed_kph >= REJOIN_SLOW_KPH:
             self._left_the_grid = True
         gridding = is_race and session_state <= 2
-        other_cars_for_rejoin = [(r.lap_dist_pct, r.on_pit_road, 1.0) for r in relative if not r.is_player]
+        other_cars_for_rejoin = rejoin_traffic(
+            [(r.car_idx, r.lap_dist_pct, r.on_pit_road) for r in relative if not r.is_player],
+            self._get("CarIdxTrackSurface") or [],
+            self._session_type,
+        )
         rejoin_active, rejoin_gap, rejoin_cnt, rejoin_status = compute_rejoin_status(
             player_lap_dist_pct=lap_dist_pct,
             player_speed_kph=speed_kph,

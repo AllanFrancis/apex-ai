@@ -61,12 +61,12 @@ GOOD: dict[str, Any] = {
     "emotion": "", "language": "pt", "meaning": "", "example": "", "alert": "",
 }
 LINKS = {
-    "Tá voando!": "best_lap", "Voltaça!": "best_lap", "Mega lap!": "best_lap", "Senta a bota!": "rival_ahead_pit",
+    "Tá voando!": "best_lap", "Voltaça!": "best_lap", "Que volta!": "best_lap", "Senta a bota!": "rival_ahead_pit",
     "Segura a onda.": "incident_warning", "Carro limpo agora.": "incident_warning",
 }
-MEANINGS = {
-    "Mega lap!": "volta sensacional", "Push, push!": "acelera, força o ritmo",
-    "Send it!": "vai pra cima, arrisca a manobra", "Let's go!": "vamos, é isso aí",
+# As quatro em ingles que a lista de fabrica tinha, e a expressao em portugues que entrou no lugar de cada uma.
+REPLACED = {
+    "Mega lap!": "Que volta!", "Push, push!": "Acelera, acelera!", "Send it!": "Mete o pé!", "Let's go!": "Vamo que vamo!",
 }
 
 
@@ -136,7 +136,7 @@ def _run(bridge: WebUIBridge, steps) -> Any:
 
 
 def test_lista_de_fabrica_traz_os_dez_campos_de_cada_expressao() -> None:
-    """ia/dicionario-de-fabrica: 24 expressoes com os dez campos, exemplo em todas e quatro em ingles com significado."""
+    """ia/dicionario-de-fabrica: 24 expressoes com os dez campos, exemplo em todas e nenhuma em ingles."""
     raw = _factory()
     assert len(raw) == 24 and slang_problem(raw) is None
     assert [e.as_dict() for e in normalize_slang(raw)] == raw
@@ -147,8 +147,19 @@ def test_lista_de_fabrica_traz_os_dez_campos_de_cada_expressao() -> None:
         assert item["emotion"] != ""  # toda expressao de fabrica ja vem com a emocao marcada
         assert 1 <= len(item["example"]) <= SLANG_MAX_EXAMPLE and item["text"] in item["example"], item["text"]
         assert len(item["meaning"]) <= SLANG_MAX_MEANING
-    assert {i["text"]: i["meaning"] for i in raw if i["language"] == "en"} == MEANINGS
-    assert all(i["language"] == "pt" and i["meaning"] == "" for i in raw if i["text"] not in MEANINGS)
+    # todas em portugues: a voz sintetizada le ingles com sotaque de portugues
+    assert all(i["language"] == "pt" and i["meaning"] == "" for i in raw)
+    texts = [i["text"] for i in raw]
+    assert not set(REPLACED) & set(texts) and set(REPLACED.values()) <= set(texts)
+    by_text = {i["text"]: i for i in raw}
+    assert by_text["Que volta!"] | {"example": ""} == {
+        "text": "Que volta!", "when": "recorde pessoal batido", "style": "parceiro", "enabled": True,
+        "intensity": "alta", "emotion": "comemoracao", "language": "pt", "meaning": "", "example": "", "alert": "best_lap",
+    }
+    assert [(by_text[t]["style"], by_text[t]["intensity"], by_text[t]["emotion"], by_text[t]["alert"]) for t in REPLACED.values()] == [
+        ("parceiro", "alta", "comemoracao", "best_lap"), ("parceiro", "alta", "incentivo", ""),
+        ("resenha", "alta", "empolgacao", ""), ("resenha", "alta", "comemoracao", ""),
+    ]
     assert {i["text"]: i["alert"] for i in raw if i["alert"]} == LINKS
     assert {i["intensity"] for i in raw} == set(SLANG_INTENSITY_LABELS)  # ha das tres
 
@@ -213,8 +224,9 @@ def test_prompt_com_a_lista_de_fabrica_cresce_pouco() -> None:
     entries = normalize_slang(_factory())
     short = tuple(SlangEntry(e.text, e.when, e.style, e.enabled) for e in entries)
     full, plain = (engineer_system_prompt("resenha", "", book) for book in (entries, short))
-    assert full.count(" | significa: ") == 4 and plain.count(" | significa: ") == 0
-    assert 0 < len(full) - len(plain) < 600
+    assert full.count(" | significa: ") == 0 == plain.count(" | significa: ")  # nenhuma de fabrica tem significado
+    # sem significado, a linha de fabrica so difere da basica pela palavra da intensidade ("alta", "baixa", "média")
+    assert abs(len(full) - len(plain)) < 100
 
 
 # ------------------------------------------------------------------ alertas/giria-ligada-ao-aviso
@@ -340,7 +352,7 @@ def test_nome_vem_na_frente_da_frase_ja_fechada_com_a_giria(monkeypatch) -> None
 def test_ouvir_do_alerta_e_app_aberto_seguem_o_dicionario(app: RaceEngineerApp, monkeypatch) -> None:
     """alertas/giria-ligada-ao-aviso e interface/alerta-com-quando-e-ouvir: o app liga as seis de fabrica; o "Ouvir" nao ganha giria."""
     assert PHRASE_BOOK.closers == {
-        "best_lap": (("Tá voando!", "parceiro"), ("Voltaça!", "parceiro"), ("Mega lap!", "parceiro")),
+        "best_lap": (("Tá voando!", "parceiro"), ("Voltaça!", "parceiro"), ("Que volta!", "parceiro")),
         "rival_ahead_pit": (("Senta a bota!", "parceiro"),),
         "incident_warning": (("Segura a onda.", "parceiro"), ("Carro limpo agora.", "parceiro")),
     }

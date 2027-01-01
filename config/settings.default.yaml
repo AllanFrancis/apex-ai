@@ -79,15 +79,15 @@ audio:
     meaning: ""
     example: "Três voltas no mesmo décimo. Tá no trilho!"
     alert: ""
-  - text: "Mega lap!"
+  - text: "Que volta!"
     when: "recorde pessoal batido"
     style: parceiro
     enabled: true
     intensity: alta
     emotion: "comemoracao"
-    language: en
-    meaning: "volta sensacional"
-    example: "Recorde pessoal batido. Mega lap!"
+    language: pt
+    meaning: ""
+    example: "Recorde pessoal batido. Que volta!"
     alert: "best_lap"
   - text: "Senta a bota!"
     when: "pista livre à frente"
@@ -99,15 +99,15 @@ audio:
     meaning: ""
     example: "O da frente parou, pista livre. Senta a bota!"
     alert: "rival_ahead_pit"
-  - text: "Push, push!"
+  - text: "Acelera, acelera!"
     when: "rival ao alcance e fim de corrida perto"
     style: parceiro
     enabled: true
     intensity: alta
     emotion: "incentivo"
-    language: en
-    meaning: "acelera, força o ritmo"
-    example: "Ele está a oito décimos e faltam três voltas. Push, push!"
+    language: pt
+    meaning: ""
+    example: "Ele está a oito décimos e faltam três voltas. Acelera, acelera!"
     alert: ""
   - text: "Vai pra cima!"
     when: "rival da frente a menos de 1 segundo"
@@ -119,15 +119,15 @@ audio:
     meaning: ""
     example: "Ele errou na curva um. Vai pra cima!"
     alert: ""
-  - text: "Send it!"
+  - text: "Mete o pé!"
     when: "rival da frente a menos de 1 segundo"
     style: resenha
     enabled: true
     intensity: alta
     emotion: "empolgacao"
-    language: en
-    meaning: "vai pra cima, arrisca a manobra"
-    example: "Ele abriu a porta na freada. Send it!"
+    language: pt
+    meaning: ""
+    example: "Ele abriu a porta na freada. Mete o pé!"
     alert: ""
   - text: "Pau na máquina!"
     when: "precisa tirar diferença para o carro da frente"
@@ -279,15 +279,15 @@ audio:
     meaning: ""
     example: "A parada deu certo, ganhou duas posições. É assim que se faz!"
     alert: ""
-  - text: "Let's go!"
+  - text: "Vamo que vamo!"
     when: "vitória ou pódio"
     style: resenha
     enabled: true
     intensity: alta
     emotion: "comemoracao"
-    language: en
-    meaning: "vamos, é isso aí"
-    example: "Vitória na classe. Let's go!"
+    language: pt
+    meaning: ""
+    example: "Vitória na classe. Vamo que vamo!"
     alert: ""
   cache_dir: cache/audio
   tts_provider: piper

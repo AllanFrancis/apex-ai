@@ -289,7 +289,7 @@ _OFFENSIVE = re.compile(
 )
 
 
-def test_lista_de_fabrica_tem_24_expressoes_validas_e_4_em_ingles() -> None:
+def test_lista_de_fabrica_tem_24_expressoes_validas_e_nenhuma_em_ingles() -> None:
     """ia/dicionario-de-fabrica e alertas/giria-sem-ofensa: 24 expressoes completas, ligadas e sem ofensa."""
     raw = _factory()
     assert len(raw) == 24 <= SLANG_MAX_ENTRIES
@@ -300,8 +300,9 @@ def test_lista_de_fabrica_tem_24_expressoes_validas_e_4_em_ingles() -> None:
         assert item["style"] in SLANG_STYLES and item["enabled"] is True
         assert not _OFFENSIVE.search(item["text"]) and not _OFFENSIVE.search(item["when"]), item
     texts = [item["text"] for item in raw]
-    assert [t for t in texts if t in ENGLISH] == list(ENGLISH)
-    assert {item["text"] for item in raw if item["style"] == "resenha"} == {"Send it!", "Pau na máquina!", "Let's go!"}
+    # a voz sintetizada le ingles com sotaque de portugues: as quatro de antes sairam da lista de fabrica
+    assert [t for t in texts if t in ENGLISH] == [] and all(item["language"] == "pt" for item in raw)
+    assert {item["text"] for item in raw if item["style"] == "resenha"} == {"Mete o pé!", "Pau na máquina!", "Vamo que vamo!"}
     # as girias que os alertas fixos ja usam continuam na lista
     assert {"Senta a bota!", "Segura a onda.", "Voltaça!", "Pau na máquina!"} <= set(texts)
 

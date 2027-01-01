@@ -24,6 +24,7 @@ from src.ui.desktop.extra_overlays import (
     PitLaneBarWidget,
 )
 from src.ui.desktop.radar_widget import ForzaRadarWidget
+from src.obs.radio_caption import OVERLAY_TITLE
 from src.ui.desktop.track_map_widget import TrackMapWidget
 
 
@@ -43,7 +44,7 @@ DEFAULT_OVERLAY_CONFIG: dict[str, Any] = {
     "gap_rivals": {"enabled": False, "x": None, "y": None, "w": 340, "h": 96},
     "mini_fuel": {"enabled": False, "x": None, "y": None, "w": 300, "h": 84},
     "track_map": {"enabled": False, "x": None, "y": None, "w": 320, "h": 260},
-    "apex_ai": {"enabled": False, "show_context_cards": False, "x": None, "y": None, "w": 420, "h": 90},
+    "apex_ai": {"enabled": False, "show_context_cards": False, "x": None, "y": None, "w": 420, "h": 148},
 }
 
 _CONTAINER_MARGIN = 4
@@ -192,7 +193,7 @@ class OverlayManager:
             "gap_rivals": OverlayContainerWindow("gap_rivals", "DELTA FRENTE & TRÁS", self.gap_rivals_widget, self._handle_move),
             "mini_fuel": OverlayContainerWindow("mini_fuel", "MINI COMBUSTÍVEL", self.mini_fuel_widget, self._handle_move),
             "track_map": OverlayContainerWindow("track_map", "MAPA DA PISTA", self.track_map_widget, self._handle_move),
-            "apex_ai": OverlayContainerWindow("apex_ai", "APEX AI AO VIVO", self.apex_ai_widget, self._handle_move),
+            "apex_ai": OverlayContainerWindow("apex_ai", OVERLAY_TITLE.upper(), self.apex_ai_widget, self._handle_move),
         }
 
         self._enabled: dict[str, bool] = {k: False for k in self.windows}

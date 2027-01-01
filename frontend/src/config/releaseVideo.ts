@@ -3,7 +3,7 @@ export const RELEASE_VIDEO = {
   title: 'Apex AI v2 — Tudo o que mudou no novo Engenheiro de Corrida',
   subtitle: 'Assista antes de começar para aproveitar todas as novidades da nova versão.',
   description:
-    'Confira o novo visual em React, Painel All-in-One para monitor superior com temas, IA Multi-Provedor (Groq/Gemini/Ollama), Barge-In e comando Reverter, Companion Dash no celular com PIN, Modo Foco IA, overlay Apex AI Ao Vivo e suporte nativo a botões do volante no Push-to-Talk.',
+    'Confira o novo visual em React, Painel All-in-One para monitor superior com temas, IA Multi-Provedor (Groq/Gemini/Ollama), Barge-In e comando Reverter, Companion Dash no celular com PIN, Modo Foco IA, overlay Legenda do Rádio e suporte nativo a botões do volante no Push-to-Talk.',
   channelUrl: 'https://www.youtube.com/@PerviousEight47',
   /**
    * Cole aqui o ID de 11 caracteres do vídeo do YouTube quando publicar

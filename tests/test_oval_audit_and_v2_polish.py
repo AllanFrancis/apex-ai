@@ -298,7 +298,7 @@ def test_apex_ai_fluid_orb_and_optional_context_cards() -> None:
             track_points=pts if expected_card == "map" else None,
         )
         assert widget._active_card == expected_card
-        assert widget.BASE_HEIGHT_COMPACT < widget.desired_base_height() <= 230
+        assert widget.BASE_HEIGHT_COMPACT < widget.desired_base_height() <= 274
         widget.resize(420, widget.BASE_HEIGHT_EXPANDED)
         img_exp.fill(0)
         widget.render(img_exp)

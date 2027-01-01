@@ -425,7 +425,7 @@ export const HelpView: React.FC<{
                     <strong className="text-app-primary">Reverter &amp; Interrupção:</strong> fale “Apex” enquanto ele fala para interromper na hora, ou diga <strong>“Apex reverter”</strong> para desfazer o último comando de box/overlay.
                   </div>
                   <div className="panel-inset p-2.5">
-                    <strong className="text-app-primary">11 Overlays &amp; Telas:</strong> “ativar overlay frente e trás”, “ocultar mapa”, “mostrar overlay do Apex”, “abrir tela de pneus”, “abrir painel All-in-One”.
+                    <strong className="text-app-primary">11 Overlays &amp; Telas:</strong> “ativar overlay frente e trás”, “ocultar mapa”, “mostrar a legenda do rádio”, “abrir tela de pneus”, “abrir painel All-in-One”.
                   </div>
                   <div className="panel-inset p-2.5">
                     <strong className="text-app-primary">Voz, Volume &amp; Chat:</strong> “volume em 60%”, “falar mais rápido”, “trocar voz para Cadu”, “manda boa noite no chat”, “como está minha posição na classe?”.
@@ -499,7 +499,7 @@ export const HelpView: React.FC<{
                   11 Overlays Nativos, Volante Real no Inputs 60 Hz &amp; OBS Studio
                 </div>
                 <p className="text-[12px] text-app-secondary leading-relaxed">
-                  Na aba <strong>Overlays &amp; OBS</strong>, você encontra <strong>11 overlays</strong> (Standings multiclasse, Relative, Delta Frente &amp; Trás, Inputs 60 Hz com detecção do modelo do seu volante, Mapa 60 FPS, Spotter/Rejoin, Radar, Pit Lane, Delta F1, Mini Combustível e Apex AI Live). Para transmissões, adicione a URL local ou <em>Arquivo HTML Local</em> no OBS e use o <em>Modo Preview</em> para posicionar com o iRacing fechado.
+                  Na aba <strong>Overlays &amp; OBS</strong>, você encontra <strong>11 overlays</strong> (Standings multiclasse, Relative, Delta Frente &amp; Trás, Inputs 60 Hz com detecção do modelo do seu volante, Mapa 60 FPS, Spotter/Rejoin, Radar, Pit Lane, Delta F1, Mini Combustível e Legenda do Rádio). Para transmissões, adicione a URL local ou <em>Arquivo HTML Local</em> no OBS e use o <em>Modo Preview</em> para posicionar com o iRacing fechado.
                 </p>
               </div>
               <div className="panel-card p-4 space-y-2">

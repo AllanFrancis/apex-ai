@@ -13,6 +13,7 @@ import aiohttp
 from src.audio.voice_state import VOICE_PHASES
 from src.diagnostics.gc_guard import QtMainThreadGCGuard
 from src.telemetry.state import RaceState, RivalInfo, TrackWetness
+from src.obs.radio_caption import CaptionTracker
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,24 @@ def bridge_feed_items(msg: dict[str, Any]) -> list[Any] | None:
         return None
     notices_msg = msg.get("system_notices")
     return feed_msg + (notices_msg if isinstance(notices_msg, list) else [])
+
+
+def apex_live_view(
+    apex_live: dict[str, Any], feed_items: list[Any], tracker: CaptionTracker, now: float | None = None
+) -> dict[str, Any]:
+    """Copia do `apex_live` com a legenda do momento (overlays/legenda-some-depois-da-fala).
+
+    O processo dos overlays decide a legenda com o mesmo `CaptionTracker` do app, a partir do
+    feed e da fase que a ponte ja manda.
+    """
+    live = dict(apex_live)
+    live["caption"] = tracker.update(
+        feed_items,
+        speaking=bool(live.get("is_speaking", False)),
+        thinking=live.get("voice_phase") == "thinking",
+        now=now,
+    )
+    return live
 
 
 def apply_bridge_messages_to_state(state: RaceState, msg: dict[str, Any]) -> None:
@@ -349,10 +368,13 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
         "last_pilot": None,
         "last_reply": None,
         "last_action": None,
+        "caption": None,
         "last_activity_ts": 0.0,
         "show_context_cards": False,
     }
     last_feed_sig = {"value": ""}
+    feed_cache: dict[str, list[Any]] = {"items": []}
+    caption_tracker = CaptionTracker()
     track_points_cache: dict[str, list[tuple[float, float]]] = {}
     stop_event = threading.Event()
     last_reset_seq = {"value": 0}
@@ -364,7 +386,7 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
         return shared_state
 
     def _get_apex_live() -> dict[str, Any]:
-        return dict(apex_live)
+        return apex_live_view(apex_live, feed_cache["items"], caption_tracker)
 
     def _get_track_points(track_name: str) -> list[tuple[float, float]] | None:
         return track_points_cache.get(track_name)
@@ -450,6 +472,7 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
             apex_live["is_speaking"] = bool(voice_msg.get("is_speaking", False))
         feed_msg = bridge_feed_items(msg)
         if feed_msg is not None:
+            feed_cache["items"] = feed_msg
             sig_parts = []
             for kind_key, target_key in (("pilot", "last_pilot"), ("radio", "last_reply"), ("pit", "last_action")):
                 found = next(

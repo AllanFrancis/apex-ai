@@ -124,6 +124,8 @@ export interface FeedItem {
   /** Pergunta do piloto e resposta do mesmo pedido levam o mesmo número; alerta e aviso, `null`. */
   turn?: number | null;
   replay?: boolean;
+  /** Hora em que a mensagem entrou no feed, em segundos; a legenda do rádio conta o tempo de tela daqui. */
+  ts?: number;
   tag: string;
   text: string;
   time: string;

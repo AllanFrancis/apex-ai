@@ -54,7 +54,7 @@ LEGACY_OVERLAY_LABELS: tuple[tuple[str, str], ...] = (
     ("gap_rivals", "Delta Frente & Trás (Gap + Tendência)"),
     ("mini_fuel", "Mini Combustível (Tanque + Margem + Box)"),
     ("track_map", "Mapa da Pista + Pit Exit Ghost"),
-    ("apex_ai", "Apex AI ao Vivo (Resposta + Cartões de contexto)"),
+    ("apex_ai", "Legenda do Rádio (Pergunta + Resposta + Cartões de contexto)"),
 )
 
 

@@ -14,7 +14,7 @@ const OVERLAY_LIST: Array<{ id: string; title: string; desc: string }> = [
   { id: 'gap_rivals', title: 'Delta Frente & Trás', desc: 'Gap ao vivo e tendência para o carro à frente e atrás' },
   { id: 'mini_fuel', title: 'Mini Combustível', desc: 'Tanque, autonomia, margem e box sugerido' },
   { id: 'track_map', title: 'Mapa da Pista', desc: 'Posição dos carros + Pit Exit Ghost' },
-  { id: 'apex_ai', title: 'Apex AI Ao Vivo', desc: 'Orbe animada da IA, transcrição e ações no Monitor 1' },
+  { id: 'apex_ai', title: 'Legenda do Rádio', desc: 'Legenda do rádio: o que você pediu e o que o engenheiro respondeu, com o estado da voz' },
 ];
 
 const RETRY_RESET = 'Clique em Resetar Posições para tentar de novo.';
@@ -321,7 +321,7 @@ export const OverlaysObsView: React.FC<{
       <section className="panel-card p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="text-[13px] font-semibold text-app-primary">
-            Cards dinâmicos no Overlay Apex AI (Grid, Combustível, Pneus, Mapa, Clima, Box)
+            Cards dinâmicos na Legenda do Rádio (Grid, Combustível, Pneus, Mapa, Clima, Box)
           </div>
           <div className="text-[11px] text-app-muted mt-0.5 leading-snug">
             Opcional · Mostra um card visual compacto (como no Modo Foco IA) quando você perguntar sobre grid,

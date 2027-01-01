@@ -78,7 +78,7 @@ Os 11 overlays flutuam diretamente sobre o iRacing (*Borderless Windowed*), fica
   * **Auto-Fuel Inteligente:** em corrida, calcula e programa automaticamente o combustível exato de chegada no Black Box (respeitando qualquer edição manual do piloto no F4) e alerta se o limitador de pit estiver desligado (`pit_limiter_off`).
   * **Rejoin Helper (Visual + Voz):** detecta carro fora da pista ou parado e informa o intervalo exato até o próximo carro (`HOLD` / `Caution` / `Clear`).
   * **Coach Instantâneo de Curvas & Pós-Corrida:** mapeia curvas a 60 Hz com feedback ao sair da curva e cataloga sessões separadas por carro, pista e ambiente (`online_official`, `online_unofficial`, `offline`), com **Debriefing IA** em 4 tópicos e fallback offline determinístico.
-* **Monitor 1 (11 Overlays Transparentes + Customizador):** `Standings BO2`, `Relative BO2`, `Spotter + Rejoin`, `Inputs 60 Hz`, `Radar de Proximidade (estilo Forza Motorsport)`, `Pit Lane Bar`, `Delta Bar F1`, `Delta Frente & Trás`, `Mini Combustível`, `Mapa da Pista + Pit Exit Ghost` e `Apex AI Live` — todos *click-through* quando travados, com ajuste individual de escala, opacidade, linhas do grid e carros no relative (requer iRacing em *Borderless Windowed*).
+* **Monitor 1 (11 Overlays Transparentes + Customizador):** `Standings BO2`, `Relative BO2`, `Spotter + Rejoin`, `Inputs 60 Hz`, `Radar de Proximidade (estilo Forza Motorsport)`, `Pit Lane Bar`, `Delta Bar F1`, `Delta Frente & Trás`, `Mini Combustível`, `Mapa da Pista + Pit Exit Ghost` e `Legenda do Rádio` — todos *click-through* quando travados, com ajuste individual de escala, opacidade, linhas do grid e carros no relative (requer iRacing em *Borderless Windowed*).
 
 ## Estrutura do Projeto
 
@@ -174,7 +174,7 @@ Os 11 overlays flutuam diretamente sobre o iRacing (*Borderless Windowed*), fica
   * **Delta Frente & Trás** (`340 × 96`): `obs/gap_rivals.html`
   * **Mini Combustível** (`300 × 84`): `obs/mini_fuel.html`
   * **Mapa da Pista + Pit Exit Ghost** (`320 × 260`): `obs/track_map.html`
-  * **Apex AI Live (Orbe Animada + Voz + Comandos)** (`460 × 138`): `obs/apex_ai.html`
+  * **Legenda do Rádio (Pergunta + Resposta + Estado da voz)** (`460 × 150`): `obs/apex_ai.html`
 
 ## Testes e Verificação
 

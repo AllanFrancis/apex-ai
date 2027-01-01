@@ -49,7 +49,7 @@ OVERLAY_LABELS = {
     "gap_rivals": "delta frente e trás",
     "mini_fuel": "mini overlay de combustível",
     "track_map": "mapa da pista",
-    "apex_ai": "overlay do Apex AI",
+    "apex_ai": "legenda do rádio",
     "all": "todos os overlays",
 }
 
@@ -577,7 +577,7 @@ spoken_lap_time = _spoken_lap_time
 SIGNAL_FUEL = "fuel"
 SIGNAL_BOX_CLEARED = "box_cleared"
 PAUSE_AUTO_FUEL_SIGNALS = frozenset({SIGNAL_FUEL, SIGNAL_BOX_CLEARED})
-_FEMININE_OVERLAYS = frozenset({"delta_bar"})
+_FEMININE_OVERLAYS = frozenset({"delta_bar", "apex_ai"})  # "legenda do rádio ativada"
 _EXAMPLE_FUEL = "como 'coloca 30 litros'"
 _BOX_CLEARED_DESC = "box limpo"
 
@@ -1401,6 +1401,7 @@ class CommandRouter:
             or re.search(r"\b(?:overlay|overlays|overland|overlands|uber|ubers)\s+(?:do|da)\s+(?:apex|ia|engenheiro)\b", norm)
             or bool(re.search(r"\bapex\s+ai\b", norm))
             or (has_overlay_word and "ao vivo" in norm)
+            or bool(re.search(r"\blegendas?\b", norm))  # overlays/legenda-nome: o nome novo; os antigos seguem valendo
         ):
             targets.append("apex_ai")
 
@@ -1443,6 +1444,7 @@ class CommandRouter:
                     "bolinha",
                     "apex ai",
                     "ao vivo",
+                    "legenda",
                 )
             ):
                 return [CommandAction("set_overlay", {"target": t, "enabled": enabled}) for t in targets]

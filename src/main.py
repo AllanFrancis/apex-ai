@@ -93,6 +93,7 @@ from src.telemetry.monitor import create_client, ensure_settings_file, load_sett
 from src.telemetry.session_store import SessionStore
 from src.telemetry.state import RaceState
 from src.ui import radio_feed
+from src.obs.radio_caption import CaptionTracker
 from src.version import get_resource_path, get_user_data_dir, is_frozen
 
 
@@ -410,6 +411,7 @@ class RaceEngineerApp:
         self._last_feed_ts: float = 0.0
         self._feed_seq = 0
         self._feed_turn = 0
+        self._caption = CaptionTracker()  # legenda do radio do OBS e da interface antiga
         self._turn_by_reply_key: dict[str, int] = {}  # chave `ai_reply_N` -> turno do pedido que a gerou
         self._rc_log: deque[dict[str, str]] = deque(maxlen=30)
         self.session_store = SessionStore(
@@ -878,6 +880,7 @@ class RaceEngineerApp:
             "tag": tag,
             "text": text,
             "time": datetime.now().strftime("%H:%M:%S"),
+            "ts": time.time(),  # overlays/legenda-some-depois-da-fala: a legenda conta o tempo daqui
             "turn": None,
         }
         with self._feed_lock:
@@ -977,6 +980,10 @@ class RaceEngineerApp:
             "last_pilot": _pick("pilot"),
             "last_reply": _pick("radio"),
             "last_action": _pick("pit"),
+            # overlays/legenda-por-turno: o que o overlay desenha ja vem decidido
+            "caption": self._caption.update(
+                items, speaking=bool(self.audio.is_speaking), thinking=view["phase"] == "thinking"
+            ),
             "last_activity_ts": last_ts,
             "feed_count": len(items),
             "show_context_cards": show_cards,

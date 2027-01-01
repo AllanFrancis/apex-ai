@@ -11,10 +11,20 @@ import time
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from src.audio.voice_state import VOICE_PHASE_LABELS
 from src.input.wheel_catalog import resolve_wheel_model
 from src.telemetry.car_brands import resolve_car_logo_filename
 from src.telemetry.irating_calc import format_irating_k
 from src.telemetry.state import RaceState, RivalInfo, display_fuel_margin_laps, format_lap_time
+from src.obs.radio_caption import (
+    CAPTION_LINE_HEIGHT,
+    CAPTION_PILOT_MAX_LINES,
+    CAPTION_PILOT_PX,
+    CAPTION_REPLY_MAX_LINES,
+    CAPTION_REPLY_PX,
+    PHASE_RGB,
+    phase_label,
+)
 from src.version import get_resource_path, get_user_data_dir
 
 logger = logging.getLogger(__name__)
@@ -35,8 +45,13 @@ OBS_OVERLAY_SPECS: tuple[tuple[str, str, int, int], ...] = (
     ("gap_rivals", "Delta Frente & Trás (Rivais ao Vivo)", 340, 96),
     ("mini_fuel", "Mini Combustível (Tanque + Margem + Box)", 300, 84),
     ("track_map", "Mapa da Pista + Pit Exit Ghost", 320, 260),
-    ("apex_ai", "Apex AI Live (Orbe Animada + Voz + Comandos)", 460, 138),
+    ("apex_ai", "Legenda do Rádio (Pergunta + Resposta + Estado da voz)", 460, 150),
 )
+
+
+def _js_obj(value: Any) -> str:
+    """Um valor do Python como literal JavaScript, para as tabelas que a pagina copia do Python."""
+    return json.dumps(value, ensure_ascii=False)
 
 
 def _serialize_rival(r: RivalInfo) -> dict[str, Any]:
@@ -262,6 +277,14 @@ def _build_preview_state() -> dict[str, Any]:
                 "tag": "PIT",
                 "text": "Combustível ajustado para 45 L · Sem pneus",
                 "time": "00:12:42",
+            },
+            # overlays/legenda-por-turno: a previa mostra pergunta e resposta do mesmo turno
+            "caption": {
+                "kind": "turn",
+                "pilot": "Apex, prepara o box só pra 45 litros",
+                "reply": "Box limpo. Programado apenas 45 litros, sem troca de pneus.",
+                "action": "Combustível ajustado para 45 L · Sem pneus",
+                "id": None,
             },
             "last_activity_ts": time.time(),
             "feed_count": 3,
@@ -1155,7 +1178,7 @@ startLoop(renderState, () => ctx.clearRect(0, 0, cv.width, cv.height), 200);
 
 
 def _html_apex_ai(api_base: str = "", asset_base: str = "/assets") -> str:
-    return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Apex AI Live</title><style>
+    return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Apex AI — Legenda do Rádio</title><style>
 {_shared_css(asset_base)}
 .wrap {{
   width: 100%; height: 100%;
@@ -1185,11 +1208,12 @@ def _html_apex_ai(api_base: str = "", asset_base: str = "/assets") -> str:
 }}
 .wrap.compact .card {{
   flex: 0 0 auto;
-  max-width: 168px;
+  max-width: 300px;
   padding: 7px 12px;
   border-radius: 999px;
 }}
 .wrap.compact .body,
+.wrap.nocap .body,
 .wrap.compact .action-chip {{
   display: none;
 }}
@@ -1225,17 +1249,17 @@ def _html_apex_ai(api_base: str = "", asset_base: str = "/assets") -> str:
   transition: opacity 0.2s ease;
 }}
 .pilot {{
-  font-size: 11px; font-style: italic; color: #94a3b8;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: {CAPTION_PILOT_PX:g}px; font-style: italic; color: #94a3b8; line-height: {CAPTION_LINE_HEIGHT:g};
+  display: -webkit-box; -webkit-line-clamp: {CAPTION_PILOT_MAX_LINES}; -webkit-box-orient: vertical;
+  overflow: hidden; overflow-wrap: anywhere;
 }}
 .reply {{
-  font-size: 13px; font-weight: 600; color: #f8fafc; line-height: 1.28;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-  overflow: hidden;
+  font-size: {CAPTION_REPLY_PX:g}px; font-weight: 600; color: #f8fafc; line-height: {CAPTION_LINE_HEIGHT:g};
+  display: -webkit-box; -webkit-line-clamp: {CAPTION_REPLY_MAX_LINES}; -webkit-box-orient: vertical;
+  overflow: hidden; overflow-wrap: anywhere;
 }}
 .action-chip {{
-  align-self: flex-start;
-  max-width: 100%;
+  flex: 0 1 auto; min-width: 0;
   font-size: 10.5px; font-weight: 700;
   color: #86efac;
   background: rgba(47, 214, 117, 0.14);
@@ -1279,7 +1303,8 @@ def _html_apex_ai(api_base: str = "", asset_base: str = "/assets") -> str:
     <div class="head">
       <div class="brand">
         <span class="title">APEX AI</span>
-        <span id="status" class="pill">AO VIVO</span>
+        <span id="status" class="pill">{phase_label("off")}</span>
+        <span id="action" class="action-chip" style="display:none"></span>
       </div>
       <div id="eq" class="eq"><i></i><i></i><i></i><i></i><i></i></div>
     </div>
@@ -1287,7 +1312,6 @@ def _html_apex_ai(api_base: str = "", asset_base: str = "/assets") -> str:
       <div id="pilot" class="pilot"></div>
       <div id="reply" class="reply"></div>
     </div>
-    <div id="action" class="action-chip" style="display:none"></div>
     <div id="ctxCard" class="ctx-card">
       <div class="ctx-head"><span id="ctxTitle"></span><span id="ctxSub" style="color:#94a3b8"></span></div>
       <div id="ctxBody"></div>
@@ -1372,23 +1396,18 @@ function renderCtxCard(st, kind) {{
   </div>`;
 }}
 
-const PALETTES = {{
-  speaking: [56, 189, 248, '#38bdf8', '#7dd3fc', 'FALANDO'],
-  thinking: [245, 184, 46, '#f5b82e', '#fde68a', 'PENSANDO'],
-  listening: [47, 214, 117, '#2fd675', '#86efac', 'OUVINDO'],
-  action: [52, 211, 153, '#34d399', '#a7f3d0', 'COMANDO'],
-  standby: [99, 179, 237, '#63b3ed', '#bae6fd', 'AO VIVO'],
-}};
+// overlays/legenda-estado-da-voz: rotulo e cor de cada fase vem do Python (VOICE_PHASE_LABELS e PHASE_RGB)
+const PHASE_LABELS = {_js_obj(VOICE_PHASE_LABELS)};
+const PHASE_RGB = {_js_obj(PHASE_RGB)};
+const PHASE_FALLBACK = 'off';
 
 let live = {{
-  mode: 'standby',
+  mode: PHASE_FALLBACK,
   level: 0.0,
-  targetRgb: [99, 179, 237],
-  curRgb: [99, 179, 237],
+  targetRgb: PHASE_RGB[PHASE_FALLBACK].slice(),
+  curRgb: PHASE_RGB[PHASE_FALLBACK].slice(),
   smoothLevel: 0.0,
   phase: 0.0,
-  lastActionSeenAt: 0,
-  lastActionKey: '',
   lastChangeAt: Date.now(),
   lastFeedKey: '',
 }};
@@ -1408,16 +1427,11 @@ function renderState(st) {{
   const inRms = Number(ax.voice_rms || 0);
   const outRms = Number(ax.output_rms || 0);
   const speaking = Boolean(ax.is_speaking);
-  const vStatus = String(ax.voice_status || 'disabled');
+  const voicePhase = Object.prototype.hasOwnProperty.call(PHASE_LABELS, ax.voice_phase) ? ax.voice_phase : PHASE_FALLBACK;
+  // overlays/legenda-por-turno e overlays/legenda-some-depois-da-fala: o Python decide o que mostrar e ate quando
+  const cap = (ax.caption && typeof ax.caption === 'object') ? ax.caption : null;
 
   const act = ax.last_action || null;
-  const actKey = act ? `${{act.time}}|${{act.text}}` : '';
-  if (actKey && actKey !== live.lastActionKey) {{
-    live.lastActionKey = actKey;
-    live.lastActionSeenAt = now;
-  }}
-  const recentAction = Boolean(actKey && (isPrev || (now - live.lastActionSeenAt) < 6000));
-
   const pText = ax.last_pilot ? escText(ax.last_pilot.text) : '';
   const rText = ax.last_reply ? escText(ax.last_reply.text) : '';
   const aText = act ? escText(act.text) : '';
@@ -1427,45 +1441,43 @@ function renderState(st) {{
     live.lastChangeAt = now;
   }}
   const actAgeSec = ax.last_activity_ts ? Math.max(0, (now / 1000) - Number(ax.last_activity_ts)) : 999;
-  if (speaking || vStatus === 'thinking' || vStatus === 'ptt_recording' || inRms > 0.025) {{
+  const busy = voicePhase === 'thinking' || voicePhase === 'transcribing' || voicePhase === 'hearing';
+  if (speaking || busy) {{
     live.lastChangeAt = now;
   }}
 
-  let mode = 'standby';
-  if (speaking) mode = 'speaking';
-  else if (vStatus === 'thinking') mode = 'thinking';
-  else if (vStatus === 'ptt_recording' || inRms > 0.025) mode = 'listening';
-  else if (recentAction) mode = 'action';
-
-  live.mode = mode;
-  live.level = speaking ? Math.min(1, outRms * 2.1 + 0.18) : (mode === 'thinking' ? 0.36 : Math.min(1, inRms * 5.0));
-  const pal = PALETTES[mode];
+  live.mode = voicePhase;
+  live.level = voicePhase === 'speaking'
+    ? Math.min(1, outRms * 2.1 + 0.18)
+    : ((voicePhase === 'thinking' || voicePhase === 'transcribing') ? 0.36 : Math.min(1, inRms * 5.0));
+  const pal = PHASE_RGB[voicePhase];
   live.targetRgb = [pal[0], pal[1], pal[2]];
 
-  statusEl.textContent = pal[5];
-  statusEl.style.color = pal[4];
+  statusEl.textContent = PHASE_LABELS[voicePhase];
+  statusEl.style.color = `rgb(${{pal[0]}},${{pal[1]}},${{pal[2]}})`;
   statusEl.style.borderColor = `rgba(${{pal[0]}},${{pal[1]}},${{pal[2]}},0.48)`;
   statusEl.style.background = `rgba(${{pal[0]}},${{pal[1]}},${{pal[2]}},0.16)`;
   card.style.borderColor = `rgba(${{pal[0]}},${{pal[1]}},${{pal[2]}},0.40)`;
 
-  pilotEl.textContent = pText ? `“${{pText}}”` : '';
-  pilotEl.style.display = pText ? 'block' : 'none';
-  replyEl.textContent = rText || (mode === 'listening' ? 'Escutando você...' : (mode === 'thinking' ? 'Analisando telemetria...' : 'Pronto no rádio.'));
+  const capPilot = cap ? escText(cap.pilot) : '';
+  const capReply = cap ? escText(cap.reply) : '';
+  const capAction = cap ? escText(cap.action) : '';
+  pilotEl.textContent = capPilot ? `“${{capPilot}}”` : '';
+  pilotEl.style.display = capPilot ? '-webkit-box' : 'none';
+  replyEl.textContent = capReply;
+  replyEl.style.display = capReply ? '-webkit-box' : 'none';
+  actionEl.textContent = capAction;
+  actionEl.style.display = capAction ? 'block' : 'none';
 
-  if (aText && (isPrev || (now - live.lastActionSeenAt) < 14000)) {{
-    const tag = act && act.tag ? `${{escText(act.tag)}} · ` : '';
-    actionEl.textContent = `${{tag}}${{aText}}`;
-    actionEl.style.display = 'block';
-  }} else {{
-    actionEl.style.display = 'none';
-  }}
-
+  // overlays/cartoes-de-contexto: os cartoes seguem fechando 14 s depois da ultima fala
   const idleMs = now - live.lastChangeAt;
-  const shouldCompact = !isPrev && !speaking && mode === 'standby' && (idleMs > 14000 && actAgeSec > 14);
-  root.className = shouldCompact ? 'wrap visible compact' : 'wrap visible';
-
+  const cardsIdle = !isPrev && !speaking && (idleMs > 14000 && actAgeSec > 14);
   const cardsAllowed = qsCards === '1' ? true : (qsCards === '0' ? false : Boolean(ax.show_context_cards));
-  if (cardsAllowed && !shouldCompact) {{
+  const noCaption = !capPilot && !capReply;
+  const shouldCompact = !cap && (!cardsAllowed || cardsIdle);
+  root.className = 'wrap visible' + (noCaption ? ' nocap' : '') + (shouldCompact ? ' compact' : '');
+
+  if (cardsAllowed && !cardsIdle) {{
     const cardKind = detectCtxCard(`${{pText}} ${{rText}} ${{aText}}`) || (isPrev ? 'grid' : null);
     renderCtxCard(st, cardKind);
   }} else {{
@@ -1489,7 +1501,7 @@ function drawOrb() {{
   }}
   const rgb = `${{Math.round(live.curRgb[0])}},${{Math.round(live.curRgb[1])}},${{Math.round(live.curRgb[2])}}`;
   const lvl = live.smoothLevel;
-  live.phase += live.mode === 'speaking' ? 0.085 : (live.mode === 'thinking' ? 0.10 : (live.mode === 'listening' ? 0.065 : 0.025));
+  live.phase += live.mode === 'speaking' ? 0.085 : ((live.mode === 'thinking' || live.mode === 'transcribing') ? 0.10 : (live.mode === 'hearing' ? 0.065 : 0.025));
 
   const cx = sz / 2, cy = sz / 2;
   const haloR = 29 + lvl * 11;
@@ -1542,7 +1554,7 @@ function drawOrb() {{
   ctx.fillStyle = core;
   ctx.fill();
 
-  const barActive = live.mode === 'speaking' || live.mode === 'listening' || live.mode === 'thinking';
+  const barActive = live.mode === 'speaking' || live.mode === 'hearing' || live.mode === 'thinking' || live.mode === 'transcribing';
   eqBars.forEach((b, idx) => {{
     const wobble = Math.abs(Math.sin(live.phase * (1.4 + idx * 0.37) + idx * 0.9));
     const h = barActive ? (4 + wobble * (9 * Math.max(0.35, lvl))) : (3 + wobble * 2.0);
@@ -1762,6 +1774,7 @@ class OBSOverlayServer:
                                 "last_pilot": None,
                                 "last_reply": None,
                                 "last_action": None,
+                                "caption": None,
                                 "last_activity_ts": 0.0,
                                 "feed_count": 0,
                             }

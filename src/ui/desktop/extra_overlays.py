@@ -20,6 +20,21 @@ from src.telemetry.state import (
     fuel_lasts_to_finish,
 )
 from src.ui.desktop.assets import make_font
+from src.obs.radio_caption import (
+    CAPTION_LINE_HEIGHT,
+    CAPTION_PILOT_MAX_LINES,
+    CAPTION_PILOT_MIN_PX,
+    CAPTION_PILOT_PX,
+    CAPTION_REPLY_MAX_LINES,
+    CAPTION_REPLY_MIN_PX,
+    CAPTION_REPLY_PX,
+    caption_example,
+    caption_font_px,
+    known_phase,
+    phase_label,
+    phase_rgb,
+    wrap_caption,
+)
 
 
 _CONTEXT_CARD_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -449,17 +464,20 @@ class MiniFuelWidget(QWidget):
 
 
 class ApexAIOverlayWidget(QWidget):
-    """Overlay nativo flutuante da orbe fluida do Apex AI com transcricao e cards dinamicos opcionais."""
+    """Legenda do radio nativa: orbe, estado da voz, pergunta e resposta do turno e cards opcionais."""
 
-    BASE_HEIGHT_COMPACT = 90
-    BASE_HEIGHT_EXPANDED = 196
+    # overlays/altura-calculada: estado + pergunta + 4 linhas de resposta (bloco de 132) e a margem da janela
+    BASE_HEIGHT_COMPACT = 148
+    BASE_HEIGHT_EXPANDED = 250
+    _CAPTION_BLOCK = 136.0  # altura do bloco da legenda, na escala 1,0 (cabem as 4 linhas de 0,75 a 1,50)
+    _IDLE_BLOCK = 46.0  # sem legenda e sem cartao sobram a orbe e o estado
     _CARD_HEIGHTS: dict[str, int] = {
-        "fuel": 176,
-        "weather": 182,
-        "pit": 182,
-        "tires": 188,
-        "grid": 212,
-        "map": 220,
+        "fuel": 230,
+        "weather": 236,
+        "pit": 236,
+        "tires": 242,
+        "grid": 266,
+        "map": 274,
     }
     CARD_HOLD_SEC = 14.0
 
@@ -478,6 +496,10 @@ class ApexAIOverlayWidget(QWidget):
         self._last_feed_sig = ""
         self._last_card_ts = 0.0
         self._active_card: str | None = None
+        # o que a ultima pintura desenhou: (linhas da pergunta, linhas da resposta) e (px, px)
+        self._caption_lines: tuple[list[str], list[str]] = ([], [])
+        self._caption_px: tuple[int, int] = (0, 0)
+        self._status_text = ""
 
     def set_preview_mode(self, enabled: bool) -> None:
         if self._preview_mode != bool(enabled):
@@ -515,38 +537,28 @@ class ApexAIOverlayWidget(QWidget):
         if track_points is not None:
             self._track_points = track_points
         connected = bool(state.connected)
-        v_enabled = bool(self._live.get("voice_enabled", False))
-        v_status = str(self._live.get("voice_status") or ("listening" if v_enabled else "disabled"))
         is_speaking = connected and bool(self._live.get("is_speaking", False))
-        is_thinking = connected and v_status in ("thinking", "processing", "transcribing")
-        is_ptt = connected and v_status == "ptt_recording"
         in_rms = float(self._live.get("voice_rms") or 0.0)
         out_rms = float(self._live.get("output_rms") or 0.0)
+        # overlays/legenda-estado-da-voz: a orbe segue a mesma fase do selo
+        voice_phase = known_phase(self._live.get("voice_phase"))
+        target_rgb = tuple(float(c) for c in phase_rgb(voice_phase))
 
-        if not connected:
-            target = 0.06
-            phase_step = 0.035
-            target_rgb = (148.0, 163.0, 184.0)
-        elif is_speaking:
+        if voice_phase == "speaking":
             target = max(0.20, min(1.0, out_rms * 4.8 + 0.16))
             phase_step = 0.095
-            target_rgb = (56.0, 189.0, 248.0)
-        elif is_thinking:
+        elif voice_phase in ("thinking", "transcribing"):
             target = 0.35
             phase_step = 0.105
-            target_rgb = (245.0, 184.0, 46.0)
-        elif is_ptt:
+        elif voice_phase == "hearing":
             target = max(0.24, min(1.0, in_rms * 6.0))
             phase_step = 0.075
-            target_rgb = (16.0, 185.0, 129.0)
-        elif v_status != "disabled" and v_enabled:
+        elif voice_phase in ("armed", "ptt_ready", "listening", "muted"):
             target = min(1.0, in_rms * 5.0)
             phase_step = 0.055 if target < 0.1 else 0.075
-            target_rgb = (47.0, 214.0, 117.0)
         else:
-            target = 0.04
+            target = 0.05
             phase_step = 0.03
-            target_rgb = (148.0, 163.0, 184.0)
 
         self._phase += phase_step
         self._smooth_level += (target - self._smooth_level) * 0.22
@@ -944,6 +956,40 @@ class ApexAIOverlayWidget(QWidget):
                 p.setPen(QColor("#f87171"))
                 p.drawText(QRectF(rect.left(), body_top, rect.width(), 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, rep_txt)
 
+    def _draw_caption(
+        self, p: QPainter, x: float, y: float, width: float, bottom: float, sc: float, pilot_txt: str, reply_txt: str
+    ) -> None:
+        """Pergunta (1 linha) e resposta (ate 4) com quebra e reticencias (overlays/legenda-legivel)."""
+        pilot_px = caption_font_px(CAPTION_PILOT_PX, CAPTION_PILOT_MIN_PX, sc)
+        reply_px = caption_font_px(CAPTION_REPLY_PX, CAPTION_REPLY_MIN_PX, sc)
+        self._caption_px = (pilot_px, reply_px)
+        pilot_lines: list[str] = []
+        reply_lines: list[str] = []
+        flags = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        if pilot_txt:
+            pf = make_font(pixel_size=pilot_px, weight=QFont.Weight.Medium)
+            pf.setItalic(True)
+            p.setFont(pf)
+            p.setPen(QColor("#94a3b8"))
+            line_h = pilot_px * CAPTION_LINE_HEIGHT
+            pilot_lines = wrap_caption(
+                f"“{pilot_txt}”", p.fontMetrics().horizontalAdvance, width, CAPTION_PILOT_MAX_LINES
+            )
+            for line in pilot_lines:
+                p.drawText(QRectF(x, y, width, line_h), flags, line)
+                y += line_h
+            y += 2.0 * sc
+        if reply_txt:
+            p.setFont(make_font(pixel_size=reply_px, weight=QFont.Weight.DemiBold))
+            p.setPen(QColor("#f8fafc"))
+            line_h = reply_px * CAPTION_LINE_HEIGHT
+            fit = max(1, min(CAPTION_REPLY_MAX_LINES, int((bottom - y) // line_h)))
+            reply_lines = wrap_caption(reply_txt, p.fontMetrics().horizontalAdvance, width, fit)
+            for line in reply_lines:
+                p.drawText(QRectF(x, y, width, line_h), flags, line)
+                y += line_h
+        self._caption_lines = (pilot_lines, reply_lines)
+
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
         try:
@@ -952,60 +998,38 @@ class ApexAIOverlayWidget(QWidget):
             w, h = float(self.width()), float(self.height())
             if w < 10 or h < 10:
                 return
-            sc = max(0.75, min(1.45, w / 420.0))
+            sc = max(0.75, min(1.50, w / 420.0))
 
             connected = bool(self._state and self._state.connected)
             live = self._live
-            v_enabled = bool(live.get("voice_enabled", False))
-            v_status = str(live.get("voice_status") or ("listening" if v_enabled else "disabled"))
-            is_speaking = connected and bool(live.get("is_speaking", False))
-            is_thinking = connected and v_status in ("thinking", "processing", "transcribing")
-            is_ptt = connected and v_status == "ptt_recording"
+            # overlays/legenda-estado-da-voz: o selo mostra a fase que o Python decidiu
+            voice_phase = known_phase(live.get("voice_phase"))
+            caption = live.get("caption") if isinstance(live.get("caption"), dict) else None
+            if self._preview_mode and caption is None:
+                voice_phase = "speaking"
+                caption = caption_example(self._active_card)
+            status_txt = phase_label(voice_phase)
+            accent = QColor(*phase_rgb(voice_phase))
+            brd_col = QColor(accent)
+            self._status_text = status_txt
+            pilot_txt = str(caption.get("pilot") or "").strip() if caption else ""
+            reply_txt = str(caption.get("reply") or "").strip() if caption else ""
+            action_txt = str(caption.get("action") or "").strip() if caption else ""
 
-            if not connected:
-                status_txt, accent = "EM ESPERA", QColor("#94a3b8")
-                brd_col = QColor("#475569")
-            elif is_speaking:
-                status_txt, accent = "FALANDO", QColor("#38bdf8")
-                brd_col = QColor("#38bdf8")
-            elif is_thinking:
-                status_txt, accent = "PENSANDO", QColor("#f5b82e")
-                brd_col = QColor("#f5b82e")
-            elif is_ptt:
-                status_txt, accent = "PTT ATIVO", QColor("#10b981")
-                brd_col = QColor("#10b981")
-            elif v_status != "disabled" and v_enabled:
-                status_txt, accent = "ESCUTANDO", QColor("#2fd675")
-                brd_col = QColor("#10b981")
+            has_card = bool(
+                self._show_context_cards and self._active_card and h >= (self._CAPTION_BLOCK + 58.0) * sc
+            )
+            if has_card:
+                top_h = min(h, self._CAPTION_BLOCK * sc)
+            elif not (pilot_txt or reply_txt):
+                top_h = min(h, self._IDLE_BLOCK * sc)  # overlays/legenda-some-depois-da-fala
             else:
-                status_txt, accent = "PAUSADO", QColor("#94a3b8")
-                brd_col = QColor("#475569")
+                top_h = h
 
-            last_pilot = live.get("last_pilot") if isinstance(live.get("last_pilot"), dict) else None
-            last_reply = live.get("last_reply") if isinstance(live.get("last_reply"), dict) else None
-            last_action = live.get("last_action") if isinstance(live.get("last_action"), dict) else None
-            pilot_txt = str(last_pilot.get("text") or "").strip() if last_pilot else ""
-            reply_txt = str(last_reply.get("text") or "").strip() if last_reply else ""
-            action_txt = str(last_action.get("text") or "").strip() if last_action else ""
-
-            if self._preview_mode and not reply_txt and not pilot_txt:
-                status_txt, accent = "FALANDO", QColor("#38bdf8")
-                brd_col = QColor("#38bdf8")
-                pilot_txt = "como está o grid?" if self._active_card == "grid" else "como está o combustível?"
-                reply_txt = (
-                    "Você está em P4, 0.5s atrás do P3 e 0.8s à frente do P5."
-                    if self._active_card == "grid"
-                    else "Você tem 22 litros no tanque, autonomia para cerca de 7 voltas."
-                )
-                action_txt = "barra de delta ativado"
-
-            panel = QRectF(2.0, 2.0, w - 4.0, h - 4.0)
+            panel = QRectF(2.0, 2.0, w - 4.0, (h if has_card else top_h) - 4.0)
             p.setBrush(QColor(11, 15, 22, 232))
             p.setPen(QPen(brd_col, 1.5))
             p.drawRoundedRect(panel, 12.0 * sc, 12.0 * sc)
-
-            has_card = bool(self._show_context_cards and self._active_card and h >= 140.0 * sc)
-            top_h = min(h, 82.0 * sc) if has_card else h
 
             # Orbe fluida organica a esquerda (identica ao VoiceOrbDock / FocusModeView)
             orb_area = min(top_h - 10.0 * sc, 66.0 * sc)
@@ -1025,14 +1049,18 @@ class ApexAIOverlayWidget(QWidget):
             tw = max(80.0, w - tx - 10.0 * sc)
             top_y = 8.0 * sc
 
-            p.setFont(make_font(pixel_size=max(8, int(round(9.8 * sc))), weight=QFont.Weight.Bold))
+            p.setFont(make_font(pixel_size=max(9, int(round(11.0 * sc))), weight=QFont.Weight.Bold))
             p.setPen(QColor("#e2e8f0"))
             p.drawText(QRectF(tx, top_y, 64.0 * sc, 16.0 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "APEX AI")
 
-            badge_x = tx + 58.0 * sc
-            p.setFont(make_font(pixel_size=max(7, int(round(8.2 * sc))), weight=QFont.Weight.Bold))
-            st_w = min(tw * 0.42, float(p.fontMetrics().horizontalAdvance(status_txt)) + 12.0 * sc)
-            st_rect = QRectF(badge_x, top_y + 1.0 * sc, st_w, 14.0 * sc)
+            eq_w = 24.0 * sc
+            eq_x = tx + tw - eq_w
+            badge_x = tx + 62.0 * sc
+            p.setFont(make_font(pixel_size=max(8, int(round(9.5 * sc))), weight=QFont.Weight.Bold))
+            st_max = max(24.0, eq_x - 6.0 * sc - badge_x)
+            st_elided = p.fontMetrics().elidedText(status_txt, Qt.TextElideMode.ElideRight, int(st_max - 10.0 * sc))
+            st_w = min(st_max, float(p.fontMetrics().horizontalAdvance(st_elided)) + 12.0 * sc)
+            st_rect = QRectF(badge_x, top_y, st_w, 16.0 * sc)
             st_bg = QColor(accent)
             st_bg.setAlpha(42)
             st_brd = QColor(accent)
@@ -1041,12 +1069,10 @@ class ApexAIOverlayWidget(QWidget):
             p.setPen(QPen(st_brd, 1.0))
             p.drawRoundedRect(st_rect, 4.0 * sc, 4.0 * sc)
             p.setPen(accent)
-            p.drawText(st_rect, Qt.AlignmentFlag.AlignCenter, status_txt)
+            p.drawText(st_rect, Qt.AlignmentFlag.AlignCenter, st_elided)
 
             # Compact 5-bar live equalizer on the right of the header
-            eq_w = 24.0 * sc
-            eq_x = tx + tw - eq_w
-            bar_active = is_speaking or is_thinking or is_ptt or (connected and v_enabled and self._smooth_level > 0.08)
+            bar_active = voice_phase in ("speaking", "thinking", "transcribing", "hearing") or self._smooth_level > 0.08
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(rgb[0], rgb[1], rgb[2], 235 if bar_active else 115))
             for i in range(5):
@@ -1059,35 +1085,16 @@ class ApexAIOverlayWidget(QWidget):
                 act_x = st_rect.right() + 6.0 * sc
                 act_w = max(0.0, eq_x - 6.0 * sc - act_x)
                 if act_w > 46.0 * sc:
-                    p.setFont(make_font(pixel_size=max(7, int(round(7.8 * sc))), weight=QFont.Weight.Bold))
+                    p.setFont(make_font(pixel_size=max(8, int(round(9.0 * sc))), weight=QFont.Weight.Bold))
                     act_elided = p.fontMetrics().elidedText(action_txt.upper(), Qt.TextElideMode.ElideRight, int(act_w - 10.0 * sc))
-                    a_rect = QRectF(act_x, top_y + 1.0 * sc, act_w, 14.0 * sc)
+                    a_rect = QRectF(act_x, top_y, act_w, 16.0 * sc)
                     p.setBrush(QColor(245, 158, 11, 36))
                     p.setPen(QPen(QColor(245, 158, 11, 130), 1.0))
                     p.drawRoundedRect(a_rect, 4.0 * sc, 4.0 * sc)
                     p.setPen(QColor("#fbbf24"))
                     p.drawText(a_rect, Qt.AlignmentFlag.AlignCenter, act_elided)
 
-            cur_y = top_y + 18.0 * sc
-            if pilot_txt:
-                pf = make_font(pixel_size=max(8, int(round(9.2 * sc))), weight=QFont.Weight.Medium)
-                pf.setItalic(True)
-                p.setFont(pf)
-                p.setPen(QColor("#94a3b8"))
-                elided_p = p.fontMetrics().elidedText(f"“{pilot_txt}”", Qt.TextElideMode.ElideRight, int(tw))
-                p.drawText(QRectF(tx, cur_y, tw, 13.5 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, elided_p)
-                cur_y += 14.5 * sc
-
-            if not reply_txt:
-                reply_txt = (
-                    "Pronto no rádio, piloto. Diga “Apex” ou use o PTT."
-                    if connected
-                    else "Aguardando sessão do iRacing (modo espera)."
-                )
-            p.setFont(make_font(pixel_size=max(9, int(round(10.5 * sc))), weight=QFont.Weight.DemiBold))
-            p.setPen(QColor("#f8fafc" if connected or self._preview_mode else "#cbd5e1"))
-            reply_rect = QRectF(tx, cur_y, tw, max(18.0, top_h - cur_y - 5.0 * sc))
-            p.drawText(reply_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, reply_txt)
+            self._draw_caption(p, tx, top_y + 20.0 * sc, tw, top_h - 4.0 * sc, sc, pilot_txt, reply_txt)
 
             if has_card:
                 card_rect = QRectF(10.0 * sc, top_h + 1.0 * sc, w - 20.0 * sc, max(40.0, h - top_h - 8.0 * sc))

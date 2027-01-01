@@ -381,13 +381,13 @@ def test_wheel_catalog_detection_svg_assets_and_apex_overlay_heights(tmp_path: P
 
     _app = QApplication.instance() or QApplication([])
     ax = ApexAIOverlayWidget()
-    assert ax.BASE_HEIGHT_COMPACT == 90
+    assert ax.BASE_HEIGHT_COMPACT == 148  # overlays/altura-calculada
     ax.set_show_context_cards(True)
     ax._active_card = "fuel"
     h_fuel = ax.desired_base_height()
     ax._active_card = "grid"
     h_grid = ax.desired_base_height()
-    assert h_fuel < h_grid <= 220
+    assert h_fuel < h_grid <= 274
 
     inp = InputsTelemetryWidget()
     inp.resize(540, 116)

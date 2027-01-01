@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from PySide6.QtGui import QFont, QFontDatabase, QPixmap
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QFont, QFontDatabase, QPainter, QPixmap
 
 from src.telemetry.car_brands import resolve_car_logo_filename
 from src.version import get_resource_path
@@ -65,3 +66,13 @@ def get_car_logo_pixmap(car_name: str, car_class_name: str = "") -> QPixmap | No
     pix = QPixmap(str(path))
     _LOGO_CACHE[filename] = pix if not pix.isNull() else None
     return _LOGO_CACHE[filename]
+
+
+def draw_fit(p: QPainter, rect: QRectF, flags: Qt.AlignmentFlag, text: str, px: int, weight: QFont.Weight, min_px: int = 7) -> None:
+    """Desenha `text` em `rect`, encolhendo a letra ate caber (rotulo em portugues e mais longo)."""
+    size = px
+    p.setFont(make_font(pixel_size=size, weight=weight))
+    while size > min_px and p.fontMetrics().horizontalAdvance(text) > rect.width() - 2.0:
+        size -= 1
+        p.setFont(make_font(pixel_size=size, weight=weight))
+    p.drawText(rect, flags, text)

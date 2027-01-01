@@ -971,14 +971,14 @@ class PitWallWindow(QMainWindow):
         self._act_ov_unlock.blockSignals(True)
         self._act_ov_unlock.setChecked(unlocked)
         self._act_ov_unlock.setText(
-            "🔒 Travar posições (click-through)" if unlocked else "🔓 Destravar para arrastar posições"
+            "🔒 Travar posições (o clique passa para o jogo)" if unlocked else "🔓 Destravar para arrastar posições"
         )
         self._act_ov_unlock.blockSignals(False)
         if self._act_tray_lock is not None:
             self._act_tray_lock.blockSignals(True)
             self._act_tray_lock.setChecked(unlocked)
             self._act_tray_lock.setText(
-                "🔒 Travar Overlays (click-through)" if unlocked else "🔓 Destravar Overlays"
+                "🔒 Travar Overlays (o clique passa para o jogo)" if unlocked else "🔓 Destravar Overlays"
             )
             self._act_tray_lock.blockSignals(False)
         active_cnt = sum(1 for oid in self._ov_actions if (cfg.get(oid) or {}).get("enabled", False))

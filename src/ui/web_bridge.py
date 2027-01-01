@@ -103,8 +103,8 @@ HELP_DEMO_ITEMS: tuple[dict[str, str], ...] = (
         "id": "offline_overlay_hide",
         "category": "offline",
         "title": "Controlar Overlays por Voz",
-        "prompt": "“Oculta o overlay de grid”",
-        "text": "Confirmado: overlay de grid ocultado.",
+        "prompt": "“Oculta o overlay de classificação”",
+        "text": "Confirmado: classificação ocultada.",
     },
     {
         "id": "ai_undercut",

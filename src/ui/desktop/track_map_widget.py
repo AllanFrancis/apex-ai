@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
+from src.obs import overlay_text as ovt
 from src.telemetry.state import RaceState
 from src.telemetry.track_map import build_interlagos_preset
 from src.ui.desktop.assets import make_font
@@ -33,15 +34,15 @@ def _format_projection_gap(proj: dict[str, Any]) -> str:
     if status == "TRÁFEGO":
         cand: list[tuple[float, str]] = []
         if ga is not None:
-            cand.append((float(ga), f" +{float(ga):.1f}s"))
+            cand.append((float(ga), f" {ovt.format_gap_seconds(float(ga))}"))
         if gb is not None:
-            cand.append((float(gb), f" -{float(gb):.1f}s"))
+            cand.append((float(gb), f" {ovt.format_gap_seconds(-float(gb))}"))
         if cand:
             cand.sort(key=lambda x: x[0])
             return cand[0][1] if cand[0][0] < 50.0 else ""
         return ""
     if ga is not None and float(ga) < 50.0:
-        return f" +{float(ga):.1f}s"
+        return f" {ovt.format_gap_seconds(float(ga))}"
     return ""
 
 

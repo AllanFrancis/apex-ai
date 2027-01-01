@@ -39,7 +39,7 @@ RACING_STT_PROMPT = (
     "volume, aumentar, abaixar, silenciar, reverter, desfazer, Faber, Cadu, Jeff, Edresson, Antônio, Francisca, "
     "chat, boa corrida, sorry, thanks, desculpa, obrigado, telemetria, discord, configurações, "
     "entrar no box, apenas abastecer, trocar pneus, "
-    "inputs, 60 Hz, Apex AI ao vivo, legenda do rádio, dianteiro direito, dianteiro esquerdo, traseiro direito, traseiro esquerdo, "
+    "inputs, 60 Hz, Apex AI ao vivo, legenda do rádio, classificação, relativo, pedais e volante, barra do box, barra de delta, frente e trás, dianteiro direito, dianteiro esquerdo, traseiro direito, traseiro esquerdo, "
     "desmarcar tudo, desativar tudo, não fazer nada, pista molhada, composto molhado, "
     "multiclasse, classe, detrás, à frente."
 )

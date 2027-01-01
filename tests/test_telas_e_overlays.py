@@ -165,7 +165,7 @@ def test_mini_fuel_does_not_say_critical_when_the_tank_is_enough(monkeypatch) ->
     monkeypatch.setattr(extra_overlays, "QPainter", Painter)
     widget = extra_overlays.MiniFuelWidget()
     widget.resize(300, 90)
-    for level, expected in ((3.0, "+0.0v"), (2.0, "-0.5v")):
+    for level, expected in ((3.0, "0,0 v"), (2.0, "-0,5 v")):
         drawn.clear()
         widget.set_state(_timed_race(level))
         widget.grab()

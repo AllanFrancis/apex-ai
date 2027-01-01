@@ -55,7 +55,7 @@ def test_voice_commands_control_overlays_end_to_end(tmp_path: Path) -> None:
     resp1 = app.strategist.ask("oculta o overlay de grid", app.latest_state, speak=False)
     qapp.processEvents()
     assert resp1.source == "local_command"
-    assert "overlay de grid ocultado" in resp1.executed_actions
+    assert "classificação ocultada" in resp1.executed_actions
     assert not win.overlays.windows["standings"].isVisible()
     assert win.overlays.windows["relative"].isVisible()
 

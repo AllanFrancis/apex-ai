@@ -16,10 +16,12 @@ from src.telemetry.state import (
     RivalInfo,
     decode_pit_service_plan,
     display_fuel_margin_laps,
-    format_lap_time,
-    fuel_lasts_to_finish,
+    fuel_margin_critical,
 )
-from src.ui.desktop.assets import make_font
+from src.obs import overlay_text as ovt
+from src.obs.overlay_server import tire_wear_by_corner
+from src.telemetry.irating_calc import format_irating_k
+from src.ui.desktop.assets import draw_fit, make_font
 from src.obs.radio_caption import (
     CAPTION_LINE_HEIGHT,
     CAPTION_PILOT_MAX_LINES,
@@ -120,7 +122,7 @@ class PitLaneBarWidget(QWidget):
 
         if self._preview_mode and (self._state is None or not (self._state.pit.on_pit_road or self._state.pit.in_pit_stall)):
             speed = 58.0
-            limit = 60.0
+            limit, limit_raw = 60.0, 60.0
             limiter_on = True
             rep_req = 0.0
             rep_opt = 14.0
@@ -128,7 +130,9 @@ class PitLaneBarWidget(QWidget):
             in_stall = False
         elif self._state is not None:
             speed = float(self._state.speed_kph or 0.0)
-            limit = float(self._state.pit.pit_speed_limit_kph or 60.0)
+            # overlays/pit-lane-excesso: sem limite da pista, 60 km/h suposto e escrito como suposto
+            limit_raw = self._state.pit.pit_speed_limit_kph
+            limit = ovt.pit_limit(limit_raw)[0]
             limiter_on = bool(self._state.pit.pit_limiter_on)
             rep_req = float(self._state.diagnostics.pit_repair_left_sec or 0.0)
             rep_opt = float(self._state.diagnostics.pit_opt_repair_left_sec or 0.0)
@@ -161,7 +165,7 @@ class PitLaneBarWidget(QWidget):
         spd_font = make_font(pixel_size=max(13, int(round(19.0 * sc))), weight=QFont.Weight.Bold)
         p.setFont(spd_font)
         p.setPen(QColor("#fecaca" if over else "#f8fafc"))
-        spd_txt = f"{speed:.0f}"
+        spd_txt = ovt.format_number(speed, 0)
         spd_w = float(p.fontMetrics().horizontalAdvance(spd_txt))
         p.drawText(QRectF(pad_x, top_y, spd_w + 8.0 * sc, row_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, spd_txt)
         p.setFont(make_font(pixel_size=max(9, int(round(10.5 * sc))), weight=QFont.Weight.Medium))
@@ -169,11 +173,11 @@ class PitLaneBarWidget(QWidget):
         p.drawText(
             QRectF(pad_x + spd_w + 6.0 * sc, top_y + 2.0 * sc, 90.0 * sc, row_h),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-            f"/ {limit:.0f} km/h",
+            ovt.pit_limit_text(limit_raw),
         )
 
         # Badge do limitador
-        badge_w = 114.0 * sc
+        badge_w = 150.0 * sc
         badge_h = 22.0 * sc
         badge_x = (w - badge_w) * 0.5
         badge_rect = QRectF(badge_x, top_y + 2.0 * sc, badge_w, badge_h)
@@ -181,27 +185,26 @@ class PitLaneBarWidget(QWidget):
         if limiter_on:
             p.setBrush(QColor("#14532d"))
             p.setPen(QPen(QColor("#22c55e"), 1.0))
-            b_fg, b_txt = QColor("#86efac"), "LIMITADOR ON"
+            b_fg, b_txt = QColor("#86efac"), ovt.LABELS["limiter_on"]
         else:
             p.setBrush(QColor("#7f1d1d" if over else "#451a03"))
             p.setPen(QPen(QColor("#ef4444" if over else "#f59e0b"), 1.0))
             b_fg = QColor("#fecaca" if over else "#fde68a")
-            b_txt = "LIMITADOR OFF"
+            b_txt = ovt.LABELS["limiter_off"]
         p.drawRoundedRect(badge_rect, 5.0 * sc, 5.0 * sc)
         p.setPen(b_fg)
-        p.setFont(make_font(pixel_size=max(8, int(round(9.8 * sc))), weight=QFont.Weight.Bold))
-        p.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, b_txt)
+        draw_fit(p, badge_rect, Qt.AlignmentFlag.AlignCenter, b_txt, max(8, int(round(9.8 * sc))), QFont.Weight.Bold)
 
         # Direita: reparos ou cronometro de parada
         right_rect = QRectF(w - 134.0 * sc - pad_x, top_y, 134.0 * sc, row_h)
         if rep_req > 0:
-            r_txt, r_col = f"OBR {rep_req:.0f}s", QColor("#f87171")
+            r_txt, r_col = ovt.repair_text("required", rep_req), QColor("#f87171")
         elif rep_opt > 0:
-            r_txt, r_col = f"OPC {rep_opt:.0f}s", QColor("#fbbf24")
+            r_txt, r_col = ovt.repair_text("optional", rep_opt), QColor("#fbbf24")
         elif in_stall or stop_sec > 0.05:
-            r_txt, r_col = f"BOX {stop_sec:.1f}s", QColor("#38bdf8")
+            r_txt, r_col = ovt.repair_text("stop", stop_sec), QColor("#38bdf8")
         else:
-            r_txt, r_col = "SEM REPAROS", QColor("#94a3b8")
+            r_txt, r_col = ovt.LABELS["no_repairs"], QColor("#94a3b8")
         p.setPen(r_col)
         p.setFont(make_font(pixel_size=max(9, int(round(11.0 * sc))), weight=QFont.Weight.Bold))
         p.drawText(right_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, r_txt)
@@ -240,15 +243,16 @@ class PitLaneBarWidget(QWidget):
         ftr_y = h - 17.0 * sc
         p.setFont(make_font(pixel_size=max(7, int(round(8.5 * sc))), weight=QFont.Weight.Medium))
         p.setPen(QColor("#94a3b8"))
-        sub_left = "PARADO NO BOX" if in_stall else "PIT ROAD"
+        sub_left = ovt.LABELS["in_stall"] if in_stall else ovt.LABELS["pit_road"]
         if stop_sec > 0.05 and (rep_req > 0 or rep_opt > 0):
-            sub_right = f"STOP {stop_sec:.1f}s"
+            sub_right = ovt.repair_text("stop", stop_sec)
         elif rep_req > 0 and rep_opt > 0:
-            sub_right = f"OPC {rep_opt:.0f}s"
+            sub_right = ovt.repair_text("optional", rep_opt)
         else:
-            sub_right = f"LIM {limit:.0f}"
-        p.drawText(QRectF(pad_x, ftr_y, w * 0.45, 12.0 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, sub_left)
-        p.drawText(QRectF(w * 0.55, ftr_y, w * 0.45 - pad_x, 12.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, sub_right)
+            sub_right = ovt.pit_limit_footer(limit_raw)
+        px_ftr = max(7, int(round(8.5 * sc)))
+        draw_fit(p, QRectF(pad_x, ftr_y, w * 0.36, 12.0 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, sub_left, px_ftr, QFont.Weight.Medium)
+        draw_fit(p, QRectF(w * 0.40, ftr_y, w * 0.60 - pad_x, 12.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, sub_right, px_ftr, QFont.Weight.Medium)
 
 
 class DeltaBarWidget(QWidget):
@@ -307,7 +311,7 @@ class DeltaBarWidget(QWidget):
 
         pad_x = 12.0 * sc
         # Valor central do delta
-        val_txt = f"{d_best:+.3f}s" if d_best is not None else "--.---"
+        val_txt = ovt.format_delta(d_best)
         val_col = QColor("#4ade80" if is_fast else ("#f87171" if is_slow else "#94a3b8"))
         p.setPen(val_col)
         p.setFont(make_font(pixel_size=max(14, int(round(21.0 * sc))), weight=QFont.Weight.Bold))
@@ -341,8 +345,10 @@ class DeltaBarWidget(QWidget):
         ftr_y = h - 22.0 * sc
         p.setFont(make_font(pixel_size=max(8, int(round(9.8 * sc))), weight=QFont.Weight.Medium))
         p.setPen(QColor("#cbd5e1"))
-        best_lbl = f"MELHOR {d_best:+.3f}" if d_best is not None else "MELHOR --"
-        opt_lbl = f"ÓTIMO {d_opt:+.3f}" if d_opt is not None else "ÓTIMO --"
+        # overlays/vazio-unico: sem nenhum delta, o rodape diz o motivo
+        no_delta = d_best is None and d_opt is None
+        best_lbl = ovt.LABELS["no_delta"] if no_delta else ovt.delta_footer("best", d_best)
+        opt_lbl = "" if no_delta else ovt.delta_footer("optimal", d_opt)
         p.drawText(QRectF(pad_x, ftr_y, w * 0.5 - pad_x, 16.0 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, best_lbl)
         p.drawText(QRectF(w * 0.5, ftr_y, w * 0.5 - pad_x, 16.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, opt_lbl)
 
@@ -402,13 +408,15 @@ class MiniFuelWidget(QWidget):
             return
 
         if margin is not None:
-            m_col = QColor("#4ade80" if margin >= 0.5 else ("#fbbf24" if margin >= -1.0 else "#f87171"))
-            brd = QColor("#22c55e" if margin >= 0.5 else ("#f59e0b" if margin >= -1.0 else "#ef4444"))
-            m_txt = f"{margin:+.1f}v"
-        elif laps_rem is not None and laps_rem <= 1.5 and not (self._state is not None and fuel_lasts_to_finish(self._state)):
-            m_col, brd, m_txt = QColor("#f87171"), QColor("#ef4444"), "CRÍTICO"
+            # overlays/gap-margem-tendencia: uma faixa de cor so para a margem, igual no cartao e no OBS
+            tone = ovt.margin_tone(margin)
+            m_col = QColor(ovt.COLORS[tone])
+            brd = QColor({"ok": "#22c55e", "warn": "#f59e0b"}.get(tone, "#ef4444"))
+            m_txt = ovt.margin_text(margin)
+        elif self._state is not None and fuel_margin_critical(self._state):
+            m_col, brd, m_txt = QColor("#f87171"), QColor("#ef4444"), ovt.LABELS["critical"]
         else:
-            m_col, brd, m_txt = QColor("#94a3b8"), QColor("#2b3849"), "--"
+            m_col, brd, m_txt = QColor(ovt.NEUTRAL_COLOR), QColor("#2b3849"), ovt.NO_DATA
 
         panel = QRectF(2.0, 2.0, w - 4.0, h - 4.0)
         p.setBrush(QColor(12, 16, 22, 236))
@@ -423,26 +431,26 @@ class MiniFuelWidget(QWidget):
         # Coluna 1: Tanque
         p.setFont(lbl_f)
         p.setPen(QColor("#8ba0b8"))
-        p.drawText(QRectF(pad_x, 8.0 * sc, col_w, 14.0 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "TANQUE")
+        p.drawText(QRectF(pad_x, 8.0 * sc, col_w, 14.0 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, ovt.LABELS["tank"])
         p.setFont(val_f)
         p.setPen(QColor("#f8fafc"))
-        p.drawText(QRectF(pad_x, 22.0 * sc, col_w, 24.0 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, f"{tank:.1f} L")
+        p.drawText(QRectF(pad_x, 22.0 * sc, col_w, 24.0 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, ovt.tank_text(tank))
 
         # Coluna 2: Autonomia
         c2x = pad_x + col_w
         p.setFont(lbl_f)
         p.setPen(QColor("#8ba0b8"))
-        p.drawText(QRectF(c2x, 8.0 * sc, col_w, 14.0 * sc), Qt.AlignmentFlag.AlignCenter, "AUTONOMIA")
+        p.drawText(QRectF(c2x, 8.0 * sc, col_w, 14.0 * sc), Qt.AlignmentFlag.AlignCenter, ovt.LABELS["range"])
         p.setFont(val_f)
-        p.setPen(QColor("#38bdf8"))
-        auto_txt = f"{laps_rem:.1f}v" if laps_rem is not None else "--"
+        auto_txt = ovt.range_text(laps_rem)
+        p.setPen(QColor(ovt.NEUTRAL_COLOR if auto_txt == ovt.NO_DATA else "#38bdf8"))
         p.drawText(QRectF(c2x, 22.0 * sc, col_w, 24.0 * sc), Qt.AlignmentFlag.AlignCenter, auto_txt)
 
         # Coluna 3: Margem
         c3x = pad_x + col_w * 2.0
         p.setFont(lbl_f)
         p.setPen(QColor("#8ba0b8"))
-        p.drawText(QRectF(c3x, 8.0 * sc, col_w, 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, "MARGEM")
+        p.drawText(QRectF(c3x, 8.0 * sc, col_w, 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, ovt.LABELS["margin"])
         p.setFont(val_f)
         p.setPen(m_col)
         p.drawText(QRectF(c3x, 22.0 * sc, col_w, 24.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, m_txt)
@@ -450,17 +458,10 @@ class MiniFuelWidget(QWidget):
         # Divisor + linha de rodape (box programado e consumo medio)
         p.setPen(QPen(QColor(45, 58, 76, 180), 1.0))
         p.drawLine(int(pad_x), int(h - 26.0 * sc), int(w - pad_x), int(h - 26.0 * sc))
-        p.setFont(make_font(pixel_size=max(8, int(round(9.8 * sc))), weight=QFont.Weight.Bold))
-        if pit_fuel > 0:
-            p.setPen(QColor("#fbbf24"))
-            p.drawText(QRectF(pad_x, h - 23.0 * sc, w * 0.56 - pad_x, 18.0 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, f"BOX: +{pit_fuel:.0f} L")
-        else:
-            p.setPen(QColor("#64748b"))
-            p.drawText(QRectF(pad_x, h - 23.0 * sc, w * 0.56 - pad_x, 18.0 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "BOX: SEM FUEL")
+        p.setPen(QColor("#fbbf24" if pit_fuel > 0.05 else "#64748b"))
+        draw_fit(p, QRectF(pad_x, h - 23.0 * sc, w * 0.52 - pad_x, 18.0 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, ovt.box_fuel_text(pit_fuel), max(8, int(round(9.8 * sc))), QFont.Weight.Bold)
         p.setPen(QColor("#94a3b8"))
-        p.setFont(make_font(pixel_size=max(8, int(round(9.5 * sc))), weight=QFont.Weight.Medium))
-        avg_txt = f"{avg_l:.2f} L/v" if avg_l else "-- L/v"
-        p.drawText(QRectF(w * 0.56, h - 23.0 * sc, w * 0.44 - pad_x, 18.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, avg_txt)
+        draw_fit(p, QRectF(w * 0.52, h - 23.0 * sc, w * 0.48 - pad_x, 18.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, ovt.fuel_avg_text(avg_l), max(8, int(round(9.5 * sc))), QFont.Weight.Medium)
 
 
 class ApexAIOverlayWidget(QWidget):
@@ -688,12 +689,12 @@ class ApexAIOverlayWidget(QWidget):
             return
 
         titles = {
-            "grid": "GRID / RELATIVE",
-            "fuel": "COMBUSTÍVEL",
-            "tires": "PNEUS",
-            "map": "MAPA DA PISTA",
-            "weather": "CLIMA & VENTO",
-            "pit": "PLANO DE BOX",
+            "grid": ovt.LABELS["grid_card"],
+            "fuel": ovt.LABELS["fuel"],
+            "tires": ovt.LABELS["tires"],
+            "map": ovt.LABELS["map"],
+            "weather": ovt.LABELS["weather"],
+            "pit": ovt.LABELS["pit_plan"],
         }
         p.setPen(QPen(QColor(148, 163, 184, 55), 1.0))
         p.drawLine(QPointF(rect.left(), rect.top()), QPointF(rect.right(), rect.top()))
@@ -706,8 +707,8 @@ class ApexAIOverlayWidget(QWidget):
         inner = QRectF(rect.left(), body_top + 15.0 * sc, rect.width(), max(30.0, rect.bottom() - body_top - 15.0 * sc))
 
         if card_id == "grid":
-            sof_txt = f"SOF {state.sof:,}".replace(",", ".") if state.sof > 0 else "SOF --"
-            pos_txt = f"P{state.player_position}/{state.total_cars}" if state.total_cars > 0 else "--"
+            sof_txt = f"SOF {ovt.sof_text(format_irating_k(state.sof) if state.sof > 0 else None)}"
+            pos_txt = f"P{state.player_position}/{state.total_cars}" if state.total_cars > 0 else ovt.NO_DATA
             p.setPen(QColor("#94a3b8"))
             p.drawText(QRectF(rect.left(), body_top, rect.width(), 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{pos_txt} · {sof_txt}")
 
@@ -716,16 +717,16 @@ class ApexAIOverlayWidget(QWidget):
                 p_idx = next((i for i, r in enumerate(rows) if r.is_player), 0)
                 start = max(0, min(len(rows) - 5, p_idx - 2))
                 display = [
-                    (r.position, r.car_number or str(r.car_idx), r.driver_name, r.gap_to_player_sec if r.gap_to_player_sec is not None else r.gap_to_leader_sec, r.is_player)
+                    (r.position, r.car_number or str(r.car_idx), r.driver_name, r.gap_to_player_sec, r.is_player)
                     for r in rows[start : start + 5]
                 ]
             elif self._preview_mode:
                 display = [
-                    (2, "71", "J. Vallarta", -1.4, False),
-                    (3, "54", "D. Moscato", -0.5, False),
+                    (2, "71", "J. Vallarta", 1.4, False),
+                    (3, "54", "D. Moscato", 0.5, False),
                     (4, "44", "Você", 0.0, True),
-                    (5, "03", "D. Eisenbach", 0.8, False),
-                    (6, "83", "A. Moreno", 2.1, False),
+                    (5, "03", "D. Eisenbach", -0.8, False),
+                    (6, "83", "A. Moreno", -2.1, False),
                 ]
             else:
                 display = []
@@ -733,7 +734,7 @@ class ApexAIOverlayWidget(QWidget):
             if not display:
                 p.setFont(make_font(pixel_size=max(8, int(round(9.5 * sc))), weight=QFont.Weight.Medium))
                 p.setPen(QColor("#94a3b8"))
-                p.drawText(inner, Qt.AlignmentFlag.AlignCenter, "Sem dados de grid disponíveis.")
+                p.drawText(inner, Qt.AlignmentFlag.AlignCenter, ovt.LABELS["no_grid"])
                 return
 
             row_h = inner.height() / max(1, len(display))
@@ -752,8 +753,9 @@ class ApexAIOverlayWidget(QWidget):
                 elided = p.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, int(nm_rect.width()))
                 p.setPen(QColor("#f8fafc") if is_p else QColor("#e2e8f0"))
                 p.drawText(nm_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, elided)
-                gap_txt = "VOCÊ" if is_p else (f"{gap:+.1f}s" if gap is not None else "--")
-                p.setPen(QColor("#38bdf8") if is_p else (QColor("#86efac") if (gap is not None and gap < 0) else QColor("#fcd34d")))
+                # overlays/gap-margem-tendencia: "+" e carro a frente, a cor nao diz o lado
+                gap_txt = ovt.LABELS["you"] if is_p else ovt.format_gap_seconds(gap)
+                p.setPen(QColor("#38bdf8") if is_p else QColor(ovt.COLORS[ovt.gap_tone(gap)]))
                 p.drawText(QRectF(r_rect.right() - 62 * sc, r_rect.top(), 56 * sc, r_rect.height()), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, gap_txt)
             return
 
@@ -762,20 +764,16 @@ class ApexAIOverlayWidget(QWidget):
             cap_l = max(1.0, state.fuel.max_capacity_l or 100.0)
             laps_rem = state.fuel.laps_remaining
             margin = display_fuel_margin_laps(state)
-            avg_txt = f"{state.fuel.avg_per_lap_l:.2f} L/v" if state.fuel.avg_per_lap_l else "-- L/v"
+            avg_txt = ovt.fuel_avg_text(state.fuel.avg_per_lap_l)
             p.setPen(QColor("#94a3b8"))
-            p.drawText(QRectF(rect.left(), body_top, rect.width(), 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"Média: {avg_txt}")
+            p.drawText(QRectF(rect.left(), body_top, rect.width(), 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{ovt.LABELS['average']}: {avg_txt}")
 
             box_w = (inner.width() - 10.0 * sc) / 3.0
             box_h = max(36.0 * sc, inner.height() - 13.0 * sc)
             kpis = [
-                ("TANQUE", f"{lvl_l:.1f} L", QColor("#f8fafc")),
-                ("AUTONOMIA", f"{laps_rem:.1f} v" if laps_rem is not None else "--", QColor("#38bdf8")),
-                (
-                    "MARGEM",
-                    f"{margin:+.1f} v" if margin is not None else "--",
-                    QColor("#4ade80") if (margin is not None and margin >= 0) else QColor("#f87171"),
-                ),
+                (ovt.LABELS["tank"], ovt.tank_text(lvl_l), QColor("#f8fafc")),
+                (ovt.LABELS["range"], ovt.range_text(laps_rem), QColor("#38bdf8" if laps_rem is not None else ovt.NEUTRAL_COLOR)),
+                (ovt.LABELS["margin"], ovt.margin_text(margin), QColor(ovt.COLORS[ovt.margin_tone(margin)])),
             ]
             for i, (lbl, val, col) in enumerate(kpis):
                 bx = QRectF(inner.left() + i * (box_w + 5.0 * sc), inner.top(), box_w, box_h)
@@ -801,19 +799,21 @@ class ApexAIOverlayWidget(QWidget):
             return
 
         if card_id == "tires":
-            comp_txt = "CHUVA" if state.tires.compound_label == "W" else "SECO"
+            comp_txt = ovt.LABELS["tires_rain"] if state.tires.compound_label == "W" else ovt.LABELS["tires_dry"]
             p.setPen(QColor("#94a3b8"))
-            p.drawText(QRectF(rect.left(), body_top, rect.width(), 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"Stint {state.pit.stint_laps}v · {comp_txt}")
+            p.drawText(QRectF(rect.left(), body_top, rect.width(), 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"Stint {ovt.format_lap_count(state.pit.stint_laps)} · {comp_txt}")
 
             cell_w = (inner.width() - 6.0 * sc) / 2.0
             cell_h = (inner.height() - 6.0 * sc) / 2.0
             corners = (
-                ("FL", state.tires.fl, 0, 0),
-                ("FR", state.tires.fr, 1, 0),
-                ("RL", state.tires.rl, 0, 1),
-                ("RR", state.tires.rr, 1, 1),
+                ("fl", state.tires.fl, 0, 0),
+                ("fr", state.tires.fr, 1, 0),
+                ("rl", state.tires.rl, 0, 1),
+                ("rr", state.tires.rr, 1, 1),
             )
-            for lbl, c, gx, gy in corners:
+            local_wear = tire_wear_by_corner(state)
+            for key, c, gx, gy in corners:
+                lbl = ovt.TIRE_CORNERS[key]["short"]
                 bx = QRectF(inner.left() + gx * (cell_w + 6.0 * sc), inner.top() + gy * (cell_h + 6.0 * sc), cell_w, cell_h)
                 p.setPen(QPen(QColor(71, 85, 105, 120), 1.0))
                 p.setBrush(QColor(22, 30, 44, 175))
@@ -821,14 +821,20 @@ class ApexAIOverlayWidget(QWidget):
                 p.setFont(make_font(pixel_size=max(7, int(round(8.2 * sc))), weight=QFont.Weight.Bold))
                 p.setPen(QColor("#94a3b8"))
                 p.drawText(QRectF(bx.left() + 8 * sc, bx.top() + 3 * sc, 28 * sc, 13 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, lbl)
-                wear_txt = f"{c.last_pit_wear_pct:.0f}%" if c.last_pit_wear_pct is not None else "--%"
-                wear_col = QColor("#4ade80") if (c.last_pit_wear_pct is None or c.last_pit_wear_pct >= 65) else (QColor("#fbbf24") if c.last_pit_wear_pct >= 35 else QColor("#f87171"))
-                p.setPen(wear_col)
+                # overlays/vazio-unico: sem leitura, "--" em cor neutra (nunca verde); telemetria/desgaste-num-campo-so
+                # o processo dos overlays recebe os dois campos prontos; na interface antiga ninguem os preenche
+                if c.wear_pct is not None:
+                    wear_val, wear_est = c.wear_pct, c.wear_estimated
+                else:
+                    wear_val, wear_est = local_wear[key]["wear_pct"], local_wear[key]["wear_estimated"]
+                wear_txt = ovt.wear_text(wear_val, wear_est)
+                p.setPen(QColor(ovt.COLORS[ovt.wear_tone(wear_val)]))
                 p.drawText(QRectF(bx.left(), bx.top() + 3 * sc, bx.width() - 8 * sc, 13 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, wear_txt)
-                pres_txt = f"{c.cold_pressure_bar:.2f} bar" if c.cold_pressure_bar is not None else "-- bar"
-                temp_txt = f"{c.last_pit_temp_c:.0f}°C" if c.last_pit_temp_c is not None else "--°C"
+                pres_txt = ovt.with_unit(ovt.format_number(c.cold_pressure_bar, ovt.DIGITS["pressure"]), "bar")
+                temp_txt = ovt.with_unit(ovt.format_number(c.last_pit_temp_c, 0), "°C", "")
+                no_reading = pres_txt == ovt.NO_DATA and temp_txt == ovt.NO_DATA
                 p.setFont(make_font(pixel_size=max(9, int(round(10.2 * sc))), weight=QFont.Weight.Bold))
-                p.setPen(QColor("#f8fafc"))
+                p.setPen(QColor(ovt.NEUTRAL_COLOR if no_reading else "#f8fafc"))
                 p.drawText(QRectF(bx.left() + 8 * sc, bx.top() + 16 * sc, bx.width() - 16 * sc, bx.height() - 18 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, f"{pres_txt}  ·  {temp_txt}")
             return
 
@@ -836,7 +842,7 @@ class ApexAIOverlayWidget(QWidget):
             proj = state.pit_exit_projection if isinstance(state.pit_exit_projection, dict) else None
             if proj and proj.get("projected_position"):
                 p.setPen(QColor("#fbbf24") if proj.get("traffic_status") == "TRÁFEGO" else QColor("#4ade80"))
-                p.drawText(QRectF(rect.left(), body_top, rect.width(), 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"Pit → P{proj['projected_position']}")
+                p.drawText(QRectF(rect.left(), body_top, rect.width(), 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"Box → P{proj['projected_position']}")
             p.setPen(QPen(QColor(71, 85, 105, 110), 1.0))
             p.setBrush(QColor(15, 23, 42, 165))
             p.drawRoundedRect(inner, 6.0 * sc, 6.0 * sc)
@@ -904,18 +910,18 @@ class ApexAIOverlayWidget(QWidget):
             b2 = QRectF(inner.left() + half_w + 6.0 * sc, inner.top(), half_w, top_h)
             b3 = QRectF(inner.left(), inner.top() + top_h + 6.0 * sc, inner.width(), bot_h)
             for box, lbl, val, col in (
-                (b1, "PISTA / AR", f"{state.weather.track_temp_c:.0f}° / {state.weather.air_temp_c:.0f}°C", QColor("#f8fafc")),
-                (b2, "CHUVA", f"{state.weather.precipitation_pct:.0f}%", QColor("#38bdf8")),
+                (b1, "PISTA / AR", f"{ovt.format_number(state.weather.track_temp_c, 0)}° / {ovt.format_number(state.weather.air_temp_c, 0)}°C", QColor("#f8fafc")),
+                (b2, "CHUVA", ovt.format_percent(state.weather.precipitation_pct), QColor("#38bdf8")),
                 (
                     b3,
                     "VENTO",
                     (
-                        f"{state.weather.wind_vel_kph:.1f} km/h"
-                        + (f"  ·  {state.weather.wind_dir_deg:.0f}°" if state.weather.wind_dir_deg is not None else "")
+                        f"{ovt.format_number(state.weather.wind_vel_kph, ovt.DIGITS['wind'])} km/h"
+                        + (f"  ·  {ovt.format_number(state.weather.wind_dir_deg, 0)}°" if state.weather.wind_dir_deg is not None else "")
                     )
                     if state.weather.wind_vel_kph is not None
-                    else "--",
-                    QColor("#e2e8f0"),
+                    else ovt.NO_DATA,
+                    QColor("#e2e8f0" if state.weather.wind_vel_kph is not None else ovt.NEUTRAL_COLOR),
                 ),
             ):
                 p.setPen(QPen(QColor(71, 85, 105, 120), 1.0))
@@ -931,11 +937,12 @@ class ApexAIOverlayWidget(QWidget):
 
         if card_id == "pit":
             plan = decode_pit_service_plan(state.pit.pit_sv_flags, state.pit.pit_sv_fuel_l, state.pit.pit_sv_tire_compound)
+            off = ovt.LABELS["no"]
             items = [
-                ("COMBUSTÍVEL", f"+{plan['fuel_liters']:.0f} L" if plan["fuel_enabled"] else "OFF", bool(plan["fuel_enabled"])),
-                ("PNEUS", str(plan["tires_summary"] or "OFF").upper() if plan["tires"] else "OFF", bool(plan["tires"])),
-                ("PARA-BRISA", "LIMPAR" if plan["windshield_tearoff"] else "OFF", bool(plan["windshield_tearoff"])),
-                ("FAST REPAIR", "ATIVO" if plan["fast_repair"] else "OFF", bool(plan["fast_repair"])),
+                (ovt.LABELS["fuel"], ovt.format_liters_signed(plan["fuel_liters"]) if plan["fuel_enabled"] else off, bool(plan["fuel_enabled"])),
+                (ovt.LABELS["tires"], ovt.pit_tires_text(str(plan["tires_summary"] or "")) if plan["tires"] else off, bool(plan["tires"])),
+                (ovt.LABELS["windshield"], ovt.LABELS["clean"] if plan["windshield_tearoff"] else off, bool(plan["windshield_tearoff"])),
+                (ovt.LABELS["fast_repair"], ovt.LABELS["active"] if plan["fast_repair"] else off, bool(plan["fast_repair"])),
             ]
             cw = (inner.width() - 6.0 * sc) / 2.0
             ch = (inner.height() - 6.0 * sc) / 2.0
@@ -951,7 +958,7 @@ class ApexAIOverlayWidget(QWidget):
                 p.setPen(QColor("#7dd3fc") if on else QColor("#64748b"))
                 p.drawText(QRectF(bx.left() + 8 * sc, bx.top() + 15 * sc, bx.width() - 16 * sc, bx.height() - 17 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, val)
             if state.diagnostics.pit_repair_left_sec > 0 or state.diagnostics.pit_opt_repair_left_sec > 0:
-                rep_txt = f"Reparo: {state.diagnostics.pit_repair_left_sec:.0f}s / opc {state.diagnostics.pit_opt_repair_left_sec:.0f}s"
+                rep_txt = f"{ovt.repair_text('required', state.diagnostics.pit_repair_left_sec)} / {ovt.repair_text('optional', state.diagnostics.pit_opt_repair_left_sec)}"
                 p.setFont(make_font(pixel_size=max(7, int(round(8.0 * sc))), weight=QFont.Weight.Bold))
                 p.setPen(QColor("#f87171"))
                 p.drawText(QRectF(rect.left(), body_top, rect.width(), 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, rep_txt)
@@ -1199,6 +1206,35 @@ class GapRivalsWidget(QWidget):
         lum = 0.299 * col.red() + 0.587 * col.green() + 0.114 * col.blue()
         return QColor("#090b0f") if lum > 135 else QColor("#f8fafc")
 
+    @staticmethod
+    def _rival_card(
+        side: str, badge: str, cls_hex: str, name: str, gap_signed: float | None, trend: float | None, last_lap: float | None
+    ) -> tuple[str, str, str, str, str, bool, str, QColor, QColor]:
+        """Um cartao de overlays/gap-margem-tendencia: sinal de mais a frente e de menos atras, a cor so diz se esta perto.
+
+        A tendencia e a variacao do gap em modulo: "fecha" e "abre" valem igual para os dois lados
+        (overlays/gap-frente-e-tras), e o verde e o que e bom para o piloto.
+        """
+        is_close = ovt.gap_tone(gap_signed) == "warn"
+        trend_txt = ovt.trend_text(trend)
+        if gap_signed is None and last_lap is None:
+            meta = ""
+        elif trend_txt:
+            meta = f"{trend_txt} · {ovt.lap_time(last_lap)}"
+        else:
+            meta = f"{ovt.LABELS['last_short']} {ovt.lap_time(last_lap)}"
+        return (
+            ovt.rival_side_label(side, gap_signed),
+            badge,
+            cls_hex,
+            name,
+            ovt.format_gap_seconds(gap_signed),
+            is_close,
+            meta,
+            QColor(ovt.COLORS[ovt.gap_tone(gap_signed)]),
+            QColor(ovt.COLORS[ovt.trend_tone(side, trend)]),
+        )
+
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -1210,36 +1246,28 @@ class GapRivalsWidget(QWidget):
         use_sample = self._preview_mode and ahead is None and behind is None
         if use_sample:
             cards = [
-                ("À FRENTE", "P2 #7", "M2", "#38bdf8", "Yuji Sato", "+0.68s", True, "▲ -0.14s · 1:33.5", QColor("#4ade80")),
-                ("ATRÁS", "P4 #12", "GT3", "#f59e0b", "D. Eisenbach", "-1.42s", False, "▼ +0.09s · 1:34.1", QColor("#f87171")),
+                self._rival_card("ahead", "P2 #7", "#38bdf8", "Yuji Sato", 0.68, -0.14, 93.512),
+                self._rival_card("behind", "P4 #12", "#f59e0b", "D. Eisenbach", -1.42, 0.09, 94.108),
             ]
         else:
-            def _make_card(label: str, r: RivalInfo | None, sign: str, base_col: QColor, hist: deque[tuple[float, float]]):
+            def _make_card(side: str, r: RivalInfo | None, hist: deque[tuple[float, float]]):
                 if r is None:
-                    return (label, "--", "", "#475569", "Sem tráfego", "—", False, "—", QColor("#64748b"))
+                    return self._rival_card(side, "", "#475569", ovt.LABELS["no_traffic"], None, None, None)
                 gap_abs = abs(float(r.gap_to_player_sec)) if r.gap_to_player_sec is not None else None
-                is_close = gap_abs is not None and gap_abs < 1.0
-                gap_txt = f"{sign}{gap_abs:.2f}s" if gap_abs is not None else "—"
                 pos_n = r.class_position or r.position
                 badge_txt = f"P{pos_n} #{r.car_number}" if r.car_number else f"P{pos_n}"
-                trend_txt = ""
+                diff = None
                 if len(hist) >= 2 and (hist[-1][0] - hist[0][0]) >= 0.8:
                     diff = hist[-1][1] - hist[0][1]
-                    if diff <= -0.05:
-                        trend_txt = f"▲ {diff:.2f}s"
-                    elif diff >= 0.05:
-                        trend_txt = f"▼ +{diff:.2f}s"
-                lap_txt = format_lap_time(r.last_lap_time_sec) if r.last_lap_time_sec else "-:--.---"
-                meta = f"{trend_txt} · {lap_txt}" if trend_txt else f"Últ {lap_txt}"
-                col = QColor("#fbbf24") if is_close else base_col
-                return (label, badge_txt, r.car_class_name, r.car_class_color or "#38bdf8", r.driver_name, gap_txt, is_close, meta, col)
+                signed = None if gap_abs is None else (gap_abs if side == "ahead" else -gap_abs)
+                return self._rival_card(side, badge_txt, r.car_class_color or "#38bdf8", r.driver_name, signed, diff, r.last_lap_time_sec)
 
             cards = [
-                _make_card("À FRENTE", ahead, "+", QColor("#4ade80"), self._ahead_hist),
-                _make_card("ATRÁS", behind, "-", QColor("#f87171"), self._behind_hist),
+                _make_card("ahead", ahead, self._ahead_hist),
+                _make_card("behind", behind, self._behind_hist),
             ]
 
-        any_close = any(c[6] for c in cards)
+        any_close = any(c[5] for c in cards)
         panel = QRectF(2.0, 2.0, w - 4.0, h - 4.0)
         p.setBrush(QColor(10, 13, 18, 246))
         p.setPen(QPen(QColor("#f59e0b" if any_close else "#243142"), 1.5))
@@ -1248,7 +1276,7 @@ class GapRivalsWidget(QWidget):
         hdr_h = 16.0 * sc
         p.setFont(make_font(pixel_size=max(7, int(round(8.2 * sc))), weight=QFont.Weight.Bold))
         p.setPen(QColor("#94a3b8"))
-        p.drawText(QRectF(8 * sc, 3.0 * sc, w - 16 * sc, hdr_h), Qt.AlignmentFlag.AlignCenter, "NA PISTA  ·  FRENTE & TRÁS")
+        p.drawText(QRectF(8 * sc, 3.0 * sc, w - 16 * sc, hdr_h), Qt.AlignmentFlag.AlignCenter, ovt.LABELS["rivals_header"])
 
         pad = 7.0 * sc
         gap_x = 6.0 * sc
@@ -1256,22 +1284,22 @@ class GapRivalsWidget(QWidget):
         card_y = hdr_h + 3.0 * sc
         card_h = max(36.0, h - card_y - pad)
 
-        for idx, (lbl, badge_txt, _cls, cls_hex, name, gap_txt, is_close, meta, val_col) in enumerate(cards):
+        for idx, (lbl, badge_txt, cls_hex, name, gap_txt, is_close, meta, val_col, meta_col) in enumerate(cards):
             cx = pad + idx * (card_w + gap_x)
             cr = QRectF(cx, card_y, card_w, card_h)
             p.setBrush(QColor(18, 23, 31, 246))
             p.setPen(QPen(QColor("#f59e0b" if is_close else "#2d3b4f"), 1.1))
             p.drawRoundedRect(cr, 6.0 * sc, 6.0 * sc)
 
-            p.setFont(make_font(pixel_size=max(7, int(round(7.6 * sc))), weight=QFont.Weight.Bold))
-            p.setPen(QColor("#94a3b8"))
-            p.drawText(QRectF(cx + 6 * sc, card_y + 3 * sc, card_w * 0.45, 13 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, lbl)
+            # overlays/cor-com-sinal: a menos de 1 s o rotulo diz PERTO, alem do ambar
+            p.setPen(QColor("#fbbf24" if is_close else "#94a3b8"))
+            draw_fit(p, QRectF(cx + 6 * sc, card_y + 3 * sc, card_w * 0.52, 13 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, lbl, max(7, int(round(7.6 * sc))), QFont.Weight.Bold)
 
-            if badge_txt and badge_txt != "--":
+            if badge_txt:
                 cc = QColor(cls_hex)
                 if not cc.isValid():
                     cc = QColor("#38bdf8")
-                bw = min(card_w * 0.46, 52.0 * sc)
+                bw = min(card_w * 0.40, 52.0 * sc)
                 br = QRectF(cx + card_w - bw - 5 * sc, card_y + 3 * sc, bw, 13 * sc)
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(cc)
@@ -1289,7 +1317,7 @@ class GapRivalsWidget(QWidget):
             el_name = p.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, int(card_w - 12 * sc))
             p.drawText(QRectF(cx + 6 * sc, card_y + 40 * sc, card_w - 12 * sc, 13 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, el_name)
 
-            p.setPen(QColor("#94a3b8"))
+            p.setPen(meta_col)
             p.setFont(make_font(pixel_size=max(7, int(round(7.8 * sc))), weight=QFont.Weight.Medium))
             el_meta = p.fontMetrics().elidedText(meta, Qt.TextElideMode.ElideRight, int(card_w - 12 * sc))
             p.drawText(QRectF(cx + 6 * sc, card_y + card_h - 15 * sc, card_w - 12 * sc, 12 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, el_meta)

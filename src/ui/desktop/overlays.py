@@ -6,8 +6,9 @@ from PySide6.QtCore import QPoint, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
+from src.obs import overlay_text as ovt
 from src.telemetry.state import RaceState
-from src.ui.desktop.assets import make_font
+from src.ui.desktop.assets import draw_fit
 from src.ui.desktop.bo2_widgets import (
     Bo2InputsWidget,
     Bo2RelativeWidget,
@@ -48,6 +49,16 @@ DEFAULT_OVERLAY_CONFIG: dict[str, Any] = {
 }
 
 _CONTAINER_MARGIN = 4
+# Coluna do centro, de cima para baixo: na escala 1,0 ficam em y 18, 104 e 186.
+# A barra do box fica na base, logo acima de Pedais e Volante, para nao descer sobre o radar.
+CENTER_STACK: tuple[str, ...] = ("spotter_rejoin", "delta_bar", "gap_rivals")
+BOTTOM_MARGIN = 26
+CENTER_STACK_TOP = 18
+CENTER_STACK_GAP = 8
+# Etiqueta do overlay destravado: duas linhas
+UNLOCK_TAG_W = 300
+UNLOCK_TAG_H = 34
+
 _META_KEYS = frozenset({"locked", "scale", "opacity", "standings_rows", "relative_each_side"})
 _PREVIEWABLE_TYPES = (
     Bo2SpotterRejoinWidget,
@@ -62,7 +73,7 @@ _PREVIEWABLE_TYPES = (
 
 
 class OverlayContainerWindow(QWidget):
-    """Janela flutuante nativa PySide6: transparente, sempre no topo e click-through quando travada."""
+    """Janela flutuante nativa PySide6: transparente, sempre no topo e, travada, deixa o clique passar para o jogo."""
 
     def __init__(
         self,
@@ -124,13 +135,16 @@ class OverlayContainerWindow(QWidget):
         p.setPen(pen)
         p.drawRoundedRect(r, 6.0, 6.0)
 
-        tag_r = QRectF(8, 2, min(220, self.width() - 16), 18)
+        # overlays/destravado-ensina-a-travar: duas linhas, a segunda diz como travar de novo
+        drag_txt, lock_txt = ovt.lock_hint(self.overlay_title)
+        tag_r = QRectF(8, 2, min(UNLOCK_TAG_W, self.width() - 16), UNLOCK_TAG_H)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor("#0284c7"))
         p.drawRoundedRect(tag_r, 4.0, 4.0)
         p.setPen(QColor("#ffffff"))
-        p.setFont(make_font(8, QFont.Weight.Bold))
-        p.drawText(tag_r, Qt.AlignmentFlag.AlignCenter, f"⠿ ARRASTE: {self.overlay_title}")
+        line_h = UNLOCK_TAG_H / 2.0
+        draw_fit(p, QRectF(tag_r.left() + 4, tag_r.top(), tag_r.width() - 8, line_h), Qt.AlignmentFlag.AlignCenter, drag_txt, 11, QFont.Weight.Bold)
+        draw_fit(p, QRectF(tag_r.left() + 4, tag_r.top() + line_h, tag_r.width() - 8, line_h), Qt.AlignmentFlag.AlignCenter, lock_txt, 11, QFont.Weight.Medium)
 
     def mousePressEvent(self, event) -> None:
         if not self._locked and event.button() == Qt.MouseButton.LeftButton:
@@ -183,16 +197,16 @@ class OverlayManager:
         self.apex_ai_widget = ApexAIOverlayWidget()
 
         self.windows: dict[str, OverlayContainerWindow] = {
-            "standings": OverlayContainerWindow("standings", "STANDINGS BO2", self.standings_widget, self._handle_move),
-            "relative": OverlayContainerWindow("relative", "RELATIVE BO2", self.relative_widget, self._handle_move),
-            "spotter_rejoin": OverlayContainerWindow("spotter_rejoin", "SPOTTER / REJOIN", self.spotter_widget, self._handle_move),
-            "inputs": OverlayContainerWindow("inputs", "INPUTS 60HZ", self.inputs_widget, self._handle_move),
-            "radar": OverlayContainerWindow("radar", "RADAR PROXIMIDADE", self.radar_widget, self._handle_move),
-            "pit_lane": OverlayContainerWindow("pit_lane", "PIT LANE BAR", self.pit_lane_widget, self._handle_move),
-            "delta_bar": OverlayContainerWindow("delta_bar", "DELTA BAR F1", self.delta_widget, self._handle_move),
-            "gap_rivals": OverlayContainerWindow("gap_rivals", "DELTA FRENTE & TRÁS", self.gap_rivals_widget, self._handle_move),
-            "mini_fuel": OverlayContainerWindow("mini_fuel", "MINI COMBUSTÍVEL", self.mini_fuel_widget, self._handle_move),
-            "track_map": OverlayContainerWindow("track_map", "MAPA DA PISTA", self.track_map_widget, self._handle_move),
+            "standings": OverlayContainerWindow("standings", ovt.overlay_name("standings").upper(), self.standings_widget, self._handle_move),
+            "relative": OverlayContainerWindow("relative", ovt.overlay_name("relative").upper(), self.relative_widget, self._handle_move),
+            "spotter_rejoin": OverlayContainerWindow("spotter_rejoin", ovt.overlay_name("spotter_rejoin").upper(), self.spotter_widget, self._handle_move),
+            "inputs": OverlayContainerWindow("inputs", ovt.overlay_name("inputs").upper(), self.inputs_widget, self._handle_move),
+            "radar": OverlayContainerWindow("radar", ovt.overlay_name("radar").upper(), self.radar_widget, self._handle_move),
+            "pit_lane": OverlayContainerWindow("pit_lane", ovt.overlay_name("pit_lane").upper(), self.pit_lane_widget, self._handle_move),
+            "delta_bar": OverlayContainerWindow("delta_bar", ovt.overlay_name("delta_bar").upper(), self.delta_widget, self._handle_move),
+            "gap_rivals": OverlayContainerWindow("gap_rivals", ovt.overlay_name("gap_rivals").upper(), self.gap_rivals_widget, self._handle_move),
+            "mini_fuel": OverlayContainerWindow("mini_fuel", ovt.overlay_name("mini_fuel").upper(), self.mini_fuel_widget, self._handle_move),
+            "track_map": OverlayContainerWindow("track_map", ovt.overlay_name("track_map").upper(), self.track_map_widget, self._handle_move),
             "apex_ai": OverlayContainerWindow("apex_ai", OVERLAY_TITLE.upper(), self.apex_ai_widget, self._handle_move),
         }
 
@@ -231,30 +245,43 @@ class OverlayManager:
             merged[oid] = base
         return merged
 
+    def _center_stack_y(self, oid: str) -> int:
+        """Altura de fabrica na coluna do centro, empilhada pela altura de quem vem antes.
+
+        overlays/posicoes-de-fabrica-sem-sobreposicao: spotter, delta e Frente & Tras nao se cobrem
+        em nenhuma escala.
+        """
+        scale = float(getattr(self, "_config", DEFAULT_OVERLAY_CONFIG).get("scale", 1.0) or 1.0)
+        y = CENTER_STACK_TOP
+        for other in CENTER_STACK:
+            if other == oid:
+                break
+            y += self._compute_target_size(other, DEFAULT_OVERLAY_CONFIG[other], scale)[1] + CENTER_STACK_GAP
+        return y
+
     def _default_position(self, oid: str, w: int, h: int) -> tuple[int, int]:
         screen = QGuiApplication.primaryScreen()
         geo = screen.availableGeometry() if screen is not None else QRectF(0, 0, 1920, 1080).toRect()
+        if oid in CENTER_STACK:
+            return geo.x() + max(20, (geo.width() - w) // 2), geo.y() + self._center_stack_y(oid)
+        if oid == "pit_lane":
+            scale = float(getattr(self, "_config", DEFAULT_OVERLAY_CONFIG).get("scale", 1.0) or 1.0)
+            inputs_h = self._compute_target_size("inputs", DEFAULT_OVERLAY_CONFIG["inputs"], scale)[1]
+            y = geo.height() - BOTTOM_MARGIN - inputs_h - CENTER_STACK_GAP - h
+            return geo.x() + max(20, (geo.width() - w) // 2), geo.y() + max(20, y)
         if oid == "standings":
             return geo.x() + 24, geo.y() + 34
         if oid == "relative":
             return geo.x() + max(20, geo.width() - w - 24), geo.y() + max(20, geo.height() - h - 24)
-        if oid == "spotter_rejoin":
-            return geo.x() + max(20, (geo.width() - w) // 2), geo.y() + 18
         if oid == "radar":
             return geo.x() + max(20, (geo.width() - w) // 2), geo.y() + max(20, (geo.height() - h) // 2)
-        if oid == "pit_lane":
-            return geo.x() + max(20, (geo.width() - w) // 2), geo.y() + 190
-        if oid == "delta_bar":
-            return geo.x() + max(20, (geo.width() - w) // 2), geo.y() + 104
-        if oid == "gap_rivals":
-            return geo.x() + max(20, (geo.width() - w) // 2), geo.y() + 186
         if oid == "mini_fuel":
             return geo.x() + 24, geo.y() + max(20, geo.height() - h - 26)
         if oid == "track_map":
             return geo.x() + 24, geo.y() + max(20, (geo.height() - h) // 2)
         if oid == "apex_ai":
             return geo.x() + max(20, geo.width() - w - 24), geo.y() + 24
-        return geo.x() + max(20, (geo.width() - w) // 2), geo.y() + max(20, geo.height() - h - 26)
+        return geo.x() + max(20, (geo.width() - w) // 2), geo.y() + max(20, geo.height() - h - BOTTOM_MARGIN)
 
     @staticmethod
     def _is_rect_visible_on_any_screen(x: int, y: int, w: int, h: int) -> bool:

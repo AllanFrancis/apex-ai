@@ -4,16 +4,16 @@ import type { ApexState } from '../types/telemetry';
 import { useHeldSlider } from '../components/VoiceOrbDock';
 
 const OVERLAY_LIST: Array<{ id: string; title: string; desc: string }> = [
-  { id: 'standings', title: 'Standings BO2', desc: 'Grid com bandeiras, logos das marcas e ±iRating' },
-  { id: 'relative', title: 'Relative BO2', desc: 'Carros ao redor com cores por volta relativa' },
-  { id: 'spotter_rejoin', title: 'Spotter + Rejoin', desc: 'Aviso lateral e segurança ao retornar à pista' },
-  { id: 'inputs', title: 'Inputs 60 Hz', desc: 'Pedais, volante, marcha e barra LED de RPM' },
-  { id: 'radar', title: 'Radar Forza', desc: 'Proximidade lateral no centro da tela' },
-  { id: 'pit_lane', title: 'Pit Lane Bar', desc: 'Velocidade, limite do pit e tempo de reparo' },
-  { id: 'delta_bar', title: 'Delta Bar F1', desc: 'Delta ao vivo contra melhor e ótima volta' },
-  { id: 'gap_rivals', title: 'Delta Frente & Trás', desc: 'Gap ao vivo e tendência para o carro à frente e atrás' },
+  { id: 'standings', title: 'Classificação', desc: 'Grid com bandeiras, logos das marcas e ±iRating' },
+  { id: 'relative', title: 'Relativo', desc: 'Carros ao redor com cores por volta relativa' },
+  { id: 'spotter_rejoin', title: 'Spotter e Retorno', desc: 'Aviso lateral e segurança ao retornar à pista' },
+  { id: 'inputs', title: 'Pedais e Volante', desc: 'Pedais, volante, marcha e barra LED de RPM' },
+  { id: 'radar', title: 'Radar de Proximidade', desc: 'Proximidade lateral no centro da tela' },
+  { id: 'pit_lane', title: 'Barra do Box', desc: 'Velocidade, limite do box e tempo de reparo' },
+  { id: 'delta_bar', title: 'Barra de Delta', desc: 'Delta ao vivo contra melhor e ótima volta' },
+  { id: 'gap_rivals', title: 'Frente & Trás', desc: 'Gap ao vivo e tendência para o carro à frente e atrás' },
   { id: 'mini_fuel', title: 'Mini Combustível', desc: 'Tanque, autonomia, margem e box sugerido' },
-  { id: 'track_map', title: 'Mapa da Pista', desc: 'Posição dos carros + Pit Exit Ghost' },
+  { id: 'track_map', title: 'Mapa da Pista', desc: 'Posição dos carros e saída do box projetada' },
   { id: 'apex_ai', title: 'Legenda do Rádio', desc: 'Legenda do rádio: o que você pediu e o que o engenheiro respondeu, com o estado da voz' },
 ];
 
@@ -146,7 +146,7 @@ export const OverlaysObsView: React.FC<{
               }
             >
               {locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
-              {locked ? 'Travados (click-through)' : 'Destravados (arrastar no jogo)'}
+              {locked ? 'Travados (o clique passa para o jogo)' : 'Destravados (clique aqui para travar)'}
             </button>
           </div>
         </div>
@@ -161,6 +161,12 @@ export const OverlaysObsView: React.FC<{
         {(previewError || copyError) && (
           <div role="alert" className="text-[0.71875rem] font-semibold" style={{ color: 'var(--accent-bad)' }}>
             {previewError || copyError}
+          </div>
+        )}
+        {!locked && (
+          <div className="text-[0.6875rem] text-app-muted panel-inset px-3 py-1.5">
+            Destravados: arraste cada overlay no jogo até o lugar. Para travar de novo, clique em{' '}
+            <strong className="text-app-secondary">Destravados</strong> ou diga <strong className="text-app-secondary">“travar overlays”</strong>.
           </div>
         )}
         {locked && (
@@ -210,7 +216,7 @@ export const OverlaysObsView: React.FC<{
         </label>
         <label className="space-y-1.5">
           <div className="flex justify-between text-[0.71875rem]">
-            <span className="text-app-secondary font-medium">Linhas no Standings</span>
+            <span className="text-app-secondary font-medium">Linhas na Classificação</span>
             <span className="tabular font-semibold" style={{ color: 'var(--accent-sky)' }}>
               {standingsRows}
             </span>
@@ -228,7 +234,7 @@ export const OverlaysObsView: React.FC<{
         </label>
         <label className="space-y-1.5">
           <div className="flex justify-between text-[0.71875rem]">
-            <span className="text-app-secondary font-medium">Carros/lado Relative</span>
+            <span className="text-app-secondary font-medium">Carros por lado no Relativo</span>
             <span className="tabular font-semibold" style={{ color: 'var(--accent-sky)' }}>
               {relativeSide}
             </span>
@@ -248,13 +254,13 @@ export const OverlaysObsView: React.FC<{
           <div className="flex items-center gap-3 min-w-0">
             <img
               src={`/assets/wheels/${encodeURIComponent(state?.wheel_info?.active_model || 'generic_gt')}.png`}
-              alt="Volante Inputs 60 Hz"
+              alt="Volante do overlay Pedais e Volante"
               className="w-12 h-12 object-contain shrink-0 rounded-lg p-1 border border-app"
               style={{ background: 'var(--bg-inset)' }}
             />
             <div className="min-w-0">
               <div className="text-[0.75rem] font-semibold text-app-primary">
-                Ícone do Volante no Overlay Inputs 60 Hz
+                Ícone do Volante no Overlay Pedais e Volante
               </div>
               <div className="text-[0.6875rem] text-app-muted truncate">
                 {state?.wheel_info?.detected?.detected

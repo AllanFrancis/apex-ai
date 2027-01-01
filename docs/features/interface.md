@@ -164,6 +164,7 @@
 - **aria-live-texto-igual** — região aria-live só anuncia quando o texto muda; a última fala ganha um espaço invisível no fim conforme o número da mensagem é par ou ímpar, senão o mesmo alerta duas vezes fica mudo (SPEC-20261231-2211)
 - **painel-das-abas-sem-recuo** — o div role="tabpanel" das Configurações envolve as seções sem mudar o recuo delas, porque as provas de configuracoes-por-assunto leem as seções com seis espaços (SPEC-20261231-2211)
 - **edicao-por-script-e-crlf** — os arquivos de frontend/src estão em CRLF na pasta de trabalho; troca por regex que casa o \n e escreve \r\n deixa \r\r\n, e o Git passa a tratar o arquivo como binário (SPEC-20261231-2211)
+- **nomes-de-tela-antigos** — `GridMapView.tsx` ainda diz "Standings BO2 Completo", "Relative ao Redor" e "Pit Exit Ghost", e o README ainda fala em ajuste individual de escala e opacidade, que é geral (SPEC-20261231-2236)
 
 ## Alternativas consideradas e rejeitadas
 

@@ -4,10 +4,12 @@ from dataclasses import dataclass
 from typing import Literal
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
+from src.obs import overlay_text as ovt
 from src.telemetry.state import RaceState
+from src.ui.desktop.assets import make_font
 
 
 @dataclass(frozen=True, slots=True)
@@ -324,6 +326,12 @@ class ForzaRadarWidget(QWidget):
                 brd = QColor("#1e293b")
 
             self._draw_car_icon(p, bx, by, car_w * 0.96, car_h * 0.96, body, brd, is_player=False)
+            # overlays/cor-com-sinal: a distancia tambem vai escrita sobre o carro ("!!" colado, "!" perto)
+            mark = ovt.RADAR_MARKS.get(b.severity, "")
+            if mark:
+                p.setPen(QColor("#ffffff" if b.severity == "danger" else "#111827"))
+                p.setFont(make_font(pixel_size=max(9, int(round(car_w * 0.62))), weight=QFont.Weight.Bold))
+                p.drawText(QRectF(bx - car_w, by - car_h * 0.5, car_w * 2.0, car_h), Qt.AlignmentFlag.AlignCenter, mark)
 
         # 4) Carro do piloto centralizado (azul eletrico/ciano estilo Forza)
         self._draw_car_icon(

@@ -4,7 +4,7 @@
 
 # Apex AI
 
-Engenheiro de Corrida desktop nativo para **iRacing** no Windows: interface **v2 em React + Edge WebView2** (temas Escuro e Claro, escala de fonte `A-`/`A+` e Orbe de Voz animada), leitura de telemetria a **60 Hz** pela SDK oficial, comandos de pit stop e chat por voz em pt-BR (**100% offline** com Piper + Whisper + Silero VAD), **Push-to-Talk** com botão único ou combinação no volante (ex.: `RSB + A`), **IA Multi-Provedor com Failover Automático**, **Companion Dash Mobile** via QR Code, **11 overlays transparentes** *click-through* para o Monitor 1, **11 fontes OBS Studio** e atualizador automático assinado (**Ed25519 + SHA-256**).
+Engenheiro de Corrida desktop nativo para **iRacing** no Windows: interface **v2 em React + Edge WebView2** (temas Escuro e Claro, escala de fonte `A-`/`A+` e Orbe de Voz animada), leitura de telemetria a **60 Hz** pela SDK oficial, comandos de pit stop e chat por voz em pt-BR (**100% offline** com Piper + Whisper + Silero VAD), **Push-to-Talk** com botão único ou combinação no volante (ex.: `RSB + A`), **IA Multi-Provedor com Failover Automático**, **Companion Dash Mobile** via QR Code, **11 overlays transparentes** para o Monitor 1, **11 fontes OBS Studio** e atualizador automático assinado (**Ed25519 + SHA-256**).
 
 ![Painel de Pit Wall v2 — Tema Escuro](docs/images/pitwall_hud.png)
 
@@ -54,15 +54,15 @@ Use um celular, tablet ou monitor secundário pela rede local (LAN) através do 
 
 ## Interface & Overlays Transparentes (Monitor 1)
 
-Os 11 overlays flutuam diretamente sobre o iRacing (*Borderless Windowed*), ficam *click-through* quando travados e salvam sua posição automaticamente:
+Os 11 overlays flutuam diretamente sobre o iRacing (*Borderless Windowed*), deixam o clique passar para o jogo quando travados e salvam sua posição automaticamente:
 
-| Standings BO2 (Grid, Bandeiras, Montadoras e ±iR) | Relative BO2 (Cores por Volta, Pista e SOF) |
+| Classificação (Grid, Bandeiras, Montadoras e ±iR) | Relativo (Cores por Volta, Pista e SOF) |
 | :---: | :---: |
-| ![Overlay Standings BO2](docs/images/overlay_standings.png) | ![Overlay Relative BO2](docs/images/overlay_relative.png) |
+| ![Overlay Classificação](docs/images/overlay_standings.png) | ![Overlay Relativo](docs/images/overlay_relative.png) |
 
-| Telemetria de Inputs 60 Hz (Pedais, ABS, RPM e Volante) | Spotter Visual + Rejoin Helper (`HOLD` / `Caution` / `Clear`) |
+| Pedais e Volante (Pedais, ABS, RPM e Volante a 60 Hz) | Spotter e Retorno (`ESPERE` / `ATENÇÃO` / `LIVRE`) |
 | :---: | :---: |
-| ![Overlay Inputs 60 Hz](docs/images/overlay_inputs.png) | ![Overlay Spotter e Rejoin](docs/images/overlay_rejoin.png) |
+| ![Overlay Pedais e Volante](docs/images/overlay_inputs.png) | ![Overlay Spotter e Retorno](docs/images/overlay_rejoin.png) |
 
 ## Conformidade com o iRacing Sporting Code / EAC
 
@@ -76,9 +76,9 @@ Os 11 overlays flutuam diretamente sobre o iRacing (*Borderless Windowed*), fica
   * Fila de áudio com prioridade, cooldown e filtro opcional de rádio de equipe (passa-banda 300–3400 Hz + squelch).
   * Comandos locais imediatos por voz ou clique: combustível exato ou automático até o fim, troca individual/completa de pneus, exclusividade (*"apenas abastecer 50"* desmarca o restante antes), para-brisa, Fast Repair, controle dos overlays, navegação de telas, volume da IA e macros oficiais `[Autochat Messages]` (`#1..#6`, incluindo `Sorry!` / `Thanks!`).
   * **Auto-Fuel Inteligente:** em corrida, calcula e programa automaticamente o combustível exato de chegada no Black Box (respeitando qualquer edição manual do piloto no F4) e alerta se o limitador de pit estiver desligado (`pit_limiter_off`).
-  * **Rejoin Helper (Visual + Voz):** detecta carro fora da pista ou parado e informa o intervalo exato até o próximo carro (`HOLD` / `Caution` / `Clear`).
+  * **Rejoin Helper (Visual + Voz):** detecta carro fora da pista ou parado e informa o intervalo exato até o próximo carro (`ESPERE` / `ATENÇÃO` / `LIVRE`).
   * **Coach Instantâneo de Curvas & Pós-Corrida:** mapeia curvas a 60 Hz com feedback ao sair da curva e cataloga sessões separadas por carro, pista e ambiente (`online_official`, `online_unofficial`, `offline`), com **Debriefing IA** em 4 tópicos e fallback offline determinístico.
-* **Monitor 1 (11 Overlays Transparentes + Customizador):** `Standings BO2`, `Relative BO2`, `Spotter + Rejoin`, `Inputs 60 Hz`, `Radar de Proximidade (estilo Forza Motorsport)`, `Pit Lane Bar`, `Delta Bar F1`, `Delta Frente & Trás`, `Mini Combustível`, `Mapa da Pista + Pit Exit Ghost` e `Legenda do Rádio` — todos *click-through* quando travados, com ajuste individual de escala, opacidade, linhas do grid e carros no relative (requer iRacing em *Borderless Windowed*).
+* **Monitor 1 (11 Overlays Transparentes + Customizador):** `Classificação`, `Relativo`, `Spotter e Retorno`, `Pedais e Volante`, `Radar de Proximidade`, `Barra do Box`, `Barra de Delta`, `Frente & Trás`, `Mini Combustível`, `Mapa da Pista` e `Legenda do Rádio` — todos deixam o clique passar para o jogo quando travados, com ajuste individual de escala, opacidade, linhas do grid e carros no relative (requer iRacing em *Borderless Windowed*).
 
 ## Estrutura do Projeto
 
@@ -164,16 +164,16 @@ Os 11 overlays flutuam diretamente sobre o iRacing (*Borderless Windowed*), fica
   ```
 * **Desenvolvimento da UI v2 (hot reload):** rode `npm run dev` em `frontend/` e abra o app com `--ui-dev http://localhost:5173`.
 * **OBS Studio (11 Browser Sources transparentes sobre Captura de Jogo):** adicione uma fonte **Navegador**, marque **Arquivo local** e aponte para os arquivos em `obs/` (copie os caminhos e ative o **Modo Preview** em **Overlays & OBS**):
-  * **Standings BO2** (`650 × 318`): `obs/standings.html`
-  * **Relative BO2** (`530 × 276`): `obs/relative.html`
-  * **Inputs 60 Hz** (`540 × 116`): `obs/inputs.html`
-  * **Spotter + Rejoin** (`480 × 78`): `obs/spotter.html`
-  * **Radar Forza** (`260 × 260`): `obs/radar.html`
-  * **Pit Lane Bar** (`460 × 88`): `obs/pit_lane.html`
-  * **Delta Bar F1** (`360 × 74`): `obs/delta_bar.html`
-  * **Delta Frente & Trás** (`340 × 96`): `obs/gap_rivals.html`
+  * **Classificação** (`650 × 318`): `obs/standings.html`
+  * **Relativo** (`530 × 276`): `obs/relative.html`
+  * **Pedais e Volante** (`540 × 116`): `obs/inputs.html`
+  * **Spotter e Retorno** (`480 × 78`): `obs/spotter.html`
+  * **Radar de Proximidade** (`260 × 260`): `obs/radar.html`
+  * **Barra do Box** (`460 × 88`): `obs/pit_lane.html`
+  * **Barra de Delta** (`360 × 74`): `obs/delta_bar.html`
+  * **Frente & Trás** (`340 × 96`): `obs/gap_rivals.html`
   * **Mini Combustível** (`300 × 84`): `obs/mini_fuel.html`
-  * **Mapa da Pista + Pit Exit Ghost** (`320 × 260`): `obs/track_map.html`
+  * **Mapa da Pista** (`320 × 260`): `obs/track_map.html`
   * **Legenda do Rádio (Pergunta + Resposta + Estado da voz)** (`460 × 150`): `obs/apex_ai.html`
 
 ## Testes e Verificação

@@ -598,7 +598,7 @@ class HelpGuideDialog(QDialog):
                 "• Comandos de box por voz ou clique em 0 ms.\n"
                 "• Liga, desliga, trava e destrava overlays por voz.\n"
                 "• Alertas automáticos (combustível, chuva, incidentes, bandeiras, Rejoin Helper).\n"
-                "• Telemetria 60 Hz, Auto-Fuel, 9 overlays (Radar Forza, Pit Lane, Delta F1, Mini Comb., Mapa da Pista + Pit Exit Ghost), modo bandeja e OBS Studio."
+                "• Telemetria 60 Hz, Auto-Fuel, 11 overlays (Classificação, Relativo, Radar de Proximidade, Barra do Box, Barra de Delta, Mini Combustível, Mapa da Pista e outros), modo bandeja e OBS Studio."
             )
         )
         btn_go_off = QPushButton("Ver exemplos Sem IA →")
@@ -690,10 +690,10 @@ class HelpGuideDialog(QDialog):
         ov_grid = QGridLayout()
         ov_grid.setSpacing(10)
         ov_specs = (
-            ("Standings BO2", "Grid, bandeiras, logos das montadoras e ±iR ao vivo.", "overlay_standings.png"),
-            ("Relative BO2", "Carros à frente/atrás com cor de volta e SOF.", "overlay_relative.png"),
-            ("Inputs 60 Hz", "Gráfico ao vivo de acelerador, freio, ABS e volante.", "overlay_inputs.png"),
-            ("Spotter + Rejoin Helper", "Sinaliza lado ocupado e tempo para voltar à pista.", "overlay_rejoin.png"),
+            ("Classificação", "Grid, bandeiras, logos das montadoras e ±iR ao vivo.", "overlay_standings.png"),
+            ("Relativo", "Carros à frente/atrás com cor de volta e SOF.", "overlay_relative.png"),
+            ("Pedais e Volante", "Gráfico ao vivo de acelerador, freio, ABS e volante.", "overlay_inputs.png"),
+            ("Spotter e Retorno", "Sinaliza lado ocupado e tempo para voltar à pista.", "overlay_rejoin.png"),
         )
         for idx, (title, cap, fname) in enumerate(ov_specs):
             card = _ImagePreviewCard(title, cap, _DOCS_IMG_DIR / fname, max_width=305, max_height=150)
@@ -706,9 +706,9 @@ class HelpGuideDialog(QDialog):
                 tag="OVERLAYS POR VOZ · 0 ms",
                 tag_bg="#142b3d",
                 tag_fg="#7dd3fc",
-                pilot_says="Apex, oculta o overlay de grid  /  ativa o overlay de pedais  /  destrava os overlays",
-                engineer_reply="Confirmado: overlay de grid ocultado.",
-                what_happens="Mostra, oculta, trava (click-through) ou destrava qualquer overlay no Monitor 1 sem tirar a mão do volante.",
+                pilot_says="Apex, oculta o overlay de classificação  /  ativa o overlay de pedais  /  destrava os overlays",
+                engineer_reply="Confirmado: classificação ocultada.",
+                what_happens="Mostra, oculta, trava (o clique passa para o jogo) ou destrava qualquer overlay no Monitor 1 sem tirar a mão do volante.",
                 demo_id="offline_overlay_hide",
             )
         )

@@ -768,6 +768,14 @@ def display_tire_wear(
     return int(round(float(pit_wear_pct))), False
 
 
+def fuel_margin_critical(state: RaceState) -> bool:
+    """Sem margem calculavel e com 1,5 volta ou menos no tanque: o mini overlay escreve CRÍTICO, no nativo e no OBS."""
+    laps_rem = state.fuel.laps_remaining
+    if display_fuel_margin_laps(state) is not None or laps_rem is None or laps_rem > 1.5:
+        return False
+    return not fuel_lasts_to_finish(state)
+
+
 def fuel_lasts_to_finish(state: RaceState) -> bool:
     """True apenas em corrida e quando ha dados suficientes para afirmar que o tanque chega ao fim."""
     if "race" not in (state.session_type or "").lower():

@@ -31,6 +31,7 @@ from src.rules.alert_catalog import ALERT_CATALOG, ALERT_GROUPS, CHATTER_LEVELS,
 from src.audio.voice_listener import WakeWordVoiceListener
 from src.input.ptt import capture_next_ptt_binding, format_ptt_binding
 from src.obs.overlay_server import OBS_LOCAL_DIR, OBS_OVERLAY_SPECS
+from src.obs.overlay_text import OVERLAY_NAMES, overlay_label
 from src.ui.desktop.assets import FONT_FAMILY
 from src.ui.desktop.settings_diff import FIELD_RANGES, device_items, diff_settings
 
@@ -44,16 +45,8 @@ RULE_LABELS: dict[str, str] = {rule_id: info.label for rule_id, info in ALERT_CA
 
 # Os 11 overlays, na ordem em que a interface antiga os lista (menu da janela e esta tela).
 LEGACY_OVERLAY_LABELS: tuple[tuple[str, str], ...] = (
-    ("standings", "Standings BO2 (Grid + Bandeiras + ±iR)"),
-    ("relative", "Relative BO2 (Cores de volta + SOF)"),
-    ("spotter_rejoin", "Spotter Visual + Rejoin Helper (bo2)"),
-    ("inputs", "Inputs Telemetry 60 Hz (Pedais + Volante)"),
-    ("radar", "Radar de Proximidade (Centro · Forza Style)"),
-    ("pit_lane", "Pit Lane Bar (Velocidade + Limite + Reparos)"),
-    ("delta_bar", "Delta Bar F1 (Melhor + Ótimo)"),
-    ("gap_rivals", "Delta Frente & Trás (Gap + Tendência)"),
-    ("mini_fuel", "Mini Combustível (Tanque + Margem + Box)"),
-    ("track_map", "Mapa da Pista + Pit Exit Ghost"),
+    # overlays/nomes-em-portugues: o nome e a descricao vem da tabela unica
+    *((oid, overlay_label(oid)) for oid in OVERLAY_NAMES if oid != "apex_ai"),
     ("apex_ai", "Legenda do Rádio (Pergunta + Resposta + Cartões de contexto)"),
 )
 
@@ -319,20 +312,20 @@ class SettingsDialog(QDialog):
         self.sp_ov_opacity.setValue(float(ov_cfg.get("opacity", 0.95)))
         cust_grid.addWidget(self.sp_ov_opacity, 0, 3)
 
-        cust_grid.addWidget(self._lbl("Linhas no Standings (6–20):"), 1, 0)
+        cust_grid.addWidget(self._lbl("Linhas na Classificação (6–20):"), 1, 0)
         self.sp_st_rows = QSpinBox()
         self.sp_st_rows.setRange(*(int(v) for v in FIELD_RANGES["overlays.standings_rows"]))
         self.sp_st_rows.setValue(int(ov_cfg.get("standings_rows", 10)))
         cust_grid.addWidget(self.sp_st_rows, 1, 1)
 
-        cust_grid.addWidget(self._lbl("Carros por lado no Relative (2–6):"), 1, 2)
+        cust_grid.addWidget(self._lbl("Carros por lado no Relativo (2–6):"), 1, 2)
         self.sp_rel_side = QSpinBox()
         self.sp_rel_side.setRange(*(int(v) for v in FIELD_RANGES["overlays.relative_each_side"]))
         self.sp_rel_side.setValue(int(ov_cfg.get("relative_each_side", 4)))
         cust_grid.addWidget(self.sp_rel_side, 1, 3)
         lay.addLayout(cust_grid)
 
-        self.chk_ov_unlock = QCheckBox("Destravar Overlays para arrastar posição no Monitor 1 (quando travado é click-through)")
+        self.chk_ov_unlock = QCheckBox("Destravar Overlays para arrastar posição no Monitor 1 (travado, o clique passa para o jogo)")
         self.chk_ov_unlock.setChecked(not bool(ov_cfg.get("locked", True)))
         lay.addWidget(self.chk_ov_unlock)
 

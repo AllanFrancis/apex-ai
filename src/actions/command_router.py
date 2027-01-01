@@ -39,15 +39,16 @@ VALID_OVERLAY_IDS = (
     "apex_ai",
 )
 OVERLAY_LABELS = {
-    "standings": "overlay de grid",
-    "relative": "overlay de relative",
-    "spotter_rejoin": "overlay de spotter e rejoin",
-    "inputs": "overlay de inputs",
+    # overlays/nomes-em-portugues: o nome falado e o da tabela `OVERLAY_NAMES`, em minusculas
+    "standings": "classificação",
+    "relative": "relativo",
+    "spotter_rejoin": "spotter e retorno",
+    "inputs": "overlay de pedais e volante",
     "radar": "radar de proximidade",
-    "pit_lane": "overlay de pit lane",
+    "pit_lane": "barra do box",
     "delta_bar": "barra de delta",
-    "gap_rivals": "delta frente e trás",
-    "mini_fuel": "mini overlay de combustível",
+    "gap_rivals": "overlay frente e trás",
+    "mini_fuel": "mini combustível",
     "track_map": "mapa da pista",
     "apex_ai": "legenda do rádio",
     "all": "todos os overlays",
@@ -577,7 +578,7 @@ spoken_lap_time = _spoken_lap_time
 SIGNAL_FUEL = "fuel"
 SIGNAL_BOX_CLEARED = "box_cleared"
 PAUSE_AUTO_FUEL_SIGNALS = frozenset({SIGNAL_FUEL, SIGNAL_BOX_CLEARED})
-_FEMININE_OVERLAYS = frozenset({"delta_bar", "apex_ai"})  # "legenda do rádio ativada"
+_FEMININE_OVERLAYS = frozenset({"standings", "pit_lane", "delta_bar", "apex_ai"})  # "classificação ativada", "barra do box ativada"
 _EXAMPLE_FUEL = "como 'coloca 30 litros'"
 _BOX_CLEARED_DESC = "box limpo"
 
@@ -1371,7 +1372,8 @@ class CommandRouter:
             targets.append("inputs")
         if any(w in norm for w in ("radar", "proximidade")):
             targets.append("radar")
-        if any(w in norm for w in ("pit lane", "pitlane", "barra de pit", "barra do pit", "limitador")):
+        # overlays/nomes-em-portugues: "barra do box" e o nome novo; os antigos seguem valendo
+        if any(w in norm for w in ("pit lane", "pitlane", "barra de pit", "barra do pit", "barra do box", "barra de box", "limitador")):
             targets.append("pit_lane")
         has_gap_rivals = any(
             w in norm
@@ -1413,6 +1415,7 @@ class CommandRouter:
                     "grid",
                     "standing",
                     "standings",
+                    "classificacao",
                     "relative",
                     "relativo",
                     "spotter",
@@ -1425,6 +1428,8 @@ class CommandRouter:
                     "pitlane",
                     "barra de pit",
                     "barra do pit",
+                    "barra do box",
+                    "barra de box",
                     "barra de delta",
                     "delta bar",
                     "delta",

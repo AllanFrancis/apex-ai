@@ -53,7 +53,7 @@ const DEMO_DETAILS: Record<string, { engineer: string; effect: string }> = {
     effect: 'Troca o composto e seleciona todos os pneus + Fast Repair em uma frase.',
   },
   offline_overlay_hide: {
-    engineer: 'Confirmado: overlay de grid ocultado.',
+    engineer: 'Confirmado: classificação ocultada.',
     effect: 'Liga, oculta, trava ou destrava qualquer um dos 11 overlays por voz.',
   },
   ai_undercut: {
@@ -385,7 +385,7 @@ export const HelpView: React.FC<{
                 <div className="panel-card p-3.5 space-y-1">
                   <div className="text-[0.78125rem] font-semibold text-app-primary">Dashboard All-in-One</div>
                   <p className="text-[0.71875rem] text-app-secondary leading-relaxed">
-                    Painel completo para tela superior com Standings multiclasse, mapa 60 FPS, delta frente/trás, pneus, combustível e <strong>Temas &amp; Cores</strong> (incl. OLED Preto Puro e escala de fonte).
+                    Painel completo para tela superior com classificação multiclasse, mapa 60 FPS, delta frente/trás, pneus, combustível e <strong>Temas &amp; Cores</strong> (incl. OLED Preto Puro e escala de fonte).
                   </p>
                 </div>
                 <div className="panel-card p-3.5 space-y-1">
@@ -498,10 +498,10 @@ export const HelpView: React.FC<{
               </div>
               <div className="panel-card p-4 space-y-2">
                 <div className="text-[0.875rem] font-semibold text-app-primary">
-                  11 Overlays Nativos, Volante Real no Inputs 60 Hz &amp; OBS Studio
+                  11 Overlays Nativos, Volante Real em Pedais e Volante &amp; OBS Studio
                 </div>
                 <p className="text-[0.75rem] text-app-secondary leading-relaxed">
-                  Na aba <strong>Overlays &amp; OBS</strong>, você encontra <strong>11 overlays</strong> (Standings multiclasse, Relative, Delta Frente &amp; Trás, Inputs 60 Hz com detecção do modelo do seu volante, Mapa 60 FPS, Spotter/Rejoin, Radar, Pit Lane, Delta F1, Mini Combustível e Legenda do Rádio). Para transmissões, adicione a URL local ou <em>Arquivo HTML Local</em> no OBS e use o <em>Modo Preview</em> para posicionar com o iRacing fechado.
+                  Na aba <strong>Overlays &amp; OBS</strong>, você encontra <strong>11 overlays</strong> (Classificação multiclasse, Relativo, Frente &amp; Trás, Pedais e Volante com detecção do modelo do seu volante, Mapa da Pista, Spotter e Retorno, Radar de Proximidade, Barra do Box, Barra de Delta, Mini Combustível e Legenda do Rádio). Para transmissões, adicione a URL local ou <em>Arquivo HTML Local</em> no OBS e use o <em>Modo Preview</em> para posicionar com o iRacing fechado.
                 </p>
               </div>
               <div className="panel-card p-4 space-y-2">

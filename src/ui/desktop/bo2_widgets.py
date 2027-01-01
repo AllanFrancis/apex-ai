@@ -7,9 +7,10 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
+from src.obs import overlay_text as ovt
 from src.telemetry.irating_calc import compute_sof, format_irating_k
-from src.telemetry.state import RaceState, RivalInfo, format_lap_time
-from src.ui.desktop.assets import make_font
+from src.telemetry.state import RaceState, RivalInfo
+from src.ui.desktop.assets import draw_fit as _draw_fit, make_font
 from src.ui.desktop.flags import (
     draw_car_logo,
     draw_country_flag,
@@ -30,18 +31,28 @@ __all__ = [
 
 
 def _fmt_mmss(seconds: float | None) -> str:
-    if seconds is None or seconds < 0:
-        return "--:--"
-    tot = int(seconds)
-    hh, rem = divmod(tot, 3600)
-    mm, ss = divmod(rem, 60)
-    return f"{hh}:{mm:02d}:{ss:02d}" if hh > 0 else f"{mm:02d}:{ss:02d}"
+    return ovt.session_clock(seconds)
 
 
 def _fmt_lap_short(seconds: float | None) -> str:
-    if seconds is None or seconds <= 0:
-        return "-:--.---"
-    return format_lap_time(seconds)
+    return ovt.lap_time(seconds)
+
+
+def _sof_txt(sof: int | float | None) -> str:
+    return ovt.sof_text(format_irating_k(int(sof)) if sof and sof >= 100 else None)
+
+
+def _pen(p: QPainter, text: str, color: str) -> str:
+    """Poe a caneta na cor do texto, ou na neutra quando ele e o marcador de vazio (overlays/vazio-unico)."""
+    p.setPen(QColor(ovt.empty_color(text, color)))
+    return text
+
+
+def _laps_total(state: RaceState) -> int | None:
+    remain = state.session_laps_remain
+    return state.timing.current_lap + remain if remain is not None and remain > 0 else None
+
+
 
 
 def _contrast_fg(col: QColor) -> QColor:
@@ -239,7 +250,7 @@ class Bo2StandingsWidget(QWidget):
             items.append(
                 {
                     "kind": "class_header",
-                    "name": sample.car_class_name or sample.car_screen_name or f"Class {cid}",
+                    "name": sample.car_class_name or sample.car_screen_name or f"{ovt.LABELS['class']} {cid}",
                     "color": sample.car_class_color or "#38bdf8",
                     "count": len(cls_all),
                     "sof": cls_sof,
@@ -286,15 +297,11 @@ class Bo2StandingsWidget(QWidget):
         p.setPen(QColor("#f8fafc"))
         p.setFont(make_font(pixel_size=max(11, int(round(13.2 * scale))), weight=QFont.Weight.DemiBold))
 
-        sess_lbl = state.session_type or "Race"
-        laps_est = (
-            f"{state.timing.current_lap}/~{state.timing.current_lap + state.session_laps_remain}"
-            if state.session_laps_remain is not None and state.session_laps_remain > 0
-            else f"{state.timing.current_lap}/~"
-        )
+        sess_lbl = ovt.session_label(state.session_type)
+        lap_txt = ovt.lap_progress(state.timing.current_lap, _laps_total(state))
         p.drawText(QRectF(9, 0, w * 0.36, top_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, sess_lbl)
-        p.drawText(QRectF(0, 0, w, top_h), Qt.AlignmentFlag.AlignCenter, f"Lap {laps_est}")
-        p.drawText(QRectF(w * 0.65, 0, w * 0.35 - 9, top_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, _fmt_mmss(state.session_time_remain_sec))
+        p.drawText(QRectF(0, 0, w, top_h), Qt.AlignmentFlag.AlignCenter, lap_txt)
+        p.drawText(QRectF(w * 0.65, 0, w * 0.35 - 9, top_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, _pen(p, _fmt_mmss(state.session_time_remain_sec), "#f8fafc"))
 
         show_best = w >= 590.0
         show_last = w >= 485.0
@@ -329,20 +336,20 @@ class Bo2StandingsWidget(QWidget):
 
         def _draw_col_headers(y_hdr: float, h_hdr: float) -> None:
             p.setPen(QColor("#cbd5e1"))
-            p.setFont(make_font(pixel_size=max(8, int(round(9.4 * scale))), weight=QFont.Weight.DemiBold))
+            px_hdr, wt_hdr, mid = max(8, int(round(9.4 * scale))), QFont.Weight.DemiBold, Qt.AlignmentFlag.AlignCenter
             if show_best:
-                p.drawText(QRectF(x_best, y_hdr, col_best_w, h_hdr), Qt.AlignmentFlag.AlignCenter, "BEST")
+                _draw_fit(p, QRectF(x_best, y_hdr, col_best_w, h_hdr), mid, ovt.LABELS["best"], px_hdr, wt_hdr)
             if show_last:
-                p.drawText(QRectF(x_last, y_hdr, col_last_w, h_hdr), Qt.AlignmentFlag.AlignCenter, "LAST")
-            p.drawText(QRectF(x_gap, y_hdr, col_gap_w, h_hdr), Qt.AlignmentFlag.AlignCenter, "GAP")
+                _draw_fit(p, QRectF(x_last, y_hdr, col_last_w, h_hdr), mid, ovt.LABELS["last"], px_hdr, wt_hdr)
+            _draw_fit(p, QRectF(x_gap, y_hdr, col_gap_w, h_hdr), mid, ovt.LABELS["gap"], px_hdr, wt_hdr)
             if show_delta:
-                p.drawText(QRectF(x_delta, y_hdr, col_delta_w, h_hdr), Qt.AlignmentFlag.AlignCenter, "Δ")
-            p.drawText(QRectF(x_stint, y_hdr, col_stint_w, h_hdr), Qt.AlignmentFlag.AlignCenter, "STINT")
+                _draw_fit(p, QRectF(x_delta, y_hdr, col_delta_w, h_hdr), mid, "Δ", px_hdr, wt_hdr)
+            _draw_fit(p, QRectF(x_stint, y_hdr, col_stint_w, h_hdr), mid, ovt.LABELS["stint"], px_hdr, wt_hdr)
 
         y = top_h + 1.0
         if not is_multiclass:
             p.fillRect(QRectF(0, y, w, sub_h), QColor(12, 14, 18, 248))
-            class_name = standings[0].car_class_name or state.car_name or "Class"
+            class_name = standings[0].car_class_name or state.car_name or ovt.LABELS["class"]
             max_cls_chars = 15 if narrow else int(20 * scale)
             if len(class_name) > max_cls_chars:
                 class_name = class_name[: max_cls_chars - 1] + "…"
@@ -364,8 +371,9 @@ class Bo2StandingsWidget(QWidget):
             p.drawText(sof_box, Qt.AlignmentFlag.AlignCenter, "SOF")
 
             p.setFont(make_font(pixel_size=max(9, int(round(11.0 * scale))), weight=QFont.Weight.DemiBold))
-            sof_txt = format_irating_k(state.sof) if state.sof >= 100 else "--"
+            sof_txt = _pen(p, _sof_txt(state.sof), "#f1f5f9")
             p.drawText(QRectF(sx + sof_box_w + 5, y, 44 * scale, sub_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, sof_txt)
+            p.setPen(QColor("#f1f5f9"))
 
             hx = sx + sof_box_w + 42.0 * scale
             draw_helmet_icon(p, hx, y + sub_h * 0.5, 9.5 * scale, QColor("#e5e7eb"))
@@ -382,7 +390,6 @@ class Bo2StandingsWidget(QWidget):
                 if cid not in class_best_map or e.best_lap_time_sec < class_best_map[cid]:
                     class_best_map[cid] = e.best_lap_time_sec
         player_last = state.timing.last_lap_time_sec
-        is_race = "race" in (state.session_type or "").lower()
 
         px_pos = max(10, int(round(12.2 * scale)))
         px_chg = max(9, int(round(10.5 * scale)))
@@ -413,11 +420,12 @@ class Bo2StandingsWidget(QWidget):
                 p.drawText(QRectF(6, y, tag_w - 8, hdr_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, elided_cls)
 
                 c_sof = int(entry.get("sof") or 0)
-                c_sof_txt = f"SOF {format_irating_k(c_sof)}" if c_sof >= 100 else "SOF --"
+                c_sof_txt = f"SOF {_sof_txt(c_sof)}"
                 info_x = tag_w + 7.0
                 p.setPen(QColor("#e2e8f0"))
                 p.setFont(make_font(pixel_size=max(8, int(round(9.4 * scale))), weight=QFont.Weight.DemiBold))
-                p.drawText(QRectF(info_x, y, 64 * scale, hdr_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, c_sof_txt)
+                p.drawText(QRectF(info_x, y, 64 * scale, hdr_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, _pen(p, c_sof_txt, "#e2e8f0"))
+                p.setPen(QColor("#e2e8f0"))
                 hx = info_x + 62.0 * scale
                 draw_helmet_icon(p, hx, y + hdr_h * 0.5, 9.0 * scale, QColor("#e2e8f0"))
                 p.drawText(QRectF(hx + 7 * scale, y, 28 * scale, hdr_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, str(entry.get("count", 0)))
@@ -520,9 +528,8 @@ class Bo2StandingsWidget(QWidget):
                         best_col = QColor("#d8b4fe")
                     elif cls_best and abs(entry.best_lap_time_sec - cls_best) < 0.005:
                         best_col = QColor("#4ade80")
-                p.setPen(best_col)
                 p.setFont(make_font(pixel_size=px_last, weight=QFont.Weight.Medium))
-                p.drawText(QRectF(x_best, y, col_best_w, row_h), Qt.AlignmentFlag.AlignCenter, _fmt_lap_short(entry.best_lap_time_sec))
+                p.drawText(QRectF(x_best, y, col_best_w, row_h), Qt.AlignmentFlag.AlignCenter, _pen(p, _fmt_lap_short(entry.best_lap_time_sec), best_col.name()))
 
             if show_last:
                 last_col = QColor("#cbd5e1")
@@ -531,48 +538,42 @@ class Bo2StandingsWidget(QWidget):
                         last_col = QColor("#d8b4fe")
                     elif entry.best_lap_time_sec and abs(entry.last_lap_time_sec - entry.best_lap_time_sec) < 0.005:
                         last_col = QColor("#4ade80")
-                p.setPen(last_col)
                 p.setFont(make_font(pixel_size=px_last, weight=QFont.Weight.Normal))
-                p.drawText(QRectF(x_last, y, col_last_w, row_h), Qt.AlignmentFlag.AlignCenter, _fmt_lap_short(entry.last_lap_time_sec))
+                p.drawText(QRectF(x_last, y, col_last_w, row_h), Qt.AlignmentFlag.AlignCenter, _pen(p, _fmt_lap_short(entry.last_lap_time_sec), last_col.name()))
 
-            p.setPen(QColor("#f8fafc"))
+            # overlays/gap-margem-tendencia: o lider mostra a volta ("V12"); vazio e "--" em cor neutra
+            gap_txt = ovt.standings_gap(disp_pos, entry.lap, entry.gap_to_leader_sec)
+            p.setPen(QColor(ovt.NEUTRAL_COLOR if gap_txt == ovt.NO_DATA else "#f8fafc"))
             p.setFont(make_font(pixel_size=px_last, weight=QFont.Weight.DemiBold))
-            if disp_pos == 1:
-                gap_txt = f"L{max(1, entry.lap)}" if is_race else "0.0"
-            elif entry.gap_to_leader_sec is not None:
-                gap_txt = f"+{entry.gap_to_leader_sec:.1f}" if entry.gap_to_leader_sec > 0 else "0.0"
-            else:
-                gap_txt = "--"
             p.drawText(QRectF(x_gap, y, col_gap_w, row_h), Qt.AlignmentFlag.AlignCenter, gap_txt)
 
             if show_delta and not entry.is_player and entry.last_lap_time_sec and player_last:
                 d_sec = entry.last_lap_time_sec - player_last
                 p.setPen(QColor("#4ade80" if d_sec > 0 else "#f87171"))
                 p.setFont(make_font(pixel_size=px_chg, weight=QFont.Weight.DemiBold))
-                p.drawText(QRectF(x_delta, y, col_delta_w, row_h), Qt.AlignmentFlag.AlignCenter, f"{d_sec:+.1f}")
+                p.drawText(QRectF(x_delta, y, col_delta_w, row_h), Qt.AlignmentFlag.AlignCenter, ovt.format_gap(d_sec, signed=True))
 
             tire_r = (7.2 * scale) if not narrow else 6.0
             draw_tire_badge(p, x_stint + tire_r + 2.0, y + row_h * 0.5, tire_r, entry.tire_compound)
             st_rect = QRectF(x_stint + tire_r * 2 + 3.0, y + 2.5, col_stint_w - tire_r * 2 - 4.0, row_h - 5.0)
+            px_badge = max(8, int(round(9.4 * scale)))
             if entry.is_towing:
+                # "REBOQUE" nao cabe ao lado do pneu: o selo toma a coluna inteira
+                st_rect = QRectF(x_stint + 1.0, y + 2.5, col_stint_w - 2.0, row_h - 5.0)
                 p.fillRect(st_rect, QColor("#dc2626"))
                 p.setPen(QColor("#ffffff"))
-                p.setFont(make_font(pixel_size=max(8, int(round(9.4 * scale))), weight=QFont.Weight.Bold))
-                p.drawText(st_rect, Qt.AlignmentFlag.AlignCenter, "TOW")
+                _draw_fit(p, st_rect, Qt.AlignmentFlag.AlignCenter, ovt.LABELS["tow"], px_badge, QFont.Weight.Bold, min_px=6)
             elif entry.on_pit_road:
                 p.fillRect(st_rect, QColor("#ea580c"))
                 p.setPen(QColor("#ffffff"))
-                p.setFont(make_font(pixel_size=max(8, int(round(9.4 * scale))), weight=QFont.Weight.Bold))
-                p.drawText(st_rect, Qt.AlignmentFlag.AlignCenter, "PIT")
+                _draw_fit(p, st_rect, Qt.AlignmentFlag.AlignCenter, ovt.LABELS["pit"], px_badge, QFont.Weight.Bold)
             elif entry.out_lap:
                 p.fillRect(st_rect, QColor("#2563eb"))
                 p.setPen(QColor("#ffffff"))
-                p.setFont(make_font(pixel_size=max(8, int(round(9.4 * scale))), weight=QFont.Weight.Bold))
-                p.drawText(st_rect, Qt.AlignmentFlag.AlignCenter, "OUT")
+                _draw_fit(p, st_rect, Qt.AlignmentFlag.AlignCenter, ovt.LABELS["out"], px_badge, QFont.Weight.Bold)
             else:
                 p.setPen(QColor("#facc15"))
-                p.setFont(make_font(pixel_size=px_last, weight=QFont.Weight.DemiBold))
-                p.drawText(st_rect, Qt.AlignmentFlag.AlignCenter, f"L{max(1, entry.stint_laps)}")
+                _draw_fit(p, st_rect, Qt.AlignmentFlag.AlignCenter, ovt.stint_text(entry.stint_laps), px_last, QFont.Weight.DemiBold)
 
             y += row_h
 
@@ -618,11 +619,11 @@ class Bo2RelativeWidget(QWidget):
         p.setPen(QColor("#f8fafc"))
         f_hdr = make_font(pixel_size=max(9, int(round(11.4 * scale))), weight=QFont.Weight.DemiBold)
         p.setFont(f_hdr)
-        p.drawText(QRectF(8, 0, w * 0.24, hdr_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, f"PISTA {state.weather.track_temp_c:.0f}°C")
-        sof_txt = format_irating_k(state.sof) if state.sof >= 100 else "--"
-        p.drawText(QRectF(w * 0.24, 0, w * 0.26, hdr_h), Qt.AlignmentFlag.AlignCenter, f"SOF {sof_txt}")
-        inc_lim = str(state.incidents.incident_limit) if state.incidents.incident_limit else "∞"
-        p.drawText(QRectF(w * 0.50, 0, w * 0.24, hdr_h), Qt.AlignmentFlag.AlignCenter, f"×{state.incidents.my_incident_count}/{inc_lim}")
+        p.drawText(QRectF(8, 0, w * 0.24, hdr_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, f"{ovt.LABELS['track']} {ovt.format_number(state.weather.track_temp_c, 0)}°C")
+        p.drawText(QRectF(w * 0.24, 0, w * 0.26, hdr_h), Qt.AlignmentFlag.AlignCenter, _pen(p, f"SOF {_sof_txt(state.sof)}", "#f8fafc"))
+        p.setPen(QColor("#f8fafc"))
+        inc_txt = ovt.incidents_text(state.incidents.my_incident_count, state.incidents.incident_limit)
+        p.drawText(QRectF(w * 0.50, 0, w * 0.24, hdr_h), Qt.AlignmentFlag.AlignCenter, inc_txt)
         p.drawText(QRectF(w * 0.74, 0, w * 0.26 - 8, hdr_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, datetime.now().strftime("%H:%M"))
 
         rel = state.relative
@@ -685,7 +686,7 @@ class Bo2RelativeWidget(QWidget):
             disp_pos = (entry.class_position or entry.position) if is_multiclass else entry.position
             p.setPen(txt_col)
             p.setFont(make_font(pixel_size=px_txt, weight=QFont.Weight.Bold if entry.is_player else QFont.Weight.DemiBold))
-            p.drawText(QRectF(x_pos, y, col_pos_w, row_h), Qt.AlignmentFlag.AlignCenter, str(disp_pos or "-"))
+            p.drawText(QRectF(x_pos, y, col_pos_w, row_h), Qt.AlignmentFlag.AlignCenter, str(disp_pos or ovt.NO_DATA))
 
             p.fillRect(QRectF(x_num, y + 1, col_num_w, row_h - 2), cls_col)
             p.setPen(_contrast_fg(cls_col))
@@ -696,15 +697,25 @@ class Bo2RelativeWidget(QWidget):
             draw_country_flag(p, QRectF(x_flg, y + (row_h - flg_h) * 0.5, col_flg_w - 2.0, flg_h), entry.country_code)
 
             dw = name_w
+            # overlays/cor-com-sinal: volta a mais ou a menos vai escrita, alem da cor do nome
+            rel_mark = "" if entry.is_player else ovt.lap_rel_mark(entry.lap_rel)
+            if rel_mark and dw > 58:
+                mark_w = 26.0 * scale
+                m_rect = QRectF(x_name + dw - mark_w - 2, y + (row_h - 13.0 * scale) * 0.5, mark_w, 13.0 * scale)
+                p.setPen(QPen(txt_col, 1.0))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(m_rect, 2.5, 2.5)
+                _draw_fit(p, m_rect, Qt.AlignmentFlag.AlignCenter, rel_mark, max(7, int(round(8.2 * scale))), QFont.Weight.Bold)
+                dw -= mark_w + 5.0
             if (entry.on_pit_road or entry.out_lap) and dw > 58:
-                badge_w = 24.0 * scale
+                badge_w = 30.0 * scale
                 b_rect = QRectF(x_name + dw - badge_w - 2, y + (row_h - 13.0 * scale) * 0.5, badge_w, 13.0 * scale)
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor("#ea580c" if entry.on_pit_road else "#2563eb"))
                 p.drawRoundedRect(b_rect, 2.5, 2.5)
                 p.setPen(QColor("#ffffff"))
-                p.setFont(make_font(pixel_size=max(7, int(round(8.2 * scale))), weight=QFont.Weight.Bold))
-                p.drawText(b_rect, Qt.AlignmentFlag.AlignCenter, "PIT" if entry.on_pit_road else "OUT")
+                badge_txt = ovt.LABELS["pit"] if entry.on_pit_road else ovt.LABELS["out"]
+                _draw_fit(p, b_rect, Qt.AlignmentFlag.AlignCenter, badge_txt, max(7, int(round(8.2 * scale))), QFont.Weight.Bold)
                 dw -= badge_w + 5.0
             if entry.has_meatball and dw > 50:
                 mb_w, mb_h = 15.0 * scale, 10.5 * scale
@@ -730,16 +741,16 @@ class Bo2RelativeWidget(QWidget):
             )
 
             if show_last:
-                p.setPen(QColor("#cbd5e1"))
                 p.setFont(make_font(pixel_size=px_last, weight=QFont.Weight.Normal))
-                p.drawText(QRectF(x_last, y, col_last_w, row_h), Qt.AlignmentFlag.AlignCenter, _fmt_lap_short(entry.last_lap_time_sec))
+                p.drawText(QRectF(x_last, y, col_last_w, row_h), Qt.AlignmentFlag.AlignCenter, _pen(p, _fmt_lap_short(entry.last_lap_time_sec), "#cbd5e1"))
 
             draw_tire_badge(p, x_tire + col_tire_w * 0.5, y + row_h * 0.5, (7.6 * scale) if not narrow else 6.4, entry.tire_compound)
 
-            if not entry.is_player and entry.gap_to_player_sec is not None:
-                p.setPen(txt_col)
+            if not entry.is_player:
+                # overlays/gap-margem-tendencia: a cor do gap e a mesma dos outros overlays; a volta vai no selo
+                p.setPen(QColor(ovt.COLORS[ovt.gap_tone(entry.gap_to_player_sec)]))
                 p.setFont(make_font(pixel_size=px_last, weight=QFont.Weight.Medium))
-                p.drawText(QRectF(x_gap, y, col_gap_w - 4, row_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, f"{abs(entry.gap_to_player_sec):.1f}")
+                p.drawText(QRectF(x_gap, y, col_gap_w - 4, row_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, ovt.relative_gap(entry.gap_to_player_sec))
 
             y += row_h
 
@@ -747,16 +758,11 @@ class Bo2RelativeWidget(QWidget):
         p.fillRect(QRectF(0, fy, w, ftr_h), QColor(14, 16, 20, 248))
         p.setPen(QColor("#f8fafc"))
         p.setFont(f_hdr)
-        p.drawText(QRectF(8, fy, w * 0.25, ftr_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, state.session_type or "Race")
+        p.drawText(QRectF(8, fy, w * 0.25, ftr_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, ovt.session_label(state.session_type))
         draw_helmet_icon(p, w * 0.34, fy + ftr_h * 0.5, 10.0 * scale, QColor("#e5e7eb"))
         p.drawText(QRectF(w * 0.34 + 9 * scale, fy, 36 * scale, ftr_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, str(state.total_cars))
-        laps_est = (
-            f"{state.timing.current_lap}/~{state.timing.current_lap + state.session_laps_remain}"
-            if state.session_laps_remain is not None and state.session_laps_remain > 0
-            else f"{state.timing.current_lap}/~"
-        )
-        p.drawText(QRectF(w * 0.48, fy, w * 0.28, ftr_h), Qt.AlignmentFlag.AlignCenter, f"Lap {laps_est}")
-        p.drawText(QRectF(w * 0.76, fy, w * 0.24 - 8, ftr_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, _fmt_mmss(state.session_time_remain_sec))
+        p.drawText(QRectF(w * 0.48, fy, w * 0.28, ftr_h), Qt.AlignmentFlag.AlignCenter, ovt.lap_progress(state.timing.current_lap, _laps_total(state)))
+        p.drawText(QRectF(w * 0.76, fy, w * 0.24 - 8, ftr_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, _pen(p, _fmt_mmss(state.session_time_remain_sec), "#f8fafc"))
 
 
 class Bo2SpotterRejoinWidget(QWidget):
@@ -817,18 +823,19 @@ class Bo2SpotterRejoinWidget(QWidget):
         if rejoin_active:
             pill_w, pill_h = 172.0, 34.0
             pill_rect = QRectF((w - pill_w) * 0.5, 6.0, pill_w, pill_h)
+            label = ovt.rejoin_label(rejoin_status)
             if rejoin_status == "hold":
-                bg, fg, label = QColor("#ff453a"), QColor("#ffffff"), "HOLD"
+                bg, fg = QColor("#ff453a"), QColor("#ffffff")
             elif rejoin_status == "caution":
-                bg, fg, label = QColor("#f5c542"), QColor("#0a0a0c"), "Caution"
+                bg, fg = QColor("#f5c542"), QColor("#0a0a0c")
             else:
-                bg, fg, label = QColor("#52e067"), QColor("#0a0a0c"), "Clear"
+                bg, fg = QColor("#52e067"), QColor("#0a0a0c")
 
             p.setBrush(bg)
             p.setPen(QPen(QColor("#0a0a0c"), 2.4))
             p.drawRoundedRect(pill_rect, 7.0, 7.0)
 
-            gap_txt = f"{rejoin_gap:.1f}" if rejoin_gap is not None else "9.9+"
+            gap_txt = ovt.rejoin_gap(rejoin_gap)
             p.setPen(fg)
             p.setFont(make_font(pixel_size=15, weight=QFont.Weight.Bold))
             p.drawText(pill_rect.adjusted(12, 0, -12, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)

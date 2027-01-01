@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from src.input.wheel_catalog import get_wheel_image_path, resolve_wheel_model
+from src.obs import overlay_text as ovt
 from src.telemetry.state import RaceState
 from src.ui.desktop.assets import make_font
 
@@ -121,9 +122,9 @@ class InputsTelemetryWidget(QWidget):
         leg_y = rect.top() - 13.0 * s
         p.setFont(make_font(pixel_size=max(9, int(9.8 * s)), weight=QFont.Weight.Medium))
         for lx_off, txt, col in (
-            (2.0, "● ACEL", "#22c55e"),
-            (54.0 * s, "● FREIO", "#f43f5e"),
-            (108.0 * s, "● EMBR", "#38bdf8"),
+            (2.0, f"● {ovt.LABELS['throttle']}", "#22c55e"),
+            (54.0 * s, f"● {ovt.LABELS['brake']}", "#f43f5e"),
+            (108.0 * s, f"● {ovt.LABELS['clutch']}", "#38bdf8"),
         ):
             p.setPen(QColor(col))
             p.drawText(QRectF(rect.left() + lx_off, leg_y, 56 * s, 12 * s), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, txt)
@@ -205,9 +206,9 @@ class InputsTelemetryWidget(QWidget):
         b_h = max(24.0, b_bot - b_top)
 
         specs = (
-            ("C", self._clutch, QColor("#38bdf8"), QColor("#0c2438")),
-            ("B", self._brake, QColor("#facc15" if self._abs_active else "#f43f5e"), QColor("#36131c")),
-            ("T", self._throttle, QColor("#22c55e"), QColor("#0e2b1d")),
+            (ovt.LABELS["clutch_letter"], self._clutch, QColor("#38bdf8"), QColor("#0c2438")),
+            (ovt.LABELS["brake_letter"], self._brake, QColor("#facc15" if self._abs_active else "#f43f5e"), QColor("#36131c")),
+            (ovt.LABELS["throttle_letter"], self._throttle, QColor("#22c55e"), QColor("#0e2b1d")),
         )
         for idx, (tag, val, col, trough) in enumerate(specs):
             bx = x + idx * (bw + gap_b)
@@ -263,7 +264,7 @@ class InputsTelemetryWidget(QWidget):
 
         p.setPen(QColor("#64748b"))
         p.setFont(make_font(pixel_size=max(8, int(9.5 * s)), weight=QFont.Weight.Medium))
-        p.drawText(QRectF(rcx - rr, rcy + rr * 0.56, rr * 2, rr * 0.36), Qt.AlignmentFlag.AlignCenter, "KM/H")
+        p.drawText(QRectF(rcx - rr, rcy + rr * 0.56, rr * 2, rr * 0.36), Qt.AlignmentFlag.AlignCenter, ovt.LABELS["speed_unit"])
 
     def _draw_steering(self, p: QPainter, x: float, width: float, h: float, s: float) -> None:
         scx, scy = x + width * 0.5, h * 0.45

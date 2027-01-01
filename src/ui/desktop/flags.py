@@ -5,6 +5,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 
 from src.telemetry.irating_calc import format_irating_k
 from src.ui.desktop.assets import get_car_logo_pixmap, make_font
+from src.vocabulary import TIRE_COMPOUNDS
 
 LICENSE_PALETTE: dict[str, tuple[str, str, str]] = {
     "P": ("#1b1c20", "#b8bcc6", "#ffffff"),
@@ -15,13 +16,8 @@ LICENSE_PALETTE: dict[str, tuple[str, str, str]] = {
     "R": ("#6e1111", "#e03131", "#ff9e9e"),
 }
 
-TIRE_COLORS: dict[str, tuple[str, str]] = {
-    "S": ("#ef4444", "S"),
-    "M": ("#facc15", "M"),
-    "H": ("#f3f4f6", "H"),
-    "W": ("#38bdf8", "W"),
-    "D": ("#ef4444", "S"),
-}
+# A letra vem de interface/vocabulario-de-piloto: "SC" e o seco generico da SDK, "CH" e chuva
+TIRE_RING: dict[str, str] = {"S": "#ef4444", "M": "#facc15", "H": "#f3f4f6", "W": "#38bdf8", "D": "#ef4444"}
 
 
 def draw_country_flag(p: QPainter, rect: QRectF, iso_code: str) -> None:
@@ -263,7 +259,7 @@ def draw_license_irating_pill(
     if irating is None or irating <= 0:
         label = f"{lic_key} --" if clean_lic.endswith("0.0") or not clean_lic else clean_lic
     else:
-        ir_txt = format_irating_k(irating)
+        ir_txt = format_irating_k(irating).replace(".", ",")
         delta_txt = f" {'+' if irating_delta >= 0 else ''}{irating_delta}" if irating_delta is not None else ""
         label = f"{lic_key} {ir_txt}{delta_txt}" if rect.width() < 96 else f"{clean_lic}  {ir_txt}{delta_txt}"
 
@@ -274,14 +270,16 @@ def draw_license_irating_pill(
 
 
 def draw_tire_badge(p: QPainter, cx: float, cy: float, radius: float, compound: str) -> None:
-    ring_hex, letter = TIRE_COLORS.get(compound.upper(), ("#ef4444", "S"))
+    key = compound.upper() if compound.upper() in TIRE_RING else "D"
+    ring_hex, letter = TIRE_RING[key], TIRE_COMPOUNDS[key]["short"]
     p.save()
     p.setBrush(QColor("#111317"))
     p.setPen(QPen(QColor(ring_hex), max(1.5, radius * 0.22)))
     p.drawEllipse(QPointF(cx, cy), radius, radius)
     p.setPen(QColor(ring_hex))
-    p.setFont(make_font(pixel_size=max(9, int(radius * 1.35)), weight=QFont.Weight.Bold))
-    p.drawText(QRectF(cx - radius, cy - radius, radius * 2, radius * 2), Qt.AlignmentFlag.AlignCenter, letter)
+    px = max(9, int(radius * 1.35)) if len(letter) == 1 else max(7, int(radius * 1.0))
+    p.setFont(make_font(pixel_size=px, weight=QFont.Weight.Bold))
+    p.drawText(QRectF(cx - radius * 1.5, cy - radius, radius * 3, radius * 2), Qt.AlignmentFlag.AlignCenter, letter)
     p.restore()
 
 

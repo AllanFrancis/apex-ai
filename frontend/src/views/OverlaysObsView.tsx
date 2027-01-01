@@ -165,7 +165,7 @@ export const OverlaysObsView: React.FC<{
         )}
         {locked && (
           <div className="text-[11px] text-app-muted panel-inset px-3 py-1.5">
-            Os overlays flutuantes aparecem automaticamente em pista (ou no modo Mock). Clique em{' '}
+            Os overlays flutuantes aparecem automaticamente em pista (ou no modo demonstração). Clique em{' '}
             <strong className="text-app-secondary">Travados</strong> para destravar e exibir todos na tela para arrastar e posicionar.
           </div>
         )}

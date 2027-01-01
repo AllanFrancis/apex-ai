@@ -3,15 +3,19 @@ import { FileBarChart2, RefreshCw } from 'lucide-react';
 import type { SessionDetail, SessionListItem, ThemeMode } from '../types/telemetry';
 import { readDebrief, readSessionDetail } from '../config/uiGuards';
 import { recordLabel } from '../config/radioFeed';
+import {
+  ENVIRONMENT_FILTERS,
+  environmentLabel,
+  fmtDelta,
+  fmtLapCount,
+  fmtLapTime,
+  fmtResponseTime,
+  fmtSeconds,
+  fmtSpeed,
+} from '../config/format';
 
 const LIST_ERROR = 'Não foi possível carregar as sessões salvas.';
-
-function fmtLap(sec: number | null | undefined): string {
-  if (!sec || sec <= 0) return '-:--.---';
-  const mins = Math.floor(sec / 60);
-  const rem = sec - mins * 60;
-  return `${mins}:${rem.toFixed(3).padStart(6, '0')}`;
-}
+const fmtLap = fmtLapTime;
 
 export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
@@ -135,11 +139,7 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
         </div>
 
         <div className="flex gap-1.5">
-          {([
-            ['all', 'Todas'],
-            ['online_official', 'Oficial'],
-            ['offline', 'Offline'],
-          ] as const).map(([val, lbl]) => (
+          {ENVIRONMENT_FILTERS.map(([val, lbl]) => (
             <button
               key={val}
               onClick={() => setEnvFilter(val)}
@@ -188,14 +188,14 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
                     className="px-1.5 py-[1px] rounded border text-[9px] font-semibold shrink-0"
                     style={envStyle(s.environment)}
                   >
-                    {s.environment.replace('_', ' ')}
+                    {environmentLabel(s.environment)}
                   </span>
                 </div>
                 <div className="text-[10.5px] text-app-muted truncate">{s.car}</div>
                 <div className="mt-1.5 flex items-center justify-between text-[10.5px] text-app-secondary tabular">
-                  <span>PB {fmtLap(s.best_lap_sec)}</span>
-                  <span>
-                    {s.laps_completed}v · {s.incidents}x
+                  <span>Melhor volta {fmtLap(s.best_lap_sec)}</span>
+                  <span title="Voltas completadas e incidentes">
+                    {fmtLapCount(s.laps_completed)} · {s.incidents}x
                   </span>
                 </div>
               </button>
@@ -219,7 +219,7 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
           <div className="h-full flex items-center justify-center text-[13px] text-app-muted">
             {selectedId
               ? 'Carregando sessão...'
-              : 'Selecione uma sessão ao lado para ver KPIs, voltas, curvas e rádio gravado.'}
+              : 'Selecione uma sessão ao lado para ver o resumo, as voltas, as curvas e o rádio gravado.'}
           </div>
         ) : (
           <>
@@ -239,7 +239,7 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
                         : { color: 'var(--text-muted)' }
                     }
                   >
-                    Resumo & Curvas
+                    Resumo e curvas
                   </button>
                   <button
                     onClick={() => setSubTab('radio')}
@@ -269,31 +269,35 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
               <div key="summary" className="space-y-3.5 animate-view-enter">
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
                   <div className="panel-inset p-3">
-                    <div className="panel-label">Melhor Volta</div>
+                    <div className="panel-label">Melhor volta</div>
                     <div className="text-[18px] font-bold tabular mt-1" style={{ color: 'var(--accent-sky)' }}>
                       {fmtLap(detail.kpis.best_lap_sec)}
                     </div>
                   </div>
                   <div className="panel-inset p-3">
-                    <div className="panel-label">Ritmo Limpo</div>
+                    <div className="panel-label" title="Média das voltas sem incidente">Ritmo limpo</div>
                     <div className="text-[18px] font-bold tabular text-app-primary mt-1">
                       {fmtLap(detail.kpis.avg_clean_lap_sec)}
                     </div>
                   </div>
                   <div className="panel-inset p-3">
-                    <div className="panel-label">
-                      Consistência <span className="normal-case">σ</span>
+                    <div className="panel-label" title="Quanto as suas voltas limpas variam entre si (desvio padrão); menor é melhor">
+                      Regularidade
                     </div>
                     <div className="text-[18px] font-bold tabular mt-1" style={{ color: 'var(--accent-good)' }}>
-                      {detail.kpis.consistency_sigma_sec !== null
-                        ? `${detail.kpis.consistency_sigma_sec.toFixed(3)}s`
-                        : '--'}
+                      {detail.kpis.consistency_sigma_sec !== null ? (
+                        `±${fmtSeconds(detail.kpis.consistency_sigma_sec)}`
+                      ) : (
+                        <span title="precisa de pelo menos duas voltas limpas">--</span>
+                      )}
                     </div>
                   </div>
                   <div className="panel-inset p-3">
-                    <div className="panel-label">Ganho Est. / Inc.</div>
+                    <div className="panel-label" title="Tempo que dá para ganhar somando a melhor passagem de cada curva, e os incidentes da sessão">
+                      Ganho possível · Incidentes
+                    </div>
                     <div className="text-[18px] font-bold tabular mt-1" style={{ color: 'var(--accent-warn)' }}>
-                      {detail.kpis.potential_gain_total_sec.toFixed(2)}s · {detail.kpis.incidents}x
+                      {fmtSeconds(detail.kpis.potential_gain_total_sec)} · {detail.kpis.incidents}x
                     </div>
                   </div>
                 </div>
@@ -363,7 +367,7 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
                 )}
 
                 <div className="panel-inset p-3.5 overflow-auto">
-                  <div className="panel-label mb-2">Resumo por Curva (Apex & Saída)</div>
+                  <div className="panel-label mb-2">Resumo por curva (ápice e saída)</div>
                   {detail.corner_summary.length === 0 ? (
                     <div className="text-[11.5px] text-app-muted">Sem zonas de curva salvas nesta sessão.</div>
                   ) : (
@@ -373,27 +377,25 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
                           <th className="py-1.5 text-left">Curva</th>
                           <th className="py-1.5 text-right">Melhor</th>
                           <th className="py-1.5 text-right">Mediana</th>
-                          <th className="py-1.5 text-right">Apex km/h</th>
+                          <th className="py-1.5 text-right" title="Velocidade no ponto mais lento da curva">Ápice km/h</th>
                           <th className="py-1.5 text-right">Saída km/h</th>
-                          <th className="py-1.5 text-right">Ganho Pot.</th>
+                          <th className="py-1.5 text-right" title="Diferença entre a sua passagem típica e a melhor">Ganho possível</th>
                         </tr>
                       </thead>
                       <tbody>
                         {detail.corner_summary.map((c, idx) => (
                           <tr key={idx} style={{ borderBottom: '1px solid var(--border-app)' }}>
-                            <td className="py-1.5 font-semibold text-app-primary">C{c.corner_id ?? idx + 1}</td>
-                            <td className="py-1.5 text-right text-app-secondary">{c.best_time_sec?.toFixed(2) ?? '--'}s</td>
-                            <td className="py-1.5 text-right text-app-muted">{c.median_time_sec?.toFixed(2) ?? '--'}s</td>
+                            <td className="py-1.5 font-semibold text-app-primary">Curva {c.corner_id ?? idx + 1}</td>
+                            <td className="py-1.5 text-right text-app-secondary">{fmtSeconds(c.best_time_sec)}</td>
+                            <td className="py-1.5 text-right text-app-muted">{fmtSeconds(c.median_time_sec)}</td>
                             <td className="py-1.5 text-right" style={{ color: 'var(--accent-sky)' }}>
-                              {c.best_apex?.apex_kph?.toFixed(0) ?? '--'}
+                              {fmtSpeed(c.best_apex?.apex_kph)}
                             </td>
                             <td className="py-1.5 text-right" style={{ color: 'var(--accent-good)' }}>
-                              {c.best_exit?.exit_kph?.toFixed(0) ?? '--'}
+                              {fmtSpeed(c.best_exit?.exit_kph)}
                             </td>
                             <td className="py-1.5 text-right font-semibold" style={{ color: 'var(--accent-warn)' }}>
-                              {c.potential_gain_sec !== undefined && c.potential_gain_sec !== null
-                                ? `+${c.potential_gain_sec.toFixed(2)}s`
-                                : '--'}
+                              {fmtDelta(c.potential_gain_sec)}
                             </td>
                           </tr>
                         ))}
@@ -418,13 +420,13 @@ export const TelemetryView: React.FC<{ theme: ThemeMode }> = ({ theme }) => {
                       <div className="text-app-primary">
                         {row.kind === 'qa_audit' ? (
                           <>
-                            <span className="font-semibold">P:</span> {String(row.question || '')}
+                            <span className="font-semibold">Pergunta:</span> {String(row.question || '')}
                             <br />
-                            <span className="font-semibold" style={{ color: 'var(--accent-sky)' }}>R:</span>{' '}
+                            <span className="font-semibold" style={{ color: 'var(--accent-sky)' }}>Resposta:</span>{' '}
                             {String(row.reply || '')}
                             {row.total_e2e_ms ? (
-                              <span className="ml-2 text-[10px] text-app-muted">
-                                ({row.total_e2e_ms} ms)
+                              <span className="ml-2 text-[10px] text-app-muted" title="Tempo entre a pergunta e a resposta">
+                                (respondeu em {fmtResponseTime(Number(row.total_e2e_ms))})
                               </span>
                             ) : null}
                           </>

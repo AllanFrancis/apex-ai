@@ -171,6 +171,9 @@ class TireCornerState:
     cold_pressure_bar: float | None = None
     last_pit_temp_c: float | None = None
     last_pit_wear_pct: float | None = None
+    # Desgaste que as telas mostram (telemetria/desgaste-num-campo-so); no processo dos overlays chega pela ponte
+    wear_pct: float | None = None
+    wear_estimated: bool = False
 
 
 @dataclass(slots=True)
@@ -747,6 +750,22 @@ def display_fuel_margin_laps(state: RaceState) -> float | None:
     if laps_rem is None or session_laps is None or session_laps >= 500:
         return None
     return round(laps_rem - session_laps, 2)
+
+
+def display_tire_wear(
+    pit_wear_pct: float | None, estimated_pct: float | None, stint_laps: int
+) -> tuple[int | None, bool]:
+    """Desgaste de uma roda como as telas mostram: (porcentagem restante, se e estimativa).
+
+    Vale a ultima leitura do box; a estimativa do stint entra quando nao ha leitura, ou quando a leitura
+    ainda e a de pneu novo (99,5% ou mais) com 1 volta ou mais de stint e estimativa abaixo de 99.
+    """
+    has_estimate = estimated_pct is not None and math.isfinite(float(estimated_pct))
+    if pit_wear_pct is None:
+        return (int(round(float(estimated_pct))), True) if has_estimate else (None, False)
+    if has_estimate and stint_laps >= 1 and pit_wear_pct >= 99.5 and float(estimated_pct) < 99.0:
+        return int(round(float(estimated_pct))), True
+    return int(round(float(pit_wear_pct))), False
 
 
 def fuel_lasts_to_finish(state: RaceState) -> bool:

@@ -18,6 +18,20 @@ import type { ApexState, FastTelemetry, ThemeMode, TireCorner } from '../types/t
 import { CarSilhouette } from '../components/CarSilhouette';
 import { TrackMapCanvas } from '../components/TrackMapCanvas';
 import { TireCell } from './PitWallView';
+import { NoData, NoDataHint } from '../components/NoData';
+import {
+  TRACK_AIR_LABEL,
+  fmtLapCount,
+  fmtLaps,
+  fmtLapsSigned,
+  fmtLiters,
+  fmtPercent,
+  fmtTrackAir,
+  fmtWind,
+  fuelMissingHint,
+  fuelMissingReason,
+  tiresSummaryLabel,
+} from '../config/format';
 import {
   VOICE_PHASE_LABELS,
   VOICE_PHASE_TONES,
@@ -317,6 +331,13 @@ export const FocusModeView: React.FC<{
   const fuelPct = fuel
     ? Math.max(0, Math.min(100, (fuel.level_l / Math.max(1, fuel.max_capacity_l || 100)) * 100))
     : 0;
+  // interface/sem-dado-com-motivo
+  const fuelCtx = {
+    connected: isConnected,
+    avg: fuel?.avg_per_lap_l,
+    range: fuel?.laps_remaining,
+    margin: fuel?.margin_laps,
+  };
 
   return (
     <div className="mobile-app-shell flex flex-col bg-app-canvas text-app-primary">
@@ -469,14 +490,16 @@ export const FocusModeView: React.FC<{
                       <div className="grid grid-cols-3 gap-2 tabular">
                         <div>
                           <div className="text-[0.65rem] text-app-muted">Tanque</div>
-                          <div className="text-2xl font-bold">{fuel ? `${fuel.level_l.toFixed(1)}L` : '--'}</div>
+                          <div className="text-2xl font-bold">{fmtLiters(fuel?.level_l)}</div>
                         </div>
                         <div>
                           <div className="text-[0.65rem] text-app-muted">Autonomia</div>
                           <div className="text-2xl font-bold" style={{ color: 'var(--accent-sky)' }}>
-                            {fuel?.laps_remaining !== null && fuel?.laps_remaining !== undefined
-                              ? `${fuel.laps_remaining.toFixed(1)}v`
-                              : '--'}
+                            {fuelMissingReason('range', fuelCtx) ? (
+                              <NoData reason={fuelMissingReason('range', fuelCtx)} />
+                            ) : (
+                              <span title="voltas">{fmtLaps(fuel?.laps_remaining)}</span>
+                            )}
                           </div>
                         </div>
                         <div>
@@ -492,12 +515,15 @@ export const FocusModeView: React.FC<{
                                   : 'var(--text-muted)',
                             }}
                           >
-                            {fuel?.margin_laps !== null && fuel?.margin_laps !== undefined
-                              ? `${fuel.margin_laps >= 0 ? '+' : ''}${fuel.margin_laps.toFixed(1)}v`
-                              : '--'}
+                            {fuelMissingReason('margin', fuelCtx) ? (
+                              <NoData reason={fuelMissingReason('margin', fuelCtx)} />
+                            ) : (
+                              <span title="voltas">{fmtLapsSigned(fuel?.margin_laps)}</span>
+                            )}
                           </div>
                         </div>
                       </div>
+                      <NoDataHint text={fuelMissingHint(fuelCtx, ['range', 'margin'])} />
                       <div className="h-2.5 rounded-full overflow-hidden" style={{ background: 'var(--bg-hover)' }}>
                         <div
                           className="h-full rounded-full transition-all duration-300"
@@ -511,15 +537,17 @@ export const FocusModeView: React.FC<{
                   return (
                     <div key={cid} className="animate-focus-card panel-card p-3 2xl:p-4 space-y-1.5 2xl:space-y-2">
                       <div className="flex items-center justify-between">
-                        <span className="panel-label">Pneus · Stint {tires?.stint_laps ?? 0}v</span>
+                        <span className="panel-label" title="Stint: voltas desde a última parada no box">
+                          Pneus · Stint {fmtLapCount(tires?.stint_laps ?? 0)}
+                        </span>
                         <span className="text-xs font-semibold text-app-muted">
                           {tires?.compound === 'W' ? 'CHUVA' : 'SECO'}
                         </span>
                       </div>
                       <div className="grid grid-cols-[minmax(0,1fr)_58px_minmax(0,1fr)] 2xl:grid-cols-[minmax(0,1fr)_72px_minmax(0,1fr)] gap-1.5 2xl:gap-2 items-center">
                         <div className="flex flex-col gap-1.5 2xl:gap-2">
-                          <TireCell compact label="FL" corner={tires?.fl ?? emptyCorner} compound={tires?.compound ?? 'D'} />
-                          <TireCell compact label="RL" corner={tires?.rl ?? emptyCorner} compound={tires?.compound ?? 'D'} />
+                          <TireCell compact cornerKey="fl" corner={tires?.fl ?? emptyCorner} compound={tires?.compound ?? 'D'} />
+                          <TireCell compact cornerKey="rl" corner={tires?.rl ?? emptyCorner} compound={tires?.compound ?? 'D'} />
                         </div>
                         <CarSilhouette
                           category={sess?.car_category ?? 'gt'}
@@ -529,8 +557,8 @@ export const FocusModeView: React.FC<{
                           theme={theme}
                         />
                         <div className="flex flex-col gap-1.5 2xl:gap-2">
-                          <TireCell compact label="FR" corner={tires?.fr ?? emptyCorner} compound={tires?.compound ?? 'D'} />
-                          <TireCell compact label="RR" corner={tires?.rr ?? emptyCorner} compound={tires?.compound ?? 'D'} />
+                          <TireCell compact cornerKey="fr" corner={tires?.fr ?? emptyCorner} compound={tires?.compound ?? 'D'} />
+                          <TireCell compact cornerKey="rr" corner={tires?.rr ?? emptyCorner} compound={tires?.compound ?? 'D'} />
                         </div>
                       </div>
                     </div>
@@ -540,13 +568,15 @@ export const FocusModeView: React.FC<{
                   return (
                     <div key={cid} className="animate-focus-card panel-card p-4 flex flex-col gap-2 min-h-[210px]">
                       <div className="flex items-center justify-between">
-                        <span className="panel-label">Mapa & Pit Ghost</span>
+                        <span className="panel-label" title="Mostra onde você voltaria à pista se parasse no box agora">
+                          Mapa e saída do box
+                        </span>
                         {proj?.projected_position && (
                           <span
                             className="text-xs font-bold tabular"
                             style={{ color: proj.traffic_status === 'TRÁFEGO' ? 'var(--accent-warn)' : 'var(--accent-good)' }}
                           >
-                            Pit → P{proj.projected_position}
+                            Box → P{proj.projected_position}
                           </span>
                         )}
                       </div>
@@ -567,28 +597,28 @@ export const FocusModeView: React.FC<{
                   return (
                     <div key={cid} className="animate-focus-card panel-card p-4 space-y-2">
                       <div className="panel-label flex items-center gap-1.5">
-                        <CloudRain className="w-3.5 h-3.5" style={{ color: 'var(--accent-sky)' }} /> Clima & Vento
+                        <CloudRain className="w-3.5 h-3.5" style={{ color: 'var(--accent-sky)' }} /> Clima e vento
                       </div>
                       <div className="grid grid-cols-2 gap-2 tabular">
                         <div className="panel-inset p-2.5">
-                          <div className="text-[0.65rem] text-app-muted">Pista / Ar</div>
+                          <div className="text-[0.65rem] text-app-muted" title="Temperatura da pista e do ar">
+                            {TRACK_AIR_LABEL}
+                          </div>
                           <div className="text-lg font-bold">
-                            {weather ? `${weather.track_temp_c.toFixed(0)}° / ${weather.air_temp_c.toFixed(0)}°C` : '--'}
+                            {fmtTrackAir(weather?.track_temp_c, weather?.air_temp_c)}
                           </div>
                         </div>
                         <div className="panel-inset p-2.5">
                           <div className="text-[0.65rem] text-app-muted">Chuva</div>
                           <div className="text-lg font-bold" style={{ color: 'var(--accent-sky)' }}>
-                            {weather ? `${weather.precipitation_pct.toFixed(0)}%` : '--'}
+                            {fmtPercent(weather?.precipitation_pct)}
                           </div>
                         </div>
                         <div className="panel-inset p-2.5 col-span-2 flex items-center justify-between">
                           <div>
                             <div className="text-[0.65rem] text-app-muted">Vento</div>
                             <div className="text-lg font-bold">
-                              {weather?.wind_vel_kph !== null && weather?.wind_vel_kph !== undefined
-                                ? `${weather.wind_vel_kph.toFixed(1)} km/h`
-                                : '--'}
+                              {fmtWind(weather?.wind_vel_kph)}
                             </div>
                           </div>
                           <Wind className="w-5 h-5 text-app-muted" />
@@ -605,15 +635,15 @@ export const FocusModeView: React.FC<{
                     {sched?.has_any_service ? (
                       <ul className="space-y-1.5 text-sm font-semibold">
                         {sched.fuel_enabled && (
-                          <li className="panel-inset px-3 py-1.5">Combustível: {sched.fuel_liters.toFixed(0)} L</li>
+                          <li className="panel-inset px-3 py-1.5">Combustível: {fmtLiters(sched.fuel_liters)}</li>
                         )}
                         {sched.tires.length > 0 && (
-                          <li className="panel-inset px-3 py-1.5">Pneus: {sched.tires_summary}</li>
+                          <li className="panel-inset px-3 py-1.5">Pneus: {tiresSummaryLabel(sched.tires_summary)}</li>
                         )}
                         {sched.windshield_tearoff && (
-                          <li className="panel-inset px-3 py-1.5">Para-brisa (tear-off)</li>
+                          <li className="panel-inset px-3 py-1.5">Limpeza do para-brisa</li>
                         )}
-                        {sched.fast_repair && <li className="panel-inset px-3 py-1.5">Fast Repair</li>}
+                        {sched.fast_repair && <li className="panel-inset px-3 py-1.5">Reparo rápido</li>}
                       </ul>
                     ) : (
                       <div className="text-sm text-app-muted py-4 text-center">

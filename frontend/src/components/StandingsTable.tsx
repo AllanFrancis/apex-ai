@@ -2,13 +2,14 @@ import React from 'react';
 import type { RivalRow, ThemeMode } from '../types/telemetry';
 import { FlagBadge } from './FlagBadge';
 import { LicensePill } from './LicensePill';
+import { compoundLabel, fmtLapCount, standingsGapCell } from '../config/format';
 
 const TIRE_BADGE_DARK: Record<string, string> = {
   S: 'border-rose-500 text-rose-400',
   M: 'border-amber-400 text-amber-300',
   H: 'border-slate-200 text-slate-100',
   W: 'border-sky-400 text-sky-300',
-  D: 'border-rose-500 text-rose-400',
+  D: 'border-emerald-500 text-emerald-400',
 };
 
 const TIRE_BADGE_LIGHT: Record<string, string> = {
@@ -16,7 +17,7 @@ const TIRE_BADGE_LIGHT: Record<string, string> = {
   M: 'border-amber-500 text-amber-700',
   H: 'border-slate-500 text-slate-700',
   W: 'border-sky-600 text-sky-700',
-  D: 'border-rose-600 text-rose-700',
+  D: 'border-emerald-600 text-emerald-700',
 };
 
 export const StandingsTable: React.FC<{
@@ -44,26 +45,21 @@ export const StandingsTable: React.FC<{
           style={{ background: 'var(--bg-surface)' }}
         >
           <tr>
-            <th className="py-1.5 pl-1.5 text-left w-6">P</th>
-            <th className="py-1.5 text-left w-8">#</th>
+            <th className="py-1.5 pl-1.5 text-left w-6" title="Posição">P</th>
+            <th className="py-1.5 text-left w-8" title="Número do carro">#</th>
             <th className="py-1.5 text-left">Piloto</th>
-            {!compact && <th className="py-1.5 text-center w-36">Lic · iR</th>}
-            <th className="py-1.5 text-right w-12">Gap</th>
+            {!compact && <th className="py-1.5 text-center w-36" title="Licença e iRating">Licença · iRating</th>}
+            <th className="py-1.5 text-right w-12" title={mode === 'relative' ? 'Diferença para você, em segundos' : 'Diferença para o líder, em segundos'}>Gap</th>
             {!compact && <th className="py-1.5 text-right w-20">Última</th>}
-            <th className="py-1.5 pr-1.5 text-right w-12">Stint</th>
+            <th className="py-1.5 pr-1.5 text-right w-12" title="Pneu e voltas desde a última parada">Stint</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((r) => {
-            const gapVal = mode === 'relative' ? r.gap_player : r.gap_leader;
-            const gapStr =
-              gapVal === null || gapVal === undefined
-                ? r.pos === 1 && mode === 'standings'
-                  ? `L${r.lap}`
-                  : '--'
-                : mode === 'relative'
-                ? `${gapVal > 0 ? '+' : ''}${gapVal.toFixed(1)}`
-                : gapVal.toFixed(1);
+            // interface/vocabulario-de-piloto: o líder mostra a volta ("V12"); "L" é só litro
+            const gapCell = standingsGapCell(r, mode);
+            const gapStr = gapCell.text;
+            const gapTitle = gapCell.title ?? undefined;
 
             const nameColor = r.is_player
               ? isLight
@@ -81,6 +77,7 @@ export const StandingsTable: React.FC<{
 
             const tireKey = (r.tire || 'D').toUpperCase();
             const tireCls = tirePalette[tireKey] ?? tirePalette.D;
+            const tire = compoundLabel(tireKey);
 
             return (
               <tr
@@ -137,7 +134,7 @@ export const StandingsTable: React.FC<{
                           isLight ? 'bg-rose-100 text-rose-700' : 'bg-rose-500/20 text-rose-300'
                         }`}
                       >
-                        TOW
+                        GUINCHO
                       </span>
                     )}
                     {r.in_pit && !r.towing && (
@@ -146,13 +143,13 @@ export const StandingsTable: React.FC<{
                           isLight ? 'bg-sky-100 text-sky-700' : 'bg-sky-500/20 text-sky-300'
                         }`}
                       >
-                        PIT
+                        BOX
                       </span>
                     )}
                     {r.meatball && (
                       <span
                         className="w-2.5 h-2.5 rounded-full bg-orange-500 ring-1 ring-white/70 shrink-0"
-                        title="Meatball"
+                        title="Bandeira de reparo obrigatório (meatball)"
                       />
                     )}
                   </div>
@@ -168,16 +165,21 @@ export const StandingsTable: React.FC<{
                     />
                   </td>
                 )}
-                <td className="py-2 text-right text-app-secondary font-semibold">{gapStr}</td>
+                <td className="py-2 text-right text-app-secondary font-semibold" title={gapTitle}>
+                  {gapStr}
+                </td>
                 {!compact && <td className="py-2 text-right text-app-secondary">{r.last}</td>}
                 <td className="py-2 pr-2 text-right">
                   <span className="inline-flex items-center justify-end gap-1">
                     <span
-                      className={`inline-flex items-center justify-center w-4 h-4 rounded-full border text-[0.55rem] font-bold ${tireCls}`}
+                      className={`inline-flex items-center justify-center min-w-4 h-4 px-0.5 rounded-full border text-[0.55rem] font-bold ${tireCls}`}
+                      title={`Pneu: ${tire.full}`}
                     >
-                      {tireKey === 'D' ? 'S' : tireKey}
+                      {tire.short}
                     </span>
-                    <span className="text-app-muted text-[0.72rem]">L{r.stint}</span>
+                    <span className="text-app-muted text-[0.72rem]" title="Voltas no stint">
+                      {fmtLapCount(r.stint)}
+                    </span>
                   </span>
                 </td>
               </tr>

@@ -243,6 +243,9 @@ def apply_bridge_messages_to_state(state: RaceState, msg: dict[str, Any]) -> Non
                 target_c.last_pit_wear_pct = (
                     float(raw_c["last_pit_wear_pct"]) if raw_c.get("last_pit_wear_pct") is not None else None
                 )
+                # telemetria/desgaste-num-campo-so: o mesmo desgaste que as telas mostram
+                target_c.wear_pct = float(raw_c["wear_pct"]) if raw_c.get("wear_pct") is not None else None
+                target_c.wear_estimated = bool(raw_c.get("wear_estimated"))
 
     diag = msg.get("diagnostics") or {}
     state.diagnostics.pit_repair_left_sec = float(diag.get("pit_repair_left_sec") or 0.0)

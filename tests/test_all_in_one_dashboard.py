@@ -53,7 +53,8 @@ def test_all_in_one_payload_fields_and_pit_timer(tmp_path: Path) -> None:
         assert "fuel_needed_total_l" in st["fuel"]
         assert "fuel_to_add_l" in st["fuel"]
         assert "can_finish_without_pit" in st["fuel"]
-        assert "fuel_margin_laps" in st["fuel"]
+        # telemetria/margem-num-campo-so: a margem das telas vai so em margin_laps
+        assert "margin_laps" in st["fuel"] and "fuel_margin_laps" not in st["fuel"]
         assert "fuel_time_sec" in st["fuel"]
         assert "current_lap_sec" in st["timing"]
         assert "predicted_lap_sec" in st["timing"]

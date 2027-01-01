@@ -529,7 +529,7 @@ export const HelpView: React.FC<{
                   'Opcional: cadastre uma chave gratuita da Groq (libera IA ultrarrápida + Groq Whisper Turbo) e/ou Google Gemini como backup.',
                   'Deixe o iRacing em Borderless Windowed para usar os 11 overlays transparentes no Monitor 1.',
                   'Quer tela superior ou celular? Abra o Painel All-in-One (botão no topo) ou ative o Companion Mobile com PIN.',
-                  'Entre numa sessão (ou teste no modo Mock) e diga “Apex, quanto combustível até o fim?”',
+                  'Entre numa sessão (ou teste no modo demonstração) e diga “Apex, quanto combustível até o fim?”',
                 ].map((step, i) => (
                   <div key={i} className="flex items-start gap-2.5 text-[12px] text-app-secondary">
                     <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--accent-good)' }} />

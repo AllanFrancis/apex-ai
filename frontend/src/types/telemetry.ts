@@ -113,6 +113,10 @@ export interface TireCorner {
   cold_pressure_bar: number | null;
   last_pit_temp_c: number | null;
   last_pit_wear_pct: number | null;
+  /** telemetria/desgaste-num-campo-so: o desgaste que a tela mostra, já escolhido no Python. */
+  wear_pct?: number | null;
+  /** `true` quando `wear_pct` é a estimativa do stint, e não a leitura do box. */
+  wear_estimated?: boolean;
 }
 
 export interface FeedItem {
@@ -285,12 +289,12 @@ export interface ApexState {
     avg_per_lap_l: number | null;
     last_lap_used_l?: number | null;
     laps_remaining: number | null;
+    /** telemetria/margem-num-campo-so: a única margem que as telas leem. */
     margin_laps: number | null;
     race_laps_remaining_est?: number | null;
     fuel_needed_total_l?: number | null;
     fuel_to_add_l?: number | null;
     can_finish_without_pit?: boolean | null;
-    fuel_margin_laps?: number | null;
     fuel_time_sec?: number | null;
     pit_sv_fuel_l: number;
     history: Array<{ lap: number; fuel_l: number }>;

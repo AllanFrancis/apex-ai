@@ -234,7 +234,7 @@ def test_web_bridge_rest_assets_and_websocket(tmp_path: Path, monkeypatch) -> No
                 async with session.post(f"{url}api/pit", json={"action": "chat", "macro": 5}) as r:
                     assert r.status == 200
                     d_ch = await r.json()
-                    assert "#5" in d_ch["message"]
+                    assert "nº 5" in d_ch["message"]
 
                 ws_url = url.replace("http://", "ws://") + "ws"
                 async with session.ws_connect(ws_url) as ws:

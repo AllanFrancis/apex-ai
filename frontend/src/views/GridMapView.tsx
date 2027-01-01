@@ -31,7 +31,7 @@ export const GridMapView: React.FC<{
             </h2>
             <p className="text-[11.5px] text-app-muted tabular">
               {sess?.connected
-                ? `${sess.track_name} · ${sess.total_cars} carros · SOF ${sess.sof_k} · Incidentes ${sess.incidents}${
+                ? `${sess.track_name} · ${sess.total_cars} carros · Força do grid ${sess.sof_k} · Incidentes ${sess.incidents}${
                     sess.incident_limit ? `/${sess.incident_limit}` : ''
                   }x`
                 : 'Aguardando sessão ativa'}

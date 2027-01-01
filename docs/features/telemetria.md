@@ -33,6 +33,8 @@
 - **erro-repetido-avisa-pouco** — O mesmo erro da mesma etapa do ciclo de telemetria só é registrado e avisado de novo depois de 5 minutos (suposto). (SPEC-20261231-1436)
 - **parada-so-depois-da-pista** — Estar na vaga do box só conta como parada depois de o carro ter estado fora do pit road naquela sessão; entrar no carro na garagem não conta (suposto). (SPEC-20261231-1514)
 - **relatorio-gravado-inteiro** — O relatório da sessão é escrito num arquivo temporário e trocado de uma vez, como o `profile.json`; fechar o app no meio da gravação não deixa o arquivo pela metade. (SPEC-20261231-1514)
+- **desgaste-num-campo-so** — O desgaste de cada roda que as telas mostram sai de uma conta só, `display_tire_wear` em `src/telemetry/state.py`: a última leitura do box, ou a estimativa do stint quando não há leitura ou quando a leitura ainda é a de pneu novo (99,5% ou mais) com 1 volta ou mais de stint e estimativa abaixo de 99. A ponte manda em cada roda `wear_pct` e `wear_estimated`; Pit Wall, Modo Foco, painel do celular e All-in-One leem só esses dois campos e marcam a estimativa com "~" e "est." ou com `title` (SPEC-20261231-2144)
+- **margem-num-campo-so** — A margem de combustível das telas vem só de `fuel.margin_laps` do `state`, que é `display_fuel_margin_laps`; o `state` da ponte não leva `fuel.fuel_margin_laps`, e Pit Wall, Modo Foco, painel do celular e All-in-One leem o mesmo campo (SPEC-20261231-2144)
 
 ## Decisões arquiteturais ativas
 
@@ -48,6 +50,8 @@
 - **ciclo-em-etapas** — `_telemetry_tick` roda mapa, sessão, Auto-Fuel, coach e alertas como etapas isoladas; etapa nova entra por `_run_stage`, e o que vale por sessão, em `_reset_session_memory`. (SPEC-20261231-1436)
 - **folga-do-lider** — a volta a mais só entra com o piloto mais de 1% da pista à frente do líder (`LEADER_AHEAD_MIN_PCT`), para o próprio líder não ganhar uma volta por ruído de leitura; quem anda colado à frente do líder perde a conta por esse 1%. (SPEC-20261231-1514)
 - **terminou-quem-foi-visto** — carro fora do mundo só conta como quem terminou se foi visto no mundo ou com a bandeirada depois de `SessionState` 5; abrir o app com a corrida já encerrada deixa quem já saiu atrás dos que ainda estão na pista. (SPEC-20261231-1514)
+- **desgaste-decidido-no-python** — a escolha entre leitura do box e estimativa saiu do React e foi para `display_tire_wear`; a ponte manda `wear_pct` e `wear_estimated` por roda e não manda estimativa sem simulador, para a tela mostrar "--" em vez de "~100% est."; `TireCornerState` ganhou os dois campos, que só são preenchidos no processo dos overlays, por `apply_bridge_messages_to_state` (SPEC-20261231-2144)
+- **margem-so-em-margin-laps** — `fuel.fuel_margin_laps` saiu do `state` da ponte; o contexto da IA e o OBS têm serializadores próprios e continuam com o nome deles (SPEC-20261231-2144)
 
 ## Gotchas
 
@@ -64,6 +68,7 @@
 - **marca-layout** — A chave `layout` em `profile.json` e no arquivo do mapa, mesmo vazia, diz que ele foi gravado sabendo o traçado; sem ela o app o trata como antigo e o entrega a outro traçado. (SPEC-20261231-1405)
 - **tracado-nao-visto-na-sdk** — Os arquivos salvos mostram que `TrackDisplayName` não traz o traçado, mas o texto real de `TrackConfigName` ainda não foi conferido com o simulador aberto. (SPEC-20261231-1405)
 - **identidade-da-sessao-num-lugar-so** — `ensure_session_files` e `record_frame` passam por `_sync_session_identity`; gravar carro, pista ou tipo de sessão fora dela esconde a troca e mistura voltas de duas sessões. (SPEC-20261231-1514)
+- **estimativa-nunca-e-nula** — `estimate_stint_status` sempre devolve um inteiro (100 sem voltas), então "sem estimativa" precisa ser decidido por quem chama, olhando `connected` (SPEC-20261231-2144)
 
 ## Alternativas consideradas e rejeitadas
 

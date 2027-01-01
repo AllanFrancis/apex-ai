@@ -41,6 +41,7 @@ from src.telemetry.state import (
     compute_fuel_strategy,
     decode_pit_service_plan,
     display_fuel_margin_laps,
+    display_tire_wear,
     format_lap_time,
     fuel_lasts_to_finish,
 )
@@ -234,6 +235,10 @@ _BAD_JSON = "JSON inválido"
 _BAD_BODY = "Payload deve ser objeto JSON"
 
 
+# Recusa de /api/pit sem simulador; a tela desabilita os botoes com o mesmo motivo
+PIT_NO_SIM_ERROR = "Sem simulador conectado: entre numa sessão do iRacing."
+
+
 def _bad_request(error: str) -> web.Response:
     return web.json_response({"ok": False, "error": error}, status=400)
 
@@ -286,7 +291,7 @@ def _heard_age(voice: Any) -> float | None:
 
 def _build_banner(state: RaceState) -> dict[str, str]:
     if not state.connected:
-        return {"level": "idle", "text": "AGUARDANDO SESSÃO DO IRACING", "sub": "Entre na pista ou abra no modo Mock"}
+        return {"level": "idle", "text": "AGUARDANDO SESSÃO DO IRACING", "sub": "Entre na pista ou abra o app no modo demonstração"}
     if "repair" in state.active_flags:
         return {"level": "critical", "text": "BANDEIRA DE REPARO OBRIGATÓRIO", "sub": "Entre nos boxes imediatamente"}
     if "black" in state.active_flags:
@@ -529,10 +534,17 @@ class WebUIBridge:
             self._obs_specs_cache = (obs_port, obs_specs)
 
         def _tire(corner: Any) -> dict[str, Any]:
+            # telemetria/desgaste-num-campo-so: as telas leem so wear_pct e wear_estimated
+            # sem simulador nao ha stint para estimar: a roda fica sem dado em vez de "~100% est."
+            wear_pct, wear_estimated = display_tire_wear(
+                corner.last_pit_wear_pct, stint.estimated_wear_pct if s.connected else None, stint.stint_laps
+            )
             return {
                 "cold_pressure_bar": round(corner.cold_pressure_bar, 2) if corner.cold_pressure_bar is not None else None,
                 "last_pit_temp_c": round(corner.last_pit_temp_c, 0) if corner.last_pit_temp_c is not None else None,
                 "last_pit_wear_pct": round(corner.last_pit_wear_pct, 0) if corner.last_pit_wear_pct is not None else None,
+                "wear_pct": wear_pct,
+                "wear_estimated": wear_estimated,
             }
 
         player_row = next((r for r in s.standings if r.is_player), None)
@@ -693,7 +705,6 @@ class WebUIBridge:
                 "fuel_needed_total_l": fuel_strat.get("fuel_needed_total_l"),
                 "fuel_to_add_l": fuel_strat.get("fuel_to_add_l"),
                 "can_finish_without_pit": fuel_strat.get("can_finish_without_pit"),
-                "fuel_margin_laps": fuel_strat.get("fuel_margin_laps"),
                 "fuel_time_sec": fuel_time_sec,
                 "pit_sv_fuel_l": round(s.pit.pit_sv_fuel_l, 1) if (s.pit.pit_sv_flags & 0x10) else 0.0,
                 "history": list(self._fuel_history),
@@ -1146,9 +1157,11 @@ class WebUIBridge:
         state = self.app.latest_state
         pit = self.app.pit
 
+        # interface/botao-sem-acao-desabilitado: sem simulador nada e enviado, e a resposta diz isso
+        if not state.connected:
+            return web.json_response({"ok": False, "error": PIT_NO_SIM_ERROR, "reason": "disconnected"}, status=409)
+
         def _exec() -> str:
-            if not state.connected:
-                return "Simulador desconectado."
             if action == "fuel_auto":
                 liters = pit.set_fuel_to_finish(state)
                 if liters is not None:
@@ -1175,18 +1188,18 @@ class WebUIBridge:
                 return "Limpeza de para-brisa ativada."
             if action == "fast_repair":
                 pit.fast_repair()
-                return "Fast Repair ativado."
+                return "Reparo rápido marcado."
             if action == "clear":
                 pit.clear_all()
                 self.app.auto_fuel.notify_manual_override()
                 return "Serviços de box limpos."
             if action == "box_this_lap":
                 pit.send_chat_macro(1)
-                return "Macro #1 (Entrando Box) enviada."
+                return "Mensagem de chat nº 1 enviada (aviso de box)."
             if action == "chat":
                 if 1 <= macro_idx <= 15:
                     pit.send_chat_macro(macro_idx)
-                    return f"Macro de chat #{macro_idx} enviada."
+                    return f"Mensagem de chat nº {macro_idx} enviada."
             raise ValueError(f"Ação desconhecida: {action}")
 
         loop = asyncio.get_running_loop()

@@ -20,50 +20,66 @@ import { VoicePhaseChip } from '../components/VoiceStatus';
 import { VOICE_TONE_STYLES, voiceHowTo, voiceProblemText } from '../config/voiceState';
 import { DiscardNote, ReplayButton, SystemNoticeLine } from '../components/RadioFeedExtras';
 import { feedLabel, feedTypeOf, lastEngineerIndex } from '../config/radioFeed';
+import { NoData, NoDataHint } from '../components/NoData';
+import {
+  BOX_CALL_BUTTON,
+  CHAT_MACROS,
+  DEMO_MODE_LABEL,
+  PIT_BUTTONS,
+  TIRE_CORNERS,
+  TRACK_AIR_LABEL,
+  UNITS,
+  deltaMissingReason,
+  fmtBrakeBias,
+  fmtDelta,
+  fmtFuelPerLap,
+  fmtLapCount,
+  fmtLapTime,
+  fmtLaps,
+  fmtLapsSigned,
+  fmtLiters,
+  fmtPercent,
+  fmtPressure,
+  fmtTemp,
+  fmtTrackAir,
+  fmtWholeSeconds,
+  fmtWind,
+  fuelMissingHint,
+  fuelMissingReason,
+  lapMissingReason,
+  pitDisabledReason,
+  tireWearView,
+  tiresSummaryLabel,
+} from '../config/format';
+import type { TireCornerKey } from '../config/format';
 
 const QUICK_PROMPTS: Array<{ label: string; prompt: string }> = [
   { label: 'Resumo', prompt: 'Resumo da corrida' },
-  { label: 'Fuel', prompt: 'Quanto combustível?' },
+  { label: 'Combustível', prompt: 'Quanto combustível?' },
   { label: 'Box?', prompt: 'O que tá no box?' },
   { label: 'Pneus', prompt: 'Como estão os pneus?' },
 ];
 
-const CHAT_MACROS: Array<{ macro: number; label: string }> = [
-  { macro: 1, label: 'Box #1' },
-  { macro: 2, label: 'Sai #2' },
-  { macro: 3, label: 'Esq #3' },
-  { macro: 4, label: 'Dir #4' },
-  { macro: 5, label: 'Desc #5' },
-  { macro: 6, label: 'Obrig #6' },
-];
+const PIT_BUTTON_ICONS: Record<string, React.ReactNode> = {
+  fuel_auto: <Droplets className="w-3 h-3 2xl:w-3.5 2xl:h-3.5 shrink-0" style={{ color: 'var(--accent-sky)' }} />,
+  fast_repair: <Wrench className="w-3 h-3 2xl:w-3.5 2xl:h-3.5 shrink-0" style={{ color: 'var(--accent-warn)' }} />,
+  clear: <XCircle className="w-3 h-3 2xl:w-3.5 2xl:h-3.5 shrink-0" />,
+};
 
-function fmtLap(sec: number | null | undefined): string {
-  if (!sec || sec <= 0) return '-:--.---';
-  const mins = Math.floor(sec / 60);
-  const rem = sec - mins * 60;
-  return `${mins}:${rem.toFixed(3).padStart(6, '0')}`;
-}
+/** Ordem dos botões na grade do Pit Wall; "call" é o botão vermelho de aviso. */
+const PIT_GRID_ORDER = ['fuel_auto', 'tires_all', 'tires_front', 'call', 'tires_none', 'windshield', 'fast_repair', 'clear'];
 
 export const TireCell: React.FC<{
-  label: string;
+  cornerKey: TireCornerKey;
   corner: TireCorner;
   compound: string;
   compact?: boolean;
-  estimatedWearPct?: number;
-  stintLaps?: number;
-}> = ({ label, corner, compound, compact = false, estimatedWearPct, stintLaps = 0 }) => {
+}> = ({ cornerKey, corner, compound, compact = false }) => {
   const isWet = compound === 'W';
-  const rawPitWear = corner.last_pit_wear_pct;
-  const useEstimated =
-    typeof estimatedWearPct === 'number' &&
-    Number.isFinite(estimatedWearPct) &&
-    (rawPitWear === null || (stintLaps >= 1 && rawPitWear >= 99.5 && estimatedWearPct < 99));
-  const wear = useEstimated ? Math.round(estimatedWearPct) : rawPitWear;
-  const wearTitle = useEstimated
-    ? 'Estimativa por voltas/ritmo do stint — o iRacing só atualiza a leitura oficial dos pneus ao parar no box.'
-    : rawPitWear !== null
-    ? 'Última leitura oficial medida no box (a SDK do iRacing não atualiza desgaste ao vivo na pista).'
-    : 'Aguardando leitura oficial no box ou voltas do stint.';
+  // telemetria/desgaste-num-campo-so: leitura do box ou estimativa, já decidida no Python
+  const wearView = tireWearView(corner);
+  const wear = wearView.pct;
+  const wearTitle = wearView.title;
   const wearColor =
     wear === null
       ? 'var(--border-strong)'
@@ -80,7 +96,12 @@ export const TireCell: React.FC<{
       }`}
     >
       <div className="flex items-center justify-between">
-        <span className="text-[0.625rem] 2xl:text-[0.68rem] font-bold tracking-wider text-app-muted">{label}</span>
+        <span
+          className="text-[0.625rem] 2xl:text-[0.68rem] font-bold tracking-wider text-app-muted"
+          title={TIRE_CORNERS[cornerKey].full}
+        >
+          {TIRE_CORNERS[cornerKey].short}
+        </span>
         <span
           className="w-2 h-2 2xl:w-2.5 2xl:h-2.5 rounded-full"
           style={{ background: isWet ? 'var(--accent-sky)' : '#f43f5e' }}
@@ -92,13 +113,13 @@ export const TireCell: React.FC<{
           compact ? 'text-base' : 'text-[1.1rem] 2xl:text-[1.5rem]'
         } font-bold tabular text-app-primary leading-tight`}
       >
-        {corner.cold_pressure_bar !== null ? corner.cold_pressure_bar.toFixed(2) : '--'}
-        <span className="text-[0.6rem] 2xl:text-[0.7rem] text-app-muted font-medium ml-0.5">bar</span>
+        {fmtPressure(corner.cold_pressure_bar, false)}
+        <span className="text-[0.6rem] 2xl:text-[0.7rem] text-app-muted font-medium ml-0.5">{UNITS.pressure.short}</span>
       </div>
       <div className={`${compact ? 'text-[0.68rem]' : 'text-[0.7rem] 2xl:text-sm'} font-medium tabular text-app-secondary flex justify-between leading-tight`}>
-        <span>{corner.last_pit_temp_c !== null ? `${corner.last_pit_temp_c}°C` : '--°C'}</span>
+        <span title="Temperatura na última parada no box">{fmtTemp(corner.last_pit_temp_c)}</span>
         <span style={{ color: wear !== null ? wearColor : 'var(--text-muted)' }} title={wearTitle}>
-          {wear !== null ? (useEstimated ? `~${wear}% est.` : `${wear}%`) : '--%'}
+          {wearView.text}
         </span>
       </div>
       <div className={`${compact ? 'h-1' : 'h-1.5 2xl:h-2'} rounded-full overflow-hidden`} style={{ background: 'var(--bg-hover)' }}>
@@ -180,39 +201,60 @@ export const PitWallView: React.FC<{
   const maxFuel = Math.max(10, fuel?.max_capacity_l ?? 100, ...fuelHistory.map((p) => p.fuel_l));
   const fuelPct = fuel ? Math.max(0, Math.min(100, (fuel.level_l / Math.max(1, fuel.max_capacity_l || 100)) * 100)) : 0;
 
-  const extraBadges: string[] = [];
-  if (diag?.tc_level !== null && diag?.tc_level !== undefined) extraBadges.push(`TC ${diag.tc_level}`);
-  if (diag?.abs_level !== null && diag?.abs_level !== undefined) extraBadges.push(`ABS ${diag.abs_level}`);
-  if (diag?.ers_battery_pct !== null && diag?.ers_battery_pct !== undefined) extraBadges.push(`ERS ${diag.ers_battery_pct}%`);
-  if (diag?.engine_warnings?.length) extraBadges.push(...diag.engine_warnings);
+  const extraBadges: Array<{ text: string; title?: string }> = [];
+  if (diag?.tc_level !== null && diag?.tc_level !== undefined)
+    extraBadges.push({ text: `TC ${diag.tc_level}`, title: 'Nível do controle de tração' });
+  if (diag?.abs_level !== null && diag?.abs_level !== undefined)
+    extraBadges.push({ text: `ABS ${diag.abs_level}`, title: 'Nível do ABS (freio antitravamento)' });
+  if (diag?.ers_battery_pct !== null && diag?.ers_battery_pct !== undefined)
+    extraBadges.push({ text: `ERS ${fmtPercent(diag.ers_battery_pct)}`, title: 'Carga da bateria do sistema híbrido' });
+  if (diag?.engine_warnings?.length) extraBadges.push(...diag.engine_warnings.map((text) => ({ text })));
 
   const boxSummaryParts: string[] = [];
   if (sched?.has_any_service) {
-    if (sched.fuel_enabled) boxSummaryParts.push(`${sched.fuel_liters.toFixed(0)}L`);
-    if (sched.tires.length && sched.tires_summary) boxSummaryParts.push(sched.tires_summary);
-    if (sched.windshield_tearoff) boxSummaryParts.push('Vidro');
-    if (sched.fast_repair) boxSummaryParts.push('Fast Repair');
+    if (sched.fuel_enabled) boxSummaryParts.push(fmtLiters(sched.fuel_liters));
+    if (sched.tires.length && sched.tires_summary) boxSummaryParts.push(tiresSummaryLabel(sched.tires_summary));
+    if (sched.windshield_tearoff) boxSummaryParts.push('Para-brisa');
+    if (sched.fast_repair) boxSummaryParts.push('Reparo rápido');
   }
   const boxSummaryText = boxSummaryParts.length > 0 ? `Box: ${boxSummaryParts.join(' · ')}` : 'Box: vazio';
 
   const emptyCorner: TireCorner = { cold_pressure_bar: null, last_pit_temp_c: null, last_pit_wear_pct: null };
+
+  // interface/sem-dado-com-motivo e interface/botao-sem-acao-desabilitado
+  const fuelCtx = {
+    connected: isConnected,
+    avg: fuel?.avg_per_lap_l,
+    range: fuel?.laps_remaining,
+    margin: fuel?.margin_laps,
+  };
+  const fuelHint = fuelMissingHint(fuelCtx);
+  const deltaReason = deltaMissingReason(delta, isConnected);
+  const lastLapReason = lapMissingReason(timing?.last_lap_sec, isConnected);
+  const bestLapReason = lapMissingReason(timing?.best_lap_sec, isConnected);
+  const pitReason = (action: string) => pitDisabledReason(action, fuelCtx);
 
   return (
     <div className="min-h-full lg:h-full grid grid-cols-1 lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)] gap-2 2xl:gap-3 min-w-0">
       <div className="lg:col-span-4 flex flex-col gap-2 2xl:gap-2.5 min-h-0 lg:overflow-hidden min-w-0">
         <section className="panel-card p-2 2xl:p-3 flex-[4_1_0%] min-h-[168px] max-h-[340px] 2xl:max-h-[400px] overflow-hidden flex flex-col gap-1.5 2xl:gap-2">
           <div className="flex items-center justify-between gap-2 shrink-0">
-            <span className="panel-label">Carro & Inputs</span>
+            <span className="panel-label">Carro e comandos</span>
             <div className="flex items-center gap-1.5">
               {extraBadges.slice(0, 3).map((b) => (
                 <span
-                  key={b}
+                  key={b.text}
+                  title={b.title}
                   className="px-1.5 py-[2px] rounded panel-inset text-[0.6rem] 2xl:text-[0.65rem] font-semibold tabular text-app-secondary leading-none"
                 >
-                  {b}
+                  {b.text}
                 </span>
               ))}
-              <span className="text-[0.65rem] 2xl:text-[0.68rem] font-semibold tabular" style={{ color: 'var(--accent-good)' }}>
+              <span
+                className="text-[0.65rem] 2xl:text-[0.68rem] font-semibold tabular"
+                style={{ color: 'var(--accent-good)' }}
+                title="Pedais e volante atualizados 30 vezes por segundo"
+              >
                 30 Hz
               </span>
             </div>
@@ -222,25 +264,24 @@ export const PitWallView: React.FC<{
             <div className="panel-inset px-2 py-1 2xl:px-2.5 2xl:py-1.5">
               <div className="text-[0.6rem] 2xl:text-[0.65rem] text-app-muted leading-tight">Água</div>
               <div className="text-xs 2xl:text-base font-bold tabular text-app-primary leading-tight">
-                {diag?.water_temp_c !== null && diag?.water_temp_c !== undefined
-                  ? `${diag.water_temp_c.toFixed(0)}°C`
-                  : '--'}
+                {fmtTemp(diag?.water_temp_c)}
               </div>
             </div>
             <div className="panel-inset px-2 py-1 2xl:px-2.5 2xl:py-1.5">
               <div className="text-[0.6rem] 2xl:text-[0.65rem] text-app-muted leading-tight">Óleo</div>
               <div className="text-xs 2xl:text-base font-bold tabular text-app-primary leading-tight">
-                {diag?.oil_temp_c !== null && diag?.oil_temp_c !== undefined
-                  ? `${diag.oil_temp_c.toFixed(0)}°C`
-                  : '--'}
+                {fmtTemp(diag?.oil_temp_c)}
               </div>
             </div>
             <div className="panel-inset px-2 py-1 2xl:px-2.5 2xl:py-1.5">
-              <div className="text-[0.6rem] 2xl:text-[0.65rem] text-app-muted leading-tight">Freio</div>
+              <div
+                className="text-[0.6rem] 2xl:text-[0.65rem] text-app-muted leading-tight"
+                title="Balanço de freio: quanto da frenagem vai para as rodas dianteiras"
+              >
+                Freio
+              </div>
               <div className="text-xs 2xl:text-base font-bold tabular leading-tight" style={{ color: 'var(--accent-sky)' }}>
-                {diag?.brake_bias_pct !== null && diag?.brake_bias_pct !== undefined
-                  ? `${diag.brake_bias_pct.toFixed(1)}%`
-                  : '--'}
+                {fmtBrakeBias(diag?.brake_bias_pct)}
               </div>
             </div>
           </div>
@@ -255,7 +296,8 @@ export const PitWallView: React.FC<{
             >
               <Wrench className="w-3 h-3 shrink-0" />
               <span>
-                Reparo: obr. {diag?.pit_repair_left_sec ?? 0}s · opc. {diag?.pit_opt_repair_left_sec ?? 0}s
+                Reparo: obrigatório {fmtWholeSeconds(diag?.pit_repair_left_sec ?? 0)} · opcional{' '}
+                {fmtWholeSeconds(diag?.pit_opt_repair_left_sec ?? 0)}
               </span>
             </div>
           )}
@@ -263,27 +305,17 @@ export const PitWallView: React.FC<{
 
         <section className="panel-card p-2.5 2xl:p-3 flex-[5_1_0%] min-h-[188px] flex flex-col gap-2 overflow-hidden">
           <div className="flex items-center justify-between shrink-0">
-            <span className="panel-label">Pneus · Stint {tires?.stint_laps ?? 0}v</span>
+            <span className="panel-label" title="Stint: voltas desde a última parada no box">
+              Pneus · Stint {fmtLapCount(tires?.stint_laps ?? 0)}
+            </span>
             <span className="text-[0.65rem] 2xl:text-[0.7rem] font-semibold text-app-muted uppercase">
               {tires?.wear_level ?? 'baixo'} · {tires?.compound === 'W' ? 'CHUVA' : 'SECO'}
             </span>
           </div>
           <div className="flex-1 min-h-0 w-full max-h-[320px] my-auto grid grid-cols-[minmax(0,1fr)_minmax(72px,0.72fr)_minmax(0,1fr)] 2xl:grid-cols-[minmax(0,1fr)_minmax(96px,0.75fr)_minmax(0,1fr)] gap-2 2xl:gap-2.5 items-stretch">
             <div className="grid grid-rows-2 gap-2 2xl:gap-2.5 min-w-0 h-full min-h-0">
-              <TireCell
-                label="FL"
-                corner={tires?.fl ?? emptyCorner}
-                compound={tires?.compound ?? 'D'}
-                estimatedWearPct={tires?.estimated_wear_pct}
-                stintLaps={tires?.stint_laps ?? 0}
-              />
-              <TireCell
-                label="RL"
-                corner={tires?.rl ?? emptyCorner}
-                compound={tires?.compound ?? 'D'}
-                estimatedWearPct={tires?.estimated_wear_pct}
-                stintLaps={tires?.stint_laps ?? 0}
-              />
+              <TireCell cornerKey="fl" corner={tires?.fl ?? emptyCorner} compound={tires?.compound ?? 'D'} />
+              <TireCell cornerKey="rl" corner={tires?.rl ?? emptyCorner} compound={tires?.compound ?? 'D'} />
             </div>
             <div className="flex items-center justify-center h-full min-h-0 py-1">
               <CarSilhouette
@@ -296,27 +328,15 @@ export const PitWallView: React.FC<{
               />
             </div>
             <div className="grid grid-rows-2 gap-2 2xl:gap-2.5 min-w-0 h-full min-h-0">
-              <TireCell
-                label="FR"
-                corner={tires?.fr ?? emptyCorner}
-                compound={tires?.compound ?? 'D'}
-                estimatedWearPct={tires?.estimated_wear_pct}
-                stintLaps={tires?.stint_laps ?? 0}
-              />
-              <TireCell
-                label="RR"
-                corner={tires?.rr ?? emptyCorner}
-                compound={tires?.compound ?? 'D'}
-                estimatedWearPct={tires?.estimated_wear_pct}
-                stintLaps={tires?.stint_laps ?? 0}
-              />
+              <TireCell cornerKey="fr" corner={tires?.fr ?? emptyCorner} compound={tires?.compound ?? 'D'} />
+              <TireCell cornerKey="rr" corner={tires?.rr ?? emptyCorner} compound={tires?.compound ?? 'D'} />
             </div>
           </div>
         </section>
 
         <section className="panel-card p-2 2xl:p-3 shrink-0 flex flex-col gap-1 2xl:gap-2">
           <div className="flex items-center justify-between">
-            <span className="panel-label">Ritmo & Delta</span>
+            <span className="panel-label" title="Delta: diferença para a sua melhor volta">Ritmo e delta</span>
             <span
               className="text-sm 2xl:text-lg font-bold tabular"
               style={{
@@ -328,7 +348,7 @@ export const PitWallView: React.FC<{
                     : 'var(--accent-good)',
               }}
             >
-              {delta === null ? '--.---s' : `${delta > 0 ? '+' : ''}${delta.toFixed(3)}s`}
+              {delta === null ? <NoData reason={deltaReason} /> : fmtDelta(delta)}
             </span>
           </div>
 
@@ -350,19 +370,19 @@ export const PitWallView: React.FC<{
             <div>
               <div className="text-[0.6rem] 2xl:text-[0.65rem] uppercase tracking-wider text-app-muted">Última</div>
               <div className="text-base 2xl:text-[1.45rem] font-bold tabular text-app-primary leading-tight">
-                {timing?.last_lap_str ?? '-:--.---'}
+                {lastLapReason ? <NoData reason={lastLapReason} text={fmtLapTime(null)} /> : fmtLapTime(timing?.last_lap_sec)}
               </div>
             </div>
             <div className="text-right">
               <div className="text-[0.6rem] 2xl:text-[0.65rem] uppercase tracking-wider text-app-muted">Melhor</div>
               <div className="text-base 2xl:text-[1.45rem] font-bold tabular leading-tight" style={{ color: 'var(--accent-sky)' }}>
-                {timing?.best_lap_str ?? '-:--.---'}
+                {bestLapReason ? <NoData reason={bestLapReason} text={fmtLapTime(null)} /> : fmtLapTime(timing?.best_lap_sec)}
               </div>
             </div>
           </div>
 
           <div className="flex items-center justify-between text-[0.7rem] 2xl:text-xs text-app-muted tabular">
-            <span>
+            <span title="Diferença para a sua volta ideal (soma dos melhores setores)">
               Ótimo:{' '}
               <strong
                 style={{
@@ -374,16 +394,21 @@ export const PitWallView: React.FC<{
                       : 'var(--text-secondary)',
                 }}
               >
-                {timing?.delta_opt_sec !== null && timing?.delta_opt_sec !== undefined
-                  ? `${timing.delta_opt_sec > 0 ? '+' : ''}${timing.delta_opt_sec.toFixed(3)}s`
-                  : '--'}
+                {timing?.delta_opt_sec !== null && timing?.delta_opt_sec !== undefined ? (
+                  fmtDelta(timing.delta_opt_sec)
+                ) : (
+                  <NoData reason={deltaMissingReason(timing?.delta_opt_sec, isConnected)} />
+                )}
               </strong>
             </span>
             <span>
-              V <strong className="text-app-primary">{sess?.lap ?? 0}</strong> ·{' '}
-              <strong className="text-app-secondary">{sess?.incidents ?? 0}x</strong>
+              Volta <strong className="text-app-primary">{sess?.lap ?? 0}</strong> ·{' '}
+              <strong className="text-app-secondary" title="Incidentes na sessão">
+                {sess?.incidents ?? 0}x
+              </strong>
             </span>
           </div>
+          <NoDataHint text={deltaReason ? `Sem delta: ${deltaReason}` : null} />
         </section>
       </div>
 
@@ -396,6 +421,7 @@ export const PitWallView: React.FC<{
             {fuel?.auto_fuel?.enabled && (
               <span
                 className="px-1.5 py-0.5 rounded text-[0.6rem] font-bold border"
+                title="Auto-Fuel ligado: o app marca sozinho o combustível para chegar ao fim"
                 style={{
                   background: 'var(--accent-good-soft)',
                   borderColor: 'var(--accent-good-border)',
@@ -411,24 +437,37 @@ export const PitWallView: React.FC<{
             <div>
               <div className="text-[0.6rem] 2xl:text-[0.65rem] text-app-muted">Tanque</div>
               <div className="text-lg 2xl:text-[1.75rem] font-bold tabular text-app-primary leading-tight">
-                {fuel ? fuel.level_l.toFixed(1) : '--'}
-                <span className="text-[0.65rem] 2xl:text-xs font-normal text-app-muted ml-0.5">L</span>
+                {fmtLiters(fuel?.level_l, false)}
+                <span className="text-[0.65rem] 2xl:text-xs font-normal text-app-muted ml-0.5" title={UNITS.liters.full}>
+                  {UNITS.liters.short}
+                </span>
               </div>
             </div>
             <div>
-              <div className="text-[0.6rem] 2xl:text-[0.65rem] text-app-muted">Autonomia</div>
+              <div className="text-[0.6rem] 2xl:text-[0.65rem] text-app-muted" title="Voltas que o tanque ainda dá">
+                Autonomia
+              </div>
               <div
                 className="text-lg 2xl:text-[1.75rem] font-bold tabular leading-tight"
                 style={{ color: 'var(--accent-sky)' }}
               >
-                {fuel?.laps_remaining !== null && fuel?.laps_remaining !== undefined
-                  ? fuel.laps_remaining.toFixed(1)
-                  : '--'}
-                <span className="text-[0.65rem] 2xl:text-xs font-normal text-app-muted ml-0.5">v</span>
+                {fuelMissingReason('range', fuelCtx) ? (
+                  <NoData reason={fuelMissingReason('range', fuelCtx)} />
+                ) : (
+                  fmtLaps(fuel?.laps_remaining, false)
+                )}
+                <span className="text-[0.65rem] 2xl:text-xs font-normal text-app-muted ml-0.5" title={UNITS.laps.full}>
+                  {UNITS.laps.short}
+                </span>
               </div>
             </div>
             <div>
-              <div className="text-[0.6rem] 2xl:text-[0.65rem] text-app-muted">Margem</div>
+              <div
+                className="text-[0.6rem] 2xl:text-[0.65rem] text-app-muted"
+                title="Voltas de sobra (ou de falta) do tanque até o fim"
+              >
+                Margem
+              </div>
               <div
                 className="text-sm 2xl:text-lg font-bold tabular leading-tight"
                 style={{
@@ -440,20 +479,27 @@ export const PitWallView: React.FC<{
                       : 'var(--text-muted)',
                 }}
               >
-                {fuel?.margin_laps !== null && fuel?.margin_laps !== undefined
-                  ? `${fuel.margin_laps >= 0 ? '+' : ''}${fuel.margin_laps.toFixed(1)}v`
-                  : '--'}
+                {fuelMissingReason('margin', fuelCtx) ? (
+                  <NoData reason={fuelMissingReason('margin', fuelCtx)} />
+                ) : (
+                  <span title={UNITS.laps.full}>{fmtLapsSigned(fuel?.margin_laps)}</span>
+                )}
               </div>
             </div>
             <div className="text-right">
-              <div className="text-[0.6rem] 2xl:text-[0.65rem] text-app-muted">Média/v</div>
+              <div className="text-[0.6rem] 2xl:text-[0.65rem] text-app-muted" title="Consumo médio por volta">
+                Média por volta
+              </div>
               <div className="text-sm 2xl:text-lg font-bold tabular text-app-secondary leading-tight">
-                {fuel?.avg_per_lap_l !== null && fuel?.avg_per_lap_l !== undefined
-                  ? `${fuel.avg_per_lap_l.toFixed(2)}L`
-                  : '--'}
+                {fuelMissingReason('avg', fuelCtx) ? (
+                  <NoData reason={fuelMissingReason('avg', fuelCtx)} />
+                ) : (
+                  fmtFuelPerLap(fuel?.avg_per_lap_l)
+                )}
               </div>
             </div>
           </div>
+          <NoDataHint text={fuelHint} />
 
           <div className="flex items-center gap-2">
             <div className="h-1.5 2xl:h-2 flex-1 rounded-full overflow-hidden" style={{ background: 'var(--bg-hover)' }}>
@@ -544,7 +590,7 @@ export const PitWallView: React.FC<{
                 <div className="text-[0.68rem] 2xl:text-xs text-app-muted max-w-xs">
                   {isConnected
                     ? `${voiceHowTo(state?.voice)}, ou use um atalho abaixo.`
-                    : 'Entre em uma sessão no iRacing (ou abra no modo Mock) para conversar com o engenheiro.'}
+                    : `Entre em uma sessão no iRacing (ou abra o app no ${DEMO_MODE_LABEL}) para conversar com o engenheiro.`}
                 </div>
               </div>
             ) : (
@@ -638,61 +684,53 @@ export const PitWallView: React.FC<{
 
         <section className="panel-card p-2 2xl:p-3 flex flex-col gap-1.5 2xl:gap-2 shrink-0">
           <div className="flex items-center justify-between gap-2 text-[0.68rem] 2xl:text-xs">
-            <span className="panel-label shrink-0">Pit & Chat Rápido</span>
+            <span className="panel-label shrink-0">Box e chat rápido</span>
             <span className="text-app-muted truncate">{boxSummaryText}</span>
           </div>
 
           <div className="grid grid-cols-4 gap-1 2xl:gap-1.5">
-            <button
-              onClick={() => onPitAction({ action: 'fuel_auto' })}
-              className="action-tile h-7 2xl:h-8 rounded-lg text-[0.7rem] 2xl:text-xs font-medium flex items-center justify-center gap-1"
-            >
-              <Droplets className="w-3 h-3 2xl:w-3.5 2xl:h-3.5 shrink-0" style={{ color: 'var(--accent-sky)' }} />
-              <span>Comb.</span>
-            </button>
-            <button onClick={() => onPitAction({ action: 'tires_all' })} className="action-tile h-7 2xl:h-8 rounded-lg text-[0.7rem] 2xl:text-xs font-medium">
-              4 Pneus
-            </button>
-            <button onClick={() => onPitAction({ action: 'tires_front' })} className="action-tile h-7 2xl:h-8 rounded-lg text-[0.7rem] 2xl:text-xs font-medium">
-              Diant.
-            </button>
-            <button
-              onClick={() => onPitAction({ action: 'box_this_lap' })}
-              className="h-7 2xl:h-8 rounded-lg border text-[0.7rem] 2xl:text-xs font-semibold flex items-center justify-center gap-1 transition active:scale-95"
-              style={{
-                background: 'var(--accent-bad-soft)',
-                borderColor: 'var(--accent-bad-border)',
-                color: 'var(--accent-bad)',
-              }}
-            >
-              <Flag className="w-3 h-3 2xl:w-3.5 2xl:h-3.5 shrink-0" /> Box
-            </button>
-            <button onClick={() => onPitAction({ action: 'tires_none' })} className="action-tile h-7 2xl:h-8 rounded-lg text-[0.68rem] 2xl:text-xs font-medium whitespace-nowrap">
-              Sem Pneu
-            </button>
-            <button onClick={() => onPitAction({ action: 'windshield' })} className="action-tile h-7 2xl:h-8 rounded-lg text-[0.7rem] 2xl:text-xs font-medium">
-              Vidro
-            </button>
-            <button
-              onClick={() => onPitAction({ action: 'fast_repair' })}
-              className="action-tile h-7 2xl:h-8 rounded-lg text-[0.7rem] 2xl:text-xs font-medium flex items-center justify-center gap-1"
-            >
-              <Wrench className="w-3 h-3 2xl:w-3.5 2xl:h-3.5 shrink-0" style={{ color: 'var(--accent-warn)' }} /> FR
-            </button>
-            <button
-              onClick={() => onPitAction({ action: 'clear' })}
-              className="action-tile h-7 2xl:h-8 rounded-lg text-[0.7rem] 2xl:text-xs font-medium flex items-center justify-center gap-1"
-            >
-              <XCircle className="w-3 h-3 2xl:w-3.5 2xl:h-3.5 shrink-0" /> Limpar
-            </button>
+            {PIT_GRID_ORDER.map((key) => {
+              const spec = key === 'call' ? BOX_CALL_BUTTON : PIT_BUTTONS.find((b) => b.action === key);
+              if (!spec) return null;
+              const reason = pitReason(spec.action);
+              const isCall = key === 'call';
+              return (
+                <button
+                  key={key}
+                  data-pit-action={spec.action}
+                  onClick={() => onPitAction({ action: spec.action })}
+                  disabled={reason !== null}
+                  title={reason ?? spec.title}
+                  className={`${
+                    isCall ? 'border font-semibold transition active:scale-95' : 'action-tile font-medium'
+                  } h-7 2xl:h-8 rounded-lg text-[0.68rem] 2xl:text-xs flex items-center justify-center gap-1 whitespace-nowrap px-1 disabled:opacity-45 disabled:cursor-not-allowed`}
+                  style={
+                    isCall
+                      ? {
+                          background: 'var(--accent-bad-soft)',
+                          borderColor: 'var(--accent-bad-border)',
+                          color: 'var(--accent-bad)',
+                        }
+                      : undefined
+                  }
+                >
+                  {isCall ? <Flag className="w-3 h-3 2xl:w-3.5 2xl:h-3.5 shrink-0" /> : PIT_BUTTON_ICONS[key]}
+                  <span className="truncate">{spec.label}</span>
+                </button>
+              );
+            })}
           </div>
+          <NoDataHint text={pitReason('tires_all') ?? (pitReason('fuel_auto') ? `Abastecer: ${pitReason('fuel_auto')}` : null)} />
 
           <div className="grid grid-cols-6 gap-1 pt-1 2xl:pt-1.5 border-t border-app">
             {CHAT_MACROS.map((m) => (
               <button
                 key={m.macro}
+                data-chat-macro={m.macro}
                 onClick={() => onPitAction({ action: 'chat', macro: m.macro })}
-                className="chip-btn h-6 2xl:h-7 rounded-md text-[0.625rem] 2xl:text-[0.68rem] font-medium whitespace-nowrap px-0.5"
+                disabled={pitReason('chat') !== null}
+                title={pitReason('chat') ?? m.title}
+                className="chip-btn h-6 2xl:h-7 rounded-md text-[0.625rem] 2xl:text-[0.68rem] font-medium whitespace-nowrap px-0.5 truncate disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 {m.label}
               </button>
@@ -720,7 +758,7 @@ export const PitWallView: React.FC<{
       <div className="lg:col-span-4 flex flex-col gap-2 2xl:gap-2.5 min-h-0 lg:overflow-hidden min-w-0">
         <section className="panel-card p-2 2xl:p-3 flex-1 flex flex-col gap-1.5 2xl:gap-2 min-h-0 overflow-hidden">
           <div className="flex items-center justify-between gap-2 shrink-0">
-            <span className="panel-label">Pista & Grid</span>
+            <span className="panel-label">Pista e grid</span>
             <div className="flex p-0.5 rounded-lg panel-inset">
               {(['standings', 'relative', 'map'] as const).map((t) => (
                 <button
@@ -790,41 +828,50 @@ export const PitWallView: React.FC<{
           <section className="panel-card p-3 flex flex-col gap-2 min-h-0 min-w-0 justify-between">
             <div className="flex items-center justify-between gap-1 shrink-0">
               <span className="panel-label flex items-center gap-1">
-                <CloudRain className="w-3.5 h-3.5" style={{ color: 'var(--accent-sky)' }} /> Pista & Sessão
+                <CloudRain className="w-3.5 h-3.5" style={{ color: 'var(--accent-sky)' }} /> Pista e sessão
               </span>
               <span className="text-[0.68rem] font-semibold tabular text-app-secondary">
-                {sess?.position ? `P${sess.position}/${sess.total_cars}` : '--'}
+                {sess?.position ? (
+                  <span title="Sua posição / carros na sessão">{`P${sess.position}/${sess.total_cars}`}</span>
+                ) : (
+                  <NoData reason={isConnected ? 'sem posição ainda' : 'sem simulador conectado'} />
+                )}
               </span>
             </div>
 
             <div className="grid grid-cols-2 gap-1.5">
               <div className="panel-inset px-2.5 py-1.5">
-                <div className="text-[0.625rem] text-app-muted">Pista / Ar</div>
+                <div className="text-[0.625rem] text-app-muted" title="Temperatura da pista e do ar">
+                  {TRACK_AIR_LABEL}
+                </div>
                 <div className="text-sm font-bold tabular text-app-primary">
-                  {weather ? `${weather.track_temp_c.toFixed(0)}° / ${weather.air_temp_c.toFixed(0)}°` : '--'}
+                  {fmtTrackAir(weather?.track_temp_c, weather?.air_temp_c)}
                 </div>
               </div>
               <div className="panel-inset px-2.5 py-1.5">
                 <div className="text-[0.625rem] text-app-muted">Chuva</div>
                 <div className="text-sm font-bold tabular" style={{ color: 'var(--accent-sky)' }}>
-                  {weather ? `${weather.precipitation_pct.toFixed(0)}%` : '--'}
+                  {fmtPercent(weather?.precipitation_pct)}
                 </div>
               </div>
               <div className="panel-inset px-2.5 py-1.5 flex items-center justify-between gap-1">
                 <div className="min-w-0">
                   <div className="text-[0.625rem] text-app-muted">Vento</div>
                   <div className="text-sm font-bold tabular text-app-primary truncate">
-                    {weather?.wind_vel_kph !== null && weather?.wind_vel_kph !== undefined
-                      ? `${weather.wind_vel_kph.toFixed(0)} km/h`
-                      : '--'}
+                    {fmtWind(weather?.wind_vel_kph)}
                   </div>
                 </div>
                 <Wind className="w-3.5 h-3.5 text-app-muted shrink-0" />
               </div>
               <div className="panel-inset px-2.5 py-1.5">
-                <div className="text-[0.625rem] text-app-muted">SOF · Inc</div>
+                <div
+                  className="text-[0.625rem] text-app-muted"
+                  title="Força do grid (iRating médio dos pilotos) e os seus incidentes"
+                >
+                  Força do grid · Incidentes
+                </div>
                 <div className="text-sm font-bold tabular text-app-primary truncate">
-                  {sess?.sof_k ?? '--'} · {sess?.incidents ?? 0}x
+                  {sess?.sof_k || '--'} · {sess?.incidents ?? 0}x
                 </div>
               </div>
             </div>
@@ -833,6 +880,7 @@ export const PitWallView: React.FC<{
               <span className="text-app-muted truncate">{weather?.wetness ?? '--'}</span>
               <span
                 className="font-bold shrink-0"
+                title="Variação estimada do seu iRating nesta corrida"
                 style={{
                   color:
                     sess?.player_irating_delta !== null && sess?.player_irating_delta !== undefined
@@ -853,7 +901,7 @@ export const PitWallView: React.FC<{
                 <span className="text-app-muted">Últimas:</span>
                 <div className="flex items-center gap-2 font-semibold">
                   {(timing?.recent_laps ?? []).slice(-2).map((sec, idx) => (
-                    <span key={idx}>{fmtLap(sec)}</span>
+                    <span key={idx}>{fmtLapTime(sec)}</span>
                   ))}
                 </div>
               </div>

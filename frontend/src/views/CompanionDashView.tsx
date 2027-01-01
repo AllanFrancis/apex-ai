@@ -7,12 +7,35 @@ import {
   Lock,
   Wifi,
   WifiOff,
-  Wrench,
   XCircle,
 } from 'lucide-react';
 import type { FastSubscriber } from '../hooks/useApexBridge';
 import type { ApexState, FastTelemetry, TireCorner } from '../types/telemetry';
 import { VoiceStatusStrip } from '../components/VoiceStatus';
+import { NoData, NoDataHint } from '../components/NoData';
+import {
+  BOX_CALL_BUTTON,
+  CHAT_MACROS,
+  NO_DATA,
+  PIT_BUTTONS,
+  TIRE_CORNERS,
+  UNITS,
+  deltaMissingReason,
+  fmtDelta,
+  fmtLapCount,
+  fmtLapTime,
+  fmtLaps,
+  fmtLapsSigned,
+  fmtLiters,
+  fmtPressure,
+  fmtTemp,
+  fuelMissingHint,
+  fuelMissingReason,
+  lapMissingReason,
+  pitDisabledReason,
+  tireWearView,
+} from '../config/format';
+import type { TireCornerKey } from '../config/format';
 
 const PIN_STORAGE_KEY = 'apex_companion_pin';
 
@@ -26,12 +49,14 @@ function flagBannerInfo(flags: string[]): { text: string; bg: string; fg: string
   return null;
 }
 
-const DashTire: React.FC<{ label: string; corner: TireCorner; compound: string }> = ({
-  label,
+const DashTire: React.FC<{ cornerKey: TireCornerKey; corner: TireCorner; compound: string }> = ({
+  cornerKey,
   corner,
   compound,
 }) => {
-  const wear = corner.last_pit_wear_pct;
+  // telemetria/desgaste-num-campo-so: o mesmo desgaste do Pit Wall, estimativa incluída
+  const wearView = tireWearView(corner);
+  const wear = wearView.pct;
   const color =
     wear === null
       ? 'var(--text-muted)'
@@ -45,21 +70,26 @@ const DashTire: React.FC<{ label: string; corner: TireCorner; compound: string }
   return (
     <div className="panel-inset px-2.5 py-1.5 landscape:px-2 landscape:py-1 flex flex-col gap-0.5 landscape:gap-0 min-w-0">
       <div className="flex items-center justify-between">
-        <span className="text-[0.65rem] font-bold tracking-wider text-app-muted">{label}</span>
+        <span className="text-[0.65rem] font-bold tracking-wider text-app-muted" title={TIRE_CORNERS[cornerKey].full}>
+          {TIRE_CORNERS[cornerKey].short}
+        </span>
         <span
           className="w-2 h-2 rounded-full"
           style={{ background: isWet ? '#38bdf8' : '#f43f5e' }}
+          title={isWet ? 'Chuva' : 'Seco'}
         />
       </div>
       <div className="text-lg landscape:text-base font-bold tabular text-app-primary leading-tight">
-        {corner.cold_pressure_bar !== null ? corner.cold_pressure_bar.toFixed(2) : '--'}
-        <span className="text-[0.6rem] text-app-muted font-normal ml-0.5">b</span>
+        {fmtPressure(corner.cold_pressure_bar, false)}
+        <span className="text-[0.6rem] text-app-muted font-normal ml-0.5">{UNITS.pressure.short}</span>
       </div>
       <div className="flex justify-between text-[0.7rem] landscape:text-[0.65rem] tabular font-semibold leading-tight">
         <span className="text-app-secondary">
-          {corner.last_pit_temp_c !== null ? `${corner.last_pit_temp_c}°` : '--°'}
+          {fmtTemp(corner.last_pit_temp_c)}
         </span>
-        <span style={{ color }}>{wear !== null ? `${wear}%` : '--%'}</span>
+        <span style={{ color }} title={wearView.title}>
+          {wearView.text}
+        </span>
       </div>
     </div>
   );
@@ -136,10 +166,10 @@ export const CompanionDashView: React.FC<{
       const d = f.delta_best_sec;
       if (deltaTextRef.current) {
         if (d === null || d === undefined) {
-          deltaTextRef.current.textContent = '--.---s';
+          deltaTextRef.current.textContent = NO_DATA;
           deltaTextRef.current.style.color = 'var(--text-muted)';
         } else {
-          deltaTextRef.current.textContent = `${d > 0 ? '+' : ''}${d.toFixed(3)}s`;
+          deltaTextRef.current.textContent = fmtDelta(d);
           deltaTextRef.current.style.color = d > 0 ? '#fb7185' : '#2fd675';
         }
       }
@@ -227,6 +257,27 @@ export const CompanionDashView: React.FC<{
   const tires = state?.tires;
   const flagBanner = flagBannerInfo(sess?.active_flags ?? []);
   const emptyCorner: TireCorner = { cold_pressure_bar: null, last_pit_temp_c: null, last_pit_wear_pct: null };
+  // interface/sem-dado-com-motivo e interface/botao-sem-acao-desabilitado
+  const isConnected = Boolean(sess?.connected);
+  const fuelCtx = {
+    connected: isConnected,
+    avg: fuel?.avg_per_lap_l,
+    range: fuel?.laps_remaining,
+    margin: fuel?.margin_laps,
+  };
+  const lastLapReason = lapMissingReason(timing?.last_lap_sec, isConnected);
+  const bestLapReason = lapMissingReason(timing?.best_lap_sec, isConnected);
+  const deltaReason = deltaMissingReason(timing?.delta_best_sec, isConnected);
+  const pitReason = (action: string) => pitDisabledReason(action, fuelCtx);
+  const pitHint = pitReason('tires_all') ?? (pitReason('fuel_auto') ? `Abastecer: ${pitReason('fuel_auto')}` : null);
+  const footerButtons = [
+    { spec: PIT_BUTTONS.find((b) => b.action === 'fuel_auto')!, payload: { action: 'fuel_auto' }, tone: 'plain', icon: 'fuel' },
+    { spec: PIT_BUTTONS.find((b) => b.action === 'tires_all')!, payload: { action: 'tires_all' }, tone: 'plain', icon: '' },
+    { spec: PIT_BUTTONS.find((b) => b.action === 'clear')!, payload: { action: 'clear' }, tone: 'plain', icon: 'clear' },
+    { spec: BOX_CALL_BUTTON, payload: { action: 'chat', macro: 1 }, tone: 'call', icon: 'flag' },
+    { spec: { action: 'chat', ...CHAT_MACROS[1] }, payload: { action: 'chat', macro: 2 }, tone: 'plain', icon: '' },
+    { spec: { action: 'chat', ...CHAT_MACROS[5] }, payload: { action: 'chat', macro: 6 }, tone: 'plain', icon: '' },
+  ];
 
   return (
     <div className="relative mobile-app-shell bg-[#06080c] text-slate-100 flex flex-col select-none">
@@ -334,10 +385,15 @@ export const CompanionDashView: React.FC<{
           <div className="space-y-1">
             <div className="flex items-center justify-between">
               <span className="text-[0.65rem] uppercase tracking-wider text-slate-400">Delta</span>
-              <div ref={deltaTextRef} className="text-xl landscape:text-lg font-bold tabular leading-none text-slate-400">
-                --.---s
+              <div
+                ref={deltaTextRef}
+                title={deltaReason ?? 'Diferença para a sua melhor volta'}
+                className="text-xl landscape:text-lg font-bold tabular leading-none text-slate-400"
+              >
+                --
               </div>
             </div>
+            <NoDataHint text={deltaReason ? `Sem delta: ${deltaReason}` : null} className="!text-slate-400" />
             <div className="relative h-2 rounded-full overflow-hidden bg-white/10">
               <div className="absolute left-1/2 inset-y-0 w-px bg-white/30 z-10" />
               <div ref={deltaBarRef} className="absolute inset-y-0 transition-all duration-75" />
@@ -348,13 +404,13 @@ export const CompanionDashView: React.FC<{
             <div>
               <div className="text-[0.625rem] uppercase text-slate-400">Última</div>
               <div className="text-base sm:text-lg landscape:text-base font-bold text-white leading-tight">
-                {timing?.last_lap_str ?? '-:--.---'}
+                {lastLapReason ? <NoData reason={lastLapReason} text={fmtLapTime(null)} /> : fmtLapTime(timing?.last_lap_sec)}
               </div>
             </div>
             <div className="text-right">
               <div className="text-[0.625rem] uppercase text-slate-400">Melhor</div>
               <div className="text-base sm:text-lg landscape:text-base font-bold text-sky-400 leading-tight">
-                {timing?.best_lap_str ?? '-:--.---'}
+                {bestLapReason ? <NoData reason={bestLapReason} text={fmtLapTime(null)} /> : fmtLapTime(timing?.best_lap_sec)}
               </div>
             </div>
           </div>
@@ -367,15 +423,17 @@ export const CompanionDashView: React.FC<{
                 <Flame className="w-3 h-3 text-amber-400" /> Tanque
               </div>
               <div className="text-xl sm:text-2xl landscape:text-xl font-bold text-white leading-tight">
-                {fuel ? `${fuel.level_l.toFixed(1)}L` : '--'}
+                {fmtLiters(fuel?.level_l)}
               </div>
             </div>
             <div>
               <div className="text-[0.625rem] uppercase text-slate-400">Autonomia</div>
               <div className="text-xl sm:text-2xl landscape:text-xl font-bold text-sky-400 leading-tight">
-                {fuel?.laps_remaining !== null && fuel?.laps_remaining !== undefined
-                  ? `${fuel.laps_remaining.toFixed(1)}v`
-                  : '--'}
+                {fuelMissingReason('range', fuelCtx) ? (
+                  <NoData reason={fuelMissingReason('range', fuelCtx)} />
+                ) : (
+                  <span title="voltas">{fmtLaps(fuel?.laps_remaining)}</span>
+                )}
               </div>
             </div>
             <div>
@@ -391,23 +449,26 @@ export const CompanionDashView: React.FC<{
                       : '#94a3b8',
                 }}
               >
-                {fuel?.margin_laps !== null && fuel?.margin_laps !== undefined
-                  ? `${fuel.margin_laps >= 0 ? '+' : ''}${fuel.margin_laps.toFixed(1)}v`
-                  : '--'}
+                {fuelMissingReason('margin', fuelCtx) ? (
+                  <NoData reason={fuelMissingReason('margin', fuelCtx)} />
+                ) : (
+                  <span title="voltas">{fmtLapsSigned(fuel?.margin_laps)}</span>
+                )}
               </div>
             </div>
+            <NoDataHint text={fuelMissingHint(fuelCtx, ['range', 'margin'])} className="col-span-3 !text-slate-400" />
           </div>
 
           <div className="panel-card p-2.5 landscape:p-2 border-white/10 bg-[#0d121a] flex-1 flex flex-col justify-center gap-1.5 landscape:gap-1 min-h-0">
             <div className="flex items-center justify-between text-[0.68rem] landscape:text-[0.62rem] uppercase text-slate-400 shrink-0">
-              <span>Pneus · Stint {tires?.stint_laps ?? 0}v</span>
+              <span title="Stint: voltas desde a última parada no box">Pneus · Stint {fmtLapCount(tires?.stint_laps ?? 0)}</span>
               <span>{tires?.compound === 'W' ? 'CHUVA' : 'SECO'}</span>
             </div>
             <div className="grid grid-cols-2 gap-1.5">
-              <DashTire label="FL" corner={tires?.fl ?? emptyCorner} compound={tires?.compound ?? 'D'} />
-              <DashTire label="FR" corner={tires?.fr ?? emptyCorner} compound={tires?.compound ?? 'D'} />
-              <DashTire label="RL" corner={tires?.rl ?? emptyCorner} compound={tires?.compound ?? 'D'} />
-              <DashTire label="RR" corner={tires?.rr ?? emptyCorner} compound={tires?.compound ?? 'D'} />
+              <DashTire cornerKey="fl" corner={tires?.fl ?? emptyCorner} compound={tires?.compound ?? 'D'} />
+              <DashTire cornerKey="fr" corner={tires?.fr ?? emptyCorner} compound={tires?.compound ?? 'D'} />
+              <DashTire cornerKey="rl" corner={tires?.rl ?? emptyCorner} compound={tires?.compound ?? 'D'} />
+              <DashTire cornerKey="rr" corner={tires?.rr ?? emptyCorner} compound={tires?.compound ?? 'D'} />
             </div>
           </div>
         </section>
@@ -424,50 +485,41 @@ export const CompanionDashView: React.FC<{
         {!allowControls ? (
           <div className="flex items-center justify-center gap-2 text-xs text-slate-400 py-1">
             <Lock className="w-3.5 h-3.5" />
-            <span>Modo Somente Leitura (habilite comandos com PIN nas Configurações do PC)</span>
+            <span>Só leitura: para comandar o box daqui, ligue os comandos com PIN nas Configurações do PC</span>
           </div>
         ) : (
           <div className="space-y-1.5">
             {actionToast && (
               <div className="text-center text-xs font-semibold text-sky-300">{actionToast}</div>
             )}
+            {pitHint && (
+              <div data-no-data-hint className="text-center text-[0.68rem] text-slate-400">
+                {pitHint}
+              </div>
+            )}
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-              <button
-                onClick={() => executePit({ action: 'fuel_auto' })}
-                className="h-9 landscape:h-8 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold flex items-center justify-center gap-1 active:scale-95"
-              >
-                <Droplets className="w-3.5 h-3.5 text-sky-400" /> Comb. Fim
-              </button>
-              <button
-                onClick={() => executePit({ action: 'tires_all' })}
-                className="h-9 landscape:h-8 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold active:scale-95"
-              >
-                4 Pneus
-              </button>
-              <button
-                onClick={() => executePit({ action: 'clear' })}
-                className="h-9 landscape:h-8 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold flex items-center justify-center gap-1 active:scale-95"
-              >
-                <XCircle className="w-3.5 h-3.5 text-rose-400" /> Limpar Box
-              </button>
-              <button
-                onClick={() => executePit({ action: 'chat', macro: 1 })}
-                className="h-9 landscape:h-8 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-xs font-semibold flex items-center justify-center gap-1 active:scale-95"
-              >
-                <Flag className="w-3.5 h-3.5" /> Box #1
-              </button>
-              <button
-                onClick={() => executePit({ action: 'chat', macro: 2 })}
-                className="h-9 landscape:h-8 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold active:scale-95"
-              >
-                Saindo #2
-              </button>
-              <button
-                onClick={() => executePit({ action: 'chat', macro: 6 })}
-                className="h-9 landscape:h-8 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold flex items-center justify-center gap-1 active:scale-95"
-              >
-                <Wrench className="w-3.5 h-3.5 text-amber-400" /> Obrig. #6
-              </button>
+              {footerButtons.map((b, idx) => {
+                const reason = pitReason(b.spec.action);
+                return (
+                  <button
+                    key={idx}
+                    data-pit-action={b.spec.action}
+                    onClick={() => executePit(b.payload)}
+                    disabled={reason !== null}
+                    title={reason ?? b.spec.title}
+                    className={`h-9 landscape:h-8 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1 px-1 active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed ${
+                      b.tone === 'call'
+                        ? 'bg-rose-500/20 hover:bg-rose-500/30 border-rose-500/40 text-rose-200'
+                        : 'bg-white/10 hover:bg-white/15 border-white/10'
+                    }`}
+                  >
+                    {b.icon === 'fuel' && <Droplets className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+                    {b.icon === 'clear' && <XCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />}
+                    {b.icon === 'flag' && <Flag className="w-3.5 h-3.5 shrink-0" />}
+                    <span className="truncate">{b.spec.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}

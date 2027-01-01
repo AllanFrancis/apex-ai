@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AlertTriangle, CloudRain, Disc, KeyRound, Mic, MicOff, Monitor, ShieldAlert, X } from 'lucide-react';
 import type { ApexState } from '../types/telemetry';
+import { DEMO_BADGE, DEMO_MODE_LABEL, fmtPercent, fmtTemp } from '../config/format';
 
 export const TopBar: React.FC<{
   state: ApexState | null;
@@ -57,6 +58,7 @@ export const TopBar: React.FC<{
               </span>
               {sess?.source === 'mock' && (
                 <span
+                  title="Modo demonstração: os dados são simulados pelo app, sem o iRacing"
                   className="px-1.5 py-[1px] rounded text-[9px] font-bold tracking-wider shrink-0 border"
                   style={{
                     background: 'var(--accent-sky-soft)',
@@ -64,7 +66,7 @@ export const TopBar: React.FC<{
                     color: 'var(--accent-sky)',
                   }}
                 >
-                  MOCK
+                  {DEMO_BADGE}
                 </span>
               )}
               {state?.performance?.economy_mode && (
@@ -93,7 +95,7 @@ export const TopBar: React.FC<{
             <div className="text-[10.5px] text-app-muted truncate">
               {connected
                 ? `${sess?.car_name} · ${sess?.session_type}`
-                : 'Entre na pista ou execute em modo Mock'}
+                : `Entre na pista ou abra o app no ${DEMO_MODE_LABEL}`}
             </div>
           </div>
         </div>
@@ -102,20 +104,24 @@ export const TopBar: React.FC<{
           {connected && (
             <>
               <span className="px-2.5 py-1 rounded-lg panel-inset text-[11px] tabular text-app-secondary whitespace-nowrap">
-                V <strong className="text-app-primary">{sess?.lap}</strong>
+                Volta <strong className="text-app-primary">{sess?.lap}</strong>
                 {sess?.laps_total ? `/${sess.laps_total}` : ''}
               </span>
               <span className="px-2.5 py-1 rounded-lg panel-inset text-[11px] tabular text-app-secondary whitespace-nowrap">
                 {sess?.time_str}
               </span>
               {sess && sess.sof > 0 && (
-                <span className="px-2.5 py-1 rounded-lg panel-inset text-[11px] tabular text-app-secondary whitespace-nowrap hidden xl:inline-flex">
+                <span
+                  title="Força do grid: iRating médio dos pilotos da sessão"
+                  className="px-2.5 py-1 rounded-lg panel-inset text-[11px] tabular text-app-secondary whitespace-nowrap hidden xl:inline-flex"
+                >
                   SOF <strong className="ml-1 text-app-primary">{sess.sof_k}</strong>
                 </span>
               )}
               <span className="px-2.5 py-1 rounded-lg panel-inset text-[11px] tabular text-app-secondary whitespace-nowrap hidden lg:inline-flex items-center gap-1.5">
                 <CloudRain className="w-3 h-3" style={{ color: 'var(--accent-sky)' }} />
-                {state?.weather.track_temp_c.toFixed(0)}°C · {state?.weather.precipitation_pct.toFixed(0)}%
+                <span title="Temperatura da pista">{fmtTemp(state?.weather.track_temp_c)}</span> ·{' '}
+                <span title="Chuva">{fmtPercent(state?.weather.precipitation_pct)}</span>
               </span>
             </>
           )}

@@ -42,19 +42,38 @@ import {
 import { hexDraftToColor } from '../config/uiGuards';
 import { VoiceStatusStrip } from '../components/VoiceStatus';
 
-function fmtLap(sec: number | null | undefined): string {
-  if (!sec || !Number.isFinite(sec) || sec <= 0) return '-:--.---';
-  const mins = Math.floor(sec / 60);
-  const rem = sec - mins * 60;
-  return `${mins}:${rem.toFixed(3).padStart(6, '0')}`;
-}
-
-function fmtLapShort(sec: number | null | undefined): string {
-  if (!sec || !Number.isFinite(sec) || sec <= 0) return '--:--';
-  const mins = Math.floor(sec / 60);
-  const rem = sec - mins * 60;
-  return `${mins}:${rem.toFixed(2).padStart(5, '0')}`;
-}
+import { NoData } from '../components/NoData';
+import {
+  DEMO_MODE_LABEL,
+  NO_DATA,
+  TIRE_CORNERS,
+  TRACK_AIR_LABEL,
+  UNITS,
+  compoundLabel,
+  deltaMissingReason,
+  fmtBrakeBias,
+  fmtDelta,
+  fmtFuelPerLap,
+  fmtGap,
+  fmtGapSeconds,
+  fmtGapToLeader,
+  fmtLapClock,
+  fmtLapCount,
+  fmtLapTime,
+  fmtLaps,
+  fmtLapsSigned,
+  fmtLiters,
+  fmtLitersSigned,
+  fmtPercent,
+  fmtPressure,
+  fmtTemp,
+  fmtTrackAir,
+  fmtWind,
+  fuelMissingReason,
+  lapMissingReason,
+  tireWearView,
+} from '../config/format';
+import type { TireCornerKey } from '../config/format';
 
 function fmtDurationMMSS(sec: number | null | undefined): string {
   if (sec === null || sec === undefined || !Number.isFinite(sec) || sec < 0) return '--:--';
@@ -78,28 +97,15 @@ function windCardinal(deg: number | null | undefined): string {
   return dirs[idx];
 }
 
-function fmtGap(gap: number | null | undefined, signed = false): string {
-  if (gap === null || gap === undefined || !Number.isFinite(gap)) return '—';
-  if (signed) return `${gap >= 0 ? '+' : ''}${gap.toFixed(2)}s`;
-  return gap <= 0.01 ? '—' : `+${gap.toFixed(1)}`;
-}
-
 const TireMiniBox: React.FC<{
-  label: string;
+  cornerKey: TireCornerKey;
   corner: TireCorner | undefined;
   isWet: boolean;
-  estimatedWearPct?: number;
-  stintLaps?: number;
-}> = ({ label, corner, isWet, estimatedWearPct, stintLaps = 0 }) => {
-  const rawPitWear = corner?.last_pit_wear_pct ?? null;
-  const useEstimated =
-    typeof estimatedWearPct === 'number' &&
-    Number.isFinite(estimatedWearPct) &&
-    (rawPitWear === null || (stintLaps >= 1 && rawPitWear >= 99.5 && estimatedWearPct < 99));
-  const wear = useEstimated ? Math.round(estimatedWearPct) : rawPitWear;
-  const wearTitle = useEstimated
-    ? 'Estimativa por voltas/ritmo do stint — a SDK oficial do iRacing só atualiza desgaste ao parar no box.'
-    : 'Última leitura oficial medida no box.';
+}> = ({ cornerKey, corner, isWet }) => {
+  // telemetria/desgaste-num-campo-so: leitura do box ou estimativa, já decidida no Python
+  const wearView = tireWearView(corner);
+  const wear = wearView.pct;
+  const wearTitle = wearView.title;
   const wearColor =
     wear === null
       ? 'var(--aio-muted)'
@@ -119,30 +125,30 @@ const TireMiniBox: React.FC<{
       }}
     >
       <div className="flex items-center justify-between gap-1 pl-0.5">
-        <span className="text-[0.58rem] font-extrabold tracking-wider" style={{ color: 'var(--aio-muted)' }}>
-          {label}
+        <span
+          className="text-[0.58rem] font-extrabold tracking-wider"
+          style={{ color: 'var(--aio-muted)' }}
+          title={TIRE_CORNERS[cornerKey].full}
+        >
+          {TIRE_CORNERS[cornerKey].short}
         </span>
         <span
           className="text-[0.66rem] font-extrabold tabular"
           style={{ color: wearColor }}
           title={wearTitle}
         >
-          {wear !== null ? (useEstimated ? `~${wear}%` : `${wear}%`) : '--%'}
+          {wearView.text}
         </span>
       </div>
       <div className="text-[1.02rem] font-black tabular leading-tight pl-0.5" style={{ color: 'var(--aio-text)' }}>
-        {corner?.cold_pressure_bar !== null && corner?.cold_pressure_bar !== undefined
-          ? corner.cold_pressure_bar.toFixed(2)
-          : '--'}
+        {fmtPressure(corner?.cold_pressure_bar, false)}
         <span className="text-[0.52rem] font-semibold ml-0.5" style={{ color: 'var(--aio-muted)' }}>
-          b
+          {UNITS.pressure.short}
         </span>
       </div>
       <div className="flex items-center justify-between text-[0.64rem] font-semibold tabular pl-0.5">
         <span style={{ color: 'var(--aio-muted)' }}>
-          {corner?.last_pit_temp_c !== null && corner?.last_pit_temp_c !== undefined
-            ? `${corner.last_pit_temp_c}°C`
-            : '--°'}
+          {fmtTemp(corner?.last_pit_temp_c)}
         </span>
         <span
           className="w-1.5 h-1.5 rounded-full shrink-0"
@@ -437,8 +443,15 @@ export const AllInOneDashboardView: React.FC<{
     canFinish === true
       ? 'OK'
       : fuelToAdd !== null && fuelToAdd > 0.1
-      ? `+${fuelToAdd.toFixed(1)}L`
-      : '--';
+      ? fmtLitersSigned(fuelToAdd)
+      : NO_DATA;
+  // interface/sem-dado-com-motivo
+  const fuelCtx = {
+    connected,
+    avg: fuel?.avg_per_lap_l,
+    range: fuel?.laps_remaining,
+    margin: fuel?.margin_laps,
+  };
   const refuelStatusColor =
     canFinish === true
       ? palette.good
@@ -751,7 +764,7 @@ export const AllInOneDashboardView: React.FC<{
               </span>
             </div>
             <div className="text-[0.65rem] font-bold tabular" style={{ color: 'var(--aio-muted)' }}>
-              {sess?.sof && sess.sof >= 100 ? `SOF ${sess.sof_k} · ` : ''}
+              {sess?.sof && sess.sof >= 100 ? `Força do grid ${sess.sof_k} · ` : ''}
               {sess?.incidents !== undefined
                 ? `${sess.incidents}${sess.incident_limit ? `/${sess.incident_limit}` : ''}x`
                 : ''}
@@ -761,7 +774,7 @@ export const AllInOneDashboardView: React.FC<{
           <div className="flex-1 min-h-0 overflow-y-auto overflow-x-auto">
             {rows.length === 0 ? (
               <div className="h-full flex items-center justify-center text-[0.8rem]" style={{ color: 'var(--aio-muted)' }}>
-                {connected ? 'Aguardando dados do grid...' : 'Conecte ao iRacing ou inicie o modo Mock para exibir a corrida.'}
+                {connected ? 'Aguardando dados do grid...' : `Conecte ao iRacing ou abra o app no ${DEMO_MODE_LABEL} para exibir a corrida.`}
               </div>
             ) : (
               <table className="w-full border-collapse text-[0.76rem] tabular">
@@ -777,11 +790,11 @@ export const AllInOneDashboardView: React.FC<{
                     <th className={`${padCell} text-left w-[72px]`}>Pos</th>
                     <th className={`${padCell} text-center w-[46px]`}>#</th>
                     <th className={`${padCell} text-left`}>Piloto</th>
-                    <th className={`${padCell} text-right w-[40px] hidden sm:table-cell`}>V</th>
-                    <th className={`${padCell} text-right w-[68px]`}>Gap</th>
+                    <th className={`${padCell} text-right w-[40px] hidden sm:table-cell`} title="Volta em que o carro está">Volta</th>
+                    <th className={`${padCell} text-right w-[68px]`} title="Diferença em segundos">Gap</th>
                     <th className={`${padCell} text-right w-[86px] hidden md:table-cell`}>Melhor</th>
                     <th className={`${padCell} text-right w-[86px]`}>Última</th>
-                    <th className={`${padCell} text-right w-[68px] hidden xl:table-cell`}>Stint</th>
+                    <th className={`${padCell} text-right w-[68px] hidden xl:table-cell`} title="Pneu e voltas desde a última parada">Stint</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -832,7 +845,7 @@ export const AllInOneDashboardView: React.FC<{
                         ? fmtGap(r.gap_player, true)
                         : dispPos === 1
                         ? '—'
-                        : fmtGap(r.gap_leader, false);
+                        : fmtGapToLeader(r.gap_leader);
                     const relColor =
                       tableMode === 'relative' && !r.is_player
                         ? r.lap_rel > 0
@@ -893,24 +906,27 @@ export const AllInOneDashboardView: React.FC<{
                               <span
                                 className="px-1 rounded text-[0.55rem] font-bold shrink-0"
                                 style={{ background: 'var(--aio-warn)', color: '#09090b' }}
+                                title="No box"
                               >
-                                PIT
+                                BOX
                               </span>
                             )}
                             {r.out_lap && !r.in_pit && (
                               <span
                                 className="px-1 rounded text-[0.55rem] font-bold shrink-0"
                                 style={{ background: '#2563eb', color: '#ffffff' }}
+                                title="Volta de saída do box"
                               >
-                                OUT
+                                SAÍDA
                               </span>
                             )}
                             {r.towing && (
                               <span
                                 className="px-1 rounded text-[0.55rem] font-bold shrink-0"
                                 style={{ background: 'var(--aio-bad)', color: '#ffffff' }}
+                                title="Sendo rebocado para o box"
                               >
-                                TOW
+                                GUINCHO
                               </span>
                             )}
                             {r.meatball && (
@@ -947,16 +963,19 @@ export const AllInOneDashboardView: React.FC<{
                         <td className={`${padCell} text-right hidden xl:table-cell whitespace-nowrap`}>
                           <span className="inline-flex items-center gap-1">
                             <span
-                              className="w-4 h-4 rounded-full text-[0.56rem] font-extrabold inline-flex items-center justify-center"
+                              className="min-w-4 h-4 px-0.5 rounded-full text-[0.56rem] font-extrabold inline-flex items-center justify-center"
                               style={{
                                 background: r.tire === 'W' ? '#0284c7' : palette.surface_alt,
                                 color: r.tire === 'W' ? '#ffffff' : palette.text,
                                 border: `1px solid ${r.tire === 'W' ? '#38bdf8' : palette.border}`,
                               }}
+                              title={`Pneu: ${compoundLabel(r.tire).full}`}
                             >
-                              {r.tire}
+                              {compoundLabel(r.tire).short}
                             </span>
-                            <span style={{ color: 'var(--aio-muted)' }}>V{r.stint}</span>
+                            <span style={{ color: 'var(--aio-muted)' }} title="Voltas no stint">
+                              {fmtLapCount(r.stint)}
+                            </span>
                           </span>
                         </td>
                       </tr>
@@ -993,9 +1012,7 @@ export const AllInOneDashboardView: React.FC<{
                   Vento {windCardinal(weather?.wind_dir_deg)}
                 </div>
                 <div className="text-[0.8rem] font-bold tabular leading-tight" style={{ color: 'var(--aio-text)' }}>
-                  {weather?.wind_vel_kph !== null && weather?.wind_vel_kph !== undefined
-                    ? `${weather.wind_vel_kph.toFixed(1)} km/h`
-                    : '--'}
+                  {fmtWind(weather?.wind_vel_kph)}
                 </div>
               </div>
               <div
@@ -1035,10 +1052,10 @@ export const AllInOneDashboardView: React.FC<{
               <Thermometer className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--aio-warn)' }} />
               <div className="min-w-0">
                 <div className="text-[0.55rem] uppercase font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
-                  Ar / Pista
+                  {TRACK_AIR_LABEL}
                 </div>
                 <div className="font-bold tabular truncate">
-                  {weather ? `${weather.air_temp_c.toFixed(0)}° / ${weather.track_temp_c.toFixed(0)}°` : '-- / --'}
+                  {fmtTrackAir(weather?.track_temp_c, weather?.air_temp_c)}
                 </div>
               </div>
             </div>
@@ -1047,9 +1064,9 @@ export const AllInOneDashboardView: React.FC<{
               <Fuel className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--aio-accent)' }} />
               <div className="min-w-0">
                 <div className="text-[0.55rem] uppercase font-bold leading-none" style={{ color: 'var(--aio-muted)' }}>
-                  Tanque %
+                  Tanque
                 </div>
-                <div className="font-bold tabular truncate">{fuelPct.toFixed(0)}%</div>
+                <div className="font-bold tabular truncate">{fmtPercent(fuelPct)}</div>
               </div>
             </div>
 
@@ -1060,22 +1077,22 @@ export const AllInOneDashboardView: React.FC<{
                   Chuva
                 </div>
                 <div className="font-bold tabular truncate">
-                  {weather ? `${weather.precipitation_pct.toFixed(0)}%` : '0%'}
+                  {fmtPercent(weather?.precipitation_pct)}
                 </div>
               </div>
             </div>
 
             <div className="col-span-3 pt-1 border-t flex flex-wrap items-center justify-between gap-2 text-[0.65rem] tabular" style={{ borderColor: 'var(--aio-border)', color: 'var(--aio-muted)' }}>
               <span>
-                Água <strong style={{ color: 'var(--aio-text)' }}>{diag?.water_temp_c ? `${diag.water_temp_c.toFixed(0)}°C` : '--'}</strong>
+                Água <strong style={{ color: 'var(--aio-text)' }}>{fmtTemp(diag?.water_temp_c)}</strong>
               </span>
               <span>
-                Óleo <strong style={{ color: 'var(--aio-text)' }}>{diag?.oil_temp_c ? `${diag.oil_temp_c.toFixed(0)}°C` : '--'}</strong>
+                Óleo <strong style={{ color: 'var(--aio-text)' }}>{fmtTemp(diag?.oil_temp_c)}</strong>
               </span>
-              <span>
-                BB <strong style={{ color: 'var(--aio-text)' }}>{diag?.brake_bias_pct ? `${diag.brake_bias_pct.toFixed(1)}%` : '--'}</strong>
+              <span title="Balanço de freio: quanto da frenagem vai para as rodas dianteiras">
+                Freio <strong style={{ color: 'var(--aio-text)' }}>{fmtBrakeBias(diag?.brake_bias_pct)}</strong>
               </span>
-              <span>
+              <span title="Nível do controle de tração e do ABS">
                 TC/ABS <strong style={{ color: 'var(--aio-text)' }}>{diag?.tc_level ?? '-'}/{diag?.abs_level ?? '-'}</strong>
               </span>
             </div>
@@ -1093,22 +1110,26 @@ export const AllInOneDashboardView: React.FC<{
             Tanque
           </div>
           <div className="text-[0.95rem] font-extrabold tabular leading-tight">
-            {fuel ? `${fuel.level_l.toFixed(1)}L` : '--'}
+            {fmtLiters(fuel?.level_l)}
           </div>
         </div>
 
         <div className="px-2 py-0.5 rounded border" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
           <div className="text-[0.55rem] font-bold uppercase tracking-wider leading-none" style={{ color: 'var(--aio-muted)' }}>
-            L / Volta
+            Litros por volta
           </div>
           <div className="text-[0.95rem] font-extrabold tabular leading-tight">
-            {fuel?.avg_per_lap_l ? `${fuel.avg_per_lap_l.toFixed(2)}L` : '--'}
+            {fuelMissingReason('avg', fuelCtx) ? (
+              <NoData reason={fuelMissingReason('avg', fuelCtx)} />
+            ) : (
+              fmtFuelPerLap(fuel?.avg_per_lap_l)
+            )}
           </div>
         </div>
 
         <div className="px-2 py-0.5 rounded border" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
           <div className="text-[0.55rem] font-bold uppercase tracking-wider leading-none" style={{ color: 'var(--aio-muted)' }}>
-            Voltas Tanque
+            Autonomia
           </div>
           <div
             className="text-[0.95rem] font-extrabold tabular leading-tight"
@@ -1121,7 +1142,11 @@ export const AllInOneDashboardView: React.FC<{
                   : 'var(--aio-text)',
             }}
           >
-            {fuel?.laps_remaining !== null && fuel?.laps_remaining !== undefined ? fuel.laps_remaining.toFixed(1) : '--'}
+            {fuelMissingReason('range', fuelCtx) ? (
+              <NoData reason={fuelMissingReason('range', fuelCtx)} />
+            ) : (
+              <span title="voltas">{fmtLaps(fuel?.laps_remaining)}</span>
+            )}
           </div>
         </div>
 
@@ -1148,9 +1173,7 @@ export const AllInOneDashboardView: React.FC<{
             Até o Fim
           </div>
           <div className="text-[0.95rem] font-extrabold tabular leading-tight">
-            {fuel?.fuel_needed_total_l !== null && fuel?.fuel_needed_total_l !== undefined
-              ? `${fuel.fuel_needed_total_l.toFixed(1)}L`
-              : '--'}
+            {fmtLiters(fuel?.fuel_needed_total_l)}
           </div>
         </div>
 
@@ -1165,7 +1188,7 @@ export const AllInOneDashboardView: React.FC<{
 
         <div className="px-2 py-0.5 rounded border hidden lg:block" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
           <div className="text-[0.55rem] font-bold uppercase tracking-wider leading-none" style={{ color: 'var(--aio-muted)' }}>
-            Paradas (Pit)
+            Paradas no box
           </div>
           <div className="text-[0.95rem] font-extrabold tabular leading-tight">
             {pit?.pit_stops_count ?? 0}
@@ -1174,7 +1197,7 @@ export const AllInOneDashboardView: React.FC<{
 
         <div className="px-2 py-0.5 rounded border hidden lg:block" style={{ background: 'var(--aio-surface-alt)', borderColor: 'var(--aio-border)' }}>
           <div className="text-[0.55rem] font-bold uppercase tracking-wider leading-none" style={{ color: 'var(--aio-muted)' }}>
-            Último Pit
+            Última parada
           </div>
           <div className="text-[0.95rem] font-extrabold tabular leading-tight">
             {fmtDurationMMSS(pit?.last_pit_duration_sec)}
@@ -1198,7 +1221,7 @@ export const AllInOneDashboardView: React.FC<{
               Volta Atual
             </div>
             <div className="text-[1.72rem] font-black tabular leading-tight" style={{ color: 'var(--aio-text)' }}>
-              {currentLapDisplay > 0 ? fmtLapShort(currentLapDisplay) : '--:--'}
+              {fmtLapClock(currentLapDisplay)}
             </div>
           </div>
           <div className="grid grid-cols-2 gap-1.5 pt-1 border-t" style={{ borderColor: 'var(--aio-border)' }}>
@@ -1207,7 +1230,11 @@ export const AllInOneDashboardView: React.FC<{
                 Melhor
               </div>
               <div className="text-[0.78rem] font-bold tabular" style={{ color: 'var(--aio-purple)' }}>
-                {timing?.best_lap_str || '-:--.---'}
+                {lapMissingReason(timing?.best_lap_sec, connected) ? (
+                  <NoData reason={lapMissingReason(timing?.best_lap_sec, connected)} text={fmtLapTime(null)} />
+                ) : (
+                  fmtLapTime(timing?.best_lap_sec)
+                )}
               </div>
             </div>
             <div>
@@ -1215,7 +1242,11 @@ export const AllInOneDashboardView: React.FC<{
                 Última
               </div>
               <div className="text-[0.78rem] font-bold tabular" style={{ color: 'var(--aio-warn)' }}>
-                {timing?.last_lap_str || '-:--.---'}
+                {lapMissingReason(timing?.last_lap_sec, connected) ? (
+                  <NoData reason={lapMissingReason(timing?.last_lap_sec, connected)} text={fmtLapTime(null)} />
+                ) : (
+                  fmtLapTime(timing?.last_lap_sec)
+                )}
               </div>
             </div>
           </div>
@@ -1232,14 +1263,16 @@ export const AllInOneDashboardView: React.FC<{
               Tempo Previsto
             </div>
             <div className="text-[1.72rem] font-black tabular leading-tight" style={{ color: deltaColor }}>
-              {livePredictedSec ? fmtLap(livePredictedSec) : '-:--.---'}
+              {fmtLapTime(livePredictedSec)}
             </div>
           </div>
           <div className="space-y-1 pt-1 border-t" style={{ borderColor: 'var(--aio-border)' }}>
             <div className="flex items-center justify-between text-[0.62rem] font-bold tabular">
-              <span style={{ color: 'var(--aio-muted)' }}>Δ Best</span>
+              <span style={{ color: 'var(--aio-muted)' }} title="Diferença para a sua melhor volta">
+                Delta da melhor
+              </span>
               <span style={{ color: deltaColor }}>
-                {liveDelta !== null ? `${liveDelta >= 0 ? '+' : ''}${liveDelta.toFixed(3)}s` : '—'}
+                {liveDelta !== null ? fmtDelta(liveDelta) : <NoData reason={deltaMissingReason(liveDelta, connected)} />}
               </span>
             </div>
             <div className="h-1.5 rounded-full relative overflow-hidden" style={{ background: 'var(--aio-border)' }}>
@@ -1253,12 +1286,14 @@ export const AllInOneDashboardView: React.FC<{
               />
             </div>
             <div className="flex items-center justify-between text-[0.58rem] tabular" style={{ color: 'var(--aio-muted)' }}>
-              <span>Δ Ótima</span>
+              <span title="Diferença para a sua volta ideal (soma dos melhores setores)">Delta da ideal</span>
               <span>
                 {(liveClock.deltaOpt ?? timing?.delta_opt_sec) !== null &&
-                (liveClock.deltaOpt ?? timing?.delta_opt_sec) !== undefined
-                  ? `${(liveClock.deltaOpt ?? timing?.delta_opt_sec ?? 0) >= 0 ? '+' : ''}${(liveClock.deltaOpt ?? timing?.delta_opt_sec ?? 0).toFixed(3)}s`
-                  : '—'}
+                (liveClock.deltaOpt ?? timing?.delta_opt_sec) !== undefined ? (
+                  fmtDelta(liveClock.deltaOpt ?? timing?.delta_opt_sec)
+                ) : (
+                  <NoData reason={deltaMissingReason(null, connected)} />
+                )}
               </span>
             </div>
           </div>
@@ -1306,7 +1341,7 @@ export const AllInOneDashboardView: React.FC<{
                     className="text-[1.35rem] font-black tabular leading-tight"
                     style={{ color: car ? (isClose ? palette.warn : fallbackColor) : palette.muted }}
                   >
-                    {car ? fmtGap(gapVal, true) : '—'}
+                    {car ? fmtGapSeconds(gapVal) : '—'}
                   </div>
                   <div className="text-[0.65rem] font-semibold truncate" style={{ color: 'var(--aio-text)' }}>
                     {car ? car.name : 'Sem tráfego'}
@@ -1341,10 +1376,10 @@ export const AllInOneDashboardView: React.FC<{
             </span>
           </div>
           <div className="grid grid-cols-2 gap-1 flex-1">
-            <TireMiniBox label="FL" corner={tires?.fl} isWet={isWet} estimatedWearPct={tires?.estimated_wear_pct} stintLaps={tires?.stint_laps ?? 0} />
-            <TireMiniBox label="FR" corner={tires?.fr} isWet={isWet} estimatedWearPct={tires?.estimated_wear_pct} stintLaps={tires?.stint_laps ?? 0} />
-            <TireMiniBox label="RL" corner={tires?.rl} isWet={isWet} estimatedWearPct={tires?.estimated_wear_pct} stintLaps={tires?.stint_laps ?? 0} />
-            <TireMiniBox label="RR" corner={tires?.rr} isWet={isWet} estimatedWearPct={tires?.estimated_wear_pct} stintLaps={tires?.stint_laps ?? 0} />
+            <TireMiniBox cornerKey="fl" corner={tires?.fl} isWet={isWet} />
+            <TireMiniBox cornerKey="fr" corner={tires?.fr} isWet={isWet} />
+            <TireMiniBox cornerKey="rl" corner={tires?.rl} isWet={isWet} />
+            <TireMiniBox cornerKey="rr" corner={tires?.rr} isWet={isWet} />
           </div>
         </div>
 
@@ -1370,16 +1405,18 @@ export const AllInOneDashboardView: React.FC<{
                 className="text-[1.1rem] font-black leading-tight"
                 style={{
                   color:
-                    fuel?.fuel_margin_laps !== null && fuel?.fuel_margin_laps !== undefined
-                      ? fuel.fuel_margin_laps >= 0
+                    fuel?.margin_laps !== null && fuel?.margin_laps !== undefined
+                      ? fuel.margin_laps >= 0
                         ? 'var(--aio-good)'
                         : 'var(--aio-bad)'
                       : 'var(--aio-text)',
                 }}
               >
-                {fuel?.fuel_margin_laps !== null && fuel?.fuel_margin_laps !== undefined
-                  ? `${fuel.fuel_margin_laps >= 0 ? '+' : ''}${fuel.fuel_margin_laps.toFixed(1)}v`
-                  : '--'}
+                {fuelMissingReason('margin', fuelCtx) ? (
+                  <NoData reason={fuelMissingReason('margin', fuelCtx)} />
+                ) : (
+                  <span title="voltas">{fmtLapsSigned(fuel?.margin_laps)}</span>
+                )}
               </div>
             </div>
           </div>
@@ -1396,7 +1433,13 @@ export const AllInOneDashboardView: React.FC<{
 
           <div className="flex items-center justify-between text-[0.65rem] tabular">
             <span style={{ color: 'var(--aio-muted)' }}>
-              Últ: <strong style={{ color: 'var(--aio-text)' }}>{fuel?.last_lap_used_l ? `${fuel.last_lap_used_l.toFixed(2)}L` : '--'}</strong> · Cheio: <strong style={{ color: 'var(--aio-text)' }}>{fuelMax.toFixed(0)}L{fullTankLaps ? ` (${fullTankLaps.toFixed(0)}v)` : ''}</strong>
+              <span title="Consumo da última volta">Última volta:</span>{' '}
+              <strong style={{ color: 'var(--aio-text)' }}>{fmtFuelPerLap(fuel?.last_lap_used_l || null)}</strong> ·{' '}
+              <span title="Tanque cheio e quantas voltas ele dá">Tanque cheio:</span>{' '}
+              <strong style={{ color: 'var(--aio-text)' }}>
+                {fmtLiters(fuelMax)}
+                {fullTankLaps ? ` (${fmtLapCount(fullTankLaps)})` : ''}
+              </strong>
             </span>
             {((diag?.pit_repair_left_sec ?? 0) > 0 || (diag?.pit_opt_repair_left_sec ?? 0) > 0 || sess?.active_flags?.includes('repair')) ? (
               <span
@@ -1407,7 +1450,9 @@ export const AllInOneDashboardView: React.FC<{
                 }}
               >
                 <Wrench className="w-2.5 h-2.5" />
-                {fmtDurationMMSS(diag?.pit_repair_left_sec ?? 0)} / {fmtDurationMMSS(diag?.pit_opt_repair_left_sec ?? 0)}
+                <span title="Reparo obrigatório / reparo opcional">
+                  {fmtDurationMMSS(diag?.pit_repair_left_sec ?? 0)} / {fmtDurationMMSS(diag?.pit_opt_repair_left_sec ?? 0)}
+                </span>
               </span>
             ) : (
               <span className="font-bold flex items-center gap-1" style={{ color: 'var(--aio-good)' }}>

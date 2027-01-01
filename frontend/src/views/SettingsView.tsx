@@ -19,6 +19,9 @@ import {
 } from 'lucide-react';
 import { AIProvidersCard } from '../components/AIProvidersCard';
 import { QrCodeBox } from '../components/QrCodeBox';
+import { MicLevelMeter, SpeakSomethingTest, VoiceTestButton } from '../components/MicTestTools';
+import { DEFAULT_THRESHOLD, sensitivityPct, thresholdFromSensitivity } from '../config/firstRun';
+import type { FastSubscriber } from '../hooks/useApexBridge';
 import type { AIProviderState, ThemeMode, VoiceOption } from '../types/telemetry';
 import {
   AUTOSAVE_DELAY_MS,
@@ -149,6 +152,8 @@ export const SettingsView: React.FC<{
   onChangeFontScale: (next: number) => void;
   /** Nunca rejeita. Com `quiet`, a falha não vira o aviso do topo: esta tela mostra a sua no cabeçalho. */
   onPatchSettings: (patch: Record<string, unknown>, quiet?: boolean) => Promise<any>;
+  /** Quadro rápido do app: o medidor de nível do microfone lê `voice_rms` dele. */
+  subscribeFast: (cb: FastSubscriber) => () => void;
   onOpenUrl: (url: string) => void;
   voices: VoiceOption[];
   onSelectVoice: (voiceId: string) => Promise<boolean>;
@@ -159,6 +164,7 @@ export const SettingsView: React.FC<{
   fontScale,
   onChangeFontScale,
   onPatchSettings,
+  subscribeFast,
   onOpenUrl,
   voices,
   onSelectVoice,
@@ -176,6 +182,7 @@ export const SettingsView: React.FC<{
   const [aiRemovedKeyIds, setAiRemovedKeyIds] = useState<Record<string, string[]>>({});
   const [wakeText, setWakeText] = useState('apex, engenheiro');
   const [capturingPtt, setCapturingPtt] = useState(false);
+  const [micMeterOn, setMicMeterOn] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
   const [saveError, setSaveError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -1106,16 +1113,18 @@ export const SettingsView: React.FC<{
             />
           </label>
           <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] text-app-muted">
-              Sensibilidade ({Number(cfg.voice.energy_threshold ?? 0.015).toFixed(3)})
+            <span className="text-[11px] text-app-muted" title="Mais alto capta voz mais baixa (e mais ruído)">
+              Sensibilidade do microfone ({sensitivityPct(Number(cfg.voice.energy_threshold ?? DEFAULT_THRESHOLD))}%)
             </span>
             <input
               type="range"
-              min={0.004}
-              max={0.08}
-              step={0.002}
-              value={Number(cfg.voice.energy_threshold ?? 0.015)}
-              onChange={(e) => updateSection('voice', { energy_threshold: Number(e.target.value) })}
+              min={0}
+              max={100}
+              step={1}
+              value={sensitivityPct(Number(cfg.voice.energy_threshold ?? DEFAULT_THRESHOLD))}
+              onChange={(e) =>
+                updateSection('voice', { energy_threshold: thresholdFromSensitivity(Number(e.target.value)) })
+              }
               className="w-full h-9 accent-sky-500"
             />
           </label>
@@ -1203,6 +1212,34 @@ export const SettingsView: React.FC<{
               </button>
             </div>
             {inlineError('controllers')}
+          </div>
+        </div>
+
+        <div className="panel-inset p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[11.5px] font-semibold text-app-primary">Testar microfone e voz</div>
+            <button
+              type="button"
+              onClick={() => setMicMeterOn((on) => !on)}
+              className="px-2.5 py-1 rounded-md chip-btn text-[10.5px] font-semibold"
+            >
+              {micMeterOn ? 'Parar medidor' : 'Medir nível do microfone'}
+            </button>
+          </div>
+          {/* O medidor abre o microfone: só enquanto o usuário pede, não a cada visita a Configurações */}
+          {micMeterOn && (
+            <MicLevelMeter
+              subscribeFast={subscribeFast}
+              threshold={Number(cfg.voice.energy_threshold ?? DEFAULT_THRESHOLD)}
+            />
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 items-start">
+            <VoiceTestButton />
+            <SpeakSomethingTest />
+          </div>
+          <div className="text-[10.5px] text-app-muted">
+            Os testes funcionam sem o simulador aberto. O “Fale algo” só mostra o que o app entendeu: não executa
+            comando nem consulta a IA.
           </div>
         </div>
       </section>

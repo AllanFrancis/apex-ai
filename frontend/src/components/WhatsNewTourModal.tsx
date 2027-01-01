@@ -48,7 +48,7 @@ const TOUR_STEPS: Array<{
     description:
       'A barra inferior traz a orbe animada que reage ao seu microfone e à voz real do engenheiro, além de controles rápidos de troca de voz e volume.',
     highlights: [
-      'Voz padrão unificada da versão estável (Antônio) em alertas e respostas.',
+      'Voz padrão Faber (offline), a mesma em alertas e respostas.',
       'Troque entre vozes offline (Piper) e online (Edge) ou ajuste o volume falando “aumenta o volume para 50%”.',
     ],
     icon: Mic,

@@ -341,6 +341,30 @@ PHRASES: dict[str, dict[str, tuple[str, ...]]] = {
             "Ainda não vi o simulador. Entra na pista e fala comigo.",
         ),
     },
+    "voice_test": {
+        STYLE_SERIOUS: ("Teste de voz. Esta é a voz do seu engenheiro.",),
+        STYLE_PARTNER: (
+            "Teste de voz. É assim que você vai me ouvir na pista.",
+            "Testando o rádio. Se você me ouve bem, tá tudo certo.",
+            "Teste de som. Essa é a minha voz no seu rádio.",
+        ),
+    },
+    "mic_test_ok": {
+        STYLE_SERIOUS: ("Ouvi você com clareza. O rádio está funcionando.",),
+        STYLE_PARTNER: (
+            "Te ouvi direitinho. Rádio funcionando.",
+            "Chegou limpo aqui. O rádio tá pronto.",
+            "Ouvi bem a sua voz. Tá tudo certo com o rádio.",
+        ),
+    },
+    "mic_test_empty": {
+        STYLE_SERIOUS: ("Não ouvi nada. Confira o microfone e repita o teste.",),
+        STYLE_PARTNER: (
+            "Não chegou nada aqui. Confere o microfone e repete o teste.",
+            "Fiquei sem te ouvir. Dá uma olhada no microfone e testa outra vez.",
+            "Nada por aqui. Vê se o microfone tá certo e fala outra vez.",
+        ),
+    },
     "ai_offline": {
         STYLE_SERIOUS: ("Estou sem IA no momento. Box e combustível continuam funcionando.",),
         STYLE_PARTNER: (
@@ -493,6 +517,21 @@ _BANTER_PHRASES: dict[str, tuple[str, ...]] = {
         "Cadê o simulador? Entra numa sessão que a gente conversa.",
         "Tô no escuro sem o simulador. Abre uma sessão aí.",
         "Sem simulador, sem rádio. Entra na pista e me chama.",
+    ),
+    "voice_test": (
+        "Alô, alô, testando. Essa é a voz que vai te acompanhar na pista.",
+        "Som na caixa! É assim que eu falo no seu rádio.",
+        "Um, dois, testando. Se ouviu bem, bora pra pista.",
+    ),
+    "mic_test_ok": (
+        "Chegou redondo aqui! Rádio no jeito.",
+        "Ouvi tudinho. Rádio afiado, bora acelerar.",
+        "Voz limpa por aqui! O rádio tá tinindo.",
+    ),
+    "mic_test_empty": (
+        "Silêncio total por aqui. Confere o microfone e manda outra vez.",
+        "Não chegou nem um pio. Olha o microfone e repete aí.",
+        "Rádio mudo desse lado. Ajeita o microfone e fala outra vez.",
     ),
     "ai_offline": (
         "A IA foi dar uma volta, mas box e combustível seguem comigo aqui.",

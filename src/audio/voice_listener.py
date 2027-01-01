@@ -15,6 +15,7 @@ import numpy as np
 from src.audio.local_stt import GroqWhisperSTT, LocalWhisperSTT, SileroVADDetector
 from src.audio.model_paths import DEFAULT_WHISPER_MODEL
 from src.audio.devices import PORTAUDIO_LOCK, list_devices, migrate_saved_device, resolve_device_index
+from src.audio.mic_test import rms_of
 
 try:
     import sounddevice as sd
@@ -143,6 +144,8 @@ class WakeWordVoiceListener:
         self._ptt_lock = threading.Lock()
         self._ptt_active = False
         self._ptt_chunks: list[bytes] = []
+        # voz/teste-de-microfone: janela de teste (`MicTest`) que o laco de captura alimenta; o app a liga aqui.
+        self.mic_test: Any = None
 
     @staticmethod
     def list_input_devices() -> list[dict[str, object]]:
@@ -498,8 +501,24 @@ class WakeWordVoiceListener:
                 self._restore_idle_status()
                 while not stop_event.is_set():
                     data, _ = stream.read(blocksize)
+                    # voz/teste-de-microfone: unica excecao ao corte de "sem sessao" logo abaixo.
+                    test = self.mic_test
+                    testing = test is not None and test.active
+                    if testing and test.capture(data.reshape(-1).tobytes()):
+                        # "Fale algo": o bloco e so do teste e nunca chega a fila de comandos.
+                        self._last_rms = rms_of(data)
+                        if is_recording:
+                            self._restore_idle_status()  # a frase em curso foi cedida ao teste
+                        is_recording = False
+                        recording_during_speech = False
+                        recording_chunks = []
+                        pre_buffer.clear()
+                        with self._ptt_lock:
+                            self._ptt_active = False
+                            self._ptt_chunks = []
+                        continue
                     if self.should_listen is not None and not self.should_listen():
-                        self._last_rms = 0.0
+                        self._last_rms = rms_of(data) if testing else 0.0
                         is_recording = False
                         recording_during_speech = False
                         recording_chunks = []
@@ -605,6 +624,7 @@ class WakeWordVoiceListener:
             except Exception as exc:
                 if stop_event.is_set():
                     break
+                self._last_rms = 0.0  # sem leitura nao ha nivel: o medidor nao fica preso no ultimo bloco
                 consecutive_errors += 1
                 use_default_fallback = (
                     self.mic_device is not None
@@ -764,6 +784,31 @@ class WakeWordVoiceListener:
         """A escuta que gravou a fala foi parada e nenhuma outra foi ligada depois."""
         return (stop_event or self._stop_event).is_set() and self._stop_event.is_set()
 
+    def transcribe(self, utterance: bytes) -> tuple[str, str]:
+        """Texto e motor usado para um trecho PCM de 16 bits (voz/ordem-da-transcricao); erro sobe para quem chama."""
+        if self.stt_provider == "whisper":
+            groq_key = self._get_valid_groq_key() if self.groq_whisper_auto else ""
+            if groq_key and not self._groq_stt.is_in_cooldown():
+                try:
+                    text = self._groq_stt.transcribe_pcm16(
+                        utterance,
+                        api_key=groq_key,
+                        sample_rate=self.sample_rate,
+                        language=self.language,
+                    )
+                    return text, "groq_whisper"
+                except Exception as exc:
+                    logger.warning("Groq Whisper falhou (%s) — usando fallback local.", exc)
+            if self._local_stt.is_configured:
+                text = self._local_stt.transcribe_pcm16(utterance, sample_rate=self.sample_rate, language=self.language)
+                return text, "whisper_local"
+            if sr is None or self._recognizer is None:
+                raise RuntimeError("Groq Whisper indisponivel e modelo Whisper local ausente.")
+        elif sr is None or self._recognizer is None:
+            raise RuntimeError("SpeechRecognition indisponivel e modelo Whisper local ausente.")
+        audio_data = sr.AudioData(utterance, self.sample_rate, 2)
+        return self._recognizer.recognize_google(audio_data, language=self.language), "google"
+
     def _stt_loop(
         self,
         stop_event: threading.Event | None = None,
@@ -796,43 +841,7 @@ class WakeWordVoiceListener:
                 if is_ptt or not during_speech:
                     self._set_status("transcribing", "Reconhecendo fala...")
                 t_stt0 = time.monotonic()
-                used_engine = "google"
-                transcript = ""
-                if self.stt_provider == "whisper":
-                    groq_key = self._get_valid_groq_key() if self.groq_whisper_auto else ""
-                    groq_done = False
-                    if groq_key and not self._groq_stt.is_in_cooldown():
-                        try:
-                            transcript = self._groq_stt.transcribe_pcm16(
-                                utterance,
-                                api_key=groq_key,
-                                sample_rate=self.sample_rate,
-                                language=self.language,
-                            )
-                            used_engine = "groq_whisper"
-                            groq_done = True
-                        except Exception as exc:
-                            logger.warning("Groq Whisper falhou (%s) — usando fallback local.", exc)
-                    if not groq_done:
-                        if self._local_stt.is_configured:
-                            transcript = self._local_stt.transcribe_pcm16(
-                                utterance,
-                                sample_rate=self.sample_rate,
-                                language=self.language,
-                            )
-                            used_engine = "whisper_local"
-                        else:
-                            if sr is None or self._recognizer is None:
-                                raise RuntimeError("Groq Whisper indisponivel e modelo Whisper local ausente.")
-                            audio_data = sr.AudioData(utterance, self.sample_rate, 2)
-                            transcript = self._recognizer.recognize_google(audio_data, language=self.language)
-                            used_engine = "google"
-                else:
-                    if sr is None or self._recognizer is None:
-                        raise RuntimeError("SpeechRecognition indisponivel e modelo Whisper local ausente.")
-                    audio_data = sr.AudioData(utterance, self.sample_rate, 2)
-                    transcript = self._recognizer.recognize_google(audio_data, language=self.language)
-                    used_engine = "google"
+                transcript, used_engine = self.transcribe(utterance)
                 stt_ms = int(round((time.monotonic() - t_stt0) * 1000))
                 transcript = transcript.strip()
                 transcribed = True

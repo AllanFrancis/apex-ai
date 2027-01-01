@@ -64,6 +64,8 @@ from src.audio.tts_client import (
     create_tts_client,
     list_voice_catalog,
 )
+from src.audio import voice_listener as voice_listener_mod
+from src.audio.mic_test import LISTEN_SEC as MIC_LISTEN_SEC, MicTest, peak_rms
 from src.audio.voice_listener import WakeWordVoiceListener
 from src.audio.voice_state import voice_view
 from src.diagnostics.crash_reporter import GlobalCrashManager
@@ -93,6 +95,8 @@ FEEDBACK_KEY_PREFIX = "feedback_"
 WAKE_ACK_COOLDOWN_SEC = 5.0
 NOT_UNDERSTOOD_COOLDOWN_SEC = 4.0
 PTT_NO_SIM_COOLDOWN_SEC = 30.0
+VOICE_TEST_KEY_PREFIX = "voice_sample_test_"  # frases fixas do teste de voz e do pedido de teste
+MIC_OPEN_ERROR = "Não consegui abrir o microfone: {detail}. Confira o microfone escolhido e o cabo."
 _SAME_ERROR_QUIET_SEC = 300.0
 
 
@@ -326,6 +330,14 @@ def _check_settings_patch(patch: Any) -> None:
     _check_ai_keys_patch(patch.get("ai", {}))
 
 
+def first_run_wizard_seen(ui_cfg: Any) -> bool:
+    """interface/assistente-de-primeiro-uso: sem a flag no arquivo, quem ja viu o video ou o tour da v2 nao e novato."""
+    ui = ui_cfg if isinstance(ui_cfg, dict) else {}
+    if "first_run_wizard_seen" in ui:
+        return bool(ui["first_run_wizard_seen"])
+    return bool(ui.get("v2_video_watched", False) or ui.get("v2_tour_completed", False))
+
+
 def migrate_device_settings(settings: dict[str, Any]) -> bool:
     """Troca o indice salvo de microfone e saida pelo nome do dispositivo; True se algo mudou."""
     changed = False
@@ -545,6 +557,10 @@ class RaceEngineerApp:
             on_release=self._on_ptt_release,
         )
         self._voice_autostart = bool(voice_enabled)
+        # voz/teste-de-microfone: a janela de teste que a escuta consulta no laco de captura
+        self.mic_test = MicTest(lambda: self.voice, get_sd=lambda: voice_listener_mod.sd)
+        self._voice_test_used = False  # um teste pode ter recarregado modelos ja descarregados na espera
+        self.voice.mic_test = self.mic_test
 
         obs_cfg = settings.get("obs") if isinstance(settings.get("obs"), dict) else {}
         self._obs_enabled = bool(obs_cfg.get("enabled", False))
@@ -970,6 +986,8 @@ class RaceEngineerApp:
     def _on_radio_play(self, key: str, text: str) -> None:
         # alertas/nome-fora-do-disco: no app instalado a saida padrao e um arquivo de log
         print(f"\n[RADIO] ({key}) {scrub_driver_name(text)}", flush=True)
+        if key and key.startswith(VOICE_TEST_KEY_PREFIX):
+            return  # voz/teste-de-microfone: fala de teste nao e conversa, nem a "ultima fala" do ouvir de novo
         self._add_feed("radio", radio_feed.radio_tag(key), text, key=key)
         if key and not key.startswith(("ai_reply_", "voice_sample_", FEEDBACK_KEY_PREFIX, radio_feed.REPLAY_KEY)):
             self.strategist.record_radio_callout(self.latest_state, key, text)
@@ -1151,6 +1169,73 @@ class RaceEngineerApp:
         PHRASE_BOOK.mark(phrase_key, version)
         return text
 
+    def speak_voice_test(self, phrase_key: str = "voice_test") -> bool:
+        """Poe na fila uma frase fixa de teste na voz ativa, sem baixar modelo (voz/troca-de-voz-na-pista)."""
+        version = PHRASE_BOOK.pick(phrase_key)
+        accepted = self.audio.enqueue_tts(
+            text=version,
+            key=f"{VOICE_TEST_KEY_PREFIX}{phrase_key}",
+            priority=AlertPriority.HIGH,
+            cooldown_sec=0.0,
+            category="ai",  # pedido do usuario: nao espera o cooldown global
+        )
+        if accepted:
+            PHRASE_BOOK.mark(phrase_key, version)
+            self._voice_test_used = True
+        return bool(accepted)
+
+    def mic_test_problem(self) -> str | None:
+        """Por que o teste nao consegue ouvir o microfone agora, em texto para a tela; None se consegue."""
+        voice = self.voice
+        if voice is None or not voice.is_available:
+            return "Reconhecimento de voz indisponível neste computador."
+        detail = str(voice.mic_error or "") if voice.is_running else str(self.mic_test.error or "")
+        if not detail:
+            return None
+        return MIC_OPEN_ERROR.format(detail=detail.replace("Erro no microfone:", "").strip().rstrip("."))
+
+    def open_mic_meter(self) -> dict[str, Any]:
+        """interface/teste-de-microfone-e-voz: abre ou renova a janela do medidor; RuntimeError com o motivo."""
+        voice = self.voice
+        if voice is None or not voice.is_available:
+            raise RuntimeError(str(self.mic_test_problem()))
+        self.mic_test.open_meter()
+        return {"ok": True, "listening": bool(voice.is_running), "error": self.mic_test_problem()}
+
+    def run_mic_listen_test(self, *, reply: bool = False) -> dict[str, Any]:
+        """voz/teste-de-microfone: grava, transcreve e devolve o texto a quem pediu.
+
+        Nao passa por `handle_command`: nada vira comando, vai a IA, entra no feed ou e escrito em log.
+        Com `reply` (pedido de teste do assistente) o engenheiro responde com uma frase fixa local.
+        """
+        voice = self.voice
+        if voice is None or not voice.is_available:
+            raise RuntimeError("Reconhecimento de voz indisponível neste computador.")
+        self._voice_test_used = True
+        audio = self.mic_test.record(MIC_LISTEN_SEC)
+        if audio is None:
+            raise RuntimeError("Já existe um teste de microfone em andamento.")
+        if not audio:
+            # Nenhum bloco chegou: o microfone nao abriu (ou a escuta esta reconectando); nao e "silencio".
+            problem = self.mic_test_problem() or MIC_OPEN_ERROR.format(detail="nenhum áudio chegou")
+            raise RuntimeError(problem)
+        threshold = float(voice.energy_threshold)
+        peak = peak_rms(audio, int(voice.sample_rate))
+        text = ""
+        if peak >= threshold:
+            try:
+                text = str(voice.transcribe(audio)[0] or "").strip()
+            except Exception as exc:
+                if type(exc).__name__ != "UnknownValueError":  # o Google ouviu e nao entendeu: nao e falha do motor
+                    print(f"[VOZ] Teste de microfone: transcrição falhou ({type(exc).__name__}).", flush=True)
+                    raise RuntimeError(
+                        "O reconhecimento de voz falhou. Confira a internet ou o modelo de voz em Configurações e tente de novo."
+                    ) from exc
+        problem = None if text else ("silence" if peak < threshold else "not_understood")
+        if reply:
+            self.speak_voice_test("mic_test_ok" if text else "mic_test_empty")
+        return {"ok": True, "text": text, "problem": problem, "peak": round(peak, 4)}
+
     def _on_voice_feedback(self, reason: str, heard: str) -> str | None:
         """A escuta avisa que o piloto falou e nada vai acontecer; devolve o que o engenheiro respondeu."""
         if not self.latest_state.connected:
@@ -1170,6 +1255,8 @@ class RaceEngineerApp:
         self.handle_command(command, turn_metrics=metrics, feed_turn=turn)
 
     def _on_ptt_press(self) -> None:
+        if self.mic_test.recording:
+            return  # voz/teste-de-microfone: o "fale algo" ja esta gravando; o botao nao fala por cima nem grava
         if not self.latest_state.connected:
             # voz/surdo-sem-simulador: nada e gravado, mas o aperto do botao ganha um aviso
             if self.voice is not None and self.voice.is_running:
@@ -1332,6 +1419,7 @@ class RaceEngineerApp:
                 "font_scale": font_scale,
                 "v2_video_watched": bool(ui_raw.get("v2_video_watched", False)),
                 "v2_tour_completed": bool(ui_raw.get("v2_tour_completed", False)),
+                "first_run_wizard_seen": first_run_wizard_seen(ui_raw),
                 "show_discord_card": bool(ui_raw.get("show_discord_card", True)),
                 "minimize_to_tray": bool(ui_raw.get("minimize_to_tray", False)),
                 "start_minimized_to_tray": bool(ui_raw.get("start_minimized_to_tray", False)),
@@ -1511,6 +1599,8 @@ class RaceEngineerApp:
                     ui_cfg["v2_video_watched"] = bool(ui_patch["v2_video_watched"])
                 if "v2_tour_completed" in ui_patch:
                     ui_cfg["v2_tour_completed"] = bool(ui_patch["v2_tour_completed"])
+                if "first_run_wizard_seen" in ui_patch:
+                    ui_cfg["first_run_wizard_seen"] = bool(ui_patch["first_run_wizard_seen"])
                 if "show_discord_card" in ui_patch:
                     ui_cfg["show_discord_card"] = bool(ui_patch["show_discord_card"])
                 if "minimize_to_tray" in ui_patch:
@@ -2072,6 +2162,11 @@ class RaceEngineerApp:
     def _standby_stage(self, loop: _TelemetryLoopState, now: float) -> None:
         if loop.disconnected_since is None:
             loop.disconnected_since = now
+        if self._voice_test_used and not self.mic_test.active and not self.audio.is_speaking:
+            # voz/modelos-em-espera: o teste de microfone ou de voz recarregou modelos; a espera conta de novo
+            self._voice_test_used = False
+            loop.disconnected_since = now
+            loop.standby_unloaded = False
         idle_sec = now - loop.disconnected_since
         if not loop.standby_unloaded and idle_sec >= self._standby_unload_sec and not self.audio.is_speaking:
             self._unload_idle_voice_models()

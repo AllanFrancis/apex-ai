@@ -196,6 +196,7 @@ performance:
 ui:
   theme: dark
   font_scale: 100
+  first_run_wizard_seen: false
   v2_video_watched: false
   v2_tour_completed: false
   show_discord_card: true

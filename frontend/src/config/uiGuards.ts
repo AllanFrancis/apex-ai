@@ -16,26 +16,37 @@ export function appOwnsRootFontScale(route: string, allInOneOpen: boolean): bool
 
 // --- Boas-vindas
 
-export type WelcomeStep = 'video' | 'tour' | 'discord';
+export type WelcomeStep = 'wizard' | 'video' | 'tour' | 'discord';
 
 interface WelcomeFlags {
+  first_run_wizard_seen?: boolean;
   v2_video_watched?: boolean;
   v2_tour_completed?: boolean;
   show_discord_card?: boolean;
 }
 
-/** Próximo modal pendente depois de `after`; `start` é a abertura do app. */
+/**
+ * Próximo modal pendente depois de `after`; `start` é a abertura do app. O assistente de primeiro uso
+ * vem antes de tudo e não chama outro ao fechar: vídeo, tour e convite ficam para a abertura seguinte.
+ */
 export function nextWelcomeStep(
-  after: 'start' | 'video' | 'tour',
+  after: 'start' | 'wizard' | 'video' | 'tour',
   ui: WelcomeFlags | null | undefined
 ): WelcomeStep | null {
+  if (after === 'wizard') return null;
+  if (after === 'start' && ui?.first_run_wizard_seen === false) return 'wizard';
   if (after === 'start' && ui?.v2_video_watched === false) return 'video';
   if (after !== 'tour' && ui?.v2_tour_completed === false) return 'tour';
   return ui?.show_discord_card ? 'discord' : null;
 }
 
 /** Qual modal de boas-vindas o Esc fecha, pelo mesmo caminho do botão. */
-export function escapeWelcomeAction(videoOpen: boolean, tourOpen: boolean): 'video' | 'tour' | null {
+export function escapeWelcomeAction(
+  videoOpen: boolean,
+  tourOpen: boolean,
+  wizardOpen = false
+): 'wizard' | 'video' | 'tour' | null {
+  if (wizardOpen) return 'wizard';
   if (videoOpen) return 'video';
   return tourOpen ? 'tour' : null;
 }

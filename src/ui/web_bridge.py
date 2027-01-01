@@ -208,6 +208,9 @@ _LAN_ADMIN_ROUTES: set[tuple[str, str]] = {
     ("POST", "/api/companion/regenerate-pin"),
     ("POST", "/api/allinone/open-window"),
     ("POST", "/api/ai/test"),
+    ("POST", "/api/mic/test/meter"),
+    ("POST", "/api/mic/test/listen"),
+    ("POST", "/api/voice/test"),
     ("GET", "/api/updates/status"),
     ("POST", "/api/updates/install"),
     ("GET", "/api/crash"),
@@ -414,6 +417,18 @@ class WebUIBridge:
             self._last_fuel_lap = lap
             self._fuel_history.append({"lap": lap, "fuel_l": round(state.fuel.level_l, 2)})
 
+    def _mic_test_active(self) -> bool:
+        mic_test = getattr(self.app, "mic_test", None)
+        return bool(mic_test is not None and mic_test.active)
+
+    def _mic_level(self, voice: Any) -> float:
+        """Nivel do microfone: o da escuta; com ela desligada e o teste aberto, o do stream do teste."""
+        if voice is not None and bool(getattr(voice, "is_running", False)):
+            return float(voice.last_rms)
+        if self._mic_test_active():
+            return float(self.app.mic_test.level())
+        return float(voice.last_rms) if voice is not None else 0.0
+
     def build_fast_payload(self) -> dict[str, Any]:
         s = self.app.latest_state
         voice = self.app.voice
@@ -448,7 +463,7 @@ class WebUIBridge:
                 and s.pit_exit_projection.get("exit_lap_dist_pct") is not None
                 else None
             ),
-            "voice_rms": round(float(voice.last_rms), 4) if voice is not None else 0.0,
+            "voice_rms": round(self._mic_level(voice), 4),
             "output_rms": round(float(self.app.audio.output_rms), 4),
             "voice_status": voice.status if voice is not None else "disabled",
             "voice_phase": self.app.get_voice_view(s)["phase"],
@@ -1004,6 +1019,9 @@ class WebUIBridge:
         wapp.router.add_post("/api/pit", self._handle_pit)
         wapp.router.add_post("/api/mic/toggle", self._handle_mic_toggle)
         wapp.router.add_post("/api/radio/replay", self._handle_radio_replay)
+        wapp.router.add_post("/api/mic/test/meter", self._handle_mic_test_meter)
+        wapp.router.add_post("/api/mic/test/listen", self._handle_mic_test_listen)
+        wapp.router.add_post("/api/voice/test", self._handle_voice_test)
         wapp.router.add_get("/api/settings", self._handle_get_settings)
         wapp.router.add_patch("/api/settings", self._handle_patch_settings)
         wapp.router.add_get("/api/devices", self._handle_devices)
@@ -1182,6 +1200,45 @@ class WebUIBridge:
             return web.json_response({"ok": False, "error": "Ainda não há fala do engenheiro para repetir."}, status=404)
         if result == "busy":
             return web.json_response({"ok": False, "error": "A repetição já está na fila."}, status=409)
+        return web.json_response({"ok": True})
+
+    async def _handle_mic_test_meter(self, _request: web.Request) -> web.Response:
+        """interface/teste-de-microfone-e-voz: abre ou renova a janela em que o nivel e medido sem sessao."""
+        loop = asyncio.get_running_loop()
+        try:
+            # `is_available` confere arquivo de modelo: fora do laco (interface/disco-fora-do-laco)
+            result = await loop.run_in_executor(None, self.app.open_mic_meter)
+        except RuntimeError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=503)
+        if result.get("error"):
+            # A janela esta aberta, mas o microfone nao abriu: a tela mostra o motivo em vez da barra parada
+            return web.json_response({"ok": False, "error": result["error"]}, status=503)
+        return web.json_response({"ok": True, "listening": result["listening"]})
+
+    async def _handle_mic_test_listen(self, request: web.Request) -> web.Response:
+        """"Fale algo": a transcricao volta so nesta resposta, para o PC que pediu (rota administrativa)."""
+        reply = False
+        if request.can_read_body:
+            body = await _read_json_object(request)
+            if isinstance(body, web.Response):
+                return body
+            reply = body.get("reply", False)
+            if not isinstance(reply, bool):
+                return _bad_request("reply deve ser verdadeiro ou falso")
+        loop = asyncio.get_running_loop()
+        try:
+            result = await loop.run_in_executor(None, lambda: self.app.run_mic_listen_test(reply=reply))
+        except RuntimeError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=409)
+        return web.json_response(result)
+
+    async def _handle_voice_test(self, _request: web.Request) -> web.Response:
+        loop = asyncio.get_running_loop()
+        accepted = await loop.run_in_executor(None, self.app.speak_voice_test)
+        if not accepted:
+            return web.json_response(
+                {"ok": False, "error": "A voz está ocupada com outra fala. Espere terminar e teste de novo."}, status=409
+            )
         return web.json_response({"ok": True})
 
     async def _handle_mic_toggle(self, _request: web.Request) -> web.Response:
@@ -1662,7 +1719,8 @@ class WebUIBridge:
     def _broadcast_plan(self, tick: int) -> tuple[float, bool]:
         connected = bool(self.app.latest_state.connected)
         if not connected:
-            return 0.5, True
+            # interface/ritmo-do-websocket: com o teste de microfone aberto o medidor de nivel precisa andar
+            return (0.10, tick % 5 == 0) if self._mic_test_active() else (0.5, True)
         if bool(getattr(self.app, "economy_mode", False)):
             return 0.10, tick % 5 == 0
         return 0.033, tick % 6 == 0

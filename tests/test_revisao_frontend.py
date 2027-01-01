@@ -227,8 +227,8 @@ def test_escape_uses_the_same_handlers_as_the_buttons() -> None:
     assert "escapeWelcomeRef.current();" in key
     assert "setVideoOpen(false)" not in key and "setTourOpen(false)" not in key
     esc = app[app.index("escapeWelcomeRef.current = () => {"):app.index("const handleCloseDiscord")]
-    assert "escapeWelcomeAction(videoOpen, tourOpen)" in esc
-    assert "if (closing === 'video') handleVideoWatched();" in esc
+    assert "escapeWelcomeAction(videoOpen, tourOpen, wizardOpen)" in esc
+    assert "else if (closing === 'video') handleVideoWatched();" in esc
     assert "else if (closing === 'tour') handleFinishTour();" in esc
     assert "onWatched={handleVideoWatched}" in app and "onFinish={handleFinishTour}" in app
 

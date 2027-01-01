@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DiscordWelcomeModal } from './components/DiscordWelcomeModal';
+import { FirstRunWizard } from './components/FirstRunWizard';
 import { ReleaseVideoModal } from './components/ReleaseVideoModal';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
@@ -54,6 +55,7 @@ export function App() {
   const [videoOpen, setVideoOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [discordOpen, setDiscordOpen] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(false);
   const welcomeCheckedRef = useRef(false);
   const escapeWelcomeRef = useRef<() => void>(() => {});
 
@@ -147,7 +149,9 @@ export function App() {
     if (!state || welcomeCheckedRef.current || route !== 'app') return;
     welcomeCheckedRef.current = true;
     const first = nextWelcomeStep('start', state.ui);
-    if (first === 'video') {
+    if (first === 'wizard') {
+      window.setTimeout(() => setWizardOpen(true), 320);
+    } else if (first === 'video') {
       window.setTimeout(() => setVideoOpen(true), 320);
     } else if (first === 'tour') {
       window.setTimeout(() => setTourOpen(true), 350);
@@ -232,10 +236,17 @@ export function App() {
     }
   }, [patchSettings, state?.ui?.show_discord_card]);
 
-  // Esc fecha o vídeo ou o tour pelo mesmo caminho do botão: marca como visto e chama o próximo
+  // Pular, Esc e Concluir: o assistente fica marcado como visto e não chama outro modal nesta abertura
+  const handleCloseWizard = useCallback(() => {
+    setWizardOpen(false);
+    patchSettings({ ui: { first_run_wizard_seen: true }, _silent: true });
+  }, [patchSettings]);
+
+  // Esc fecha o assistente, o vídeo ou o tour pelo mesmo caminho do botão: marca como visto e chama o próximo
   escapeWelcomeRef.current = () => {
-    const closing = escapeWelcomeAction(videoOpen, tourOpen);
-    if (closing === 'video') handleVideoWatched();
+    const closing = escapeWelcomeAction(videoOpen, tourOpen, wizardOpen);
+    if (closing === 'wizard') handleCloseWizard();
+    else if (closing === 'video') handleVideoWatched();
     else if (closing === 'tour') handleFinishTour();
   };
 
@@ -427,6 +438,7 @@ export function App() {
                 onOpenUrl={handleOpenUrl}
                 onOpenVideo={() => setVideoOpen(true)}
                 onOpenTour={() => setTourOpen(true)}
+                onOpenWizard={() => setWizardOpen(true)}
               />
             )}
             {activeTab === 'settings' && (
@@ -436,6 +448,7 @@ export function App() {
                 fontScale={fontScale}
                 onChangeFontScale={handleChangeFontScale}
                 onPatchSettings={patchSettings}
+                subscribeFast={subscribeFast}
                 onOpenUrl={handleOpenUrl}
                 voices={voices}
                 onSelectVoice={handleSelectVoice}
@@ -466,6 +479,13 @@ export function App() {
         onOpenUrl={handleOpenUrl}
       />
       <WhatsNewTourModal open={tourOpen} onFinish={handleFinishTour} />
+      <FirstRunWizard
+        open={wizardOpen}
+        onClose={handleCloseWizard}
+        subscribeFast={subscribeFast}
+        onPatchSettings={patchSettings}
+        onOpenUrl={handleOpenUrl}
+      />
       <CrashNotice seq={state?.crash_seq ?? 0} onOpenUrl={handleOpenUrl} />
       {staleBanner}
       {saveBanner}

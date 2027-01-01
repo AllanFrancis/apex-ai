@@ -79,7 +79,9 @@ export const HelpView: React.FC<{
   onOpenUrl: (url: string) => void;
   onOpenVideo: () => void;
   onOpenTour: () => void;
-}> = ({ state, onOpenSettings, onCheckUpdates, onOpenUrl, onOpenVideo, onOpenTour }) => {
+  /** Reabre o assistente de primeiro uso (microfone, Push-to-Talk, voz, chave de IA e pedido de teste). */
+  onOpenWizard: () => void;
+}> = ({ state, onOpenSettings, onCheckUpdates, onOpenUrl, onOpenVideo, onOpenTour, onOpenWizard }) => {
   const [section, setSection] = useState<HelpSection>('overview');
   const [demos, setDemos] = useState<HelpDemo[]>([]);
   const [playingId, setPlayingId] = useState<string | null>(null);
@@ -249,6 +251,12 @@ export const HelpView: React.FC<{
         </div>
 
         <div className="mt-auto pt-3 space-y-2 border-t border-app">
+          <button
+            onClick={onOpenWizard}
+            className="w-full h-9 rounded-xl action-tile text-[11.5px] font-semibold flex items-center justify-center gap-1.5"
+          >
+            Configuração inicial (microfone, voz e IA)
+          </button>
           <button
             onClick={onOpenVideo}
             className="w-full h-9 rounded-xl action-tile text-[11.5px] font-semibold flex items-center justify-center gap-1.5"
@@ -509,6 +517,12 @@ export const HelpView: React.FC<{
             <div className="space-y-3">
               <div className="panel-card p-4 space-y-2.5">
                 <h2 className="text-[16px] font-semibold text-app-primary">Checklist de Primeiro Uso</h2>
+                <button
+                  onClick={onOpenWizard}
+                  className="h-9 px-3 rounded-xl action-tile text-[11.5px] font-semibold"
+                >
+                  Abrir a configuração inicial passo a passo
+                </button>
                 {[
                   'Abra Configurações e escolha seu microfone, saída de áudio e voz do engenheiro (Faber, Cadu ou Edresson).',
                   'Opcional: grave um botão Push-to-Talk direto no seu volante em Configurações → Voz.',

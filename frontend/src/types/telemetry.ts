@@ -387,6 +387,7 @@ export interface ApexState {
     font_scale?: number;
     v2_video_watched?: boolean;
     v2_tour_completed?: boolean;
+    first_run_wizard_seen?: boolean;
     show_discord_card?: boolean;
     minimize_to_tray?: boolean;
     start_minimized_to_tray?: boolean;

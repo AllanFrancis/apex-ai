@@ -251,7 +251,7 @@ class SettingsDialog(QDialog):
         self._select_combo(self.cb_mic, cfg["voice"]["mic_device"])
         lay.addWidget(self.cb_mic)
 
-        lay.addWidget(self._lbl("Sensibilidade do microfone (menor = mais sensível):"))
+        lay.addWidget(self._lbl("Volume mínimo para captar a voz (menor = mais sensível):"))
         self.sp_thresh = QDoubleSpinBox()
         self.sp_thresh.setRange(*FIELD_RANGES["voice.energy_threshold"])
         self.sp_thresh.setSingleStep(0.002)

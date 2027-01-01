@@ -38,7 +38,7 @@ from src.ai.env_config import (
     save_env_api_keys,
 )
 from src.ai.providers import PROVIDER_MAP, normalize_provider_priority, validate_ollama_base_url
-from src.ai.slang import SLANG_BOOK, normalize_slang, slang_problem
+from src.ai.slang import SLANG_BOOK, normalize_slang, slang_example_text, slang_problem
 from src.ai.strategist import RaceStrategist
 from src.audio.alerts import (
     ENGINEER_STYLE_LABELS,
@@ -1235,6 +1235,25 @@ class RaceEngineerApp:
             return None
         self._voice_test_used = True
         return text
+
+    def speak_slang_example(self, text: object) -> str | None:
+        """interface/giria-ouvir: botao "Ouvir" de uma giria, na voz ativa, como as frases de teste.
+
+        Devolve o texto posto na fila, ou None se a voz esta ocupada com o exemplo anterior. Texto que
+        nao e uma linha valida: ValueError. A chave de teste deixa a fala fora do feed e do contexto da IA.
+        """
+        spoken_text = slang_example_text(text)
+        accepted = self.audio.enqueue_tts(
+            text=spoken_text,
+            key=f"{VOICE_TEST_KEY_PREFIX}slang",
+            priority=AlertPriority.HIGH,
+            cooldown_sec=0.0,
+            category="ai",  # pedido do usuario: nao espera o cooldown global
+        )
+        if not accepted:
+            return None
+        self._voice_test_used = True
+        return spoken_text
 
     def speak_help_demo(self, text: str, demo_id: str) -> bool:
         """Ajuda da interface antiga: a frase ja resolvida do exemplo, na voz ativa.

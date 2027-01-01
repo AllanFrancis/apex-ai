@@ -86,6 +86,25 @@ def _restore_engineer_persona() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _quiet_slang(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """O dicionario de girias e unico e o app o enche ao abrir: cada teste comeca com ele vazio.
+
+    O sorteio da giria no fim do aviso e do nome na resposta sem IA fica desligado, para os testes que
+    conferem o texto exato de uma fala; quem prova essas duas regras liga a chance de novo.
+    """
+    from src.ai import strategist
+    from src.ai.slang import SLANG_BOOK
+    from src.audio import alerts
+
+    saved = SLANG_BOOK.entries
+    SLANG_BOOK.entries = ()
+    monkeypatch.setattr(alerts, "SLANG_CLOSE_CHANCE", 0.0)
+    monkeypatch.setattr(strategist, "LOCAL_REPLY_NAME_CHANCE", 0.0)
+    yield
+    SLANG_BOOK.entries = saved
+
+
+@pytest.fixture(autouse=True)
 def _isolate_credentials_and_network(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     saved = {name: value for name, value in os.environ.items() if _KEY_RE.fullmatch(name)}
     for name in saved:

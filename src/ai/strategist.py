@@ -49,8 +49,9 @@ from src.ai.providers import (
     read_partial_reply,
     validate_ollama_base_url,
 )
-from src.ai.slang import SLANG_BOOK, SlangEntry, slang_for_style
+from src.ai.slang import SLANG_BOOK, SLANG_INTENSITY_LABELS, SlangEntry, slang_for_style
 from src.audio.alerts import (
+    NAME_CHANCE,
     PHRASE_BOOK,
     STYLE_BANTER,
     STYLE_PARTNER,
@@ -246,15 +247,23 @@ def _treatment_line(name: str | None) -> str:
     )
 
 
+def _slang_line(entry: SlangEntry) -> str:
+    """A linha da expressao no prompt. Emocao, idioma, exemplo e aviso ligado ficam de fora, de proposito."""
+    line = f"{entry.text} | {entry.when} | {SLANG_INTENSITY_LABELS[entry.intensity].lower()}"
+    return f"{line} | significa: {entry.meaning}" if entry.meaning else line
+
+
 def _slang_block(entries: tuple[SlangEntry, ...]) -> str:
     """ia/dicionario-no-prompt: uma linha por expressao, ou o aviso de dicionario vazio."""
     if not entries:
         return "DICIONÁRIO DE EXPRESSÕES: vazio. Não use frase de efeito nem expressão em inglês.\n"
-    lines = "\n".join(f"{entry.text} | {entry.when}" for entry in entries)
+    lines = "\n".join(_slang_line(entry) for entry in entries)
     return (
         "DICIONÁRIO DE EXPRESSÕES (lista atual; pode mudar de uma pergunta para outra). "
-        "Cada linha: expressão | quando usar.\n"
+        "Cada linha: expressão | quando usar | intensidade (e o significado, quando houver).\n"
         f"{lines}\n"
+        "- Intensidade alta só em momento forte (disputa, recorde, últimas voltas, resultado); "
+        "a baixa cabe em qualquer momento.\n"
         "- Em português você fala naturalmente. Frase de efeito e tudo o que for em inglês saem só desta "
         "lista, com o sentido e na situação descritos.\n"
         "- Nenhuma combina com o momento? Responda sem expressão. A lista é vocabulário, não roteiro.\n"
@@ -280,6 +289,61 @@ def engineer_system_prompt(
         f"{_slang_block(entries)}"
         f"{_EXAMPLES_PROMPT}"
     )
+
+
+def debrief_style_prompt(style: str | None = None, slang: tuple[SlangEntry, ...] | None = None) -> str:
+    """ia/debriefing-sempre-sai: o tom do debriefing, com o estilo e o dicionario de agora e sem o nome do piloto."""
+    chosen = normalize_style(PHRASE_BOOK.style if style is None else style)
+    entries = slang_for_style(SLANG_BOOK.entries if slang is None else slang, chosen)
+    return (
+        "TOM DO TEXTO (os 4 bullets, a ordem deles e os números não mudam):\n"
+        f"- {_STYLE_PROMPTS[chosen]}\n"
+        '- Trate o piloto por "você" e não escreva o nome dele.\n'
+        f"{_slang_block(entries)}"
+        "- No máximo UMA expressão do dicionário no debriefing inteiro.\n"
+        "- NUNCA use palavrão, ofensa nem deboche do piloto.\n"
+    )
+
+
+# ia/resposta-local-com-personalidade
+LOCAL_REPLY_KEY = "local_reply"  # chave das respostas sem IA no PHRASE_BOOK (nao e alerta: nunca e critica)
+LOCAL_REPLY_NAME_CHANCE = NAME_CHANCE
+BEST_LAP_ALERT = "best_lap"
+_LAP_QUESTION_RE = re.compile(r"\b(?:melhor|ultima) volta\b")
+# As tres respostas locais de tempo de volta (duas do roteador, uma do modo sem IA). A pergunta sozinha nao
+# basta: "quanto gastei na ultima volta" cita a volta e recebe resposta de combustivel.
+_LAP_REPLY_RE = re.compile(
+    r"^(?:sua última volta foi|sua melhor volta pessoal é|última volta em|melhor volta em)\b", re.IGNORECASE
+)
+_SENTENCE_END_RE = re.compile(r"[.!?]+(?:\s|$)")
+
+
+def _asks_lap_time(question: str) -> bool:
+    q_norm = _norm_query(question)
+    return bool(_LAP_QUESTION_RE.search(q_norm) or _MY_TIME_RE.search(q_norm) or _LAP_TIME_RE.search(q_norm))
+
+
+def _last_lap_is_best(state: RaceState) -> bool:
+    last, best = state.timing.last_lap_time_sec, state.timing.best_lap_time_sec
+    # 1e-9 de folga: 92.001 - 92.0 da 0.0010000000000047748 em ponto flutuante
+    return bool(last and best and last > 0 and best > 0 and abs(last - best) <= 0.001 + 1e-9)
+
+
+def local_personality(text: str, question: str, state: RaceState) -> str:
+    """ia/resposta-local-com-personalidade: a resposta sem IA com o nome em parte delas e a giria da melhor volta.
+
+    Os numeros e o texto nao mudam: o nome entra na frente e a giria no fim. Ficam como vieram o estilo
+    "serio", a repeticao e o aviso de que esta sem IA (reconhecido pelo texto por quem chama).
+    """
+    if PHRASE_BOOK.style == STYLE_SERIOUS or not text or text.startswith("Repetindo:") or spoken.is_ai_offline(text):
+        return text
+    # box/resposta-em-duas-frases: a giria so entra se a resposta e uma frase so
+    one_sentence = len(_SENTENCE_END_RE.findall(text)) <= 1
+    if one_sentence and _LAP_REPLY_RE.match(text) and _asks_lap_time(question) and _last_lap_is_best(state):
+        text = PHRASE_BOOK.closing(BEST_LAP_ALERT, text, chance=1.0)
+    named = PHRASE_BOOK.address(LOCAL_REPLY_KEY, text, chance=LOCAL_REPLY_NAME_CHANCE)
+    PHRASE_BOOK.mark(LOCAL_REPLY_KEY, text, named=named != text)
+    return named
 
 
 # Resposta sem IA: "temp", "sof" e "bar" soltos casavam com "tempo", "sofrendo" e "barulho"
@@ -1072,10 +1136,11 @@ class RaceStrategist:
         factual = self._router.try_handle_factual_query(question, state)
         if factual.handled:
             latency_ms = int((time.monotonic() - t0) * 1000)
-            self._record_turn(state, question, factual.reply, [], session_epoch)
-            self._speak_if_needed(factual.reply, speak, on_audio_ready=on_audio_ready)
+            reply = local_personality(factual.reply, question, state)
+            self._record_turn(state, question, reply, [], session_epoch)
+            self._speak_if_needed(reply, speak, on_audio_ready=on_audio_ready)
             return StrategyResponse(
-                text=factual.reply,
+                text=reply,
                 source="local_factual",
                 latency_ms=latency_ms,
                 context_bytes=0,
@@ -1144,12 +1209,12 @@ class RaceStrategist:
                 if fatal_errors and not non_fatal_seen:
                     with self._client_lock:
                         self._last_api_error = fatal_errors[0]
-                text = self._local_fallback_with_history(question, state)
+                text = local_personality(self._local_fallback_with_history(question, state), question, state)
                 source = "local_fallback"
                 if failed is not None and speak and not spoken.is_ai_offline(text):
                     self._announce_ai_offline()
         else:
-            text = self._local_fallback_with_history(question, state)
+            text = local_personality(self._local_fallback_with_history(question, state), question, state)
             source = "local_fallback"
 
         if raw_actions:
@@ -1645,6 +1710,7 @@ class RaceStrategist:
                 "2) Consistência (desvio padrão σ)\n"
                 "3) Principais curvas onde ganhar tempo\n"
                 "4) Gestão de incidentes / pressão online vs offline\n\n"
+                f"{debrief_style_prompt()}\n"
                 f"DADOS: {json.dumps(payload, ensure_ascii=False)}"
             )
             fatal_errors: list[str] = []

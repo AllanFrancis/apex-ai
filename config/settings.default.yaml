@@ -53,98 +53,242 @@ audio:
     when: "última volta no recorde ou perto dele"
     style: parceiro
     enabled: true
+    intensity: media
+    emotion: "empolgacao"
+    language: pt
+    meaning: ""
+    example: "Última volta a um décimo do recorde. Tá voando!"
+    alert: "best_lap"
   - text: "Voltaça!"
     when: "melhor volta pessoal batida"
     style: parceiro
     enabled: true
+    intensity: media
+    emotion: "empolgacao"
+    language: pt
+    meaning: ""
+    example: "Baixou três décimos do seu melhor tempo. Voltaça!"
+    alert: "best_lap"
   - text: "Tá no trilho!"
     when: "última volta perto do recorde e sem incidente novo"
     style: parceiro
     enabled: true
+    intensity: baixa
+    emotion: "incentivo"
+    language: pt
+    meaning: ""
+    example: "Três voltas no mesmo décimo. Tá no trilho!"
+    alert: ""
   - text: "Mega lap!"
     when: "recorde pessoal batido"
     style: parceiro
     enabled: true
+    intensity: alta
+    emotion: "comemoracao"
+    language: en
+    meaning: "volta sensacional"
+    example: "Recorde pessoal batido. Mega lap!"
+    alert: "best_lap"
   - text: "Senta a bota!"
     when: "pista livre à frente"
     style: parceiro
     enabled: true
+    intensity: media
+    emotion: "incentivo"
+    language: pt
+    meaning: ""
+    example: "O da frente parou, pista livre. Senta a bota!"
+    alert: "rival_ahead_pit"
   - text: "Push, push!"
     when: "rival ao alcance e fim de corrida perto"
     style: parceiro
     enabled: true
+    intensity: alta
+    emotion: "incentivo"
+    language: en
+    meaning: "acelera, força o ritmo"
+    example: "Ele está a oito décimos e faltam três voltas. Push, push!"
+    alert: ""
   - text: "Vai pra cima!"
     when: "rival da frente a menos de 1 segundo"
     style: parceiro
     enabled: true
+    intensity: alta
+    emotion: "incentivo"
+    language: pt
+    meaning: ""
+    example: "Ele errou na curva um. Vai pra cima!"
+    alert: ""
   - text: "Send it!"
     when: "rival da frente a menos de 1 segundo"
     style: resenha
     enabled: true
+    intensity: alta
+    emotion: "empolgacao"
+    language: en
+    meaning: "vai pra cima, arrisca a manobra"
+    example: "Ele abriu a porta na freada. Send it!"
+    alert: ""
   - text: "Pau na máquina!"
     when: "precisa tirar diferença para o carro da frente"
     style: resenha
     enabled: true
+    intensity: alta
+    emotion: "incentivo"
+    language: pt
+    meaning: ""
+    example: "Cinco voltas e dois segundos pra buscar. Pau na máquina!"
+    alert: ""
   - text: "Ele tá na pressão!"
     when: "você colado no rival da frente"
     style: parceiro
     enabled: true
+    intensity: media
+    emotion: "tensao"
+    language: pt
+    meaning: ""
+    example: "Você está a três décimos dele. Ele tá na pressão!"
+    alert: ""
   - text: "Traz pra casa!"
     when: "últimas voltas, posição boa e folga atrás"
     style: parceiro
     enabled: true
+    intensity: media
+    emotion: "calma"
+    language: pt
+    meaning: ""
+    example: "Duas voltas e quatro segundos de folga. Traz pra casa!"
+    alert: ""
   - text: "Segura a sua linha!"
     when: "rival de trás a menos de 1 segundo"
     style: parceiro
     enabled: true
+    intensity: alta
+    emotion: "tensao"
+    language: pt
+    meaning: ""
+    example: "Ele está colado atrás. Segura a sua linha!"
+    alert: ""
   - text: "Faz ele trabalhar!"
     when: "rival de trás colado tentando passar"
     style: parceiro
     enabled: true
+    intensity: media
+    emotion: "tensao"
+    language: pt
+    meaning: ""
+    example: "Ele é mais rápido na reta. Faz ele trabalhar!"
+    alert: ""
   - text: "Segura a onda."
     when: "piloto forçando demais ou incidentes subindo"
     style: parceiro
     enabled: true
+    intensity: baixa
+    emotion: "calma"
+    language: pt
+    meaning: ""
+    example: "Mais um incidente na conta. Segura a onda."
+    alert: "incident_warning"
   - text: "Carro limpo agora."
     when: "perto do limite de incidentes"
     style: parceiro
     enabled: true
+    intensity: baixa
+    emotion: "calma"
+    language: pt
+    meaning: ""
+    example: "Faltam dois incidentes pro limite. Carro limpo agora."
+    alert: "incident_warning"
   - text: "Sem pânico."
     when: "logo depois de erro ou rodada"
     style: parceiro
     enabled: true
+    intensity: baixa
+    emotion: "calma"
+    language: pt
+    meaning: ""
+    example: "Sem pânico. Você caiu duas posições e ainda tem corrida."
+    alert: ""
   - text: "Reseta e vai!"
     when: "depois de erro, com corrida pela frente"
     style: parceiro
     enabled: true
+    intensity: media
+    emotion: "incentivo"
+    language: pt
+    meaning: ""
+    example: "A rodada já passou. Reseta e vai!"
+    alert: ""
   - text: "Faz parte da corrida."
     when: "incidente sem culpa do piloto"
     style: parceiro
     enabled: true
+    intensity: baixa
+    emotion: "frustracao"
+    language: pt
+    meaning: ""
+    example: "Ele te tocou na freada. Faz parte da corrida."
+    alert: ""
   - text: "Limita o prejuízo."
     when: "dano ou corrida comprometida"
     style: parceiro
     enabled: true
+    intensity: baixa
+    emotion: "frustracao"
+    language: pt
+    meaning: ""
+    example: "Com esse dano o ritmo caiu. Limita o prejuízo."
+    alert: ""
   - text: "Dá pra recuperar."
     when: "só quando gap e voltas restantes mostram que dá"
     style: parceiro
     enabled: true
+    intensity: media
+    emotion: "incentivo"
+    language: pt
+    meaning: ""
+    example: "Três segundos e dez voltas pela frente. Dá pra recuperar."
+    alert: ""
   - text: "P1!"
     when: "posição 1 na classe"
     style: parceiro
     enabled: true
+    intensity: alta
+    emotion: "comemoracao"
+    language: pt
+    meaning: ""
+    example: "Você assumiu a ponta. P1!"
+    alert: ""
   - text: "Que pilotagem!"
     when: "corrida encerrada com posições ganhas"
     style: parceiro
     enabled: true
+    intensity: alta
+    emotion: "comemoracao"
+    language: pt
+    meaning: ""
+    example: "Largou em oitavo e chegou em terceiro. Que pilotagem!"
+    alert: ""
   - text: "É assim que se faz!"
     when: "estratégia ou parada que deu certo"
     style: parceiro
     enabled: true
+    intensity: media
+    emotion: "comemoracao"
+    language: pt
+    meaning: ""
+    example: "A parada deu certo, ganhou duas posições. É assim que se faz!"
+    alert: ""
   - text: "Let's go!"
     when: "vitória ou pódio"
     style: resenha
     enabled: true
+    intensity: alta
+    emotion: "comemoracao"
+    language: en
+    meaning: "vamos, é isso aí"
+    example: "Vitória na classe. Let's go!"
+    alert: ""
   cache_dir: cache/audio
   tts_provider: piper
   piper_voice: pt_BR-faber-medium

@@ -440,10 +440,12 @@ class AudioPlayer:
             # sem o dado da lacuna vale a frase inteira do catalogo, como antes de haver versoes;
             # a regra de combustivel sempre manda a autonomia
             return enqueue(alert.text)
-        spoken = PHRASE_BOOK.address(alert.alert_id, plain)
+        # alertas/giria-ligada-ao-aviso: a giria entra antes do nome, e so neste caminho (alerta fixo sorteado)
+        closed = PHRASE_BOOK.closing(alert.alert_id, plain)
+        spoken = PHRASE_BOOK.address(alert.alert_id, closed)
         accepted = enqueue(spoken)
         if accepted:
-            PHRASE_BOOK.mark(alert.alert_id, version, named=spoken != plain)
+            PHRASE_BOOK.mark(alert.alert_id, version, named=spoken != closed)
         return accepted
 
     def enqueue_wav(

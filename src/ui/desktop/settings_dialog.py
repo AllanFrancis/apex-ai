@@ -34,6 +34,7 @@ from src.obs.overlay_server import OBS_LOCAL_DIR, OBS_OVERLAY_SPECS
 from src.obs.overlay_text import OVERLAY_NAMES, overlay_label
 from src.ui.desktop.assets import FONT_FAMILY
 from src.ui.desktop.settings_diff import FIELD_RANGES, device_items, diff_settings
+from src.ui.desktop.slang_dialog import SlangDialog, slang_rows
 
 if TYPE_CHECKING:
     from src.main import RaceEngineerApp
@@ -246,6 +247,13 @@ class SettingsDialog(QDialog):
             self.cb_engineer_style.addItem(style_label, style_id)
         self._select_combo(self.cb_engineer_style, cfg["audio"].get("engineer_style", DEFAULT_STYLE))
         lay.addWidget(self.cb_engineer_style)
+
+        # interface/antiga-edita-girias: a lista editada fica aqui e so viaja em "Salvar e Aplicar"
+        self._slang: list[dict[str, object]] = slang_rows(cfg["audio"].get("engineer_slang"))
+        self.btn_slang = QPushButton("Gírias do engenheiro…")
+        self.btn_slang.setToolTip("Expressões que o engenheiro pode usar nos estilos Parceiro e Resenha.")
+        self.btn_slang.clicked.connect(self._open_slang_dialog)
+        lay.addWidget(self.btn_slang)
 
         lay.addWidget(self._lbl("Motor de voz do engenheiro (TTS):"))
         self.cb_tts_provider = QComboBox()
@@ -625,6 +633,12 @@ class SettingsDialog(QDialog):
             pending_note="○ Chave será removida ao salvar — o Apex AI passará a operar em modo offline.",
         )
 
+    def _open_slang_dialog(self) -> None:
+        """interface/antiga-edita-girias: a tabela devolve a lista; cancelar deixa a que estava."""
+        dlg = SlangDialog(self._slang, speak=getattr(self.app, "speak_slang_example", None), parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self._slang = dlg.entries()
+
     def _read_fields(self) -> dict[str, dict[str, object]]:
         """O valor atual de cada campo, no formato do pedido de `apply_settings_update`."""
         wake_words = [w.strip() for w in self.ed_wake.text().split(",") if w.strip()]
@@ -641,6 +655,7 @@ class SettingsDialog(QDialog):
             "audio": {
                 "radio_filter": self.chk_radio.isChecked(),
                 "engineer_style": self.cb_engineer_style.currentData() or DEFAULT_STYLE,
+                "engineer_slang": [dict(entry) for entry in self._slang],
                 "tts_provider": self.cb_tts_provider.currentData(),
                 "piper_speed": round(self.sp_piper_speed.value(), 2),
                 "edge_rate": self.ed_rate.text().strip() or "+40%",

@@ -133,6 +133,7 @@ _LAN_ADMIN_ROUTES: set[tuple[str, str]] = {
     ("POST", "/api/voice/test"),
     ("GET", "/api/settings/catalog"),
     ("POST", "/api/alerts/example"),
+    ("POST", "/api/slang/example"),
     ("GET", "/api/updates/status"),
     ("POST", "/api/updates/install"),
     ("GET", "/api/crash"),
@@ -958,6 +959,7 @@ class WebUIBridge:
         wapp.router.add_post("/api/mic/test/listen", self._handle_mic_test_listen)
         wapp.router.add_post("/api/voice/test", self._handle_voice_test)
         wapp.router.add_post("/api/alerts/example", self._handle_alert_example)
+        wapp.router.add_post("/api/slang/example", self._handle_slang_example)
         wapp.router.add_get("/api/settings", self._handle_get_settings)
         wapp.router.add_get("/api/settings/catalog", self._handle_settings_catalog)
         wapp.router.add_patch("/api/settings", self._handle_patch_settings)
@@ -1194,6 +1196,24 @@ class WebUIBridge:
         if text is None:
             return web.json_response(
                 {"ok": False, "error": "A voz está ocupada com este exemplo. Espere terminar e ouça de novo."}, status=409
+            )
+        return web.json_response({"ok": True, "text": text})
+
+    async def _handle_slang_example(self, request: web.Request) -> web.Response:
+        """interface/giria-ouvir: fala o exemplo (ou a expressao) de uma giria, fora do feed."""
+        body = await _read_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        wanted = body.get("text")
+        loop = asyncio.get_running_loop()
+        try:
+            text = await loop.run_in_executor(None, lambda: self.app.speak_slang_example(wanted))
+        except ValueError as exc:
+            return _bad_request(str(exc))
+        if text is None:
+            return web.json_response(
+                {"ok": False, "error": "A voz está ocupada com o exemplo anterior. Espere terminar e ouça de novo."},
+                status=409,
             )
         return web.json_response({"ok": True, "text": text})
 

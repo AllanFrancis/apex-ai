@@ -187,6 +187,8 @@ export interface AlertRuleInfo {
   when: string;
   priority: string;
   quiet_on_low_chatter: boolean;
+  /** Aviso que aceita gíria ligada (alertas/giria-ligada-ao-aviso). */
+  slang_ok: boolean;
 }
 
 export interface AlertGroupInfo {

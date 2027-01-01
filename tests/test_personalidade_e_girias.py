@@ -52,6 +52,11 @@ def _factory() -> list[dict[str, Any]]:
     return yaml.safe_load(DEFAULTS_FILE.read_text(encoding="utf-8"))["audio"]["engineer_slang"]
 
 
+def _four(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """So os quatro campos de sempre; os novos sao provados em tests/test_girias_nucleo.py."""
+    return [{key: item[key] for key in ("text", "when", "style", "enabled")} for item in items]
+
+
 def _extra(style: str, slang: tuple[SlangEntry, ...] = BOOK, name: str = "Allan") -> str:
     prompt = engineer_system_prompt(style, name, slang)
     assert prompt.startswith(ENGINEER_SYSTEM_PROMPT)
@@ -246,21 +251,6 @@ def test_texto_de_cada_estilo() -> None:
 # ------------------------------------------------------------------ ia/dicionario-no-prompt
 
 
-def test_dicionario_vai_uma_expressao_por_linha_com_quando_usar() -> None:
-    """ia/dicionario-no-prompt: "expressão | quando usar", na ordem da lista, com as duas regras de uso."""
-    extra = _extra("resenha")
-    block = extra[extra.index("DICIONÁRIO DE EXPRESSÕES"):extra.index("EXEMPLOS (")]
-    assert block.splitlines() == [
-        "DICIONÁRIO DE EXPRESSÕES (lista atual; pode mudar de uma pergunta para outra). "
-        "Cada linha: expressão | quando usar.",
-        "Tá voando! | última volta no recorde ou perto dele",
-        "Send it! | rival da frente a menos de 1 segundo",
-        "- Em português você fala naturalmente. Frase de efeito e tudo o que for em inglês saem só desta lista, "
-        "com o sentido e na situação descritos.",
-        "- Nenhuma combina com o momento? Responda sem expressão. A lista é vocabulário, não roteiro.",
-    ]
-
-
 @pytest.mark.parametrize(
     ("style", "slang"),
     [
@@ -306,7 +296,7 @@ def test_lista_de_fabrica_tem_24_expressoes_validas_e_4_em_ingles() -> None:
     assert slang_problem(raw) is None
     assert [e.as_dict() for e in normalize_slang(raw)] == raw  # nada a limpar nem a descartar
     for item in raw:
-        assert set(item) == {"text", "when", "style", "enabled"}
+        assert {"text", "when", "style", "enabled"} <= set(item)
         assert item["style"] in SLANG_STYLES and item["enabled"] is True
         assert not _OFFENSIVE.search(item["text"]) and not _OFFENSIVE.search(item["when"]), item
     texts = [item["text"] for item in raw]
@@ -420,7 +410,7 @@ def test_limites_do_dicionario_nos_dois_lados(app: RaceEngineerApp) -> None:
     edge = _many(SLANG_MAX_ENTRIES - 1) + [{**GOOD, "text": "x" * SLANG_MAX_TEXT, "when": "y" * SLANG_MAX_WHEN}]
     assert slang_problem(edge) is None
     updated = app.apply_settings_update({"audio": {"engineer_slang": edge}, "_silent": True})
-    assert updated["audio"]["engineer_slang"] == edge and len(SLANG_BOOK.entries) == 40
+    assert _four(updated["audio"]["engineer_slang"]) == edge and len(SLANG_BOOK.entries) == 40
     assert slang_problem(edge + [{**GOOD, "text": "Sobrou."}]) == "o dicionário de gírias aceita até 40 expressões"
     assert slang_problem([{**GOOD, "text": "x" * (SLANG_MAX_TEXT + 1)}]) is not None
     assert slang_problem([{**GOOD, "when": "y" * (SLANG_MAX_WHEN + 1)}]) is not None
@@ -440,21 +430,22 @@ def test_dicionario_aceito_vale_na_proxima_pergunta_e_fica_gravado(app: RaceEngi
         {"text": "Guardada.", "when": "desligada pelo piloto", "style": "parceiro", "enabled": False},
     ]
     updated = app.apply_settings_update({"audio": {"engineer_slang": sent}, "_silent": True})
-    assert updated["audio"]["engineer_slang"] == want == app.get_public_settings()["audio"]["engineer_slang"]
+    assert _four(updated["audio"]["engineer_slang"]) == want
+    assert updated["audio"]["engineer_slang"] == app.get_public_settings()["audio"]["engineer_slang"]
     saved = yaml.safe_load((tmp_path / "settings.yaml").read_text(encoding="utf-8"))
-    assert saved["audio"]["engineer_slang"] == want
+    assert _four(saved["audio"]["engineer_slang"]) == want
     banter, partner = engineer_system_prompt("resenha", ""), engineer_system_prompt("parceiro", "")
     assert "Bora lá! | pista livre" in banter and "Calma. | logo depois de erro" in banter
     assert "Bora lá!" not in partner and "Calma. | logo depois de erro" in partner
     assert "Guardada." not in banter and "Tá voando!" not in banter  # a lista antiga saiu inteira
     # pedido que nao fala do dicionario nao mexe nele
     app.apply_settings_update({"audio": {"volume": 70, "engineer_style": "resenha"}, "_silent": True})
-    assert app.get_public_settings()["audio"]["engineer_slang"] == want
+    assert _four(app.get_public_settings()["audio"]["engineer_slang"]) == want
     # o app reaberto com o arquivo gravado volta com a mesma lista
     SLANG_BOOK.entries = ()
     reopened = _build(tmp_path / "outro", load_settings(tmp_path / "settings.yaml"))
     try:
-        assert reopened.get_public_settings()["audio"]["engineer_slang"] == want
+        assert _four(reopened.get_public_settings()["audio"]["engineer_slang"]) == want
     finally:
         reopened.stop()
     # lista vazia e aceita: o engenheiro fica sem girias
@@ -467,9 +458,10 @@ def test_dicionario_aceito_vale_na_proxima_pergunta_e_fica_gravado(app: RaceEngi
 
 
 def test_limites_e_estilos_da_tela_sao_os_do_python() -> None:
-    """interface/dicionario-na-tela: 40, 40 e 80 e os dois estilos sao os mesmos nas duas pontas."""
+    """interface/dicionario-na-tela: 40, 40, 80, 80 e 120 e os dois estilos sao os mesmos nas duas pontas."""
     assert _ts("settingsDraft", "m.SLANG_LIMITS") == {
         "entries": SLANG_MAX_ENTRIES, "text": SLANG_MAX_TEXT, "when": SLANG_MAX_WHEN,
+        "meaning": slang_mod.SLANG_MAX_MEANING, "example": slang_mod.SLANG_MAX_EXAMPLE,
     }
     styles = _ts("settingsDraft", "m.SLANG_STYLES")
     assert tuple(s["value"] for s in styles) == SLANG_STYLES == slang_mod.SLANG_STYLES
@@ -494,8 +486,9 @@ def test_botao_de_adicionar_so_acende_com_a_linha_completa() -> None:
     assert problem(_many(39), "Vai!", "pista livre") == ""
     assert problem(_many(40), "Vai!", "pista livre") == "O dicionário já tem 40 expressões."
     assert problem(_many(40), "", "") == "O dicionário já tem 40 expressões."
+    items = [SlangEntry("Bora!", "pista livre").as_dict()]  # como o app manda: as 10 chaves
     added = _ts("settingsDraft", f"m.withNewSlang({_js(items)}, '  Vai   já!  ', ' pista  livre ', 'resenha')")
-    assert added == [GOOD, {"text": "Vai já!", "when": "pista livre", "style": "resenha", "enabled": True}]
+    assert added == [items[0], SlangEntry("Vai já!", "pista livre", "resenha").as_dict()]
     assert [e.as_dict() for e in normalize_slang(added)] == added  # ja no formato que o app guarda
     assert slang_problem(added) is None  # o que a tela monta o app aceita
     for text, when in (("", "x"), ("Bora!", "x")):
@@ -515,6 +508,7 @@ def test_bloco_de_girias_fica_na_secao_da_voz_e_grava_pelo_rascunho() -> None:
         "          <SlangSection\n"
         "            items={slangOf(cfg.audio.engineer_slang)}\n"
         "            seriousStyle={(cfg.audio.engineer_style ?? DEFAULT_ENGINEER_STYLE) === 'serio'}\n"
+        "            alertOptions={slangAlertOptions(catalog)}\n"
         "            onChange={(items) => updateSection('audio', { engineer_slang: items })}\n"
         "          />\n"
     )
@@ -523,20 +517,23 @@ def test_bloco_de_girias_fica_na_secao_da_voz_e_grava_pelo_rascunho() -> None:
     payload = view[view.index("const buildSettingsPayload"):view.index("export const SettingsView")]
     assert "    engineer_slang: slangOf(cfg.audio.engineer_slang),\n" in payload  # interface armadilha campo-novo-na-tela
     part = _source("components/SlangSection.tsx")
-    assert "Gírias do engenheiro" in part and "fetch(" not in part and "onPatchSettings" not in part
+    # o unico pedido direto ao app e o "Ouvir" (tests/test_girias_tela.py); o resto vai pelo rascunho
+    assert "Gírias do engenheiro" in part and part.count("fetch(") == 1 and "onPatchSettings" not in part
     for control in (
         "onChange={(e) => patchItem(index, { enabled: e.target.checked })}",
         "onChange={(e) => patchItem(index, { text: e.target.value })}",
         "onChange={(e) => patchItem(index, { when: e.target.value })}",
         "onChange={(e) => patchItem(index, { style: e.target.value })}",
-        "onClick={() => onChange(items.filter((_, i) => i !== index))}",
+        "onClick={() => remove(index)}",
+        "    onChange(items.filter((_, i) => i !== index));\n",
         "aria-label={`Remover a expressão ${item.text}`}",
         "aria-label={`Usar a expressão ${item.text}`}",
     ):
         assert control in part, control
     # a linha de adicionar vive fora do rascunho: so entra na lista completa
     assert "const [draft, setDraft] = useState<{ text: string; when: string; style: string }>" in part
-    assert 'type="button"' in part and part.count("<button") == part.count('type="button"') == 2
+    # Ouvir, Detalhes e Remover em cada linha, mais o Adicionar
+    assert 'type="button"' in part and part.count("<button") == part.count('type="button"') == 4
     # aviso do estilo serio
     assert "{seriousStyle && (" in part
     assert "No estilo “Sério” o engenheiro não usa gírias. A lista fica guardada para os outros estilos." in part

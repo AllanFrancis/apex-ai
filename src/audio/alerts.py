@@ -192,6 +192,8 @@ ENGINEER_STYLE_LABELS: dict[str, str] = {
 # como nunca sai em duas seguidas, a chance por fala e 1/2 (media = p / (1 + p) = 1/3).
 DRIVER_FALLBACK = "piloto"
 NAME_CHANCE = 0.5
+# alertas/giria-ligada-ao-aviso: de quantas em quantas vezes o aviso termina com a giria ligada a ele.
+SLANG_CLOSE_CHANCE = 1 / 3
 
 # Palavra-chave que abre toda versao sorteada de um alerta critico, e o tamanho maximo dela.
 # O estilo "serio" fica de fora: guarda a frase unica de antes.
@@ -755,6 +757,10 @@ class PhraseBook:
         self._rng = rng or random.Random()
         self._last: dict[str, str] = {}
         self._named_last = False
+        # Girias ligadas a cada aviso: chave -> ((expressao, estilo minimo), ...). Quem preenche e o
+        # dicionario (`SlangBook.entries`); este modulo nao o importa.
+        self.closers: dict[str, tuple[tuple[str, str], ...]] = {}
+        self._last_closer: dict[str, str] = {}
 
     @property
     def driver_name(self) -> str | None:
@@ -790,17 +796,44 @@ class PhraseBook:
         finally:
             self._last, self._named_last = saved
 
-    def address(self, key: str, text: str) -> str:
+    def address(self, key: str, text: str, chance: float | None = None) -> str:
         """Poe o nome na frente de parte das falas: nunca no critico, no "serio" ou em duas seguidas.
 
         So decide; quem entrega a fala avisa em `mark(..., named=)` se ela entrou na fila.
+        `chance` troca a de fabrica (`NAME_CHANCE`) para quem tem a sua, como a resposta sem IA.
         """
         if self.driver_name is None or self.style == STYLE_SERIOUS or is_critical_phrase(key):
             return text
-        if self._named_last or self._rng.random() >= NAME_CHANCE:
+        if self._named_last or self._rng.random() >= (NAME_CHANCE if chance is None else chance):
             return text
         call = self.driver_call
         return f"{call[:1].upper()}{call[1:]}, {_lower_first(text)}"
+
+    def closers_for(self, key: str, text: str = "") -> list[str]:
+        """As girias ligadas a `key` que cabem no estilo de agora e que `text` ainda nao contem."""
+        if self.style == STYLE_SERIOUS or is_critical_phrase(key):
+            return []
+        said = text.casefold()
+        return [
+            expression
+            for expression, min_style in self.closers.get(key, ())
+            if (min_style == STYLE_PARTNER or self.style == STYLE_BANTER)
+            and expression.casefold().rstrip("!.") not in said
+        ]
+
+    def closing(self, key: str, text: str, chance: float | None = None) -> str:
+        """alertas/giria-ligada-ao-aviso: `text`, as vezes fechado com uma giria ligada ao aviso `key`.
+
+        Nunca no critico nem no "serio", nunca a que a frase ja traz e nunca a mesma duas vezes seguidas
+        quando ha outra. `chance` 1.0 fecha sempre que houver giria (resposta local de melhor volta).
+        """
+        options = self.closers_for(key, text)
+        if not options or self._rng.random() >= (SLANG_CLOSE_CHANCE if chance is None else chance):
+            return text
+        fresh = [option for option in options if option != self._last_closer.get(key)]
+        chosen = self._rng.choice(fresh or options)
+        self._last_closer[key] = chosen
+        return f"{text} {chosen}"
 
     def say(self, key: str, enqueue: Callable[[str], bool], **fields: str) -> str:
         """Sorteia, preenche as lacunas e entrega a `enqueue`; so marca como dita se a fila aceitou."""

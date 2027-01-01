@@ -48,19 +48,65 @@ export const DEFAULT_ENGINEER_STYLE = 'parceiro';
 // --- Gírias do engenheiro (`audio.engineer_slang`)
 
 /** Limites do dicionário; os mesmos de `src/ai/slang.py`, conferidos por teste. */
-export const SLANG_LIMITS = { entries: 40, text: 40, when: 80 } as const;
+export const SLANG_LIMITS = { entries: 40, text: 40, when: 80, meaning: 80, example: 120 } as const;
 
-/** Estilo a partir do qual a expressão vale (`SLANG_STYLES` no Python); o "Sério" não usa nenhuma. */
+/** Estilo a partir do qual a expressão vale (`SLANG_STYLE_LABELS` no Python); o "Sério" não usa nenhuma. */
 export const SLANG_STYLES = [
   { value: 'parceiro', label: 'Parceiro e Resenha' },
   { value: 'resenha', label: 'Só no Resenha' },
 ] as const;
 
+/** `SLANG_INTENSITY_LABELS` no Python. */
+export const SLANG_INTENSITIES = [
+  { value: 'baixa', label: 'Baixa' },
+  { value: 'media', label: 'Média' },
+  { value: 'alta', label: 'Alta' },
+] as const;
+
+/** `SLANG_EMOTION_LABELS` no Python; o valor vazio é "sem emoção marcada". */
+export const SLANG_EMOTIONS = [
+  { value: '', label: 'Sem emoção marcada' },
+  { value: 'empolgacao', label: 'Empolgação' },
+  { value: 'tensao', label: 'Tensão' },
+  { value: 'incentivo', label: 'Incentivo' },
+  { value: 'calma', label: 'Calma' },
+  { value: 'frustracao', label: 'Frustração' },
+  { value: 'comemoracao', label: 'Comemoração' },
+] as const;
+
+/** `SLANG_LANGUAGE_LABELS` no Python. */
+export const SLANG_LANGUAGES = [
+  { value: 'pt', label: 'Português' },
+  { value: 'en', label: 'Inglês' },
+] as const;
+
+/** Com o que a expressão nova nasce (`DEFAULT_INTENSITY` e `DEFAULT_LANGUAGE` no Python). */
+export const DEFAULT_SLANG_INTENSITY = 'media';
+export const DEFAULT_SLANG_LANGUAGE = 'pt';
+
+/** Uma expressão, com as 10 chaves e na ordem de `SlangEntry.as_dict()`. */
 export interface SlangItem {
   text: string;
   when: string;
   style: string;
   enabled: boolean;
+  intensity: string;
+  emotion: string;
+  language: string;
+  meaning: string;
+  example: string;
+  /** Chave do aviso automático que ela pode fechar; vazio = nenhum. */
+  alert: string;
+}
+
+export interface SlangOption {
+  value: string;
+  label: string;
+}
+
+/** Do catálogo dos alertas, só o que o seletor de aviso lê. */
+interface SlangAlertCatalog {
+  alerts: { groups: Array<{ rules: Array<{ id: string; label: string; slang_ok?: boolean }> }> };
 }
 
 /** A lista que o app mandou, ou vazia se o campo não veio. */
@@ -82,7 +128,36 @@ export function slangAddProblem(items: SlangItem[], text: string, when: string):
 /** A lista com a expressão nova no fim, ligada; a mesma lista se ela ainda não pode entrar. */
 export function withNewSlang(items: SlangItem[], text: string, when: string, style: string): SlangItem[] {
   if (slangAddProblem(items, text, when)) return items;
-  return [...items, { text: slangClean(text), when: slangClean(when), style, enabled: true }];
+  const added: SlangItem = {
+    text: slangClean(text),
+    when: slangClean(when),
+    style,
+    enabled: true,
+    intensity: DEFAULT_SLANG_INTENSITY,
+    emotion: '',
+    language: DEFAULT_SLANG_LANGUAGE,
+    meaning: '',
+    example: '',
+    alert: '',
+  };
+  return [...items, added];
+}
+
+/** O que o "Ouvir" fala: o exemplo, se preenchido; senão a expressão. Vazio quando não há o que falar. */
+export const slangListenText = (item: SlangItem): string => slangClean(item.example) || slangClean(item.text);
+
+/** Os avisos que aceitam gíria (`slang_ok`), na ordem do catálogo; `null` enquanto o catálogo não chegou. */
+export function slangAlertOptions(catalog: SlangAlertCatalog | null): SlangOption[] | null {
+  if (!catalog) return null;
+  return catalog.alerts.groups.flatMap((group) =>
+    group.rules.filter((rule) => rule.slang_ok === true).map((rule) => ({ value: rule.id, label: rule.label }))
+  );
+}
+
+/** O seletor de aviso: "Nenhum", os avisos do catálogo e o valor atual, se não estiver entre eles. */
+export function slangAlertChoices(options: SlangOption[] | null, current: string): SlangOption[] {
+  const known: SlangOption[] = [{ value: '', label: 'Nenhum' }, ...(options ?? [])];
+  return known.some((option) => option.value === current) ? known : [...known, { value: current, label: current }];
 }
 
 export const DEFAULT_AI_PRIORITY = ['groq', 'gemini', 'openrouter', 'xai', 'openai', 'ollama'];

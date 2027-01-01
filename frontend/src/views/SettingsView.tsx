@@ -39,6 +39,7 @@ import {
   onlyChanges,
   refreshDraft,
   saveStatusOf,
+  slangAlertOptions,
   slangOf,
   withoutSentKeys,
   type AiDraft,
@@ -1047,6 +1048,7 @@ export const SettingsView: React.FC<{
           <SlangSection
             items={slangOf(cfg.audio.engineer_slang)}
             seriousStyle={(cfg.audio.engineer_style ?? DEFAULT_ENGINEER_STYLE) === 'serio'}
+            alertOptions={slangAlertOptions(catalog)}
             onChange={(items) => updateSection('audio', { engineer_slang: items })}
           />
           <Advanced>

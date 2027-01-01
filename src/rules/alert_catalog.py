@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from src.audio.alerts import FIXED_ALERTS, AlertPriority
+from src.audio.alerts import FIXED_ALERTS, AlertPriority, is_critical_phrase
 
 # id -> titulo, na ordem em que as telas mostram
 ALERT_GROUPS: dict[str, str] = {
@@ -187,6 +187,13 @@ def chatter_coach_interval(level: str, base_sec: float) -> float:
     return max(MIN_COACH_INTERVAL_SEC, base_sec * CHATTER_LEVELS[normalize_chatter(level)].coach_interval_factor)
 
 
+# alertas/giria-ligada-ao-aviso: os avisos que aceitam giria sao os alertas fixos nao criticos. Ficam de
+# fora o Rejoin e o coach de curvas, cuja fala nao e um alerta fixo.
+SLANG_ALERT_KEYS: tuple[str, ...] = tuple(
+    rule_id for rule_id in ALERT_CATALOG if rule_id in FIXED_ALERTS and not is_critical_phrase(rule_id)
+)
+
+
 # --- o que as telas recebem
 
 
@@ -213,6 +220,7 @@ def public_alert_catalog() -> dict[str, Any]:
                         "when": info.when,
                         "priority": PRIORITY_LABELS[info.priority],
                         "quiet_on_low_chatter": not chatter_speaks("pouco", info.priority),
+                        "slang_ok": info.rule_id in SLANG_ALERT_KEYS,
                     }
                     for info in ALERT_CATALOG.values()
                     if info.group == group_id

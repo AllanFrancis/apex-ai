@@ -57,7 +57,7 @@ def app(tmp_path: Path):
 
 
 def _saved(app: RaceEngineerApp) -> dict:
-    return yaml.safe_load(app.config_path.read_text(encoding="utf-8"))
+    return load_settings(app.config_path)
 
 
 def _groq_only(monkeypatch, reply) -> RaceStrategist:

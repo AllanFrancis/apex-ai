@@ -45,19 +45,21 @@ import {
   type AiDraft,
 } from '../config/settingsDraft';
 import {
-  FIRST_SETTINGS_TAB,
   SPEED_MAX,
   SPEED_MIN,
   SPEED_STEP,
   aiDraftDefaults,
+  defaultsOfGroup,
   readSettingsCatalog,
   sectionIsDefault,
   speechSpeedOf,
   speechSpeedPatch,
+  tabsOfGroup,
   voiceEngineOf,
   withSectionDefaults,
   type RestorableSection,
   type SettingsCatalog,
+  type SettingsGame,
   type SettingsTabId,
   SETTINGS_PANEL_ID,
   settingsTabDomId,
@@ -151,6 +153,10 @@ const buildSettingsPayload = (cfg: any, wakeWords: string[]) => ({
 });
 
 export const SettingsView: React.FC<{
+  /** O jogo do grupo aberto; `null` no grupo Geral (interface/configuracoes-por-jogo). */
+  game: SettingsGame | null;
+  /** O seletor de grupo, que vive fora: trocar de grupo desmonta esta tela e envia o pendente. */
+  groupPicker: React.ReactNode;
   theme: ThemeMode;
   onSetTheme: (theme: ThemeMode) => void;
   fontScale: number;
@@ -166,6 +172,8 @@ export const SettingsView: React.FC<{
   /** `obs.error` do estado do app: por que o servidor do OBS não abriu (interface/obs-erro-na-tela). */
   obsError?: string | null;
 }> = ({
+  game,
+  groupPicker,
   theme,
   onSetTheme,
   fontScale,
@@ -209,7 +217,11 @@ export const SettingsView: React.FC<{
   const [ecoBusy, setEcoBusy] = useState(false);
   const [pttMsg, setPttMsg] = useState<{ ok: boolean; text: string; failed?: boolean } | null>(null);
   const [refreshingCtrls, setRefreshingCtrls] = useState(false);
-  const [tab, setTab] = useState<SettingsTabId>(FIRST_SETTINGS_TAB);
+  const tabs = tabsOfGroup(game);
+  const [tab, setTab] = useState<SettingsTabId>(tabs[0].id);
+  const settingsUrl = game ? `/api/settings?game=${game.id}` : '/api/settings';
+  /** De que jogo são as chaves por jogo do pedido; no grupo Geral não há nenhuma. */
+  const target = game ? { _game: game.id } : {};
   // Padrões de fábrica e catálogo dos alertas: vêm do app, a tela não repete nenhum dos dois
   const [catalog, setCatalog] = useState<SettingsCatalog | null>(null);
   const [catalogError, setCatalogError] = useState('');
@@ -252,7 +264,7 @@ export const SettingsView: React.FC<{
 
   /** Busca o valor atual do app sem tocar no que está em edição. */
   const syncFromApp = () =>
-    fetch('/api/settings')
+    fetch(settingsUrl)
       .then(async (r) => (r.ok ? r.json() : null))
       .then((s) => {
         if (isSettingsPayload(s) && serverCfg.current) mergeCfg(s);
@@ -320,7 +332,7 @@ export const SettingsView: React.FC<{
         .then(async (r) => ({ ok: r.ok, body: await r.json().catch(() => null) }))
         .catch(() => ({ ok: false, body: null }));
     setLoadError('');
-    Promise.all([getJson('/api/settings'), getJson('/api/devices'), getJson('/api/companion/info')]).then(
+    Promise.all([getJson(settingsUrl), getJson('/api/devices'), getJson('/api/companion/info')]).then(
       ([s, d, c]) => {
         if (cancelled) return;
         const result = readSettingsLoad(s.ok, s.body, d.ok, d.body);
@@ -383,7 +395,7 @@ export const SettingsView: React.FC<{
     if (!pendingPatch) return;
     const sent = { cfg, wakeText, aiDraft, newKeys: aiNewKeys, removed: aiRemovedKeyIds, key: changesKey };
     // `_silent`: a tela grava muitas vezes, e cada linha "CONFIG" tiraria do feed uma mensagem da corrida
-    const request = { ...pendingPatch, _silent: true };
+    const request = { ...pendingPatch, ...target, _silent: true };
     inFlightKey.current = changesKey;
     refusalShown.current = false;
     setSaveError('');
@@ -459,7 +471,7 @@ export const SettingsView: React.FC<{
     const sendPending = () => {
       const { patch, key } = leaveRef.current;
       if (patch && key !== inFlightKey.current && key !== blockedKey.current) {
-        void onPatchSettings({ ...patch, _silent: true });
+        void onPatchSettings({ ...patch, ...target, _silent: true });
       }
     };
     mounted.current = true;
@@ -496,6 +508,7 @@ export const SettingsView: React.FC<{
   if (!cfg && loadError) {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-2.5 text-[0.8125rem]">
+        {groupPicker}
         <div style={{ color: 'var(--accent-bad)' }}>{loadError}</div>
         <button
           onClick={() => setLoadSeq((n) => n + 1)}
@@ -523,7 +536,7 @@ export const SettingsView: React.FC<{
   };
 
   // --- Restaurar padrão: só muda o rascunho; quem grava é o salvamento automático de sempre
-  const defaults = catalog?.defaults ?? null;
+  const defaults = defaultsOfGroup(catalog, game);
   const defaultWakeText: string | null = Array.isArray(defaults?.voice?.wake_words)
     ? defaults.voice.wake_words.join(', ')
     : null;
@@ -712,7 +725,8 @@ export const SettingsView: React.FC<{
           )}
         </div>
         <div className="w-full space-y-1.5">
-          <SettingsTabs active={tab} onChange={setTab} />
+          {groupPicker}
+          <SettingsTabs tabs={tabs} active={tab} onChange={setTab} />
           {catalogError && (
             <div role="alert" className="flex flex-wrap items-center gap-2 text-[0.6875rem]" style={{ color: 'var(--accent-bad)' }}>
               {catalogError} Sem eles o “Restaurar padrão” fica indisponível.
@@ -1064,6 +1078,7 @@ export const SettingsView: React.FC<{
 
       {tab === 'alertas' && (
         <AlertsSection
+          part={game ? 'regras' : 'falacao'}
           catalog={catalog}
           catalogError={catalogError}
           onRetryCatalog={() => setCatalogSeq((n) => n + 1)}
@@ -1076,8 +1091,8 @@ export const SettingsView: React.FC<{
             }))
           }
           onChangeChatter={(level) => updateSection('alerts', { chatter: level })}
-          onRestore={() => restoreSection('alertas')}
-          isDefault={isDefault('alertas')}
+          onRestore={() => restoreSection(game ? 'alertas' : 'falacao')}
+          isDefault={isDefault(game ? 'alertas' : 'falacao')}
           defaultsMissing={!defaults}
         />
       )}

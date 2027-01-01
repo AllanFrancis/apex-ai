@@ -498,7 +498,7 @@ def test_only_a_real_version_is_offered(monkeypatch, tag: str, current: str, off
 # distribuicao/settings-invalido-nao-trava
 # --------------------------------------------------------------------------------------------------------------
 
-DEFAULTS = yaml.safe_load(DEFAULT_YAML.read_text(encoding="utf-8"))
+DEFAULTS = load_settings(DEFAULT_YAML)
 
 
 @pytest.mark.parametrize(
@@ -521,7 +521,7 @@ def test_invalid_settings_is_set_aside_and_the_app_opens_with_defaults(tmp_path:
     with caplog.at_level(logging.WARNING, logger="src.telemetry.monitor"):
         settings = load_settings(cfg)
 
-    assert settings == DEFAULTS and settings["telemetry"]["mode"] == "auto"
+    assert settings == DEFAULTS and settings["telemetry"]["mode"] == "real"
     assert (cfg.parent / "settings.yaml.corrompido").read_bytes() == bad
     assert cfg.read_bytes() == DEFAULT_YAML.read_bytes()
     assert _leftovers(cfg.parent) == ["settings.yaml", "settings.yaml.corrompido"]

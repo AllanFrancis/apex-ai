@@ -40,6 +40,7 @@ from src.ui.desktop.overlays import OverlayManager
 from src.ui.desktop.settings_dialog import LEGACY_OVERLAY_LABELS, SettingsDialog
 from src.ui.desktop.track_map_widget import TrackMapWidget
 from src.ui.desktop.update_dialog import UpdateDialog
+from src.ui.overlay_host import moved_overlay_patch
 from src.ui.radio_feed import feed_prefix
 from src.ui.vocabulary import ENVIRONMENT_LABELS
 from src.updater.integrity import IntegrityStatus, verify_self_integrity
@@ -195,6 +196,7 @@ class PitWallWindow(QMainWindow):
         self._cols.addWidget(self._build_right_column(), 36)
         self._main_lay.addLayout(self._cols, 1)
 
+        self._overlays_game = self.app.active_game  # jogo da configuracao que esta nas janelas
         self.overlays = OverlayManager(
             get_state=lambda: self.app.latest_state,
             initial_config=self.app.get_public_settings().get("overlays"),
@@ -1141,15 +1143,14 @@ class PitWallWindow(QMainWindow):
         self._sync_overlay_menu_state()
 
     def _on_overlay_moved(self, oid: str, x: int, y: int) -> None:
-        self.app.apply_settings_update(
-            {"overlays": {oid: {"x": x, "y": y}}, "_silent": True, "_skip_overlay_callbacks": True}
-        )
+        self.app.apply_settings_update(moved_overlay_patch(oid, x, y, self._overlays_game))
 
     def _on_overlays_config_updated(self, ov_cfg: dict) -> None:
         # Pode ser chamado de thread de voz/IA -> redireciona com seguranca para a thread Qt
         self._overlays_updated_signal.emit(dict(ov_cfg))
 
     def _apply_overlays_on_ui_thread(self, ov_cfg: dict) -> None:
+        self._overlays_game = self.app.active_game
         self.overlays.apply_config(ov_cfg)
         self._sync_overlay_menu_state()
 

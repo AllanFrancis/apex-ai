@@ -8,6 +8,7 @@ import time
 import pytest
 import yaml
 
+from src.telemetry.monitor import load_settings
 from src.audio import player as player_mod
 from src.audio.alerts import AlertPriority, FIXED_ALERTS, phrase_versions
 from src.audio.player import AudioPlayer
@@ -157,7 +158,7 @@ def test_yellow_that_ends_before_the_exit_is_not_spoken() -> None:
 
 def test_code_defaults_match_the_settings_file() -> None:
     """alertas/liga-desliga-por-regra"""
-    cfg = yaml.safe_load(Path("config/settings.default.yaml").read_text(encoding="utf-8"))
+    cfg = load_settings(Path("config/settings.default.yaml"))
     assert cfg["alerts"]["rules"] == DEFAULT_ENABLED_RULES
 
 

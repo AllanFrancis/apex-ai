@@ -30,6 +30,7 @@
 - **fluxo-legenda-do-radio** — voz, alertas e box → _add_feed (com `ts`) → CaptionTracker → `caption` no `apex_live` → overlay nativo e OBS; no processo dos overlays o tracker roda de novo sobre o feed e a fase da ponte (`apex_live_view`). Se o feed não chega, a legenda some e sobram a orbe e o estado (SPEC-20261231-2117)
 - **fluxo-erro-do-obs** — overlays (`OBSOverlayServer.last_error`) → main (`get_public_settings` e aviso de sistema OBS em `_start_obs_server`) → web_bridge (`obs.error` no estado) → telas React e diálogo antigo (SPEC-20261231-2318)
 - **fluxo-jogo-ativo** — preferência e sondas (`GameSelector`) → `_game_stage` no ramo desconectado → leitor novo e `pit.set_client` → `RaceState.game` → quadro `state` → telas e overlays. Sem `game` no quadro, quem lê assume iRacing. (SPEC-20270101-1841)
+- **fluxo-configuracao-por-jogo** — telemetria (jogo ativo) → SettingsStore.view → regras, coach, Auto-Fuel, atalhos e overlays; gravação: visão → absorb → settings.yaml em grupos (SPEC-20270101-1856)
 
 ## Gotchas
 

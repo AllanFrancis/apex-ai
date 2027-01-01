@@ -39,6 +39,8 @@
 - **settings-nasce-do-padrao** — Faltando o arquivo de configuração, ele nasce como cópia de `config/settings.default.yaml` antes de o app abrir, em código-fonte e empacotado: pelo `abrir_engenheiro.bat` (menos com `--check-only`, que não cria nada), por `python -m src.main` e pelos utilitários `src.telemetry.monitor` e `src.audio.tts_client`; arquivo que já existe nunca é substituído, e o `.bat` trata a falta de `settings.default.yaml` como projeto incompleto. (SPEC-20261231-1653)
 - **dependencias-com-teto** — Toda linha de `requirements.txt` e de `requirements-build.txt` tem versão mínima e teto abaixo da próxima versão maior (`>=X,<N`), e o teto nunca exclui a versão instalada e testada na `.venv`; o que só a build usa (PyInstaller, Pillow e huggingface_hub) é declarado em `requirements-build.txt`, que inclui o `requirements.txt` (SPEC-20261231-1803)
 - **desinstalar-com-app-aberto** — Todo processo do app empacotado mantém o mutex `ApexAI_Running` enquanto vive, e o desinstalador não começa com ele presente: pede para fechar o app (inclusive na bandeja) e repetir, ou cancelar; em modo silencioso espera até 10 s e desiste sem apagar nada (SPEC-20261231-1803)
+- **configuracao-em-grupos** — O arquivo de configurações tem `settings_schema_version: 3` e três grupos na raiz, `geral`, `iracing` e `lmu`; a tabela única `PATH_GROUPS` (`src/settings_store.py`) diz, por caminho, o que é por jogo, e o que não está nela é geral. O resto do código lê um dict plano, `geral` mais o grupo do jogo ativo, e toda gravação passa por um serializador só, que separa a visão pela tabela e deixa intacto o grupo do outro jogo. O padrão de fábrica não é mesclado ao arquivo do usuário: chave ausente segue o padrão do código. (SPEC-20270101-1856)
+- **migracao-em-grupos** — Arquivo no formato plano é convertido ao abrir, depois das migrações antigas: uma cópia fica em `settings.v2.bak.yaml`, ao lado, feita uma vez só; o que é por jogo vai para `iracing`, chave desconhecida segue a sub-árvore ou vai para `geral`, `telemetry.mode` `mock` continua `mock` e o resto vira `real` com jogo `auto` (suposto), e `lmu` nasce como cópia de `iracing` sem o que só existe no iRacing e com o combustível automático desligado. Arquivo que já tem `geral` não é convertido. Se a cópia ou a gravação falhar, o original fica como está, o app abre com a conversão em memória e avisa o piloto. (SPEC-20270101-1856)
 
 ## Decisões arquiteturais ativas
 
@@ -55,6 +57,8 @@
 - **teto-em-vez-de-lockfile** — as dependências ganharam teto abaixo da próxima versão maior em vez de lockfile; versões menores novas ainda entram numa instalação nova, e o que foi testado continua sendo só o que está na `.venv`. (SPEC-20261231-1803)
 - **hash-substitui-tamanho-minimo** — o tamanho mínimo dos modelos saiu; quem decide é o SHA-256 da tabela `MODEL_SHA256` em `scripts/fetch_models.py`, conferido antes do download, depois dele e de novo na cópia para o pacote. (SPEC-20261231-1803)
 - **mutex-so-no-empacotado** — `ApexAI_Running` é criado só pelo `.exe`, logo no início de `main()` e antes do desvio do host de overlays; rodar pelo código-fonte não bloqueia a desinstalação da cópia instalada. (SPEC-20261231-1803)
+- **visao-plana-por-jogo** — o código continua lendo um dict plano e só settings_store.py conhece os grupos; perde-se ver, no ponto de leitura, se a chave é geral ou do jogo (SPEC-20270101-1856)
+- **fabrica-com-fonte-real** — o padrão de fábrica traz telemetry.mode real; quem rodava python -m src.main sem o jogo e caía sozinho no simulado agora precisa de --mode mock (SPEC-20270101-1856)
 
 ## Gotchas
 
@@ -69,6 +73,7 @@
 - **trocar-revisao-do-modelo** — mudar `PIPER_REVISION` ou `WHISPER_REVISION` sem trocar os seis hashes faz a build parar; os valores vêm de `https://huggingface.co/api/models/<repo>/tree/<commit>` (`lfs.oid` nos arquivos grandes) ou do `sha256sum` do arquivo baixado, e os JSON pequenos não têm SHA-256 na API. (SPEC-20261231-1803)
 - **versao-antiga-sem-mutex** — desinstalador de versão anterior a esta não confere nada, e o app antigo não cria o mutex; a proteção só vale a partir da primeira versão instalada com os dois lados. (SPEC-20261231-1803)
 - **vozes-extras-sem-hash** — as vozes que o app baixa pela interface (área voz) continuam sem revisão fixa nem hash; só os dois modelos embutidos no instalador são conferidos. (SPEC-20261231-1803)
+- **copia-so-uma-vez** — settings.v2.bak.yaml nunca é trocada, nem se uma versão antiga do app regravar o arquivo no formato plano; para voltar, feche o app e renomeie a cópia para settings.yaml (SPEC-20270101-1856)
 
 ## Alternativas consideradas e rejeitadas
 

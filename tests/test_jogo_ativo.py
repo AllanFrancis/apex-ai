@@ -245,7 +245,7 @@ def test_escolha_invalida_e_recusada_sem_mudar_nada(desk: Desk, make_app: Callab
         app.apply_settings_update({"telemetry": None})
     assert app.settings["telemetry"]["game"] == "auto"
     pub = app.apply_settings_update({"telemetry": {"game": "lmu"}})["telemetry"]
-    assert pub == {"game": "lmu", "games": [{"id": "iracing", "name": "iRacing"}, {"id": "lmu", "name": "Le Mans Ultimate"}]}
+    assert {key: pub[key] for key in ("game", "games")} == {"game": "lmu", "games": [{"id": "iracing", "name": "iRacing"}, {"id": "lmu", "name": "Le Mans Ultimate"}]}
 
 
 # --- telemetria/jogo-carimbado-no-estado
@@ -346,7 +346,7 @@ def test_preferencia_do_jogo_vale_sem_reabrir(desk: Desk, make_app: Callable[...
     app._game_stage()
     assert app.active_game == "lmu" and app.capture_hz == 60
     saved = load_settings(tmp_path / "settings.yaml")["telemetry"]
-    assert saved["game"] == "lmu" and saved["capture_hz"] == 60 and saved["mode"] == "auto"
+    assert saved["game"] == "lmu" and saved["capture_hz"] == 60 and saved["mode"] == "real"
 
 
 def _ts(expr: str) -> Any:

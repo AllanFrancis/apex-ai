@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 from src.ai.env_config import GEMINI_STUDIO_URL
 from src.audio.alerts import DEFAULT_STYLE, ENGINEER_STYLE_LABELS
 from src.audio.player import AudioPlayer
+from src.telemetry.game import game_profile
 from src.rules.alert_catalog import ALERT_CATALOG, ALERT_GROUPS, CHATTER_LEVELS, DEFAULT_CHATTER, normalize_chatter
 from src.audio.voice_listener import WakeWordVoiceListener
 from src.input.ptt import capture_ptt_binding_paused, format_ptt_binding
@@ -97,6 +98,7 @@ class SettingsDialog(QDialog):
         )
 
         cfg = app.get_public_settings()
+        self._game = cfg.get("game")  # o pedido vai com ele: o jogo ativo pode mudar com o dialogo aberto
         root = QVBoxLayout(self)
         root.setContentsMargins(18, 16, 18, 16)
         root.setSpacing(12)
@@ -369,6 +371,9 @@ class SettingsDialog(QDialog):
         self._select_combo(self.cb_af_mode, af_cfg.get("trigger_mode", "on_pit_entry"))
         af_row.addWidget(self.cb_af_mode, 1)
         lay.addLayout(af_row)
+        if self._game and "pit.commands" not in game_profile(self._game).capabilities:
+            for field in (self.chk_af_enabled, self.sp_af_margin, self.cb_af_mode):
+                field.setEnabled(False)  # jogo sem comando de box: o app recusaria o pedido
 
         lay.addWidget(self._sec("OBS STUDIO — BROWSER SOURCE (OVERLAYS TRANSPARENTES NA LIVE)"))
         obs_cfg = cfg.get("obs") or {}
@@ -698,7 +703,8 @@ class SettingsDialog(QDialog):
             self.accept()
             return
         try:
-            self.app.apply_settings_update(patch)
+            per_game = {"alerts", "overlays", "auto_fuel"} & patch.keys()
+            self.app.apply_settings_update({**patch, "_game": self._game} if per_game and self._game else patch)
         except ValueError as exc:
             # Recusa do app (ex.: chave de API com espaco): nada foi aplicado, o dialogo fica aberto
             QMessageBox.warning(self, "Configurações", str(exc))

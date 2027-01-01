@@ -6,11 +6,13 @@ import { RestoreDefaultsButton } from './SettingsParts';
 type ListenState = { rule: string; kind: 'busy' | 'ok' | 'error'; text: string } | null;
 
 /**
- * Aba Alertas (interface/alerta-com-quando-e-ouvir): nível geral de falação e os avisos por grupo,
+ * Aba Alertas (interface/alerta-com-quando-e-ouvir): no grupo Geral, o nível de falação; no grupo de
+ * um jogo (`part` = "regras", interface/configuracoes-por-jogo), os avisos dele por assunto,
  * cada um com quando dispara e o botão "Ouvir". Grupos, rótulos e textos vêm do app
  * (alertas/catalogo-unico): aqui não há lista de regras.
  */
 export const AlertsSection: React.FC<{
+  part: 'falacao' | 'regras';
   catalog: SettingsCatalog | null;
   catalogError: string;
   onRetryCatalog: () => void;
@@ -22,6 +24,7 @@ export const AlertsSection: React.FC<{
   isDefault: boolean;
   defaultsMissing?: boolean;
 }> = ({
+  part,
   catalog,
   catalogError,
   onRetryCatalog,
@@ -85,6 +88,7 @@ export const AlertsSection: React.FC<{
 
   return (
     <div className="space-y-3.5">
+      {part === 'falacao' && (
       <section className="panel-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[0.8125rem] font-semibold text-app-primary">
@@ -119,12 +123,19 @@ export const AlertsSection: React.FC<{
           qualquer nível. Mudar o nível no meio de uma situação não repete o aviso que já passou.
         </div>
       </section>
+      )}
 
-      {catalog.alerts.groups.map((group) => (
+      {part === 'regras' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[0.71875rem] text-app-muted">
+          Avisos falados neste jogo. O nível de falação fica no grupo Geral.
+          <RestoreDefaultsButton onRestore={onRestore} disabled={isDefault} unavailable={defaultsMissing} />
+        </div>
+      )}
+      {part === 'regras' && catalog.alerts.groups.filter((group) => group.rules.some((rule) => rule.id in rules)).map((group) => (
         <section key={group.id} className="panel-card p-4 space-y-2.5">
           <div className="text-[0.8125rem] font-semibold text-app-primary">{group.label}</div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
-            {group.rules.map((rule) => {
+            {group.rules.filter((rule) => rule.id in rules).map((rule) => {
               const on = Boolean(rules[rule.id]);
               const muted = on && quietLevel && rule.quiet_on_low_chatter;
               const mine = listen?.rule === rule.id ? listen : null;

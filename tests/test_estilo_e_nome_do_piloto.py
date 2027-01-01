@@ -92,7 +92,7 @@ def book(monkeypatch: pytest.MonkeyPatch) -> PhraseBook:
 
 def test_factory_style_is_partner_in_the_default_file() -> None:
     """alertas/estilo-configuravel e alertas/estilo-parceiro-de-fabrica: padrao no settings.default.yaml."""
-    default = yaml.safe_load((ROOT / "config" / "settings.default.yaml").read_text(encoding="utf-8"))
+    default = load_settings(ROOT / "config" / "settings.default.yaml")
     assert default["audio"]["engineer_style"] == DEFAULT_STYLE == "parceiro"
     assert list(ENGINEER_STYLE_LABELS) == ["serio", "parceiro", "resenha"]
     assert {s for by_style in PHRASES.values() for s in by_style} == set(ENGINEER_STYLE_LABELS)
@@ -126,7 +126,7 @@ def test_saving_the_style_applies_it_at_once_everywhere(app: RaceEngineerApp, tm
     assert PHRASE_BOOK.style == "parceiro"
     updated = app.apply_settings_update({"audio": {"engineer_style": "resenha"}, "_silent": True})
     assert updated["audio"]["engineer_style"] == "resenha" == PHRASE_BOOK.style
-    saved = yaml.safe_load((tmp_path / "settings.yaml").read_text(encoding="utf-8"))
+    saved = load_settings(tmp_path / "settings.yaml")
     assert saved["audio"]["engineer_style"] == "resenha"
     player = AudioPlayer(dry_run=True)
     assert player.enqueue_alert("fuel_critical")

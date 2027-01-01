@@ -401,16 +401,16 @@ def test_abas_das_configuracoes_pelo_teclado() -> None:
     for piece in (
         'role="tab"', "id={settingsTabDomId(tab.id)}", "aria-selected={active === tab.id}",
         "aria-controls={SETTINGS_PANEL_ID}", "tabIndex={active === tab.id ? 0 : -1}",
-        "const target = tabKeyTarget(index, e.key, SETTINGS_TABS.length);",
-        "onChange(SETTINGS_TABS[target].id);",
-        "document.getElementById(settingsTabDomId(SETTINGS_TABS[target].id))?.focus();",
+        "const target = tabKeyTarget(index, e.key, tabs.length);",
+        "onChange(tabs[target].id);",
+        "document.getElementById(settingsTabDomId(tabs[target].id))?.focus();",
     ):
         assert piece in tabs, piece
     view = _source("views/SettingsView.tsx")
     assert '<div role="tabpanel" id={SETTINGS_PANEL_ID} aria-labelledby={settingsTabDomId(tab)} className="space-y-3.5">' in view
     # o painel abre depois das abas e fecha no fim da tela: todas as secoes ficam dentro dele
     panel_at = view.index('role="tabpanel"')
-    assert view.index("<SettingsTabs active={tab}") < panel_at < view.index("{tab === 'voz' && (")
+    assert view.index("<SettingsTabs tabs={tabs} active={tab}") < panel_at < view.index("{tab === 'voz' && (")
     assert view.rstrip().endswith("      )}\n      </div>\n    </div>\n  );\n};")
     ids = _ts("config/settingsSections.ts", "[m.SETTINGS_PANEL_ID, ...m.SETTINGS_TABS.map((t) => m.settingsTabDomId(t.id))]")
     assert len(ids) == len(set(ids)) == 7

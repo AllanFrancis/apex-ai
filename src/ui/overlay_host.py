@@ -126,6 +126,11 @@ def apex_live_view(
     return live
 
 
+def moved_overlay_patch(oid: str, x: int, y: int, game: str | None) -> dict[str, Any]:
+    """Pedido de um arraste: vai com o jogo da janela arrastada, que pode nao ser mais o ativo ao chegar."""
+    return {"overlays": {oid: {"x": x, "y": y}}, "_game": game, "_silent": True, "_skip_overlay_callbacks": True}
+
+
 def apply_bridge_messages_to_state(state: RaceState, msg: dict[str, Any]) -> None:
     """Atualiza um RaceState em memoria com payloads `fast` (30Hz) e `state` (5Hz) do WebUIBridge."""
     mtype = msg.get("type")
@@ -384,6 +389,7 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
     stop_event = threading.Event()
     last_reset_seq = {"value": 0}
     last_cfg_json = {"value": ""}
+    cfg_game: dict[str, str | None] = {"value": None}  # jogo da configuracao que esta nas janelas
     ws_status = {"ever_connected": False, "last_ok_mono": time.monotonic()}
     patch_loop_ref: dict[str, asyncio.AbstractEventLoop | None] = {"loop": None}
 
@@ -418,7 +424,7 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
     sigs = _BridgeSignals()
 
     def _on_overlay_moved(oid: str, x: int, y: int) -> None:
-        _schedule_patch({"overlays": {oid: {"x": x, "y": y}}, "_silent": True, "_skip_overlay_callbacks": True})
+        _schedule_patch(moved_overlay_patch(oid, x, y, cfg_game["value"]))
 
     manager = OverlayManager(
         get_state=_get_state,
@@ -436,6 +442,7 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
         _schedule_patch(
             {
                 "overlays": new_cfg,
+                "_game": cfg_game["value"],
                 "_silent": True,
                 "_skip_overlay_callbacks": True,
                 "_overlays_reset_done": last_reset_seq["value"],
@@ -495,6 +502,7 @@ def run_overlay_host(bridge_url: str, parent_pid: int | None = None) -> None:
         if isinstance(ov_msg, dict) and isinstance(ov_msg.get("apex_ai"), dict):
             apex_live["show_context_cards"] = bool(ov_msg["apex_ai"].get("show_context_cards", False))
         if isinstance(ov_msg, dict):
+            cfg_game["value"] = msg.get("settings_game")
             serialized = json.dumps(ov_msg, sort_keys=True)
             if serialized != last_cfg_json["value"]:
                 last_cfg_json["value"] = serialized

@@ -352,7 +352,7 @@ def _app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mic: Any, out: Any, sd
 
 
 def _saved(tmp_path: Path) -> dict[str, Any]:
-    return yaml.safe_load((tmp_path / "settings.yaml").read_text(encoding="utf-8"))
+    return load_settings(tmp_path / "settings.yaml")
 
 
 def test_app_start_rewrites_saved_indexes_as_names(tmp_path, monkeypatch) -> None:

@@ -733,7 +733,7 @@ def test_ritmo_do_websocket_com_e_sem_janela_de_teste(app) -> None:
 
 def test_flag_do_assistente_nasce_falsa_e_e_gravada(app) -> None:
     """interface/assistente-de-primeiro-uso: padrao de fabrica falso; gravada, aparece no `state` e no YAML."""
-    default = yaml.safe_load((ROOT / "config" / "settings.default.yaml").read_text(encoding="utf-8"))
+    default = load_settings(ROOT / "config" / "settings.default.yaml")
     assert default["ui"]["first_run_wizard_seen"] is False
     assert app.get_public_settings()["ui"]["first_run_wizard_seen"] is False
     bridge = WebUIBridge(app, host="127.0.0.1", port=0)
@@ -742,7 +742,7 @@ def test_flag_do_assistente_nasce_falsa_e_e_gravada(app) -> None:
     updated = app.apply_settings_update({"ui": {"first_run_wizard_seen": True}, "_silent": True})
     assert updated["ui"]["first_run_wizard_seen"] is True
     assert bridge.build_state_payload()["ui"]["first_run_wizard_seen"] is True
-    saved = yaml.safe_load(app.config_path.read_text(encoding="utf-8"))
+    saved = load_settings(app.config_path)
     assert saved["ui"]["first_run_wizard_seen"] is True
     # as outras boas-vindas nao mudam junto (interface/boas-vindas-em-ordem)
     assert saved["ui"]["v2_video_watched"] is False and saved["ui"]["v2_tour_completed"] is False
@@ -897,7 +897,7 @@ def test_mascara_da_chave_salva() -> None:
 
 def test_tour_apresenta_a_voz_padrao_de_fabrica() -> None:
     """interface/boas-vindas-em-ordem: o tour diz Faber, a mesma voz de `piper_voice` nos padroes."""
-    default = yaml.safe_load((ROOT / "config" / "settings.default.yaml").read_text(encoding="utf-8"))
+    default = load_settings(ROOT / "config" / "settings.default.yaml")
     assert default["audio"]["piper_voice"] == "pt_BR-faber-medium"
     tour = _source("components/WhatsNewTourModal.tsx")
     assert "Voz padrão Faber" in tour and "Antônio" not in tour and "Antonio" not in tour
@@ -984,7 +984,7 @@ def test_sensibilidade_converte_o_valor_salvo_sem_mudar_o_arquivo() -> None:
     assert _ts("firstRun", expr) == [86, 0, 100, 100, 0, 50, 86, 86, 86]
     round_trip = _ts("firstRun", "Array.from({length: 101}, (_, pct) => m.sensitivityPct(m.thresholdFromSensitivity(pct)))")
     assert round_trip == list(range(101))  # o controle nao pula ao soltar
-    default = yaml.safe_load((ROOT / "config" / "settings.default.yaml").read_text(encoding="utf-8"))
+    default = load_settings(ROOT / "config" / "settings.default.yaml")
     assert default["voice"]["energy_threshold"] == 0.015  # o arquivo segue guardando o volume minimo
 
 

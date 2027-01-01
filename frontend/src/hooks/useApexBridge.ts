@@ -161,6 +161,7 @@ export function useApexBridge() {
 
   const retrySave = useCallback(() => {
     if (saveFailure) void patchSettings(saveFailure.patch);
+    for (const patch of saveFailure?.more ?? []) void patchSettings(patch);
   }, [saveFailure, patchSettings]);
 
   const dismissSaveFailure = useCallback(() => setSaveFailure(null), []);

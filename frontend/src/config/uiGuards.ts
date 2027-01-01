@@ -123,6 +123,8 @@ export function patchOutcome(httpOk: boolean, body: unknown): Dict {
 export interface SaveFailure {
   message: string;
   patch: Dict;
+  /** Pedidos de outros jogos que também falharam: um pedido só grava no grupo de um jogo. */
+  more?: Dict[];
 }
 
 /** `done` gravou todos os campos de `failed` (os mesmos caminhos, com qualquer valor). */
@@ -142,20 +144,27 @@ function mergePatches(older: Dict, newer: Dict): Dict {
   return out;
 }
 
+function saveFailureOf(message: string, [patch, ...more]: Dict[]): SaveFailure | null {
+  if (!patch) return null;
+  return more.length > 0 ? { message, patch, more } : { message, patch };
+}
+
 /**
  * Aviso de gravação que falhou fora da tela de Configurações. Falha nova se soma à anterior, para o
  * "Tentar de novo" reenviar tudo o que não foi gravado; sucesso só apaga o aviso se gravou os mesmos
  * campos (tema que falhou não some porque a fonte gravou).
  */
 export function nextSaveFailure(current: SaveFailure | null, patch: Dict, outcome: Dict): SaveFailure | null {
+  // interface/configuracoes-por-jogo: pedidos de jogos diferentes não viram um só, que gravaria no jogo errado
+  const waiting = current ? [current.patch, ...(current.more ?? [])] : [];
+  const sameGame = (p: Dict) => p._game === patch._game;
   if (outcome.ok === false) {
-    return {
-      message: errorText(outcome, 'O app recusou a mudança.'),
-      patch: current ? mergePatches(current.patch, patch) : patch,
-    };
+    const next = waiting.some(sameGame)
+      ? waiting.map((p) => (sameGame(p) ? mergePatches(p, patch) : p))
+      : [...waiting, patch];
+    return saveFailureOf(errorText(outcome, 'O app recusou a mudança.'), next);
   }
-  if (!current) return null;
-  return covers(patch, current.patch) ? null : current;
+  return current && saveFailureOf(current.message, waiting.filter((p) => !(sameGame(p) && covers(patch, p))));
 }
 
 // --- Telemetria

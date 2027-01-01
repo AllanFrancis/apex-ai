@@ -136,7 +136,7 @@ def test_settings_screen_has_no_save_button_and_one_way_to_save() -> None:
     assert "Tudo é salvo sozinho e vale na hora" in view
     # So o salvamento automatico, o Modo Economia (acao propria, com resposta conferida) e a saida da tela gravam
     assert view.count("onPatchSettings(") == 4
-    assert "const request = { ...pendingPatch, _silent: true };" in view  # sem linha "CONFIG" no feed a cada gravacao
+    assert "const request = { ...pendingPatch, ...target, _silent: true };" in view  # sem linha "CONFIG" no feed a cada gravacao
     assert "await onPatchSettings(request, true)" in view
     assert "onPatchSettings({ performance: { economy_mode: next } }, true)" in view
     build = view[view.index("const buildPatch"):view.index("const pendingPatch")]
@@ -168,7 +168,7 @@ def test_leaving_the_screen_sends_what_is_pending() -> None:
     assert "leaveRef.current = { patch: pendingPatch, key: changesKey };" in leave
     # Nem o pedido em voo nem a mudanca recusada sao repetidos; sem `quiet`, a falha vira aviso do topo
     assert "if (patch && key !== inFlightKey.current && key !== blockedKey.current) {" in leave
-    assert "void onPatchSettings({ ...patch, _silent: true });" in leave
+    assert "void onPatchSettings({ ...patch, ...target, _silent: true });" in leave
     cleanup = leave[leave.index("return () => {"):]
     assert "sendPending();" in cleanup and "mounted.current = false;" in cleanup
     assert "window.addEventListener('pagehide', sendPending);" in leave  # fechar a janela tambem envia

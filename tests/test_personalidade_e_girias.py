@@ -49,7 +49,7 @@ BOOK = (
 
 
 def _factory() -> list[dict[str, Any]]:
-    return yaml.safe_load(DEFAULTS_FILE.read_text(encoding="utf-8"))["audio"]["engineer_slang"]
+    return load_settings(DEFAULTS_FILE)["audio"]["engineer_slang"]
 
 
 def _four(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -433,7 +433,7 @@ def test_dicionario_aceito_vale_na_proxima_pergunta_e_fica_gravado(app: RaceEngi
     updated = app.apply_settings_update({"audio": {"engineer_slang": sent}, "_silent": True})
     assert _four(updated["audio"]["engineer_slang"]) == want
     assert updated["audio"]["engineer_slang"] == app.get_public_settings()["audio"]["engineer_slang"]
-    saved = yaml.safe_load((tmp_path / "settings.yaml").read_text(encoding="utf-8"))
+    saved = load_settings(tmp_path / "settings.yaml")
     assert _four(saved["audio"]["engineer_slang"]) == want
     banter, partner = engineer_system_prompt("resenha", ""), engineer_system_prompt("parceiro", "")
     assert "Bora lá! | pista livre" in banter and "Calma. | logo depois de erro" in banter
@@ -560,7 +560,7 @@ def test_restaurar_padrao_da_voz_devolve_a_lista_de_fabrica() -> None:
     """interface/dicionario-na-tela e interface/restaurar-padrao-por-secao: o campo esta nas duas listas de restaurar."""
     assert "engineer_slang" in alert_catalog._DEFAULT_FIELDS["audio"]
     assert "engineer_slang" in _ts("settingsSections", "m.SECTION_DEFAULT_FIELDS.voz.audio")
-    defaults = alert_catalog.public_settings_defaults(yaml.safe_load(DEFAULTS_FILE.read_text(encoding="utf-8")))
+    defaults = alert_catalog.public_settings_defaults(load_settings(DEFAULTS_FILE))
     assert defaults["audio"]["engineer_slang"] == _factory()
     cfg = {"audio": {"volume": 40, "engineer_style": "resenha", "engineer_slang": [GOOD], "tts_provider": "edge"}}
     out = _ts("settingsSections", f"m.withSectionDefaults({_js(cfg)}, {_js(defaults)}, 'voz')")

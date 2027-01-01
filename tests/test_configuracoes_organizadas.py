@@ -115,7 +115,7 @@ def _spy_tts(app: RaceEngineerApp, monkeypatch, accept: bool = True) -> list[dic
 
 def test_catalogo_cobre_toda_regra_com_grupo_descricao_e_exemplo() -> None:
     """alertas/catalogo-unico: as chaves sao as de DEFAULT_ENABLED_RULES e do arquivo de padroes; nada falta."""
-    default = yaml.safe_load(DEFAULTS_FILE.read_text(encoding="utf-8"))
+    default = load_settings(DEFAULTS_FILE)
     assert set(ALERT_CATALOG) == set(DEFAULT_ENABLED_RULES) == set(default["alerts"]["rules"])
     assert len(ALERT_CATALOG) == 18
     assert list(ALERT_GROUPS) == ["combustivel", "bandeiras", "clima", "rivais", "pilotagem"]
@@ -169,7 +169,8 @@ def test_telas_nao_tem_lista_propria_de_alertas() -> None:
     for group_label in ALERT_GROUPS.values():
         assert f">{group_label}<" not in section and f'"{group_label}' not in qt
     assert "RULE_LABELS: dict[str, str] = {rule_id: info.label for rule_id, info in ALERT_CATALOG.items()}" in qt
-    assert "catalog.alerts.groups.map((group) => (" in section and "group.rules.map((rule) => {" in section
+    assert "catalog.alerts.groups.filter((group) => group.rules.some((rule) => rule.id in rules)).map((group) => (" in section
+    assert "group.rules.filter((rule) => rule.id in rules).map((rule) => {" in section
     assert "{rule.label}" in section and "{rule.when}" in section and "{group.label}" in section
 
 
@@ -194,7 +195,7 @@ def test_catalogo_publico_tem_grupos_regras_e_niveis() -> None:
 
 def test_nivel_de_falacao_de_fabrica_e_normal() -> None:
     """alertas/nivel-de-falacao: "normal" no arquivo de padroes; valor invalido ou ausente vale "normal"."""
-    default = yaml.safe_load(DEFAULTS_FILE.read_text(encoding="utf-8"))
+    default = load_settings(DEFAULTS_FILE)
     assert default["alerts"]["chatter"] == "normal" == DEFAULT_CHATTER
     assert list(CHATTER_LEVELS) == ["pouco", "normal", "muito"]
     for bad in (None, "", "MUITO", "calado", 2, True, ["muito"], {"x": 1}):
@@ -324,7 +325,7 @@ def test_app_aplica_o_nivel_na_hora_e_grava(app: RaceEngineerApp) -> None:
     assert out["alerts"]["chatter"] == "muito" and app.rules.chatter == "muito"
     assert app.audio.global_cooldown_sec == 2.0
     assert app.lap_analyzer.min_callout_interval_sec == pytest.approx(30.0)
-    assert yaml.safe_load(app.config_path.read_text(encoding="utf-8"))["alerts"]["chatter"] == "muito"
+    assert load_settings(app.config_path)["alerts"]["chatter"] == "muito"
 
     app.apply_settings_update({"alerts": {"chatter": "pouco"}, "_silent": True})
     assert app.audio.global_cooldown_sec == 4.0 and app.lap_analyzer.min_callout_interval_sec == 50.0
@@ -333,7 +334,7 @@ def test_app_aplica_o_nivel_na_hora_e_grava(app: RaceEngineerApp) -> None:
     # salvar outra coisa nao mexe no nivel nem nas regras
     rules_before = dict(app.rules.config.enabled_rules)
     app.apply_settings_update({"audio": {"volume": 55}, "alerts": {"rules": {"best_lap": True}}, "_silent": True})
-    saved = yaml.safe_load(app.config_path.read_text(encoding="utf-8"))
+    saved = load_settings(app.config_path)
     assert saved["alerts"]["chatter"] == "pouco" and app.rules.chatter == "pouco"
     assert app.rules.config.enabled_rules == {**rules_before, "best_lap": True}
 
@@ -504,7 +505,7 @@ def test_aba_de_alertas_mostra_quando_e_ouvir() -> None:
 
 def test_padroes_servidos_vem_do_arquivo_de_fabrica(app: RaceEngineerApp) -> None:
     """interface/restaurar-padrao-por-secao: `defaults` e um recorte de settings.default.yaml, sem segredo."""
-    raw = yaml.safe_load(DEFAULTS_FILE.read_text(encoding="utf-8"))
+    raw = load_settings(DEFAULTS_FILE)
     catalog = app.get_settings_catalog()
     defaults = catalog["defaults"]
     assert defaults == public_settings_defaults(raw)
@@ -533,13 +534,13 @@ def test_arquivo_de_padroes_e_lido_uma_vez_e_fora_do_laco(app: RaceEngineerApp, 
     import src.main as main_mod
 
     reads: list[str] = []
-    real = main_mod.load_settings
+    real = main_mod.read_settings_raw
 
     def spy(path: Path) -> dict[str, Any]:
         reads.append(threading.current_thread().name)
         return real(path)
 
-    monkeypatch.setattr(main_mod, "load_settings", spy)
+    monkeypatch.setattr(main_mod, "read_settings_raw", spy)
     bridge = WebUIBridge(app, host="127.0.0.1", port=0)
     loop_thread: list[str] = []
 
@@ -553,7 +554,7 @@ def test_arquivo_de_padroes_e_lido_uma_vez_e_fora_do_laco(app: RaceEngineerApp, 
 
     results = _run(bridge, steps)
     assert [status for status, _ in results] == [200, 200, 200]
-    assert results[0][1] == results[2][1] and set(results[0][1]) == {"defaults", "alerts"}
+    assert results[0][1] == results[2][1] and set(results[0][1]) == {"defaults", "defaults_by_game", "groups", "alerts"}
     assert len(reads) == 1 and reads[0] != loop_thread[0]
     handler = (ROOT / "src/ui/web_bridge.py").read_text(encoding="utf-8").replace("\r\n", "\n")
     body = handler[handler.index("async def _handle_settings_catalog"):]
@@ -579,7 +580,7 @@ CFG = {
 
 
 def _defaults() -> dict[str, Any]:
-    return public_settings_defaults(yaml.safe_load(DEFAULTS_FILE.read_text(encoding="utf-8")))
+    return public_settings_defaults(load_settings(DEFAULTS_FILE))
 
 
 @pytest.mark.parametrize(
@@ -588,6 +589,7 @@ def _defaults() -> dict[str, Any]:
         ("microfone", {"voice"}, {"ptt_binding": "joy:0:5"}),
         ("voz", {"audio"}, {"tts_provider": "edge", "active_voice_id": "edge:pt-BR-AntonioNeural"}),
         ("alertas", {"alerts"}, {}),
+        ("falacao", {"alerts"}, {}),
         ("box", {"auto_fuel"}, {"manual_override": True}),
         ("celular", {"companion"}, {"pin": "1234"}),
         ("janela", {"obs", "ui"}, {"running": True, "theme": "light"}),
@@ -629,7 +631,7 @@ def test_restaurar_nao_desfaz_o_modo_economia_pela_metade() -> None:
     eco["alerts"]["rules"]["corner_coaching"] = False
     out = _ts(f"m.withSectionDefaults({_js(eco)}, {_js(defaults)}, 'alertas', true)")
     assert out["alerts"]["rules"]["corner_coaching"] is False and out["alerts"]["rules"]["fuel_low"] is True
-    assert out["alerts"]["chatter"] == "normal"
+    assert out["alerts"]["chatter"] == "muito"  # o nivel e de outra secao, no grupo Geral
     out = _ts(f"m.withSectionDefaults({_js(eco)}, {_js(defaults)}, 'microfone', true)")
     assert out["voice"]["stt_provider"] == "google" and out["voice"]["mode"] == defaults["voice"]["mode"]
     assert _ts(f"m.sectionIsDefault({_js(out)}, {_js(defaults)}, 'microfone', true)") is True
@@ -642,11 +644,13 @@ def test_restaurar_nao_desfaz_o_modo_economia_pela_metade() -> None:
     assert "sectionIsDefault(draftForDefaults, defaults, section, economyOn)" in view
 
 
-def test_restaurar_alertas_mescla_as_regras_e_volta_o_nivel() -> None:
-    """interface/restaurar-padrao-por-secao: regra que o padrao nao cita fica; as citadas e o nivel voltam."""
+def test_restaurar_alertas_mescla_as_regras_e_o_nivel_volta_na_secao_dele() -> None:
+    """interface/restaurar-padrao-por-secao: regra que o padrao nao cita fica; as citadas voltam; o nivel tem o botao dele."""
     defaults = _defaults()
     out = _ts(f"m.withSectionDefaults({_js(CFG)}, {_js(defaults)}, 'alertas')")
-    assert out["alerts"]["chatter"] == "normal"
+    level = _ts(f"m.withSectionDefaults({_js(CFG)}, {_js(defaults)}, 'falacao')")
+    assert level["alerts"] == {"rules": CFG["alerts"]["rules"], "chatter": "normal"}
+    assert out["alerts"]["chatter"] == "muito"
     assert out["alerts"]["rules"] == {**DEFAULT_ENABLED_RULES, "regra_futura": True}
 
 
@@ -682,7 +686,7 @@ def test_restaurar_ia_nao_toca_nas_chaves() -> None:
         "urls": {"groq": "", "ollama": "http://127.0.0.1:9999/v1"},
     }
     out = _ts(f"m.aiDraftDefaults({_js(draft)}, {_js(defaults)})")
-    raw = yaml.safe_load(DEFAULTS_FILE.read_text(encoding="utf-8"))["ai"]
+    raw = load_settings(DEFAULTS_FILE)["ai"]
     assert out["priority"] == raw["provider_priority"]
     assert out["models"] == {"groq": raw["providers"]["groq"]["model"], "ollama": raw["providers"]["ollama"]["model"]}
     assert out["enabled"] == {"groq": True, "ollama": False}
@@ -714,7 +718,8 @@ def test_restaurar_pede_confirmacao_e_grava_pelo_salvamento_automatico() -> None
     # cada secao tem o seu botao
     for section in ("microfone", "voz", "box", "celular", "janela"):
         assert f"{{restoreButton('{section}'" in view, section
-    assert "onRestore={() => restoreSection('alertas')}" in view and "isDefault={isDefault('alertas')}" in view
+    assert "onRestore={() => restoreSection(game ? 'alertas' : 'falacao')}" in view
+    assert "isDefault={isDefault(game ? 'alertas' : 'falacao')}" in view
     assert "if (defaultTheme) onSetTheme(defaultTheme);" in view
     assert "if (defaultFontScale !== null) onChangeFontScale(defaultFontScale);" in view
     assert "fetch('/api/settings/catalog')" in view and "readSettingsCatalog(r.ok, await r.json().catch(() => null))" in view
@@ -819,18 +824,18 @@ def test_abas_por_assunto_com_voz_primeiro() -> None:
         "Voz e microfone", "Alertas", "Inteligência artificial", "Box e combustível", "Celular, OBS e janela",
         "Aparência e desempenho",
     ]
-    assert _ts("m.FIRST_SETTINGS_TAB") == "voz"
+    assert _ts("m.tabsOfGroup(null)[0].id") == "voz"
     view = _source("views/SettingsView.tsx")
-    assert "const [tab, setTab] = useState<SettingsTabId>(FIRST_SETTINGS_TAB);" in view
-    assert "<SettingsTabs active={tab} onChange={setTab} />" in view
+    assert "const [tab, setTab] = useState<SettingsTabId>(tabs[0].id);" in view
+    assert "<SettingsTabs tabs={tabs} active={tab} onChange={setTab} />" in view
     parts = _source("components/SettingsParts.tsx")
-    assert "{SETTINGS_TABS.map((tab, index) => (" in parts and 'role="tab"' in parts and "onClick={() => onChange(tab.id)}" in parts
+    assert "{tabs.map((tab, index) => (" in parts and 'role="tab"' in parts and "onClick={() => onChange(tab.id)}" in parts
 
 
 def test_cada_secao_aparece_so_na_sua_aba_e_na_ordem() -> None:
     """interface/configuracoes-por-assunto: so a aba escolhida aparece; microfone e voz vem antes de tudo."""
     view = _source("views/SettingsView.tsx")
-    render = view[view.index("<SettingsTabs active={tab}"):]
+    render = view[view.index("<SettingsTabs tabs={tabs} active={tab}"):]
     guards = re.findall(r"\n      \{tab === '([a-z]+)' && \(\n        <(\w+)", render)
     assert guards == [
         ("voz", "section"), ("voz", "section"), ("alertas", "AlertsSection"), ("ia", "AIProvidersCard"),
@@ -844,7 +849,7 @@ def test_cada_secao_aparece_so_na_sua_aba_e_na_ordem() -> None:
     positions = [render.index(t) for t in titles]
     assert positions == sorted(positions)
     # o cabecalho (estado do salvamento e abas) fica fora de qualquer aba
-    header = view[view.index("<h2"):view.index("<SettingsTabs active={tab}")]
+    header = view[view.index("<h2"):view.index("<SettingsTabs tabs={tabs} active={tab}")]
     assert "tab ===" not in header and "saveStatus === 'pending'" in header
 
 

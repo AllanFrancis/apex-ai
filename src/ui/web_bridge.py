@@ -33,7 +33,7 @@ from src.input.wheel_catalog import (
 from src.obs.overlay_server import OBS_LOCAL_DIR, OBS_OVERLAY_SPECS, _serialize_rival
 from src.rules.engine import RulesEngine
 from src.telemetry.car_brands import detect_car_category
-from src.telemetry.game import game_name, game_profile
+from src.telemetry.game import GAMES, game_name, game_profile
 from src.telemetry.irating_calc import format_irating_k
 from src.telemetry.session_store import SessionStore
 from src.ui import help_content, radio_feed
@@ -548,6 +548,7 @@ class WebUIBridge:
             "version": __version__,
             "game": s.game,
             "game_name": game_name(s.game),
+            "settings_game": pub_cfg.get("game", s.game),  # jogo de quem sao os `overlays` deste quadro
             "capabilities": sorted(game_profile(s.game).capabilities),
             "integrity": {
                 "verified": self._integrity.verified,
@@ -1243,8 +1244,11 @@ class WebUIBridge:
             return _bad_request(str(exc))
         return web.json_response({"ok": True, "enabled": voice.is_running})
 
-    async def _handle_get_settings(self, _request: web.Request) -> web.Response:
-        return web.json_response(self.app.get_public_settings())
+    async def _handle_get_settings(self, request: web.Request) -> web.Response:
+        game = request.query.get("game")
+        if game is not None and game not in GAMES:
+            return _bad_request("Jogo desconhecido.")
+        return web.json_response(self.app.get_public_settings(game))
 
     async def _handle_patch_settings(self, request: web.Request) -> web.Response:
         patch = await _read_json_object(request)

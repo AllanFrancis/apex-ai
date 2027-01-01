@@ -4,7 +4,7 @@ type Dict = Record<string, any>;
 
 const isDict = (v: unknown): v is Dict => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-// --- Abas por assunto (interface/configuracoes-por-assunto): a primeira é a que abre
+// --- Abas por assunto (interface/configuracoes-por-assunto): a primeira do grupo é a que abre
 
 export const SETTINGS_TABS = [
   { id: 'voz', label: 'Voz e microfone' },
@@ -16,7 +16,31 @@ export const SETTINGS_TABS = [
 ] as const;
 
 export type SettingsTabId = (typeof SETTINGS_TABS)[number]['id'];
-export const FIRST_SETTINGS_TAB: SettingsTabId = SETTINGS_TABS[0].id;
+
+// --- Grupos (interface/configuracoes-por-jogo): o que vale para tudo e o que é de cada jogo
+
+export const GENERAL_GROUP = 'geral';
+
+/** Um jogo, como o app o descreve no catálogo; `box`: o app comanda o box dele. */
+export interface SettingsGame {
+  id: string;
+  name: string;
+  box: boolean;
+}
+
+const GAME_TABS: readonly SettingsTabId[] = ['alertas', 'box'];
+
+/** As abas com conteúdo no grupo, na ordem de `SETTINGS_TABS`. */
+export function tabsOfGroup(game: SettingsGame | null): ReadonlyArray<(typeof SETTINGS_TABS)[number]> {
+  if (!game) return SETTINGS_TABS.filter((tab) => tab.id !== 'box');
+  return SETTINGS_TABS.filter((tab) => GAME_TABS.includes(tab.id) && (tab.id !== 'box' || game.box));
+}
+
+/** Padrões de fábrica do grupo aberto: os do jogo dele, ou os do jogo ativo no grupo Geral. */
+export function defaultsOfGroup(catalog: SettingsCatalog | null, game: SettingsGame | null): Dict | null {
+  if (!catalog) return null;
+  return (game && catalog.defaults_by_game?.[game.id]) || catalog.defaults;
+}
 
 /** interface/leitor-de-tela-voz-e-chaves: os ids que ligam cada aba ao painel dela. */
 export const SETTINGS_PANEL_ID = 'settings-tabpanel';
@@ -99,7 +123,8 @@ export const SECTION_DEFAULT_FIELDS = {
   voz: {
     audio: ['volume', 'engineer_style', 'engineer_slang', 'radio_filter', 'output_device', 'piper_speed', 'edge_rate'],
   },
-  alertas: { alerts: ['rules', 'chatter'] },
+  falacao: { alerts: ['chatter'] },
+  alertas: { alerts: ['rules'] },
   box: { auto_fuel: ['enabled', 'safety_margin_laps', 'trigger_mode'] },
   celular: { companion: ['enabled', 'port', 'allow_controls'] },
   janela: { obs: ['enabled', 'port'], ui: ['minimize_to_tray', 'start_minimized_to_tray', 'show_discord_card'] },
@@ -205,6 +230,8 @@ export interface ChatterLevelInfo {
 
 export interface SettingsCatalog {
   defaults: Dict;
+  /** Os padrões de cada jogo, no mesmo formato de `defaults`. */
+  defaults_by_game?: Record<string, Dict>;
   alerts: { groups: AlertGroupInfo[]; chatter_levels: ChatterLevelInfo[]; default_chatter: string };
 }
 

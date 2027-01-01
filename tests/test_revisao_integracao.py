@@ -78,7 +78,7 @@ def test_patch_valido_depois_de_uma_recusa_e_aplicado(served) -> None:
     status, body = _patch(url, '{"audio": {"volume": 42}}')
     assert status == 200
     assert app.get_public_settings()["audio"]["volume"] == 42
-    assert yaml.safe_load(app.config_path.read_text(encoding="utf-8"))["audio"]["volume"] == 42
+    assert load_settings(app.config_path)["audio"]["volume"] == 42
 
 
 @pytest.mark.parametrize("value", ["nan", "inf", "-inf", "1e999"])

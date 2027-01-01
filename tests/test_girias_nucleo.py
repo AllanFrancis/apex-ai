@@ -71,7 +71,7 @@ REPLACED = {
 
 
 def _factory() -> list[dict[str, Any]]:
-    return yaml.safe_load(DEFAULTS_FILE.read_text(encoding="utf-8"))["audio"]["engineer_slang"]
+    return load_settings(DEFAULTS_FILE)["audio"]["engineer_slang"]
 
 
 def _state(last: float | None = 92.0, best: float | None = 92.0) -> RaceState:
@@ -565,7 +565,7 @@ def test_campos_novos_nos_limites_e_ausentes(app: RaceEngineerApp, tmp_path: Pat
     want = [edge, {**GOOD, "text": "Só o básico"}]
     updated = app.apply_settings_update({"audio": {"engineer_slang": sent}, "_silent": True})
     assert updated["audio"]["engineer_slang"] == want == app.get_public_settings()["audio"]["engineer_slang"]
-    saved = yaml.safe_load((tmp_path / "settings.yaml").read_text(encoding="utf-8"))
+    saved = load_settings(tmp_path / "settings.yaml")
     assert saved["audio"]["engineer_slang"] == want
     assert PHRASE_BOOK.closers == {"best_lap": (("Bora!", "parceiro"),)}  # vale no aviso seguinte
     assert "Bora! | pista livre | alta | significa: " + "m" * SLANG_MAX_MEANING in engineer_system_prompt("parceiro", "")

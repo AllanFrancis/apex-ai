@@ -1,18 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronDown, RotateCcw } from 'lucide-react';
-import { SETTINGS_PANEL_ID, SETTINGS_TABS, settingsTabDomId, type SettingsTabId } from '../config/settingsSections';
+import { GENERAL_GROUP, SETTINGS_PANEL_ID, settingsTabDomId, type SettingsGame, type SettingsTabId } from '../config/settingsSections';
 import { tabKeyTarget } from '../config/uiGuards';
 
 /** Prazo para o segundo clique que confirma o "Restaurar padrão". */
 export const RESTORE_CONFIRM_MS = 4000;
 
 /** Abas por assunto das Configurações (interface/configuracoes-por-assunto). */
-export const SettingsTabs: React.FC<{ active: SettingsTabId; onChange: (tab: SettingsTabId) => void }> = ({
-  active,
-  onChange,
-}) => (
+export const SettingsTabs: React.FC<{
+  tabs: ReadonlyArray<{ id: SettingsTabId; label: string }>;
+  active: SettingsTabId;
+  onChange: (tab: SettingsTabId) => void;
+}> = ({ tabs, active, onChange }) => (
   <div role="tablist" aria-label="Assuntos das configurações" className="flex flex-wrap gap-1 p-1 rounded-xl panel-inset">
-    {SETTINGS_TABS.map((tab, index) => (
+    {tabs.map((tab, index) => (
       <button
         key={tab.id}
         type="button"
@@ -23,11 +24,11 @@ export const SettingsTabs: React.FC<{ active: SettingsTabId; onChange: (tab: Set
         // interface/leitor-de-tela-voz-e-chaves: só a aba ativa entra na ordem do Tab; as setas trocam de aba
         tabIndex={active === tab.id ? 0 : -1}
         onKeyDown={(e) => {
-          const target = tabKeyTarget(index, e.key, SETTINGS_TABS.length);
+          const target = tabKeyTarget(index, e.key, tabs.length);
           if (target === null) return;
           e.preventDefault();
-          onChange(SETTINGS_TABS[target].id);
-          document.getElementById(settingsTabDomId(SETTINGS_TABS[target].id))?.focus();
+          onChange(tabs[target].id);
+          document.getElementById(settingsTabDomId(tabs[target].id))?.focus();
         }}
         onClick={() => onChange(tab.id)}
         className="h-8 px-3 rounded-lg text-[0.71875rem] font-semibold transition"
@@ -38,6 +39,38 @@ export const SettingsTabs: React.FC<{ active: SettingsTabId; onChange: (tab: Set
         }
       >
         {tab.label}
+      </button>
+    ))}
+  </div>
+);
+
+/**
+ * Seletor de grupo (interface/configuracoes-por-jogo): o que vale para tudo, e o que é de cada jogo.
+ * O jogo ativo traz o selo "em uso".
+ */
+export const SettingsGroupPicker: React.FC<{
+  games: readonly SettingsGame[];
+  active: string;
+  activeGame: string | null;
+  onChange: (group: string) => void;
+}> = ({ games, active, activeGame, onChange }) => (
+  <div role="group" aria-label="Grupo das configurações" className="flex flex-wrap items-center gap-1.5">
+    {[{ id: GENERAL_GROUP, name: 'Geral' }, ...games].map((group) => (
+      <button
+        key={group.id}
+        type="button"
+        aria-pressed={active === group.id}
+        data-settings-group={group.id}
+        onClick={() => onChange(group.id)}
+        className="h-8 px-3.5 rounded-lg chip-btn text-[0.75rem] font-semibold flex items-center gap-1.5"
+        style={active === group.id ? { background: 'var(--accent-sky-soft)', color: 'var(--accent-sky)' } : undefined}
+      >
+        {group.name}
+        {group.id === activeGame && (
+          <span className="text-min font-medium" style={{ color: 'var(--accent-good)' }}>
+            em uso
+          </span>
+        )}
       </button>
     ))}
   </div>

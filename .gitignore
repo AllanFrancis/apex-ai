@@ -31,3 +31,4 @@ frontend/dist/
 cache/*
 config/settings.yaml
 config/settings.yaml.corrompido
+config/*.bak.yaml

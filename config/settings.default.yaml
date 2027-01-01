@@ -1,447 +1,566 @@
-settings_schema_version: 2
-telemetry:
-  mode: auto
-  game: auto
-  capture_hz: 60
-  rules_hz: 2
-  reconnect_interval_sec: 2.0
-  fuel_avg_window_laps: 5
-mock:
-  track_name: Autodromo Jose Carlos Pace (Interlagos)
-  car_name: Ferrari 296 GT3
-  base_lap_time_sec: 93.5
-  speed_multiplier: 6.0
-  initial_fuel_l: 22.0
-  fuel_per_lap_l: 2.85
-alerts:
-  global_cooldown_sec: 4.0
-  low_fuel_laps_warning: 3.0
-  low_fuel_laps_critical: 1.5
-  incident_warning_delta: 1
-  chatter: normal
-  rules:
-    fuel_low: true
-    fuel_critical: true
-    best_lap: false
-    incident_warning: true
-    incident_near_limit: true
-    rain_starting: true
-    track_wet: true
-    track_drying: true
-    rival_ahead_pit: true
-    rival_behind_pit: false
-    abs_heavy: true
-    yellow_flag: true
-    blue_flag: true
-    white_flag: false
-    black_flag: true
-    pit_limiter_off: true
-    corner_coaching: true
-    rejoin_voice: true
-coaching:
-  min_callout_interval_sec: 50.0
-  gain_threshold_sec: -0.3
-  loss_threshold_sec: 0.48
-  min_baseline_laps: 2
-audio:
-  output_device: null
-  sample_rate: 24000
-  volume: 100
-  radio_filter: true
-  engineer_style: parceiro
-  engineer_slang:
-  - text: "Tá voando!"
-    when: "última volta no recorde ou perto dele"
-    style: parceiro
-    enabled: true
-    intensity: media
-    emotion: "empolgacao"
-    language: pt
-    meaning: ""
-    example: "Última volta a um décimo do recorde. Tá voando!"
-    alert: "best_lap"
-  - text: "Voltaça!"
-    when: "melhor volta pessoal batida"
-    style: parceiro
-    enabled: true
-    intensity: media
-    emotion: "empolgacao"
-    language: pt
-    meaning: ""
-    example: "Baixou três décimos do seu melhor tempo. Voltaça!"
-    alert: "best_lap"
-  - text: "Tá no trilho!"
-    when: "última volta perto do recorde e sem incidente novo"
-    style: parceiro
-    enabled: true
-    intensity: baixa
-    emotion: "incentivo"
-    language: pt
-    meaning: ""
-    example: "Três voltas no mesmo décimo. Tá no trilho!"
-    alert: ""
-  - text: "Que volta!"
-    when: "recorde pessoal batido"
-    style: parceiro
-    enabled: true
-    intensity: alta
-    emotion: "comemoracao"
-    language: pt
-    meaning: ""
-    example: "Recorde pessoal batido. Que volta!"
-    alert: "best_lap"
-  - text: "Senta a bota!"
-    when: "pista livre à frente"
-    style: parceiro
-    enabled: true
-    intensity: media
-    emotion: "incentivo"
-    language: pt
-    meaning: ""
-    example: "O da frente parou, pista livre. Senta a bota!"
-    alert: "rival_ahead_pit"
-  - text: "Acelera, acelera!"
-    when: "rival ao alcance e fim de corrida perto"
-    style: parceiro
-    enabled: true
-    intensity: alta
-    emotion: "incentivo"
-    language: pt
-    meaning: ""
-    example: "Ele está a oito décimos e faltam três voltas. Acelera, acelera!"
-    alert: ""
-  - text: "Vai pra cima!"
-    when: "rival da frente a menos de 1 segundo"
-    style: parceiro
-    enabled: true
-    intensity: alta
-    emotion: "incentivo"
-    language: pt
-    meaning: ""
-    example: "Ele errou na curva um. Vai pra cima!"
-    alert: ""
-  - text: "Mete o pé!"
-    when: "rival da frente a menos de 1 segundo"
-    style: resenha
-    enabled: true
-    intensity: alta
-    emotion: "empolgacao"
-    language: pt
-    meaning: ""
-    example: "Ele abriu a porta na freada. Mete o pé!"
-    alert: ""
-  - text: "Pau na máquina!"
-    when: "precisa tirar diferença para o carro da frente"
-    style: resenha
-    enabled: true
-    intensity: alta
-    emotion: "incentivo"
-    language: pt
-    meaning: ""
-    example: "Cinco voltas e dois segundos pra buscar. Pau na máquina!"
-    alert: ""
-  - text: "Ele tá na pressão!"
-    when: "você colado no rival da frente"
-    style: parceiro
-    enabled: true
-    intensity: media
-    emotion: "tensao"
-    language: pt
-    meaning: ""
-    example: "Você está a três décimos dele. Ele tá na pressão!"
-    alert: ""
-  - text: "Traz pra casa!"
-    when: "últimas voltas, posição boa e folga atrás"
-    style: parceiro
-    enabled: true
-    intensity: media
-    emotion: "calma"
-    language: pt
-    meaning: ""
-    example: "Duas voltas e quatro segundos de folga. Traz pra casa!"
-    alert: ""
-  - text: "Segura a sua linha!"
-    when: "rival de trás a menos de 1 segundo"
-    style: parceiro
-    enabled: true
-    intensity: alta
-    emotion: "tensao"
-    language: pt
-    meaning: ""
-    example: "Ele está colado atrás. Segura a sua linha!"
-    alert: ""
-  - text: "Faz ele trabalhar!"
-    when: "rival de trás colado tentando passar"
-    style: parceiro
-    enabled: true
-    intensity: media
-    emotion: "tensao"
-    language: pt
-    meaning: ""
-    example: "Ele é mais rápido na reta. Faz ele trabalhar!"
-    alert: ""
-  - text: "Segura a onda."
-    when: "piloto forçando demais ou incidentes subindo"
-    style: parceiro
-    enabled: true
-    intensity: baixa
-    emotion: "calma"
-    language: pt
-    meaning: ""
-    example: "Mais um incidente na conta. Segura a onda."
-    alert: "incident_warning"
-  - text: "Carro limpo agora."
-    when: "perto do limite de incidentes"
-    style: parceiro
-    enabled: true
-    intensity: baixa
-    emotion: "calma"
-    language: pt
-    meaning: ""
-    example: "Faltam dois incidentes pro limite. Carro limpo agora."
-    alert: "incident_warning"
-  - text: "Sem pânico."
-    when: "logo depois de erro ou rodada"
-    style: parceiro
-    enabled: true
-    intensity: baixa
-    emotion: "calma"
-    language: pt
-    meaning: ""
-    example: "Sem pânico. Você caiu duas posições e ainda tem corrida."
-    alert: ""
-  - text: "Reseta e vai!"
-    when: "depois de erro, com corrida pela frente"
-    style: parceiro
-    enabled: true
-    intensity: media
-    emotion: "incentivo"
-    language: pt
-    meaning: ""
-    example: "A rodada já passou. Reseta e vai!"
-    alert: ""
-  - text: "Faz parte da corrida."
-    when: "incidente sem culpa do piloto"
-    style: parceiro
-    enabled: true
-    intensity: baixa
-    emotion: "frustracao"
-    language: pt
-    meaning: ""
-    example: "Ele te tocou na freada. Faz parte da corrida."
-    alert: ""
-  - text: "Limita o prejuízo."
-    when: "dano ou corrida comprometida"
-    style: parceiro
-    enabled: true
-    intensity: baixa
-    emotion: "frustracao"
-    language: pt
-    meaning: ""
-    example: "Com esse dano o ritmo caiu. Limita o prejuízo."
-    alert: ""
-  - text: "Dá pra recuperar."
-    when: "só quando gap e voltas restantes mostram que dá"
-    style: parceiro
-    enabled: true
-    intensity: media
-    emotion: "incentivo"
-    language: pt
-    meaning: ""
-    example: "Três segundos e dez voltas pela frente. Dá pra recuperar."
-    alert: ""
-  - text: "P1!"
-    when: "posição 1 na classe"
-    style: parceiro
-    enabled: true
-    intensity: alta
-    emotion: "comemoracao"
-    language: pt
-    meaning: ""
-    example: "Você assumiu a ponta. P1!"
-    alert: ""
-  - text: "Que pilotagem!"
-    when: "corrida encerrada com posições ganhas"
-    style: parceiro
-    enabled: true
-    intensity: alta
-    emotion: "comemoracao"
-    language: pt
-    meaning: ""
-    example: "Largou em oitavo e chegou em terceiro. Que pilotagem!"
-    alert: ""
-  - text: "É assim que se faz!"
-    when: "estratégia ou parada que deu certo"
-    style: parceiro
-    enabled: true
-    intensity: media
-    emotion: "comemoracao"
-    language: pt
-    meaning: ""
-    example: "A parada deu certo, ganhou duas posições. É assim que se faz!"
-    alert: ""
-  - text: "Vamo que vamo!"
-    when: "vitória ou pódio"
-    style: resenha
-    enabled: true
-    intensity: alta
-    emotion: "comemoracao"
-    language: pt
-    meaning: ""
-    example: "Vitória na classe. Vamo que vamo!"
-    alert: ""
-  cache_dir: cache/audio
-  tts_provider: piper
-  piper_voice: pt_BR-faber-medium
-  piper_speed: 1.18
-  edge_voice: pt-BR-AntonioNeural
-  edge_rate: +40%
-voice:
-  enabled: true
-  mode: wake_word
-  stt_provider: whisper
-  whisper_model: base
-  silence_timeout_sec: 0.90
-  groq_whisper_auto: true
-  ptt_binding: null
-  wake_words:
-  - apex
-  - engenheiro
-  mic_device: null
-  energy_threshold: 0.015
-  language: pt-BR
-auto_fuel:
-  enabled: false
-  safety_margin_laps: 0.7
-  trigger_mode: on_pit_entry
-hotkeys:
-  enabled: false
-  bindings: {}
-ai:
-  text_model: gemini-3.5-flash-lite
-  tts_model: gemini-2.5-flash-preview-tts
-  tts_voice: Orus
-  language: pt-BR
-  history_turns: 6
-  provider_priority:
-  - groq
-  - gemini
-  - openrouter
-  - xai
-  - openai
-  - ollama
-  providers:
-    gemini:
+# Padrao de fabrica, em grupos: `geral` vale para os dois jogos; `iracing` e `lmu`, so para cada um.
+# Em que grupo mora cada chave: PATH_GROUPS, em src/settings_store.py.
+settings_schema_version: 3
+geral:
+  telemetry:
+    mode: real
+    game: auto
+    capture_hz: 60
+    rules_hz: 2
+  alerts:
+    global_cooldown_sec: 4.0
+    chatter: normal
+  audio:
+    output_device: null
+    sample_rate: 24000
+    volume: 100
+    radio_filter: true
+    engineer_style: parceiro
+    engineer_slang:
+    - text: Tá voando!
+      when: última volta no recorde ou perto dele
+      style: parceiro
       enabled: true
-      model: gemini-3.5-flash-lite
-    groq:
+      intensity: media
+      emotion: empolgacao
+      language: pt
+      meaning: ''
+      example: Última volta a um décimo do recorde. Tá voando!
+      alert: best_lap
+    - text: Voltaça!
+      when: melhor volta pessoal batida
+      style: parceiro
       enabled: true
-      model: qwen/qwen3.8-27b
-    openrouter:
+      intensity: media
+      emotion: empolgacao
+      language: pt
+      meaning: ''
+      example: Baixou três décimos do seu melhor tempo. Voltaça!
+      alert: best_lap
+    - text: Tá no trilho!
+      when: última volta perto do recorde e sem incidente novo
+      style: parceiro
       enabled: true
-      model: openrouter/free
-    xai:
+      intensity: baixa
+      emotion: incentivo
+      language: pt
+      meaning: ''
+      example: Três voltas no mesmo décimo. Tá no trilho!
+      alert: ''
+    - text: Que volta!
+      when: recorde pessoal batido
+      style: parceiro
       enabled: true
-      model: grok-3-mini-fast
-    openai:
+      intensity: alta
+      emotion: comemoracao
+      language: pt
+      meaning: ''
+      example: Recorde pessoal batido. Que volta!
+      alert: best_lap
+    - text: Senta a bota!
+      when: pista livre à frente
+      style: parceiro
       enabled: true
-      model: gpt-4o-mini
-    ollama:
+      intensity: media
+      emotion: incentivo
+      language: pt
+      meaning: ''
+      example: O da frente parou, pista livre. Senta a bota!
+      alert: rival_ahead_pit
+    - text: Acelera, acelera!
+      when: rival ao alcance e fim de corrida perto
+      style: parceiro
+      enabled: true
+      intensity: alta
+      emotion: incentivo
+      language: pt
+      meaning: ''
+      example: Ele está a oito décimos e faltam três voltas. Acelera, acelera!
+      alert: ''
+    - text: Vai pra cima!
+      when: rival da frente a menos de 1 segundo
+      style: parceiro
+      enabled: true
+      intensity: alta
+      emotion: incentivo
+      language: pt
+      meaning: ''
+      example: Ele errou na curva um. Vai pra cima!
+      alert: ''
+    - text: Mete o pé!
+      when: rival da frente a menos de 1 segundo
+      style: resenha
+      enabled: true
+      intensity: alta
+      emotion: empolgacao
+      language: pt
+      meaning: ''
+      example: Ele abriu a porta na freada. Mete o pé!
+      alert: ''
+    - text: Pau na máquina!
+      when: precisa tirar diferença para o carro da frente
+      style: resenha
+      enabled: true
+      intensity: alta
+      emotion: incentivo
+      language: pt
+      meaning: ''
+      example: Cinco voltas e dois segundos pra buscar. Pau na máquina!
+      alert: ''
+    - text: Ele tá na pressão!
+      when: você colado no rival da frente
+      style: parceiro
+      enabled: true
+      intensity: media
+      emotion: tensao
+      language: pt
+      meaning: ''
+      example: Você está a três décimos dele. Ele tá na pressão!
+      alert: ''
+    - text: Traz pra casa!
+      when: últimas voltas, posição boa e folga atrás
+      style: parceiro
+      enabled: true
+      intensity: media
+      emotion: calma
+      language: pt
+      meaning: ''
+      example: Duas voltas e quatro segundos de folga. Traz pra casa!
+      alert: ''
+    - text: Segura a sua linha!
+      when: rival de trás a menos de 1 segundo
+      style: parceiro
+      enabled: true
+      intensity: alta
+      emotion: tensao
+      language: pt
+      meaning: ''
+      example: Ele está colado atrás. Segura a sua linha!
+      alert: ''
+    - text: Faz ele trabalhar!
+      when: rival de trás colado tentando passar
+      style: parceiro
+      enabled: true
+      intensity: media
+      emotion: tensao
+      language: pt
+      meaning: ''
+      example: Ele é mais rápido na reta. Faz ele trabalhar!
+      alert: ''
+    - text: Segura a onda.
+      when: piloto forçando demais ou incidentes subindo
+      style: parceiro
+      enabled: true
+      intensity: baixa
+      emotion: calma
+      language: pt
+      meaning: ''
+      example: Mais um incidente na conta. Segura a onda.
+      alert: incident_warning
+    - text: Carro limpo agora.
+      when: perto do limite de incidentes
+      style: parceiro
+      enabled: true
+      intensity: baixa
+      emotion: calma
+      language: pt
+      meaning: ''
+      example: Faltam dois incidentes pro limite. Carro limpo agora.
+      alert: incident_warning
+    - text: Sem pânico.
+      when: logo depois de erro ou rodada
+      style: parceiro
+      enabled: true
+      intensity: baixa
+      emotion: calma
+      language: pt
+      meaning: ''
+      example: Sem pânico. Você caiu duas posições e ainda tem corrida.
+      alert: ''
+    - text: Reseta e vai!
+      when: depois de erro, com corrida pela frente
+      style: parceiro
+      enabled: true
+      intensity: media
+      emotion: incentivo
+      language: pt
+      meaning: ''
+      example: A rodada já passou. Reseta e vai!
+      alert: ''
+    - text: Faz parte da corrida.
+      when: incidente sem culpa do piloto
+      style: parceiro
+      enabled: true
+      intensity: baixa
+      emotion: frustracao
+      language: pt
+      meaning: ''
+      example: Ele te tocou na freada. Faz parte da corrida.
+      alert: ''
+    - text: Limita o prejuízo.
+      when: dano ou corrida comprometida
+      style: parceiro
+      enabled: true
+      intensity: baixa
+      emotion: frustracao
+      language: pt
+      meaning: ''
+      example: Com esse dano o ritmo caiu. Limita o prejuízo.
+      alert: ''
+    - text: Dá pra recuperar.
+      when: só quando gap e voltas restantes mostram que dá
+      style: parceiro
+      enabled: true
+      intensity: media
+      emotion: incentivo
+      language: pt
+      meaning: ''
+      example: Três segundos e dez voltas pela frente. Dá pra recuperar.
+      alert: ''
+    - text: P1!
+      when: posição 1 na classe
+      style: parceiro
+      enabled: true
+      intensity: alta
+      emotion: comemoracao
+      language: pt
+      meaning: ''
+      example: Você assumiu a ponta. P1!
+      alert: ''
+    - text: Que pilotagem!
+      when: corrida encerrada com posições ganhas
+      style: parceiro
+      enabled: true
+      intensity: alta
+      emotion: comemoracao
+      language: pt
+      meaning: ''
+      example: Largou em oitavo e chegou em terceiro. Que pilotagem!
+      alert: ''
+    - text: É assim que se faz!
+      when: estratégia ou parada que deu certo
+      style: parceiro
+      enabled: true
+      intensity: media
+      emotion: comemoracao
+      language: pt
+      meaning: ''
+      example: A parada deu certo, ganhou duas posições. É assim que se faz!
+      alert: ''
+    - text: Vamo que vamo!
+      when: vitória ou pódio
+      style: resenha
+      enabled: true
+      intensity: alta
+      emotion: comemoracao
+      language: pt
+      meaning: ''
+      example: Vitória na classe. Vamo que vamo!
+      alert: ''
+    cache_dir: cache/audio
+    tts_provider: piper
+    piper_voice: pt_BR-faber-medium
+    piper_speed: 1.18
+    edge_voice: pt-BR-AntonioNeural
+    edge_rate: +40%
+  voice:
+    enabled: true
+    mode: wake_word
+    stt_provider: whisper
+    whisper_model: base
+    silence_timeout_sec: 0.9
+    groq_whisper_auto: true
+    ptt_binding: null
+    wake_words:
+    - apex
+    - engenheiro
+    mic_device: null
+    energy_threshold: 0.015
+    language: pt-BR
+  ai:
+    text_model: gemini-3.5-flash-lite
+    tts_model: gemini-2.5-flash-preview-tts
+    tts_voice: Orus
+    language: pt-BR
+    history_turns: 6
+    provider_priority:
+    - groq
+    - gemini
+    - openrouter
+    - xai
+    - openai
+    - ollama
+    providers:
+      gemini:
+        enabled: true
+        model: gemini-3.5-flash-lite
+      groq:
+        enabled: true
+        model: qwen/qwen3.8-27b
+      openrouter:
+        enabled: true
+        model: openrouter/free
+      xai:
+        enabled: true
+        model: grok-3-mini-fast
+      openai:
+        enabled: true
+        model: gpt-4o-mini
+      ollama:
+        enabled: false
+        model: llama3.2:3b
+        base_url: http://127.0.0.1:11434/v1
+  overlays:
+    locked: true
+    scale: 1.0
+    opacity: 0.96
+  obs:
+    enabled: false
+    port: 4747
+  companion:
+    enabled: false
+    port: 4780
+    allow_controls: false
+    pin: ''
+  performance:
+    economy_mode: false
+    auto_unload_standby_sec: 45
+    saved_before_economy: {}
+  ui:
+    theme: dark
+    font_scale: 100
+    first_run_wizard_seen: false
+    v2_video_watched: false
+    v2_tour_completed: false
+    show_discord_card: true
+    minimize_to_tray: false
+    start_minimized_to_tray: false
+iracing:
+  telemetry:
+    reconnect_interval_sec: 2.0
+    fuel_avg_window_laps: 5
+  mock:
+    track_name: Autodromo Jose Carlos Pace (Interlagos)
+    car_name: Ferrari 296 GT3
+    base_lap_time_sec: 93.5
+    speed_multiplier: 6.0
+    initial_fuel_l: 22.0
+    fuel_per_lap_l: 2.85
+  alerts:
+    low_fuel_laps_warning: 3.0
+    low_fuel_laps_critical: 1.5
+    incident_warning_delta: 1
+    rules:
+      fuel_low: true
+      fuel_critical: true
+      best_lap: false
+      incident_warning: true
+      incident_near_limit: true
+      rain_starting: true
+      track_wet: true
+      track_drying: true
+      rival_ahead_pit: true
+      rival_behind_pit: false
+      abs_heavy: true
+      yellow_flag: true
+      blue_flag: true
+      white_flag: false
+      black_flag: true
+      pit_limiter_off: true
+      corner_coaching: true
+      rejoin_voice: true
+  coaching:
+    min_callout_interval_sec: 50.0
+    gain_threshold_sec: -0.3
+    loss_threshold_sec: 0.48
+    min_baseline_laps: 2
+  auto_fuel:
+    enabled: false
+    safety_margin_laps: 0.7
+    trigger_mode: on_pit_entry
+  hotkeys:
+    enabled: false
+    bindings: {}
+  overlays:
+    standings_rows: 10
+    relative_each_side: 4
+    standings:
+      enabled: true
+      x: 24
+      y: 34
+      w: 620
+      h: 310
+    relative:
+      enabled: true
+      x: 2046
+      y: 1096
+      w: 490
+      h: 272
+    spotter_rejoin:
       enabled: false
-      model: llama3.2:3b
-      base_url: http://127.0.0.1:11434/v1
-overlays:
-  locked: true
-  scale: 1.0
-  opacity: 0.96
-  standings_rows: 10
-  relative_each_side: 4
-  standings:
-    enabled: true
-    x: 24
-    y: 34
-    w: 620
-    h: 310
-  relative:
-    enabled: true
-    x: 2046
-    y: 1096
-    w: 490
-    h: 272
-  spotter_rejoin:
+      x: 1040
+      y: 18
+      w: 480
+      h: 78
+    inputs:
+      enabled: true
+      x: 1045
+      y: 1268
+      w: 470
+      h: 98
+    radar:
+      enabled: false
+      x: null
+      y: null
+      w: 260
+      h: 260
+      opacity: 0.8
+    pit_lane:
+      enabled: false
+      x: null
+      y: null
+      w: 460
+      h: 88
+    delta_bar:
+      enabled: false
+      x: null
+      y: null
+      w: 360
+      h: 74
+    gap_rivals:
+      enabled: false
+      x: null
+      y: null
+      w: 340
+      h: 96
+    mini_fuel:
+      enabled: false
+      x: null
+      y: null
+      w: 300
+      h: 84
+    track_map:
+      enabled: false
+      x: null
+      y: null
+      w: 320
+      h: 260
+    apex_ai:
+      enabled: false
+      show_context_cards: false
+      x: null
+      y: null
+      w: 420
+      h: 116
+lmu:
+  telemetry:
+    reconnect_interval_sec: 2.0
+    fuel_avg_window_laps: 5
+  mock:
+    track_name: Autodromo Jose Carlos Pace (Interlagos)
+    car_name: Ferrari 296 GT3
+    base_lap_time_sec: 93.5
+    speed_multiplier: 6.0
+    initial_fuel_l: 22.0
+    fuel_per_lap_l: 2.85
+  alerts:
+    low_fuel_laps_warning: 3.0
+    low_fuel_laps_critical: 1.5
+    rules:
+      fuel_low: true
+      fuel_critical: true
+      best_lap: false
+      rain_starting: true
+      track_wet: true
+      track_drying: true
+      rival_ahead_pit: true
+      rival_behind_pit: false
+      abs_heavy: true
+      yellow_flag: true
+      blue_flag: true
+      white_flag: false
+      black_flag: true
+      pit_limiter_off: true
+      corner_coaching: true
+      rejoin_voice: true
+  coaching:
+    min_callout_interval_sec: 50.0
+    gain_threshold_sec: -0.3
+    loss_threshold_sec: 0.48
+    min_baseline_laps: 2
+  hotkeys:
     enabled: false
-    x: 1040
-    y: 18
-    w: 480
-    h: 78
-  inputs:
-    enabled: true
-    x: 1045
-    y: 1268
-    w: 470
-    h: 98
-  radar:
+    bindings: {}
+  overlays:
+    standings_rows: 10
+    relative_each_side: 4
+    standings:
+      enabled: true
+      x: 24
+      y: 34
+      w: 620
+      h: 310
+    relative:
+      enabled: true
+      x: 2046
+      y: 1096
+      w: 490
+      h: 272
+    spotter_rejoin:
+      enabled: false
+      x: 1040
+      y: 18
+      w: 480
+      h: 78
+    inputs:
+      enabled: true
+      x: 1045
+      y: 1268
+      w: 470
+      h: 98
+    radar:
+      enabled: false
+      x: null
+      y: null
+      w: 260
+      h: 260
+      opacity: 0.8
+    pit_lane:
+      enabled: false
+      x: null
+      y: null
+      w: 460
+      h: 88
+    delta_bar:
+      enabled: false
+      x: null
+      y: null
+      w: 360
+      h: 74
+    gap_rivals:
+      enabled: false
+      x: null
+      y: null
+      w: 340
+      h: 96
+    mini_fuel:
+      enabled: false
+      x: null
+      y: null
+      w: 300
+      h: 84
+    track_map:
+      enabled: false
+      x: null
+      y: null
+      w: 320
+      h: 260
+    apex_ai:
+      enabled: false
+      show_context_cards: false
+      x: null
+      y: null
+      w: 420
+      h: 116
+  auto_fuel:
     enabled: false
-    x: null
-    y: null
-    w: 260
-    h: 260
-    opacity: 0.8
-  pit_lane:
-    enabled: false
-    x: null
-    y: null
-    w: 460
-    h: 88
-  delta_bar:
-    enabled: false
-    x: null
-    y: null
-    w: 360
-    h: 74
-  gap_rivals:
-    enabled: false
-    x: null
-    y: null
-    w: 340
-    h: 96
-  mini_fuel:
-    enabled: false
-    x: null
-    y: null
-    w: 300
-    h: 84
-  track_map:
-    enabled: false
-    x: null
-    y: null
-    w: 320
-    h: 260
-  apex_ai:
-    enabled: false
-    show_context_cards: false
-    x: null
-    y: null
-    w: 420
-    h: 116
-obs:
-  enabled: false
-  port: 4747
-companion:
-  enabled: false
-  port: 4780
-  allow_controls: false
-  pin: ''
-performance:
-  economy_mode: false
-  auto_unload_standby_sec: 45
-  saved_before_economy: {}
-ui:
-  theme: dark
-  font_scale: 100
-  first_run_wizard_seen: false
-  v2_video_watched: false
-  v2_tour_completed: false
-  show_discord_card: true
-  minimize_to_tray: false
-  start_minimized_to_tray: false

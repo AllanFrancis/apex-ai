@@ -26,7 +26,7 @@ import { GridMapView } from './views/GridMapView';
 import { HelpView } from './views/HelpView';
 import { OverlaysObsView } from './views/OverlaysObsView';
 import { PitWallView } from './views/PitWallView';
-import { SettingsView } from './views/SettingsView';
+import { SettingsScreen } from './views/SettingsScreen';
 import { SaveFailureBanner } from './components/SaveFailureBanner';
 import { StaleDataBanner } from './components/StaleDataBanner';
 import { VoiceAnnouncer } from './components/VoiceStatus';
@@ -452,7 +452,8 @@ export function App() {
               />
             )}
             {activeTab === 'settings' && (
-              <SettingsView
+              <SettingsScreen
+                activeGame={state?.game ?? null}
                 theme={theme}
                 onSetTheme={handleSetTheme}
                 fontScale={fontScale}

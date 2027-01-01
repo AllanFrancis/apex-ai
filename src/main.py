@@ -85,13 +85,21 @@ from src.rules.alert_catalog import (
     public_settings_defaults,
 )
 from src.rules.engine import DEFAULT_ENABLED_RULES, RulesConfig, RulesEngine
+from src.settings_store import PATH_GROUPS, SettingsStore, backup_flat_file, is_grouped, preferred_game, rule_exists, split_settings
 from src.telemetry.base import TelemetryClient
-from src.telemetry.game import AUTO, GAMES, GameDecision, GameSelector, available_games, game_name
+from src.telemetry.game import AUTO, GAMES, GameDecision, GameSelector, available_games, game_name, game_profile
 from src.telemetry.track_map import TrackMapBuilder, compute_pit_exit_projection
 from src.telemetry.lap_analyzer import LapCornerAnalyzer
 from src.telemetry import monitor as settings_loader
 from src.telemetry.mock_client import MockTelemetryClient
-from src.telemetry.monitor import SOURCE_MODES, create_client, ensure_settings_file, load_settings, render_plain
+from src.telemetry.monitor import (
+    SOURCE_MODES,
+    create_client,
+    ensure_settings_file,
+    load_settings,
+    read_settings_raw,
+    render_plain,
+)
 from src.telemetry.session_store import SessionStore
 from src.telemetry.state import RaceState
 from src.ui import radio_feed
@@ -248,6 +256,32 @@ def migrate_settings_for_offline_voice(settings: dict[str, Any]) -> bool:
     return True
 
 
+def open_settings_store(cfg_path: Path) -> tuple[SettingsStore, str]:
+    """Le o arquivo e, se ele for do formato plano, o converte em grupos no disco (distribuicao/migracao-em-grupos).
+
+    Devolve tambem o aviso para o piloto quando a conversao nao pode ser gravada: o app abre com ela em
+    memoria e o arquivo fica como estava.
+    """
+    raw = read_settings_raw(cfg_path)
+    if is_grouped(raw):
+        return SettingsStore.from_raw(raw), ""
+    migrate_settings_for_offline_voice(raw)
+    store = SettingsStore.from_raw(raw)
+    try:
+        backup_flat_file(cfg_path)
+        saved = RaceEngineerApp._write_config_atomic(cfg_path, store.to_yaml())
+    except OSError as exc:
+        print(f"[AVISO] Falha ao guardar a copia de {cfg_path}: {exc}")
+        saved = False
+    if saved:
+        store.migrated = False
+        return store, ""
+    return store, (
+        "Não foi possível gravar as configurações no formato novo. O arquivo antigo ficou como estava "
+        "e o app abriu com as suas preferências."
+    )
+
+
 def _apply_key_patch(keys: list[str], patch: dict[str, Any]) -> list[str]:
     """Aplica o pedido da interface: api_key troca/remove a 1a chave; add_keys e remove_key_ids editam a lista."""
     result = list(keys)
@@ -333,6 +367,8 @@ def _check_settings_patch(patch: Any) -> None:
     for section, field in (("voice", "mic_device"), ("audio", "output_device")):
         if field in patch.get(section, {}) and not check_device_value(patch[section][field]):
             refuse(f"'{section}.{field}' deve ser o nome do dispositivo (texto de até {MAX_DEVICE_NAME} caracteres) ou nulo")
+    if patch.get("_game") is not None and (not isinstance(patch["_game"], str) or patch["_game"] not in GAMES):
+        refuse("'_game' deve ser " + ", ".join(f"'{gid}'" for gid in GAMES))
     game_choices = (AUTO, *(g.id for g in available_games()))
     if "game" in patch.get("telemetry", {}) and patch["telemetry"]["game"] not in game_choices:
         refuse("'telemetry.game' deve ser " + ", ".join(f"'{c}'" for c in game_choices))
@@ -381,6 +417,27 @@ def migrate_device_settings(settings: dict[str, Any]) -> bool:
     return changed
 
 
+def rules_config_of(settings: dict[str, Any]) -> RulesConfig:
+    """Limiares e liga/desliga dos alertas; regra ausente do arquivo segue DEFAULT_ENABLED_RULES."""
+    alerts = settings.get("alerts") if isinstance(settings.get("alerts"), dict) else {}
+    rules = alerts.get("rules") if isinstance(alerts.get("rules"), dict) else {}
+    return RulesConfig(
+        low_fuel_laps_warning=float(alerts.get("low_fuel_laps_warning", 3.0)),
+        low_fuel_laps_critical=float(alerts.get("low_fuel_laps_critical", 1.5)),
+        incident_warning_delta=int(alerts.get("incident_warning_delta", 1)),
+        enabled_rules={**DEFAULT_ENABLED_RULES, **{k: bool(v) for k, v in rules.items()}},
+    )
+
+
+def auto_fuel_config_of(settings: dict[str, Any]) -> AutoFuelConfig:
+    af_cfg = settings.get("auto_fuel") if isinstance(settings.get("auto_fuel"), dict) else {}
+    return AutoFuelConfig(
+        enabled=bool(af_cfg.get("enabled", False)),
+        safety_margin_laps=float(af_cfg.get("safety_margin_laps", 0.7)),
+        trigger_mode="continuous" if af_cfg.get("trigger_mode", "on_pit_entry") == "continuous" else "on_pit_entry",
+    )
+
+
 class RaceEngineerApp:
     """Orquestrador principal: Telemetria + Regras + Pit + Voz Wake-Word + Estrategista IA + App Desktop."""
 
@@ -393,7 +450,17 @@ class RaceEngineerApp:
         enable_voice: bool | None = None,
         env_path: Path | None = None,
         game: str | None = None,
+        store: SettingsStore | None = None,
     ) -> None:
+        """`store` traz os grupos do arquivo; sem ele, `settings` e a visao plana do jogo ativo."""
+        tel_cfg = settings.get("telemetry", {})
+        self._game_selector = GameSelector(game or tel_cfg.get("game", AUTO), tel_cfg.get("last_game"))
+        self._both_games_warned = False
+        first_game = self._game_selector.decide()
+        self._game = first_game.game
+        if store is not None:
+            settings = store.view(self._game)
+        self._store = store if store is not None else SettingsStore.from_raw(settings)
         self.settings = settings
         self.config_path = config_path
         if env_path is not None:
@@ -443,10 +510,6 @@ class RaceEngineerApp:
         )
 
         chosen_mode = mode or tel_cfg.get("mode", "auto")
-        self._game_selector = GameSelector(game or tel_cfg.get("game", AUTO), tel_cfg.get("last_game"))
-        self._both_games_warned = False
-        first_game = self._game_selector.decide()
-        self._game = first_game.game
         self.telemetry: TelemetryClient = create_client(chosen_mode, settings, self._game)
         self.telemetry.fuel_history_lookup = self.session_store.get_recent_avg_fuel
         self.tts = create_tts_client(settings)
@@ -466,42 +529,20 @@ class RaceEngineerApp:
             backup_tts_factory=lambda: create_offline_backup_tts(self.settings),
         )
 
-        merged_rules = dict(DEFAULT_ENABLED_RULES)
-        if isinstance(alert_cfg.get("rules"), dict):
-            for k, v in alert_cfg["rules"].items():
-                merged_rules[k] = bool(v)
-
-        self.rules = RulesEngine(
-            config=RulesConfig(
-                low_fuel_laps_warning=float(alert_cfg.get("low_fuel_laps_warning", 3.0)),
-                low_fuel_laps_critical=float(alert_cfg.get("low_fuel_laps_critical", 1.5)),
-                incident_warning_delta=int(alert_cfg.get("incident_warning_delta", 1)),
-                enabled_rules=merged_rules,
-            ),
-            audio_player=self.audio,
-        )
+        self.rules = RulesEngine(config=rules_config_of(settings), audio_player=self.audio)
 
         self.pit = PitController(
             telemetry_client=self.telemetry,
             audio_player=self.audio,
         )
 
-        af_cfg = settings.get("auto_fuel") if isinstance(settings.get("auto_fuel"), dict) else {}
-        af_mode = str(af_cfg.get("trigger_mode", "on_pit_entry"))
-        self.auto_fuel = AutoFuelController(
-            pit_controller=self.pit,
-            config=AutoFuelConfig(
-                enabled=bool(af_cfg.get("enabled", False)),
-                safety_margin_laps=float(af_cfg.get("safety_margin_laps", 0.7)),
-                trigger_mode=af_mode if af_mode in ("on_pit_entry", "continuous") else "on_pit_entry",  # type: ignore[arg-type]
-            ),
-        )
+        self.auto_fuel = AutoFuelController(pit_controller=self.pit, config=auto_fuel_config_of(settings))
 
         coach_cfg = settings.get("coaching", {})
         self.lap_analyzer = LapCornerAnalyzer(
             output_dir=data_root / "data" / "sessions",
             session_store=self.session_store,
-            enabled=merged_rules.get("corner_coaching", True),
+            enabled=self.rules.is_rule_enabled("corner_coaching"),
             min_callout_interval_sec=float(coach_cfg.get("min_callout_interval_sec", 50.0)),
             gain_threshold_sec=float(coach_cfg.get("gain_threshold_sec", -0.30)),
             loss_threshold_sec=float(coach_cfg.get("loss_threshold_sec", 0.48)),
@@ -562,13 +603,8 @@ class RaceEngineerApp:
         self._loop_thread: threading.Thread | None = None
         self._overlay_callbacks: list[Any] = []
 
-        hk_cfg = settings.get("hotkeys", {})
-        self.hotkeys: HotkeyManager | None = None
-        if hk_cfg.get("enabled", False) and hk_cfg.get("bindings"):
-            self.hotkeys = HotkeyManager(
-                bindings=hk_cfg["bindings"],
-                on_trigger=self.handle_command,
-            )
+        self.hotkeys: HotkeyManager | None = self._make_hotkeys()
+        self._hotkeys_wanted = False  # o app foi aberto com atalhos globais (start)
 
         voice_enabled = voice_cfg.get("enabled", True) if enable_voice is None else enable_voice
         voice_mode = str(voice_cfg.get("mode") or "wake_word")
@@ -655,14 +691,59 @@ class RaceEngineerApp:
         if decision.game != self._game:
             self._switch_game(decision.game)
 
+    def _make_hotkeys(self) -> HotkeyManager | None:
+        cfg = self.settings.get("hotkeys", {})
+        if not (cfg.get("enabled", False) and cfg.get("bindings")):
+            return None
+        return HotkeyManager(bindings=cfg["bindings"], on_trigger=self.handle_command)
+
+    def _apply_game_settings(self) -> None:
+        """Reaplica, da visao do jogo novo, tudo o que e por jogo e foi copiado para um componente."""
+        self.rules.config = rules_config_of(self.settings)
+        coach = self.settings.get("coaching", {})
+        self.lap_analyzer.enabled = self.rules.is_rule_enabled("corner_coaching")
+        self.lap_analyzer.gain_threshold_sec = float(coach.get("gain_threshold_sec", -0.30))
+        self.lap_analyzer.loss_threshold_sec = float(coach.get("loss_threshold_sec", 0.48))
+        self.lap_analyzer.min_baseline_laps = max(1, int(coach.get("min_baseline_laps", 2)))
+        self._base_coach_interval_sec = max(10.0, float(coach.get("min_callout_interval_sec", 50.0)))
+        self._apply_chatter(self.settings.get("alerts", {}).get("chatter"))
+        fuel = auto_fuel_config_of(self.settings)
+        self.auto_fuel.update_config(
+            enabled=fuel.enabled, safety_margin_laps=fuel.safety_margin_laps, trigger_mode=fuel.trigger_mode
+        )
+        if self.hotkeys is not None:
+            self.hotkeys.stop()
+        self.hotkeys = self._make_hotkeys()
+        if self.hotkeys is not None and self._hotkeys_wanted:
+            self.hotkeys.start()
+
+    def _settings_yaml(self) -> str:
+        """O arquivo inteiro, em grupos, com a visao do jogo ativo absorvida. Chame com o _settings_lock."""
+        self._store.absorb(self.settings, self._game)
+        return self._store.to_yaml()
+
     def _switch_game(self, game: str) -> None:
         source = "mock" if isinstance(self.telemetry, MockTelemetryClient) else "real"
-        client = create_client(source, self.settings, game)
+        # A fila das aplicacoes vem antes: nenhum salvamento pode estar no meio, com a visao do jogo antigo na mao
+        with self._settings_apply_lock, self._settings_lock:
+            self._store.absorb(self.settings, self._game)
+            before = (self._game, self.settings)
+            client = create_client(source, self._store.view(game), game)
+            try:
+                self._game, self.settings = game, self._store.view(game)
+                self._apply_game_settings()
+            except (TypeError, ValueError):
+                # Valor invalido no grupo do jogo novo: fica tudo no de antes, e a falha aparece no aviso do laco
+                self._game, self.settings = before
+                self._apply_game_settings()
+                raise
+            overlays = self._get_overlays_snapshot()
+        self._clear_undo_stack()  # "desfaz" nao pode levar os overlays de um jogo para o outro
+        self._notify_overlays(overlays)
         client.fuel_history_lookup = self.session_store.get_recent_avg_fuel
         self.telemetry.disconnect()
         self.telemetry = client
         self.pit.set_client(client)
-        self._game = game
         with self._state_lock:
             self._latest_state = RaceState(game=game)
         self.add_system_notice("JOGO", f"Jogo ativo: {game_name(game)}", audit=False)
@@ -674,7 +755,7 @@ class RaceEngineerApp:
         self._game_selector.last_used = state.game
         with self._settings_lock:
             self.settings.setdefault("telemetry", {})["last_game"] = state.game
-            yaml_text = yaml.safe_dump(self.settings, sort_keys=False, allow_unicode=True)
+            yaml_text = self._settings_yaml()
             self._settings_save_seq += 1
             save_seq = self._settings_save_seq
         self._write_settings_in_order(save_seq, yaml_text)
@@ -1337,9 +1418,15 @@ class RaceEngineerApp:
         Le o arquivo de padroes uma vez: chame fora do laco do servidor (interface/disco-fora-do-laco).
         """
         if self._settings_defaults is None:
-            raw = load_settings(get_resource_path("config", "settings.default.yaml"))
-            self._settings_defaults = public_settings_defaults(raw)
-        return {"defaults": copy.deepcopy(self._settings_defaults), "alerts": public_alert_catalog()}
+            store = SettingsStore.from_raw(read_settings_raw(get_resource_path("config", "settings.default.yaml")))
+            self._settings_defaults = {gid: public_settings_defaults(store.view(gid)) for gid in GAMES}
+        by_game = copy.deepcopy(self._settings_defaults)
+        return {
+            "defaults": by_game[self._game],
+            "defaults_by_game": by_game,
+            "groups": dict(PATH_GROUPS),
+            "alerts": public_alert_catalog(),
+        }
 
     def speak_voice_test(self, phrase_key: str = "voice_test") -> bool:
         """Poe na fila uma frase fixa de teste na voz ativa, sem baixar modelo (voz/troca-de-voz-na-pista)."""
@@ -1530,7 +1617,37 @@ class RaceEngineerApp:
         self.apply_settings_update({"companion": {"pin": new_pin}, "_silent": True})
         return new_pin
 
-    def get_public_settings(self) -> dict[str, Any]:
+    def _other_game_settings(self, game: str) -> dict[str, Any]:
+        """As secoes por jogo de um jogo que nao e o ativo, no formato de `get_public_settings`."""
+        view = self._store.view(game)
+        fuel = auto_fuel_config_of(view)
+        overlays = view.get("overlays")
+        return {
+            "rules": {k: on for k, on in rules_config_of(view).enabled_rules.items() if rule_exists(k, game)},
+            "overlays": overlays if isinstance(overlays, dict) else {},
+            "auto_fuel": {
+                "enabled": fuel.enabled,
+                "safety_margin_laps": fuel.safety_margin_laps,
+                "trigger_mode": fuel.trigger_mode,
+                "manual_override": False,
+            },
+        }
+
+    def get_public_settings(self, game: str | None = None) -> dict[str, Any]:
+        """O contrato plano das telas; `game` pede as secoes por jogo de outro jogo que nao o ativo."""
+        with self._settings_lock:
+            active = self._game
+            public = self._active_public_settings()
+            if game is None or game == active or game not in GAMES:
+                return public
+            other = self._other_game_settings(game)
+        public["game"] = game
+        public["alerts"]["rules"] = other["rules"]
+        public["overlays"] = other["overlays"]
+        public["auto_fuel"] = other["auto_fuel"]
+        return public
+
+    def _active_public_settings(self) -> dict[str, Any]:
         with self._settings_lock:
             ui_raw = dict(self.settings.get("ui") or {})
             audio_raw = dict(self.settings.get("audio") or {})
@@ -1545,9 +1662,14 @@ class RaceEngineerApp:
         cur_edge_voice = self.tts.voice_name if isinstance(self.tts, EdgeTTSClient) else str(audio_raw.get("edge_voice") or "pt-BR-AntonioNeural")
         active_voice_id = f"{cur_tts_provider}:{cur_piper_voice if cur_tts_provider == 'piper' else cur_edge_voice}"
         return {
+            "game": self._game,  # de quem sao as secoes por jogo deste retrato
             "telemetry": {
                 "game": self._game_selector.choice,
+                "active_game": self._game,
                 "games": [{"id": g.id, "name": g.name} for g in available_games()],
+                "all_games": [
+                    {"id": gid, "name": game_name(gid), "box": "pit.commands" in game_profile(gid).capabilities} for gid in GAMES
+                ],
             },
             "voice": {
                 "enabled": bool(self.voice and self.voice.is_running),
@@ -1578,7 +1700,7 @@ class RaceEngineerApp:
                 "engineer_slang": SLANG_BOOK.public(),
             },
             "alerts": {
-                "rules": dict(self.rules.config.enabled_rules),
+                "rules": {k: on for k, on in self.rules.config.enabled_rules.items() if rule_exists(k, self._game)},
                 "chatter": self.rules.chatter,
             },
             "overlays": ov_snap,
@@ -1615,7 +1737,12 @@ class RaceEngineerApp:
         }
 
     def apply_settings_update(self, patch: dict[str, Any]) -> dict[str, Any]:
-        """Aplica alteracoes vindas das Configuracoes ao vivo e salva em config/settings.yaml."""
+        """Aplica alteracoes vindas das Configuracoes ao vivo e salva em config/settings.yaml.
+
+        `_game` no pedido diz de que jogo sao as chaves por jogo dele; sem isso, do jogo ativo.
+        """
+        _check_settings_patch(patch)  # recusa com ValueError antes de mudar qualquer coisa
+        requested_game = patch.get("_game")
         ov_snapshot: dict[str, Any] | None = None
         companion_changed = False
         should_trim_memory = False
@@ -1624,11 +1751,11 @@ class RaceEngineerApp:
         env_error: str | None = None
         self.last_settings_warning = None
         save_seq = 0
-        _check_settings_patch(patch)  # recusa com ValueError antes de mudar qualquer coisa
 
         # A fila (_settings_apply_lock) fica presa a aplicacao inteira; o _settings_lock e solto em volta
         # de cada operacao lenta (_settings_lock_released) para quem le a configuracao nao esperar.
         with self._settings_apply_lock, self._settings_lock:
+            patch = self._keep_active_part(patch)
             if "_overlays_reset_done" in patch:
                 self._overlays_reset_done = max(self._overlays_reset_done, int(float(patch["_overlays_reset_done"] or 0)))
             if "game" in patch.get("telemetry", {}):
@@ -1867,11 +1994,7 @@ class RaceEngineerApp:
                     if want_eco != self._economy_mode:
                         if want_eco:
                             cur_ov_cfg = self.settings.setdefault("overlays", {})
-                            saved_overlays = [
-                                oid
-                                for oid in _ALL_OVERLAY_IDS
-                                if isinstance(cur_ov_cfg.get(oid), dict) and bool(cur_ov_cfg[oid].get("enabled", False))
-                            ]
+                            saved_games = self._economy_snapshot()
                             cur_tts_prov = (
                                 "piper"
                                 if isinstance(self.tts, PiperTTSClient)
@@ -1883,8 +2006,7 @@ class RaceEngineerApp:
                                 "tts_provider": cur_tts_prov,
                                 "obs_enabled": self._obs_enabled,
                                 "companion_enabled": bool(self.settings.get("companion", {}).get("enabled", False)),
-                                "corner_coaching": self.rules.is_rule_enabled("corner_coaching"),
-                                "enabled_overlays": saved_overlays,
+                                "games": saved_games,
                             }
                             if self.voice is not None:
                                 with self._settings_lock_released():
@@ -1905,13 +2027,7 @@ class RaceEngineerApp:
                             if comp_cfg.get("enabled", False):
                                 comp_cfg["enabled"] = False
                                 companion_changed = True
-                            self.rules.set_rule_enabled("corner_coaching", False)
-                            self.lap_analyzer.enabled = False
-                            self.settings.setdefault("alerts", {})["rules"] = dict(self.rules.config.enabled_rules)
-                            for oid in _ALL_OVERLAY_IDS:
-                                entry = cur_ov_cfg.setdefault(oid, {})
-                                if isinstance(entry, dict):
-                                    entry["enabled"] = False
+                            self._economy_off_per_game()
                             ov_snapshot = {k: (dict(v) if isinstance(v, dict) else v) for k, v in cur_ov_cfg.items()}
                             self._economy_mode = True
                             perf_cfg["economy_mode"] = True
@@ -1928,8 +2044,6 @@ class RaceEngineerApp:
                             restore_tts = str(saved.get("tts_provider") or "piper").strip().lower()
                             restore_obs = bool(saved.get("obs_enabled", False))
                             restore_comp = bool(saved.get("companion_enabled", False))
-                            restore_coach = bool(saved.get("corner_coaching", True))
-                            restore_ovs = [str(o) for o in (saved.get("enabled_overlays") or []) if str(o) in _ALL_OVERLAY_IDS]
 
                             if self.voice is not None:
                                 with self._settings_lock_released():
@@ -1953,14 +2067,8 @@ class RaceEngineerApp:
                             if bool(comp_cfg.get("enabled", False)) != restore_comp:
                                 comp_cfg["enabled"] = restore_comp
                                 companion_changed = True
-                            self.rules.set_rule_enabled("corner_coaching", restore_coach)
-                            self.lap_analyzer.enabled = restore_coach
-                            self.settings.setdefault("alerts", {})["rules"] = dict(self.rules.config.enabled_rules)
+                            self._economy_restore_per_game(saved)
                             cur_ov_cfg = self.settings.setdefault("overlays", {})
-                            for oid in restore_ovs:
-                                entry = cur_ov_cfg.setdefault(oid, {})
-                                if isinstance(entry, dict):
-                                    entry["enabled"] = True
                             ov_snapshot = {k: (dict(v) if isinstance(v, dict) else v) for k, v in cur_ov_cfg.items()}
                             self._economy_mode = False
                             perf_cfg["economy_mode"] = False
@@ -2074,18 +2182,14 @@ class RaceEngineerApp:
                 )
 
             try:
-                yaml_text = yaml.safe_dump(self.settings, sort_keys=False, allow_unicode=True)
+                yaml_text = self._settings_yaml()
                 self._settings_save_seq += 1
                 save_seq = self._settings_save_seq
             except Exception as exc:
                 print(f"[AVISO] Falha ao serializar {self.config_path}: {exc}")
 
         if ov_snapshot is not None and not patch.get("_skip_overlay_callbacks"):
-            for cb in list(self._overlay_callbacks):
-                try:
-                    cb(ov_snapshot)
-                except Exception:
-                    pass
+            self._notify_overlays(ov_snapshot)
 
         if companion_changed and self._companion_callback is not None:
             try:
@@ -2105,12 +2209,95 @@ class RaceEngineerApp:
 
         if not patch.get("_silent"):
             self._add_feed("pit", "CONFIG", "Configurações atualizadas e salvas.")
-        return self.get_public_settings()
+        return self.get_public_settings(requested_game)
+
+    def _keep_active_part(self, patch: dict[str, Any]) -> dict[str, Any]:
+        """O que do pedido vale para o jogo ativo; as chaves por jogo de outro vao direto para o grupo dele.
+
+        Chame com a fila das aplicacoes presa: a troca de jogo usa a mesma, e o jogo ativo nao muda no meio.
+        """
+        game = patch.get("_game") or self._game
+        if "auto_fuel" in patch and "pit.commands" not in game_profile(game).capabilities:
+            raise ValueError(f"Configuração inválida: o combustível automático não existe no {game_name(game)}.")
+        if game == self._game:
+            return patch
+        flags = {key: value for key, value in patch.items() if key.startswith("_") and key != "_game"}
+        general, asked = split_settings({key: value for key, value in patch.items() if not key.startswith("_")})
+        # Como no jogo ativo, so isto tem gravacao pela interface; o resto do pedido e ignorado
+        mine: dict[str, Any] = {}
+        if isinstance(asked.get("overlays"), dict):
+            mine["overlays"] = asked["overlays"]
+        rules = asked.get("alerts", {}).get("rules")
+        if isinstance(rules, dict):
+            mine["alerts"] = {"rules": {rule_id: bool(on) for rule_id, on in rules.items()}}
+        fuel = asked.get("auto_fuel")
+        if isinstance(fuel, dict):
+            known = {k: v for k, v in fuel.items() if k in ("enabled", "safety_margin_laps", "trigger_mode") and v is not None}
+            checked = AutoFuelController(self.pit, auto_fuel_config_of(self._store.view(game))).update_config(**known)
+            mine["auto_fuel"] = {
+                "enabled": checked.enabled,
+                "safety_margin_laps": checked.safety_margin_laps,
+                "trigger_mode": checked.trigger_mode,
+            }
+        self._store.update_game(game, mine)
+        return {**general, **flags}
+
+    def _game_parts(self) -> list[tuple[str, dict[str, Any], dict[str, Any]]]:
+        """(jogo, overlays, regras de alerta) de cada jogo, editaveis: do ativo pela visao, dos outros pelo grupo."""
+        parts = []
+        for gid in GAMES:
+            group = self.settings if gid == self._game else self._store.doc[gid]
+            parts.append((gid, group.setdefault("overlays", {}), group.setdefault("alerts", {}).setdefault("rules", {})))
+        return parts
+
+    def _economy_snapshot(self) -> dict[str, Any]:
+        """O que cada jogo tem ligado, para devolver depois."""
+        return {
+            gid: {
+                "corner_coaching": bool(rules.get("corner_coaching", DEFAULT_ENABLED_RULES["corner_coaching"])),
+                "enabled_overlays": [
+                    oid for oid in _ALL_OVERLAY_IDS if isinstance(overlays.get(oid), dict) and overlays[oid].get("enabled")
+                ],
+            }
+            for gid, overlays, rules in self._game_parts()
+        }
+
+    def _economy_off_per_game(self) -> None:
+        """Desliga overlays e coach nos dois jogos."""
+        for _gid, overlays, rules in self._game_parts():
+            rules["corner_coaching"] = False
+            for oid in _ALL_OVERLAY_IDS:
+                entry = overlays.setdefault(oid, {})
+                if isinstance(entry, dict):
+                    entry["enabled"] = False
+        self.rules.set_rule_enabled("corner_coaching", False)
+        self.lap_analyzer.enabled = False
+
+    def _economy_restore_per_game(self, saved: dict[str, Any]) -> None:
+        """Devolve a cada jogo o que era dele. Lista guardada antes dos grupos vale para todos."""
+        games = saved.get("games") if isinstance(saved.get("games"), dict) else {}
+        for gid, overlays, rules in self._game_parts():
+            mine = games.get(gid) if isinstance(games.get(gid), dict) else saved
+            rules["corner_coaching"] = bool(mine.get("corner_coaching", True))
+            for oid in mine.get("enabled_overlays") or []:
+                if oid in _ALL_OVERLAY_IDS and isinstance(overlays.setdefault(oid, {}), dict):
+                    overlays[oid]["enabled"] = True
+            if gid == self._game:
+                self.rules.set_rule_enabled("corner_coaching", rules["corner_coaching"])
+                self.lap_analyzer.enabled = rules["corner_coaching"]
+
+    def _notify_overlays(self, snapshot: dict[str, Any]) -> None:
+        for cb in list(self._overlay_callbacks):
+            try:
+                cb(snapshot)
+            except Exception:
+                pass
 
     def _save_migrated_devices(self) -> None:
         """Grava o settings.yaml com os nomes no lugar dos indices; falha de disco nao impede o app de abrir."""
         try:
-            yaml_text = yaml.safe_dump(self.settings, sort_keys=False, allow_unicode=True)
+            yaml_text = self._settings_yaml()
+            self._keep_flat_copy()
             self._write_config_atomic(self.config_path, yaml_text, self._config_file_lock)
         except Exception as exc:
             print(f"[AVISO] Falha ao gravar os nomes dos dispositivos de audio em {self.config_path}: {exc}")
@@ -2144,11 +2331,26 @@ class RaceEngineerApp:
         with self._config_file_lock:
             if save_seq <= self._settings_written_seq:
                 return
+            try:
+                self._keep_flat_copy()
+            except OSError as exc:
+                # distribuicao/migracao-em-grupos: sem a copia, o arquivo antigo do usuario nao e trocado
+                print(f"[AVISO] Configuracoes nao gravadas: falha ao guardar a copia de {self.config_path}: {exc}")
+                return
             self._settings_written_seq = save_seq
             self._write_config_atomic(self.config_path, yaml_text)
 
+    def _keep_flat_copy(self) -> None:
+        """Antes da primeira gravacao em grupos, guarda o arquivo no formato antigo; depois nao faz nada."""
+        if not self._store.migrated:
+            return
+        if self.config_path.exists() and not is_grouped(read_settings_raw(self.config_path)):
+            backup_flat_file(self.config_path)
+        self._store.migrated = False
+
     @staticmethod
-    def _write_config_atomic(cfg_path: Path, yaml_text: str, lock: threading.Lock | None = None) -> None:
+    def _write_config_atomic(cfg_path: Path, yaml_text: str, lock: threading.Lock | None = None) -> bool:
+        """Grava num temporario e troca; False se o disco recusou (o arquivo antigo fica)."""
         ctx = lock if lock is not None else threading.Lock()
         with ctx:
             tmp_cfg = cfg_path.with_name(
@@ -2161,7 +2363,7 @@ class RaceEngineerApp:
                 for attempt in range(4):
                     try:
                         os.replace(tmp_cfg, cfg_path)
-                        return
+                        return True
                     except (PermissionError, OSError) as exc:
                         last_exc = exc
                         if attempt < 3:
@@ -2175,6 +2377,7 @@ class RaceEngineerApp:
                         tmp_cfg.unlink()
                 except Exception:
                     pass
+            return False
 
     def _sync_ptt_running(self) -> None:
         need_ptt = bool(
@@ -2193,6 +2396,7 @@ class RaceEngineerApp:
         self._stop_event.clear()
         self._loop_thread = threading.Thread(target=self._telemetry_loop, name="TelemetryLoop", daemon=True)
         self._loop_thread.start()
+        self._hotkeys_wanted = enable_hotkeys
         if enable_hotkeys and self.hotkeys is not None:
             self.hotkeys.start()
         if self._voice_autostart and self.voice is not None:
@@ -2703,17 +2907,10 @@ def main() -> None:
             if replaced_pids:
                 print(f"[INSTANCIA] Instancia anterior do Apex AI encerrada (PIDs: {replaced_pids}).", flush=True)
 
-        settings = load_settings(cfg_path)
-        if migrate_settings_for_offline_voice(settings):
-            try:
-                RaceEngineerApp._write_config_atomic(
-                    cfg_path,
-                    yaml.safe_dump(settings, sort_keys=False, allow_unicode=True),
-                )
-            except Exception as exc:
-                print(f"[AVISO] Falha ao salvar migracao de {cfg_path}: {exc}")
+        store, migration_notice = open_settings_store(cfg_path)
         app = RaceEngineerApp(
-            settings=settings,
+            settings=store.view(preferred_game(store.general)),
+            store=store,
             config_path=cfg_path,
             env_path=env_path,
             mode=args.mode or ("real" if is_frozen() else None),
@@ -2722,6 +2919,8 @@ def main() -> None:
             enable_voice=False if (one_shot or args.no_voice) else None,
         )
         announce_settings_recovery(app)
+        if migration_notice:
+            app.add_system_notice("CONFIG", migration_notice, audit=False)
         app.on_background_error = lambda exc, context: crash_manager.handle_exception(
             type(exc), exc, exc.__traceback__, context=context
         )

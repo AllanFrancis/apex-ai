@@ -92,7 +92,7 @@ def test_offline_banner_and_settings_dialog_api_key_flow(tmp_path: Path, monkeyp
     assert "GEMINI_API_KEY=AIzaMinhaChaveTeste0047" in tmp_env.read_text(encoding="utf-8")
 
     # Seguranca: chave NUNCA pode vazar para settings.yaml!
-    saved_yaml = yaml.safe_load(tmp_cfg.read_text(encoding="utf-8"))
+    saved_yaml = load_settings(tmp_cfg)
     assert "AIzaMinhaChaveTeste0047" not in yaml.safe_dump(saved_yaml)
 
     # 3) Ao reabrir SettingsDialog (ex: gravando video/live), chave real NAO aparece em texto aberto

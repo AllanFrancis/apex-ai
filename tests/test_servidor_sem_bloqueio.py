@@ -107,7 +107,7 @@ def app(tmp_path: Path, gate: _Gate, monkeypatch) -> Iterator[RaceEngineerApp]:
 
 
 def _saved(app: RaceEngineerApp) -> dict:
-    return yaml.safe_load(app.config_path.read_text(encoding="utf-8"))
+    return load_settings(app.config_path)
 
 
 def _in_thread(fn: Callable[[], Any]) -> tuple[threading.Thread, dict[str, Any]]:

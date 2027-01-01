@@ -8,6 +8,7 @@ from pathlib import Path
 import time
 from typing import Any
 
+from src.settings_store import SettingsStore, is_grouped, preferred_game
 from src.telemetry.base import TelemetryClient
 from src.telemetry.game import AUTO, GAMES, IRACING, GameSelector, game_name
 from src.telemetry.iracing_client import IRacingClient
@@ -99,13 +100,23 @@ def ensure_settings_file(config_path: Path) -> bool:
     return True
 
 
-def load_settings(config_path: Path) -> dict[str, Any]:
+def read_settings_raw(config_path: Path) -> dict[str, Any]:
+    """O conteudo do arquivo como esta gravado (em grupos ou no formato plano antigo); {} se ele falta."""
     if yaml is None or not config_path.exists():
         return {}
     settings = _read_settings_map(config_path)
     if settings is None:
         return _recover_invalid_settings(config_path)
     return settings
+
+
+def load_settings(config_path: Path, game: str | None = None) -> dict[str, Any]:
+    """As configuracoes no formato plano que o codigo le: a visao de `game`, ou a do jogo preferido no arquivo."""
+    raw = read_settings_raw(config_path)
+    if not is_grouped(raw):
+        return raw
+    store = SettingsStore.from_raw(raw)
+    return store.view(game or preferred_game(store.general))
 
 
 def _iracing_reader(settings: dict[str, Any]) -> TelemetryClient:

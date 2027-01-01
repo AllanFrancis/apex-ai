@@ -549,7 +549,13 @@ class WakeWordVoiceListener:
                                 self._ptt_pre_bytes = sum(len(c) for c in self._ptt_chunks)
                             if len(self._ptt_chunks) < max_ptt_blocks:
                                 self._ptt_chunks.append(raw)
+                            ptt_full = len(self._ptt_chunks) >= max_ptt_blocks
+                        else:
+                            ptt_full = False
 
+                    if ptt_full:
+                        # voz/tamanho-da-gravacao: botao preso ou volante que sumiu nao seguram a escuta alem dos 12 s
+                        self.end_ptt()
                     if ptt_now:
                         is_recording = False
                         recording_during_speech = False

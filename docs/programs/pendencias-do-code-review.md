@@ -2,7 +2,7 @@
 
 <!-- sdd:programa: lista refeita pelo specctl; escreva fora das marcas -->
 
-- [ ] ptt-hid-desconexao
+- [x] ptt-hid-desconexao · SPEC-20261231-2357
   O que é: o Push-to-Talk por HID (Raw Input) fica preso quando o volante ou a button box desconecta com o botã…
 - [x] audio-dispositivo-nome · SPEC-20261231-1914
   O que é: guardar o microfone e a saída de som pelo nome do dispositivo, não pelo índice do PortAudio. Para o …

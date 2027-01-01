@@ -29,7 +29,7 @@ from src.audio.alerts import DEFAULT_STYLE, ENGINEER_STYLE_LABELS
 from src.audio.player import AudioPlayer
 from src.rules.alert_catalog import ALERT_CATALOG, ALERT_GROUPS, CHATTER_LEVELS, DEFAULT_CHATTER, normalize_chatter
 from src.audio.voice_listener import WakeWordVoiceListener
-from src.input.ptt import capture_next_ptt_binding, format_ptt_binding
+from src.input.ptt import capture_ptt_binding_paused, format_ptt_binding
 from src.obs.overlay_server import OBS_LOCAL_DIR, OBS_OVERLAY_SPECS
 from src.obs.overlay_text import OVERLAY_NAMES, overlay_label
 from src.ui.desktop.assets import FONT_FAMILY
@@ -512,7 +512,9 @@ class SettingsDialog(QDialog):
         self.lbl_ptt_bind.setText("Segure 1 ou mais botões (ex: RSB + A) e solte · Esc cancela")
 
         def _worker() -> None:
-            captured = capture_next_ptt_binding(
+            # voz/captura-pausa-o-monitor: sem parar e religar o monitor, ele deixa de receber os botoes HID
+            captured = capture_ptt_binding_paused(
+                getattr(self.app, "ptt", None),
                 timeout_sec=10.0,
                 on_progress=lambda partial: self._ptt_progress.emit(partial),
             )

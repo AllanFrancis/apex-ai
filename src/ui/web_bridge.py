@@ -22,7 +22,7 @@ import numpy as np
 
 from src.audio.radio_fx import apply_radio_filter
 from src.audio.tts_client import list_voice_catalog
-from src.input.ptt import capture_next_ptt_binding, format_ptt_binding, list_ptt_controllers
+from src.input.ptt import capture_ptt_binding_paused, format_ptt_binding, list_ptt_controllers
 from src.input.wheel_catalog import (
     DEFAULT_WHEEL_MODEL_ID,
     WHEEL_SPECS_BY_ID,
@@ -1248,14 +1248,10 @@ class WebUIBridge:
 
     async def _handle_ptt_capture(self, _request: web.Request) -> web.Response:
         loop = asyncio.get_running_loop()
-        was_running = self.app.ptt.is_running
-        if was_running:
-            await loop.run_in_executor(None, self.app.ptt.stop)
-        try:
-            captured = await loop.run_in_executor(None, lambda: capture_next_ptt_binding(timeout_sec=10.0))
-        finally:
-            if was_running and not self.app.ptt.is_running and self.app.ptt.binding:
-                await loop.run_in_executor(None, self.app.ptt.start)
+        # voz/captura-pausa-o-monitor
+        captured = await loop.run_in_executor(
+            None, lambda: capture_ptt_binding_paused(self.app.ptt, timeout_sec=10.0)
+        )
         controllers = await loop.run_in_executor(None, list_ptt_controllers)
         return web.json_response(
             {

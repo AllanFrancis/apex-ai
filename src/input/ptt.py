@@ -58,6 +58,15 @@ _RIDI_PREPARSEDDATA = 0x20000005
 _RIDI_DEVICENAME = 0x20000007
 _RIDI_DEVICEINFO = 0x2000000B
 _RIDEV_INPUTSINK = 0x00000100
+# Chegada e remocao de dispositivo. Valores do winuser.h, conferidos na documentacao da Microsoft:
+# learn.microsoft.com/windows/win32/api/winuser/ns-winuser-rawinputdevice (RIDEV_DEVNOTIFY) e
+# learn.microsoft.com/windows/win32/inputdev/wm-input-device-change (wParam GIDC_*, lParam = HANDLE do dispositivo).
+_RIDEV_DEVNOTIFY = 0x00002000
+_RAW_INPUT_FLAGS = _RIDEV_INPUTSINK | _RIDEV_DEVNOTIFY
+_WM_INPUT_DEVICE_CHANGE = 0x00FE
+_GIDC_ARRIVAL = 1
+_GIDC_REMOVAL = 2
+_HANDLE_MASK = (1 << (8 * ctypes.sizeof(ctypes.c_void_p))) - 1
 _HIDP_INPUT = 0
 _HID_PAGE_GENERIC_DESKTOP = 0x01
 _HID_PAGE_BUTTON = 0x09
@@ -394,6 +403,10 @@ class _RawHidReader:
         self._lock = threading.Lock()
         self._pressed: dict[str, frozenset[int]] = {}
         self._povs: dict[str, str | None] = {}
+        # voz/ptt-hid-estado-por-dispositivo: o estado e de cada hDevice; _pressed e _povs publicam a uniao por vid:pid
+        self._by_handle: dict[int, tuple[str, frozenset[int]]] = {}
+        self._pov_by_handle: dict[int, tuple[str, str | None]] = {}
+        self._dev_cache: dict[int, tuple[str, ctypes.Array[ctypes.c_char] | None, tuple[int, int] | None]] = {}
         self._available = False
 
     @property
@@ -412,20 +425,80 @@ class _RawHidReader:
         with self._lock:
             return dict(self._povs)
 
-    def _set_buttons(self, dev_key: str, btns: frozenset[int] | None) -> bool:
-        """Grava os botoes lidos e avisa se mudaram; leitura que falhou (None) nao aperta nem solta."""
+    def _set_buttons(self, dev_key: str, btns: frozenset[int] | None, hdev: int = 0) -> bool:
+        """Grava os botoes lidos de um hDevice e avisa se a uniao mudou; leitura que falhou (None) nao muda nada."""
         if btns is None:
             return False
         with self._lock:
-            if self._pressed.get(dev_key) == btns:
-                return False
-            self._pressed[dev_key] = btns
+            self._by_handle[hdev & _HANDLE_MASK] = (dev_key, btns)
+            changed, merged = self._publish_buttons_locked(dev_key)
+        if changed:
+            self._notify_buttons(dev_key, merged)
+        return changed
+
+    def _set_pov(self, dev_key: str, pov_dir: str | None, hdev: int = 0) -> bool:
+        """Grava a direcao do D-Pad de um hDevice e avisa se a direcao publicada mudou."""
+        with self._lock:
+            self._pov_by_handle[hdev & _HANDLE_MASK] = (dev_key, pov_dir)
+            changed, merged = self._publish_pov_locked(dev_key, pov_dir)
+        if changed:
+            self._notify_pov(dev_key, merged)
+        return changed
+
+    def _publish_buttons_locked(self, dev_key: str) -> tuple[bool, frozenset[int]]:
+        merged = frozenset().union(*(btns for key, btns in self._by_handle.values() if key == dev_key))
+        if self._pressed.get(dev_key) == merged:
+            return False, merged
+        self._pressed[dev_key] = merged
+        return True, merged
+
+    def _publish_pov_locked(self, dev_key: str, prefer: str | None = None) -> tuple[bool, str | None]:
+        """Vale a direcao de quem acabou de mexer; sem ela, a de qualquer hDevice do mesmo vid:pid."""
+        merged = prefer
+        if merged is None:
+            merged = next((p for key, p in self._pov_by_handle.values() if key == dev_key and p is not None), None)
+        if self._povs.get(dev_key) == merged:
+            return False, merged
+        self._povs[dev_key] = merged
+        return True, merged
+
+    def _notify_buttons(self, dev_key: str, btns: frozenset[int]) -> None:
         if self._on_change is not None:
             try:
                 self._on_change(dev_key, btns)
             except Exception:
                 pass
-        return True
+
+    def _notify_pov(self, dev_key: str, pov_dir: str | None) -> None:
+        if self._on_pov_change is not None:
+            try:
+                self._on_pov_change(dev_key, pov_dir)
+            except Exception:
+                pass
+
+    def _handle_device_change(self, wparam: int, lparam: int) -> None:
+        """WM_INPUT_DEVICE_CHANGE: wParam diz se chegou ou saiu, lParam e o hDevice."""
+        hdev = int(lparam) & _HANDLE_MASK
+        self._dev_cache.pop(hdev, None)  # o handle pode voltar para outro aparelho: os dados dele sao relidos
+        if int(wparam) == _GIDC_REMOVAL:
+            self._forget_device(hdev)
+
+    def _forget_device(self, hdev: int) -> None:
+        """voz/ptt-hid-dispositivo-removido: quem saiu com o botao apertado nao manda mais o relatorio de soltura."""
+        btn_changed = pov_changed = False
+        btns: frozenset[int] = frozenset()
+        pov_dir: str | None = None
+        with self._lock:
+            btn_entry = self._by_handle.pop(hdev, None)
+            pov_entry = self._pov_by_handle.pop(hdev, None)
+            if btn_entry is not None:
+                btn_changed, btns = self._publish_buttons_locked(btn_entry[0])
+            if pov_entry is not None:
+                pov_changed, pov_dir = self._publish_pov_locked(pov_entry[0])
+        if btn_entry is not None and btn_changed:
+            self._notify_buttons(btn_entry[0], btns)
+        if pov_entry is not None and pov_changed:
+            self._notify_pov(pov_entry[0], pov_dir)
 
     def start(self) -> bool:
         if sys.platform != "win32":
@@ -558,7 +631,7 @@ class _RawHidReader:
         hinstance = kernel32.GetModuleHandleW(None)
         class_name = f"ApexRawHidPtt_{id(self)}_{threading.get_ident()}"
 
-        dev_cache: dict[int, tuple[str, ctypes.Array[ctypes.c_char] | None, tuple[int, int] | None]] = {}
+        dev_cache = self._dev_cache
 
         def _get_device_meta(
             hdev: int,
@@ -614,7 +687,8 @@ class _RawHidReader:
             hdr = _RAWINPUTHEADER.from_buffer(raw_buf, 0)
             if hdr.dwType != _RIM_TYPEHID or not hdr.hDevice:
                 return
-            meta = _get_device_meta(int(hdr.hDevice))
+            hdev = int(hdr.hDevice) & _HANDLE_MASK
+            meta = _get_device_meta(hdev)
             if meta is None or meta[1] is None:
                 return
             dev_key, preparsed, hat_range = meta
@@ -668,22 +742,20 @@ class _RawHidReader:
                         has_pov_sample = True
                         pov_dir = _decode_hid_hat_direction(int(hat_val.value), hat_range[0], hat_range[1])
 
-            self._set_buttons(dev_key, _merge_hid_button_reads(btn_reads))
-            pov_changed = False
-            with self._lock:
-                if has_pov_sample and self._povs.get(dev_key) != pov_dir:
-                    self._povs[dev_key] = pov_dir
-                    pov_changed = True
-            if pov_changed and self._on_pov_change is not None:
-                try:
-                    self._on_pov_change(dev_key, pov_dir)
-                except Exception:
-                    pass
+            self._set_buttons(dev_key, _merge_hid_button_reads(btn_reads), hdev)
+            if has_pov_sample:
+                self._set_pov(dev_key, pov_dir, hdev)
 
         def _wndproc(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
             if msg == _WM_INPUT:
                 try:
                     _handle_raw_input(lparam)
+                except Exception:
+                    pass
+                return 0
+            if msg == _WM_INPUT_DEVICE_CHANGE:
+                try:
+                    self._handle_device_change(wparam, lparam)
                 except Exception:
                     pass
                 return 0
@@ -720,10 +792,15 @@ class _RawHidReader:
         for i, usage in enumerate(_HID_GAME_USAGES):
             rids[i].usUsagePage = _HID_PAGE_GENERIC_DESKTOP
             rids[i].usUsage = usage
-            rids[i].dwFlags = _RIDEV_INPUTSINK
+            rids[i].dwFlags = _RAW_INPUT_FLAGS
             rids[i].hwndTarget = hwnd
 
         ok = bool(user32.RegisterRawInputDevices(rids, len(_HID_GAME_USAGES), ctypes.sizeof(_RAWINPUTDEVICE)))
+        if not ok:
+            # Sem o aviso de remocao ainda ha Push-to-Talk; o limite de 12 s cobre o botao que ficar preso.
+            for i in range(len(_HID_GAME_USAGES)):
+                rids[i].dwFlags = _RIDEV_INPUTSINK
+            ok = bool(user32.RegisterRawInputDevices(rids, len(_HID_GAME_USAGES), ctypes.sizeof(_RAWINPUTDEVICE)))
         self._available = ok
         self._ready.set()
         if not ok:
@@ -1324,6 +1401,27 @@ def capture_next_ptt_binding(
         return "+".join(item.to_token() for item in deduped) if deduped else None
 
 
+def capture_ptt_binding_paused(
+    monitor: Any,
+    timeout_sec: float = 10.0,
+    on_progress: Callable[[str], None] | None = None,
+) -> str | None:
+    """voz/captura-pausa-o-monitor: captura um atalho com o monitor parado e o religa ao terminar.
+
+    O Windows entrega o Raw Input de uma classe de dispositivo a uma so janela por processo, a do ultimo
+    RegisterRawInputDevices (learn.microsoft.com/windows/win32/api/winuser/nf-winuser-registerrawinputdevices):
+    o leitor da captura tira os botoes HID do leitor do monitor, que so volta a recebe-los ao se registrar de novo.
+    """
+    was_running = bool(monitor is not None and monitor.is_running)
+    if was_running:
+        monitor.stop()
+    try:
+        return capture_next_ptt_binding(timeout_sec=timeout_sec, on_progress=on_progress)
+    finally:
+        if was_running and not monitor.is_running and monitor.binding:
+            monitor.start()
+
+
 class PushToTalkMonitor:
     """Monitora botao unico ou combo Push-to-Talk via WinMM, XInput, Raw Input HID e/ou teclado."""
 
@@ -1345,6 +1443,9 @@ class PushToTalkMonitor:
         self._active: set[PttInput] = set()
         self._is_held = False
         self._lock = threading.Lock()
+        # voz/atalho-combinado: cada origem (teclado, WinMM, XInput, HID) chama de uma thread; este lock poe em fila
+        # o calculo do estado junto com o aviso, e e reentrante porque o aviso pode parar o proprio monitor.
+        self._dispatch_lock = threading.RLock()
 
     @property
     def binding(self) -> str | None:
@@ -1544,24 +1645,25 @@ class PushToTalkMonitor:
         self._apply_batch_states(((item, pressed),))
 
     def _apply_batch_states(self, updates: list[tuple[PttInput, bool]] | tuple[tuple[PttInput, bool], ...]) -> None:
-        with self._lock:
-            for item, pressed in updates:
-                if pressed:
-                    self._active.add(item)
-                else:
-                    self._active.discard(item)
-            all_down = bool(self._required) and self._required.issubset(self._active)
-        self._trigger_state(all_down)
+        with self._dispatch_lock:
+            with self._lock:
+                for item, pressed in updates:
+                    if pressed:
+                        self._active.add(item)
+                    else:
+                        self._active.discard(item)
+                all_down = bool(self._required) and self._required.issubset(self._active)
+            self._trigger_state(all_down)
 
     def _trigger_state(self, pressed: bool) -> None:
-        cb = None
-        with self._lock:
-            if pressed == self._is_held:
-                return
-            self._is_held = pressed
-            cb = self._on_press if pressed else self._on_release
-        if cb is not None:
-            try:
-                cb()
-            except Exception as exc:
-                logger.warning("Erro no callback PTT: %s", exc)
+        with self._dispatch_lock:
+            with self._lock:
+                if pressed == self._is_held:
+                    return
+                self._is_held = pressed
+                cb = self._on_press if pressed else self._on_release
+            if cb is not None:
+                try:
+                    cb()
+                except Exception as exc:
+                    logger.warning("Erro no callback PTT: %s", exc)

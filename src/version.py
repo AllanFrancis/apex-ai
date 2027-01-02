@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 APP_NAME = "Apex AI"
-__version__ = "2.2.0"
+__version__ = "2.3.0"
 
 GITHUB_OWNER = "ErikPervious"
 GITHUB_REPO = "apex-ai"

@@ -16,6 +16,15 @@ Engenheiro de Corrida desktop nativo para **iRacing** e **Le Mans Ultimate** no 
 </p>
 </details>
 
+## Novidades da 2.3.0
+
+* **Le Mans Ultimate:** o Apex AI lê a telemetria do LMU pela memória compartilhada do próprio jogo. Ligue **Enable Plugins** em Settings, Gameplay, e reinicie o jogo.
+* **Jogo ativo:** o app detecta qual dos dois jogos está aberto, ou usa o que você escolher, e mostra só o que aquele jogo tem. Posições de overlay, atalhos e alertas ficam separados por jogo.
+* **Estratégia no LMU:** energia virtual, desgaste de pneu por roda, amarela geral, limites de pista e punições entram nas telas, nos avisos e nas respostas.
+* **Box no LMU:** o engenheiro calcula e aconselha; quem marca no menu de box do jogo é você. No iRacing os comandos de box continuam iguais.
+* **Tela cheia:** no LMU em tela cheia exclusiva os overlays ficam atrás do jogo, e o app avisa para trocar para Borderless.
+* **Configurações:** na primeira abertura o `settings.yaml` passa para o formato novo, e o anterior fica guardado ao lado como `settings.v2.bak.yaml`.
+
 ## Novidades da Interface v2 (`feat/ui-redesign-v2`)
 
 * **App Desktop Nativo (React + WebView2):** sidebar limpa com navegação entre *Pit Wall*, *Grid & Mapa*, *Telemetria*, *Overlays & OBS*, *Discord · Paddock 47*, *Ajuda* (com exemplos em áudio) e *Configurações*.

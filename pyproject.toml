@@ -1,6 +1,6 @@
 [project]
 name = "apex-ai"
-version = "2.2.0"
+version = "2.3.0"
 description = "Apex AI — Native Windows race engineer (React + WebView2), multi-provider AI gateway, offline voice, telemetry HUD and transparent overlays for iRacing and Le Mans Ultimate."
 readme = "README.md"
 requires-python = ">=3.11"

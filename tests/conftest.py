@@ -111,7 +111,7 @@ def _quiet_slang(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _isolate_games(monkeypatch: pytest.MonkeyPatch) -> None:
     """projeto/teste-sem-chave-nem-rede: jogo aberto na maquina nao muda teste, nem e lido por ele."""
-    from src.telemetry import game, named_mapping
+    from src.telemetry import display_mode, game, named_mapping
 
     real_open = named_mapping.NamedMapping.open.__func__
 
@@ -120,6 +120,7 @@ def _isolate_games(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(named_mapping.NamedMapping, "open", classmethod(_open))
     monkeypatch.setattr(game, "process_is_running", lambda _exe: False)
+    monkeypatch.setattr(display_mode, "_notification_state", lambda: 0)
 
 
 @pytest.fixture(autouse=True)

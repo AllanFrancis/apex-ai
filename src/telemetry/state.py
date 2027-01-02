@@ -259,7 +259,7 @@ class RaceState:
     source: str = "disconnected"  # o jogo lido ("iracing", "lmu") | "mock" | "disconnected"
     game: str = IRACING  # jogo ativo, carimbado ate no estado vazio (telemetria/jogo-carimbado-no-estado)
     connected: bool = False
-    notice: str = ""  # por que o jogo aberto nao conecta, quando o piloto pode resolver
+    notice: str = ""  # o que o piloto pode resolver: por que o jogo nao conecta ou, conectado, por que os overlays nao aparecem
     is_on_track: bool = False
     session_type: str = "Unknown"
     session_environment: str = "offline"  # "online_official" | "online_unofficial" | "offline" | "mock"

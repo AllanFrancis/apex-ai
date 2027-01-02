@@ -5,7 +5,7 @@ import copy
 from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 import faulthandler
 import gc
@@ -87,7 +87,14 @@ from src.rules.alert_catalog import (
 from src.rules.engine import DEFAULT_ENABLED_RULES, RulesConfig, RulesEngine
 from src.settings_store import PATH_GROUPS, SettingsStore, backup_flat_file, is_grouped, preferred_game, rule_exists, split_settings
 from src.telemetry.base import TelemetryClient
-from src.telemetry.game import AUTO, GAMES, IRACING, GameDecision, GameSelector, available_games, game_name, game_profile
+from src.telemetry.display_mode import (
+    FULLSCREEN_FIX,
+    FULLSCREEN_NOTICE,
+    FULLSCREEN_SPEECH,
+    FullscreenWatch,
+    exe_in_exclusive_fullscreen,
+)
+from src.telemetry.game import AUTO, GAMES, IRACING, LMU, LMU_EXE, GameDecision, GameSelector, available_games, game_name, game_profile
 from src.telemetry.track_map import TrackMapBuilder, compute_pit_exit_projection
 from src.telemetry.lap_analyzer import LapCornerAnalyzer
 from src.telemetry import monitor as settings_loader
@@ -132,6 +139,8 @@ class _TelemetryLoopState:
     last_session_key: tuple[str, str, str, int] | None = None
     read_failures: int = 0
     last_notice: str = ""
+    fullscreen: FullscreenWatch = field(default_factory=FullscreenWatch)
+    fullscreen_told: bool = False
 
 
 SETTINGS_SCHEMA_VERSION = 2
@@ -2475,6 +2484,9 @@ class RaceEngineerApp:
 
         if state.connected:
             self._run_stage("mapa", lambda: self._track_map_stage(state))
+            self._run_stage("tela cheia", lambda: self._fullscreen_stage(loop, state, now))
+        else:
+            loop.fullscreen.reset()
         with self._state_lock:
             self._latest_state = state
         # alertas/nome-do-piloto: o primeiro nome vem do jogo; sem sessao ou sem nome, fica ""
@@ -2528,6 +2540,23 @@ class RaceEngineerApp:
         if notice and notice != loop.last_notice:
             self.add_system_notice("SIMULADOR", notice, audit=False)
         loop.last_notice = notice
+
+    def _fullscreen_stage(self, loop: _TelemetryLoopState, state: RaceState, now: float) -> None:
+        """overlays/aviso-de-tela-cheia-exclusiva: a faixa dura enquanto o modo durar; a voz fala uma vez so."""
+        overlays = self._get_overlays_snapshot().values()
+        if self._game != LMU or not any(isinstance(o, dict) and o.get("enabled") for o in overlays):
+            loop.fullscreen.reset()
+            return
+        if not loop.fullscreen.update(now, lambda: exe_in_exclusive_fullscreen(LMU_EXE)):
+            return
+        state.notice = FULLSCREEN_NOTICE
+        if loop.fullscreen_told:
+            return
+        loop.fullscreen_told = self.audio.enqueue_tts(
+            text=FULLSCREEN_SPEECH, key="feedback_fullscreen", category="general", cooldown_sec=5.0, one_shot=True
+        )
+        if loop.fullscreen_told:
+            self.add_system_notice("OVERLAYS", f"{FULLSCREEN_NOTICE}. {FULLSCREEN_FIX}.", audit=False)
 
     def _track_map_stage(self, state: RaceState) -> None:
         self.track_map.ingest_state(state)

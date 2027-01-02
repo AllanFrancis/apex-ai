@@ -51,6 +51,7 @@
 - **mapa-mesma-orientacao** — O overlay Mapa da Pista, o cartão "mapa" do Apex AI, a página do OBS e o mapa das telas React desenham o traçado pela mesma orientação: o mesmo ponto cai do mesmo lado nas quatro. O valor fica num lugar só por lado, `MAP_FLIP_Y` com `map_y` em `src/telemetry/track_map.py` (o HTML do OBS recebe o valor do Python) e `MAP_FLIP_Y` com `mapY` em `frontend/src/config/mapOrientation.ts`, iguais por teste; nenhuma tela inverte o eixo por conta própria. `MAP_FLIP_Y` é falso: o ponto guardado já está em coordenada de tela e é desenhado sem inverter, como o overlay Mapa da Pista e o OBS já faziam (SPEC-20270101-0005)
 - **so-mostra-o-que-o-jogo-tem** — Nos overlays nativos e nas páginas do OBS, o elemento que depende de um conceito do jogo só aparece quando a capacidade do jogo ativo o declara: pílula de licença e iRating e SOF (`rating`), bandeira do país (`country`, capacidade nova só do iRacing, suposto), incidentes, reboque, bandeira de reparo, delta ótimo, tempo de reparo e plano de box. O espaço do que some vai para o nome do piloto; no lugar de SOF e incidentes não fica "--" nem zero. O estado do OBS leva `game` e `caps`; quadro sem `caps` é do iRacing. Com o iRacing nada muda (SPEC-20270101-1930)
 - **energia-virtual** — No carro que usa energia virtual, o Mini Combustível (nativo e OBS) mostra "ENERGIA 62% · 7,4 v" no rodapé, onde o iRacing mostra o plano de box, e a autonomia e a margem são as do que acabar primeiro, combustível ou energia, com o rótulo da autonomia dizendo quando é a energia que limita (suposto). Carro do LMU sem energia deixa o rodapé só com a média de consumo (SPEC-20270101-1930)
+- **aviso-de-tela-cheia-exclusiva** — No Le Mans Ultimate conectado, com algum overlay ligado e o jogo em foco em tela cheia exclusiva por 5 s (suposto), o app avisa que os overlays ficam atrás do jogo e manda trocar para Borderless nas opções de vídeo dele: faixa de aviso no topo da tela do app enquanto durar, abaixo das bandeiras, do box e do combustível, e, uma vez por abertura do app (suposto), a mesma orientação por voz e como aviso de sistema. Se a voz está ocupada, tenta de novo. O modo vem do Windows, sem abrir o processo nem ler arquivo do jogo, conferido a cada 2 s (suposto). No iRacing nada é conferido nem dito. (SPEC-20270101-2238)
 
 ## Decisões arquiteturais ativas
 
@@ -74,6 +75,8 @@
 - **orientacao-sem-inverter-conferida** — MAP_FLIP_Y falso veio da leitura do código (yaw anti-horário, VelocityY para a esquerda) e foi conferido pelo usuário no iRacing em 01/01/2027, seguindo o roteiro da entrega (SPEC-20270101-0005)
 - **autonomia-do-que-acaba-primeiro** — display_range e range_lasts_to_finish, em state.py, decidem se é o tanque ou a energia que limita, para overlays, OBS, telas e faixas; compute_fuel_strategy continua só do combustível, porque o cálculo de litros do box depende dele (SPEC-20270101-1930)
 - **le-mans-fora-do-catalogo** — o desenho de Le Mans só serve à prévia do OBS; no catálogo de pistas ele apareceria também no iRacing antes da primeira volta (SPEC-20270101-1930)
+- **modo-de-tela-pelo-windows** — o modo vem de `SHQueryUserNotificationState` (3 = tela cheia exclusiva; janela sem borda dá 2) e o dono, do processo da janela em foco comparado com a lista de processos; não se lê o `Config_DX11.ini` do jogo, porque o combinado é ler só `LMU_Data`. Perde-se o aviso com o jogo fora de foco (SPEC-20270101-2238)
+- **tela-cheia-fala-uma-vez** — voz e aviso de sistema saem uma vez por abertura do app, porque alt-tab sai e volta da tela cheia e repetiria a fala; quem voltar ao modo exclusivo depois só vê a faixa (SPEC-20270101-2238)
 
 ## Gotchas
 
@@ -98,6 +101,7 @@
 - **stop-limpa-o-erro** — `stop()` zera `last_error` mesmo com o servidor parado, então desligar (inclusive pelo Modo Economia) chama `stop()` sem olhar `is_running`; voltar a condicionar ao `is_running` deixa o erro antigo na tela de quem desligou (SPEC-20261231-2318)
 - **obs-le-o-valor-na-importacao** — a página do OBS recebe MAP_FLIP_Y quando o HTML é gerado; os obs/*.html versionados ficam com o valor antigo até o servidor subir, e não foram regravados aqui porque a regravação mexe nos 11 arquivos (SPEC-20270101-0005)
 - **quadro-sem-caps-e-iracing** — página do OBS e tela que recebem estado sem a lista de capacidades mostram tudo do iRacing; capacidade nova entra também em default_caps, que sai da tabela de game.py (SPEC-20270101-1930)
+- **notice-com-jogo-conectado** — `RaceState.notice` também vale conectado, só para a tela cheia, e a faixa junta a ele o texto fixo de Borderless; outro aviso conectado precisa levar o próprio complemento (SPEC-20270101-2238)
 
 ## Alternativas consideradas e rejeitadas
 

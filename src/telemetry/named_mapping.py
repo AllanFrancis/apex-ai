@@ -71,9 +71,14 @@ def read_named_mapping(name: str, size: int) -> bytes | None:
 
 
 def process_is_running(exe_name: str) -> bool:
-    """Ha um processo com esse nome? Le so a lista de processos do Windows, sem abrir nenhum."""
+    """Ha um processo com esse nome?"""
+    return bool(process_ids(exe_name))
+
+
+def process_ids(exe_name: str) -> set[int]:
+    """Os processos com esse nome. Le so a lista de processos do Windows, sem abrir nenhum."""
     if sys.platform != "win32":
-        return False
+        return set()
     from ctypes import wintypes as wt
 
     class ProcessEntry(ctypes.Structure):
@@ -97,15 +102,16 @@ def process_is_running(exe_name: str) -> bool:
     k32.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ProcessEntry)]
     snapshot = k32.CreateToolhelp32Snapshot(0x2, 0)
     if snapshot is None or snapshot == ctypes.c_void_p(-1).value:
-        return False
+        return set()
+    found: set[int] = set()
     try:
         entry = ProcessEntry(dwSize=ctypes.sizeof(ProcessEntry))
         more = k32.Process32FirstW(snapshot, ctypes.byref(entry))
         while more:
             if entry.szExeFile.lower() == exe_name.lower():
-                return True
+                found.add(int(entry.th32ProcessID))
             more = k32.Process32NextW(snapshot, ctypes.byref(entry))
-        return False
+        return found
     finally:
         k32.CloseHandle(snapshot)
 

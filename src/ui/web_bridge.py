@@ -34,6 +34,7 @@ from src.input.wheel_catalog import (
 from src.obs.overlay_server import OBS_LOCAL_DIR, OBS_OVERLAY_SPECS, _serialize_rival
 from src.rules.engine import RulesEngine
 from src.telemetry.car_brands import detect_car_category
+from src.telemetry.display_mode import FULLSCREEN_FIX
 from src.telemetry.game import GAMES, game_name, game_profile
 from src.telemetry.irating_calc import format_irating_k
 from src.telemetry.session_store import SessionStore
@@ -245,6 +246,8 @@ def _build_banner(state: RaceState) -> dict[str, str]:
         return {"level": "critical", "text": "REJOIN: SEGURE!", "sub": "Tráfego se aproximando"}
     if "blue" in state.active_flags:
         return {"level": "info", "text": "BANDEIRA AZUL", "sub": "Carro rápido atrás"}
+    if state.notice:  # overlays/aviso-de-tela-cheia-exclusiva: o unico aviso que existe com o jogo conectado
+        return {"level": "warning", "text": state.notice, "sub": FULLSCREEN_FIX}
     if state.weather.precipitation_pct >= 20:
         return {
             "level": "info",

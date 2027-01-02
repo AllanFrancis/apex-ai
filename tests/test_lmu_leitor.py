@@ -558,13 +558,15 @@ def test_jogo_aberto_na_maquina_nao_entra_na_suite() -> None:
         sock.connect(("127.0.0.1", 6397))
 
 
-def test_codigo_do_lmu_so_le_a_memoria_publicada() -> None:
-    """projeto/so-sdk-oficial: nem API local, nem memoria do processo, nem plugin de terceiros, nem envio."""
+def test_codigo_do_lmu_so_le_o_que_o_jogo_publica() -> None:
+    """projeto/so-sdk-oficial: a API local so em `lmu_local_api.py`; nem memoria do processo, nem plugin de terceiros, nem envio."""
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1] / "src"
+    sources = {p.name: p.read_text(encoding="utf-8") for p in root.rglob("*.py")}
+    assert [name for name, text in sources.items() if "6397" in text or '"/rest/' in text] == ["lmu_local_api.py"]
     everything = "\n".join(p.read_text(encoding="utf-8") for p in root.rglob("*.py"))
-    for forbidden in ("6397", "ReadProcessMemory", "WriteProcessMemory", "CreateRemoteThread", "$rFactor2SMMP"):
+    for forbidden in ("ReadProcessMemory", "WriteProcessMemory", "CreateRemoteThread", "$rFactor2SMMP"):
         assert forbidden not in everything
     for name in ("lmu_client.py", "named_mapping.py"):
         source = (root / "telemetry" / name).read_text(encoding="utf-8")

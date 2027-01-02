@@ -331,6 +331,7 @@ export const FocusModeView: React.FC<{
   const tires = state?.tires;
   const weather = state?.weather;
   const sched = state?.pit?.scheduled;
+  const menuLines = state?.pit?.menu_lines;
   const diag = state?.diagnostics;
   const proj = state?.pit?.exit_projection;
   const emptyCorner: TireCorner = { cold_pressure_bar: null, last_pit_temp_c: null, last_pit_wear_pct: null };
@@ -641,7 +642,15 @@ export const FocusModeView: React.FC<{
                     <div className="panel-label flex items-center gap-1.5">
                       <Wrench className="w-3.5 h-3.5" style={{ color: 'var(--accent-warn)' }} /> Plano de Box
                     </div>
-                    {sched?.has_any_service ? (
+                    {menuLines?.length ? (
+                      <ul className="space-y-1.5 text-sm font-semibold">
+                        {menuLines.map((line) => (
+                          <li key={line} className="panel-inset px-3 py-1.5">
+                            {line}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : sched?.has_any_service ? (
                       <ul className="space-y-1.5 text-sm font-semibold">
                         {sched.fuel_enabled && (
                           <li className="panel-inset px-3 py-1.5">Combustível: {fmtLiters(sched.fuel_liters)}</li>

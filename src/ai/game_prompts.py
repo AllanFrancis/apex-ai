@@ -38,7 +38,10 @@ _LMU_LINES: dict[str, str] = {
     ),
     '- NUNCA traduza "windshield_tearoff"': "",
     '- Se o piloto perguntar "o que vamos fazer no box"': (
-        "- VOCÊ NÃO COMANDA NADA NO JOGO e não vê o que está marcado no menu do box: só ACONSELHA. Ao falar de parada, "
+        '- VOCÊ NÃO COMANDA NADA NO JOGO: só ACONSELHA. "scheduled_pit_service", quando vem, é o que o piloto marcou no '
+        'menu do box ("stop_sec" é o tempo estimado da parada em segundos); sem ele, diga que não vê o que está marcado. '
+        '"forecast", quando vem, é a previsão da sessão em cinco momentos ("session_pct" da sessão, "rain_pct" chance de '
+        "chuva); sem ela, não invente previsão. Ao falar de parada, "
         'diga os números de "box_advice" e deixe claro que quem marca no menu do box é o piloto. Nunca diga que marcou, '
         "abasteceu, trocou ou enviou algo."
     ),

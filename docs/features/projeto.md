@@ -6,7 +6,7 @@
 
 ## Regras vigentes
 
-- **so-sdk-oficial** — O app só usa a SDK oficial de cada jogo. No iRacing, lê a memória compartilhada e envia `PitCommand` e `ChatCommand`; a única entrada simulada é a digitação do chat livre, com o jogo em foco. No Le Mans Ultimate, só lê `LMU_Data`, e não envia nada. Nos dois: nada de memória privada do processo, DLL injetada, plugin de terceiros ou controle de pilotagem. (SPEC-20270101-1911)
+- **so-sdk-oficial** — O app só usa a interface oficial de cada jogo. No iRacing, lê a memória compartilhada e envia `PitCommand` e `ChatCommand`; a única entrada simulada é a digitação do chat livre, com o jogo em foco. No Le Mans Ultimate, lê `LMU_Data` e, se o piloto ligar, a lista fechada de quatro endereços da API local do jogo, só com GET; não envia comando nenhum. Nos dois: nada de memória privada do processo, DLL injetada, plugin de terceiros ou controle de pilotagem. (SPEC-20270102-0018)
 - **chave-so-no-env** — Chave de API é gravada só no `.env` e aparece mascarada na interface e nos relatórios de erro; nunca em `config/`, `docs/`, teste ou log. O repositório é público.
 - **funciona-sem-ia** — Sem chave, sem cota ou sem internet, box, alertas, overlays, telemetria e voz local continuam funcionando, e o piloto recebe uma resposta local.
 - **dados-na-pasta-do-usuario** — Tudo o que o app grava parte de `get_user_data_dir()`, que é a raiz do repositório em desenvolvimento e `%LOCALAPPDATA%\ApexAI\user_data` no app instalado; escrever ao lado do executável se perde na atualização.

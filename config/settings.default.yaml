@@ -456,6 +456,9 @@ lmu:
   telemetry:
     reconnect_interval_sec: 2.0
     fuel_avg_window_laps: 5
+  local_api:
+    enabled: false
+    port: 6397
   mock:
     track_name: Autodromo Jose Carlos Pace (Interlagos)
     car_name: Ferrari 296 GT3

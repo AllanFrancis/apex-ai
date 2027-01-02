@@ -13,7 +13,7 @@ import aiohttp
 from src.audio.voice_state import VOICE_PHASES
 from src.diagnostics.gc_guard import QtMainThreadGCGuard
 from src.telemetry.game import IRACING
-from src.telemetry.state import DamageState, EnergyState, RaceState, RivalInfo, TrackLimitsState, TrackWetness
+from src.telemetry.state import DamageState, EnergyState, PitMenuPlan, RaceState, RivalInfo, TrackLimitsState, TrackWetness
 from src.obs.radio_caption import CaptionTracker
 
 logger = logging.getLogger(__name__)
@@ -264,6 +264,8 @@ def apply_bridge_messages_to_state(state: RaceState, msg: dict[str, Any]) -> Non
     state.energy = EnergyState(**energy) if isinstance(energy, dict) else None
     state.track_limits = TrackLimitsState(**limits) if isinstance(limits, dict) else None
     state.damage = DamageState(**damage) if isinstance(damage, dict) else None
+    menu = (msg.get("pit") or {}).get("menu")
+    state.pit_menu = PitMenuPlan(**menu) if isinstance(menu, dict) else None
     state.fcy = msg.get("fcy")
     state.player_at_wheel = msg.get("player_at_wheel")
 

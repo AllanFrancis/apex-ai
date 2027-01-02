@@ -270,7 +270,7 @@ function renderState(st) {
   marg.style.color = ovColor(tone);
   box.style.borderColor = { ok: '#22c55e', warn: '#f59e0b', bad: '#ef4444' }[tone] || '#2b3849';
   // overlays/energia-virtual: sem plano de box no jogo, o lugar e da energia (ou de ninguem)
-  const hasPlan = ovHas(st, 'pit.plan');
+  const hasPlan = ovHas(st, 'pit.commands');
   pit.textContent = hasPlan ? ovBoxFuel(pitFuel) : ovEnergy(st.energy_pct, st.energy_laps);
   pit.style.color = hasPlan ? (pitFuel > 0.05 ? '#fbbf24' : '#64748b') : '#7dd3fc';
   avg.textContent = ovFuelAvg(avgL);

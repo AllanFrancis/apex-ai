@@ -44,7 +44,8 @@ from src.rules.alert_catalog import (
     public_settings_defaults,
 )
 from src.rules.engine import DEFAULT_ENABLED_RULES, RulesConfig, RulesEngine
-from src.telemetry.monitor import load_settings
+from src.settings_store import SettingsStore
+from src.telemetry.monitor import load_settings, read_settings_raw
 from src.telemetry.state import RaceState, TrackSurface
 from src.ui.web_bridge import _LAN_ADMIN_ROUTES, WebUIBridge
 
@@ -515,6 +516,9 @@ def test_padroes_servidos_vem_do_arquivo_de_fabrica(app: RaceEngineerApp) -> Non
     defaults = catalog["defaults"]
     assert defaults == public_settings_defaults(raw)
     for section, fields in alert_catalog._DEFAULT_FIELDS.items():
+        if section == "local_api":
+            assert section not in defaults  # so o Le Mans Ultimate tem
+            continue
         assert set(defaults[section]) <= set(fields)
         for name, value in defaults[section].items():
             assert value == raw[section][name], (section, name)
@@ -661,7 +665,8 @@ def test_restaurar_alertas_mescla_as_regras_e_o_nivel_volta_na_secao_dele() -> N
 
 def test_campos_restauraveis_sao_os_que_o_app_serve_e_grava() -> None:
     """interface/restaurar-padrao-por-secao: todo campo da lista existe nos padroes servidos e no pedido da tela."""
-    defaults = _defaults()
+    lmu = SettingsStore.from_raw(read_settings_raw(DEFAULTS_FILE)).view("lmu")
+    defaults = {**public_settings_defaults(lmu), **_defaults()}
     fields = _ts("m.SECTION_DEFAULT_FIELDS")
     view = _source("views/SettingsView.tsx")
     payload = view[view.index("const buildSettingsPayload"):view.index("export const SettingsView")]

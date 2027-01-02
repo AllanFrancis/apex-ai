@@ -20,6 +20,7 @@ from src.telemetry.state import (
     display_range,
     fuel_margin_critical,
 )
+from src.actions.spoken import pit_menu_lines
 from src.obs import overlay_text as ovt
 from src.obs.overlay_server import tire_wear_by_corner
 from src.telemetry.irating_calc import format_irating_k
@@ -488,7 +489,7 @@ class MiniFuelWidget(QWidget):
         p.setPen(QPen(QColor(45, 58, 76, 180), 1.0))
         p.drawLine(int(pad_x), int(h - 26.0 * sc), int(w - pad_x), int(h - 26.0 * sc))
         # overlays/energia-virtual: sem plano de box no jogo, o lugar e da energia (ou de ninguem)
-        has_plan = _has(self._state, "pit.plan")
+        has_plan = _has(self._state, "pit.commands")
         p.setPen(QColor(("#fbbf24" if pit_fuel > 0.05 else "#64748b") if has_plan else "#7dd3fc"))
         draw_fit(p, QRectF(pad_x, h - 23.0 * sc, w * 0.52 - pad_x, 18.0 * sc), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, ovt.box_fuel_text(pit_fuel) if has_plan else energy_txt, max(8, int(round(9.8 * sc))), QFont.Weight.Bold)
         p.setPen(QColor("#94a3b8"))
@@ -627,6 +628,9 @@ class ApexAIOverlayWidget(QWidget):
             elif not self._preview_mode and self._active_card is not None:
                 if not is_speaking and (now - self._last_card_ts) > self.CARD_HOLD_SEC:
                     self._active_card = None
+            # O plano lido do LMU pode sumir com o cartao aberto; sem ele, viraria o cartao do iRacing
+            if self._active_card == "pit" and not state.supports("pit.plan"):
+                self._active_card = None
 
         self.update()
 
@@ -976,6 +980,9 @@ class ApexAIOverlayWidget(QWidget):
             return
 
         if card_id == "pit":
+            if state.pit_menu is not None:
+                self._draw_pit_menu(p, inner, sc, pit_menu_lines(state.pit_menu))
+                return
             plan = decode_pit_service_plan(state.pit.pit_sv_flags, state.pit.pit_sv_fuel_l, state.pit.pit_sv_tire_compound)
             off = ovt.LABELS["no"]
             items = [
@@ -1002,6 +1009,21 @@ class ApexAIOverlayWidget(QWidget):
                 p.setFont(make_font(pixel_size=max(7, int(round(8.0 * sc))), weight=QFont.Weight.Bold))
                 p.setPen(QColor("#f87171"))
                 p.drawText(QRectF(rect.left(), body_top, rect.width(), 14.0 * sc), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, rep_txt)
+
+    @staticmethod
+    def _draw_pit_menu(p: QPainter, inner: QRectF, sc: float, lines: list[str]) -> None:
+        """box/lmu-plano-lido: o plano do menu do LMU em duas colunas, com todas as linhas."""
+        shown = lines or [ovt.LABELS["no"]]
+        rows = max(3, (len(shown) + 1) // 2)
+        cw, ch = (inner.width() - 6.0 * sc) / 2.0, (inner.height() - (rows - 1) * 6.0 * sc) / rows
+        px = max(7, int(round(min(11.0 * sc, ch * 0.7))))
+        for idx, line in enumerate(shown):
+            bx = QRectF(inner.left() + (idx % 2) * (cw + 6.0 * sc), inner.top() + (idx // 2) * (ch + 6.0 * sc), cw, ch)
+            p.setPen(QPen(QColor(56, 189, 248, 150), 1.0))
+            p.setBrush(QColor(14, 116, 144, 52))
+            p.drawRoundedRect(bx, 6.0 * sc, 6.0 * sc)
+            p.setPen(QColor("#7dd3fc"))
+            draw_fit(p, bx.adjusted(8 * sc, 0, -8 * sc, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, line, px, QFont.Weight.Bold)
 
     def _draw_caption(
         self, p: QPainter, x: float, y: float, width: float, bottom: float, sc: float, pilot_txt: str, reply_txt: str

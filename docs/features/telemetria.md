@@ -50,6 +50,8 @@
 - **simulado-do-lmu** — O modo simulado com o LMU ativo é multiclasse (Hypercar, LMP2 e LMGT3, com o piloto no LMGT3), em Le Mans, com energia virtual, composto por roda, trecho de amarela geral e troca de piloto num rival, e sem iRating, licença, incidentes nem plano de box (SPEC-20270101-1911)
 - **historico-por-jogo** — Histórico, recorde, consumo salvo, mapa e perda no box são por jogo: o iRacing fica onde sempre esteve e o LMU usa `data/sessions_lmu`, `cache/mock_sessions_lmu` e `cache/track_maps_lmu`. Relatório e `profile.json` gravam `game`; arquivo sem ele é do iRacing. Nada antigo é movido (SPEC-20270101-1911)
 - **fotografia-do-lmu** — `python -m src.telemetry.lmu_recorder` grava fotografias do `LMU_Data` para virarem dado de teste, com SteamID, IP e porta zerados, caminhos e texto de resultados apagados e nomes de pessoas e do servidor trocados, antes de ir ao disco (SPEC-20270101-1911)
+- **lmu-api-local** — Com a leitura ligada, o LMU conectado e o carro na pista, o app consulta a API local do jogo em 127.0.0.1, só com GET, sem seguir redirecionamento, fora do ciclo de telemetria, no máximo uma vez por segundo e só em quatro endereços: plano de box (a cada 3 s), estimativa de parada (5 s), consumo por volta e previsão do tempo (30 s) (suposto: os intervalos). Plano com mais de 10 s some (suposto). Resposta 403 ou 429, ou 3 falhas seguidas (sem resposta, outro código, conteúdo que não se entende ou acima de 2 MB) (suposto), desligam a leitura até a sessão acabar e viram aviso de sistema; o resto segue pela memória compartilhada. (SPEC-20270102-0018)
+- **lmu-api-dados** — Da API local o app usa só o do próprio piloto: energia, litros, taxa de combustível, pneu por roda, reparo e troca de freios marcados no box, o tempo estimado de parada, a previsão da sessão atual em cinco momentos (0, 25, 50, 75 e 100% dela) e o consumo por volta, que só entra enquanto o app não tem média medida nesta sessão, pelas 5 últimas quedas sem parada no box (suposto). Nome de outro piloto não sai do leitor. (SPEC-20270102-0018)
 
 ## Decisões arquiteturais ativas
 
@@ -76,6 +78,7 @@
 - **lmu-conversao-num-lugar-so** — tudo o que só o jogo aberto confirma (eixos, unidades, faixas de umidade, número do carro pelo "#" do nome) fica em funções puras de src/telemetry/lmu_convert.py; corrigir depois é mudar uma função, e os testes dela (SPEC-20270101-1911)
 - **lmu-layout-pelo-tamanho** — o LMU não publica versão do layout; o leitor compara o tamanho publicado (em páginas) e a sanidade do conteúdo, então uma mudança que caiba na mesma página só é pega se o conteúdo ficar sem sentido (SPEC-20270101-1911)
 - **lap-fuel-compartilhado** — volta, consumo e stint moram em src/telemetry/lap_fuel.py, herdado pelos dois leitores; mexer ali muda o iRacing também (SPEC-20270101-1911)
+- **lmu-api-desligada-de-fabrica** — a leitura da API local do LMU nasce desligada, porque o tráfego do jogo com a internet só foi medido em treino offline; quem não ligar a chave fica sem plano de box nem previsão (SPEC-20270102-0018)
 
 ## Gotchas
 
@@ -100,6 +103,8 @@
 - **lmu-memoria-sobrevive** — o LMU_Data existe enquanto alguém o mantiver aberto; o leitor o solta no menu, ao desconectar e com relógio parado, senão o jogo fechado parece vivo (SPEC-20270101-1911)
 - **lmu-posicao-entre-pontuacoes** — a pontuação vem umas 5 vezes por segundo; todos os carros avançam juntos pela velocidade e nunca recuam, porque estimar só o piloto faz o Relativo oscilar e qualquer recuo apaga a gravação do mapa (SPEC-20270101-1911)
 - **lmu-volta-de-apresentacao** — todos cruzam a linha antes da largada sem completar volta; o progresso recomeça no verde, senão a diferença pula uma volta (SPEC-20270101-1911)
+- **lmu-trafego-de-rotina** — o LMU troca dados com os servidores dele mesmo parado; medir o efeito de um endereço pede fases alternadas, com e sem chamada, e não uma medição só (SPEC-20270102-0018)
+- **lmu-menu-idioma-misto** — no menu de box da API o nome da linha vem em inglês e o texto da opção vem no idioma do jogo; casar pela linha e pela posição, nunca pelo texto da opção (SPEC-20270102-0018)
 
 ## Alternativas consideradas e rejeitadas
 
@@ -107,3 +112,4 @@
 - **juntar-dois-profiles** — juntar o profile antigo ao do traçado que já fechou sessão pediria refazer médias e recordes por ambiente; ficou fora (SPEC-20270101-0005)
 - **lmu-detectar-pela-memoria** — sem "Enable Plugins" a memória não existe, e outro programa pode segurá-la depois de o jogo fechar; a detecção é pelo processo (SPEC-20270101-1911)
 - **docstrings-da-biblioteca** — os comentários de campo da pyLMUSharedMemory repetem de perto o cabeçalho oficial, que não pode ser redistribuído; só as declarações vieram (SPEC-20270101-1911)
+- **lmu-api-condicao-do-carro** — getVehicleCondition e getPitstopTimes ficam fora da lista, porque há relatos de que já derrubaram o jogo (SPEC-20270102-0018)

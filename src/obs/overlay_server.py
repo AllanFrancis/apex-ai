@@ -17,6 +17,7 @@ from src.audio.voice_state import VOICE_PHASE_LABELS
 from src.input.wheel_catalog import resolve_wheel_model
 from src.telemetry.car_brands import resolve_car_logo_filename
 from src.telemetry.irating_calc import format_irating_k
+from src.actions.spoken import pit_menu_lines
 from src.telemetry.game import IRACING, LMU, game_profile
 from src.telemetry.lmu_convert import car_class
 from src.telemetry.track_map import MAP_FLIP_Y
@@ -141,7 +142,8 @@ def serialize_obs_state(state: RaceState) -> dict[str, Any]:
 
     return {
         "game": state.game,
-        "caps": sorted(game_profile(state.game).capabilities),
+        "caps": sorted(state.capabilities),
+        "pit_menu": pit_menu_lines(state.pit_menu) if state.pit_menu is not None else None,
         "connected": state.connected,
         "is_on_track": state.is_on_track,
         "session_type": state.session_type,
@@ -1261,7 +1263,7 @@ function renderState(st) {{
   marg.style.color = ovColor(tone);
   box.style.borderColor = {{ ok: '#22c55e', warn: '#f59e0b', bad: '#ef4444' }}[tone] || '#2b3849';
   // overlays/energia-virtual: sem plano de box no jogo, o lugar e da energia (ou de ninguem)
-  const hasPlan = ovHas(st, 'pit.plan');
+  const hasPlan = ovHas(st, 'pit.commands');
   pit.textContent = hasPlan ? ovBoxFuel(pitFuel) : ovEnergy(st.energy_pct, st.energy_laps);
   pit.style.color = hasPlan ? (pitFuel > 0.05 ? '#fbbf24' : '#64748b') : '#7dd3fc';
   avg.textContent = ovFuelAvg(avgL);
@@ -1602,6 +1604,17 @@ function renderCtxCard(st, kind) {{
   }}
   ctxTitleEl.textContent = ovT('pit_plan');
   ctxSubEl.textContent = st.on_pit_road ? ovT('in_pit') : ovT('on_track');
+  if (Array.isArray(st.pit_menu)) {{
+    // box/lmu-plano-lido: o texto vem do jogo; entra como texto, nunca como HTML
+    ctxBodyEl.innerHTML = '<div class="ctx-kpis" style="grid-template-columns:repeat(2,1fr)"></div>';
+    (st.pit_menu.length ? st.pit_menu : [ovT('no')]).forEach((line) => {{
+      const cell = document.createElement('div');
+      cell.className = 'ctx-kpi';
+      cell.appendChild(document.createElement('strong')).textContent = line;
+      ctxBodyEl.firstChild.appendChild(cell);
+    }});
+    return;
+  }}
   const fuelBox = Number(st.pit_sv_fuel_l || 0) > 0.05 ? ovUnit(ovSigned(Number(st.pit_sv_fuel_l), OV.digits.liters), OV.units.liters) : ovT('no');
   const rep = Number(st.pit_repair_left_sec || 0) > 0 ? ovUnit(ovNum(Number(st.pit_repair_left_sec), 0), OV.units.seconds) : ovT('no_repair');
   const pitLim = ovIsNum(st.pit_speed_limit_kph) && st.pit_speed_limit_kph > 0 ? `${{ovNum(st.pit_speed_limit_kph, 0)}} ${{ovT('speed_unit')}}` : OV.no_data;

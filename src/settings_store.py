@@ -39,6 +39,7 @@ PATH_GROUPS: dict[str, str] = {
     "coaching": PER_GAME,
     "hotkeys": PER_GAME,
     "auto_fuel": PER_GAME,
+    "local_api": PER_GAME,
     "overlays": PER_GAME,
     "overlays.locked": GENERAL,
     "overlays.scale": GENERAL,

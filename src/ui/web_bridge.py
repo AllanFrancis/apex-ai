@@ -21,6 +21,7 @@ import webbrowser
 from aiohttp import web
 import numpy as np
 
+from src.actions.spoken import pit_menu_lines
 from src.audio.radio_fx import apply_radio_filter
 from src.audio.tts_client import list_voice_catalog
 from src.input.ptt import capture_ptt_binding_paused, format_ptt_binding, list_ptt_controllers
@@ -566,7 +567,7 @@ class WebUIBridge:
             "game": s.game,
             "game_name": game_name(s.game),
             "settings_game": pub_cfg.get("game", s.game),  # jogo de quem sao os `overlays` deste quadro
-            "capabilities": sorted(game_profile(s.game).capabilities),
+            "capabilities": sorted(s.capabilities),
             "integrity": {
                 "verified": self._integrity.verified,
                 "status": self._integrity.status,
@@ -693,6 +694,8 @@ class WebUIBridge:
                 "stint_laps": int(stint.stint_laps),
                 "last_pit_duration_sec": self._last_pit_duration_sec,
                 "scheduled": pit_plan,
+                "menu": asdict(s.pit_menu) if s.pit_menu is not None else None,
+                "menu_lines": pit_menu_lines(s.pit_menu) if s.pit_menu is not None else None,
                 "exit_projection": s.pit_exit_projection,
             },
             "standings": [_serialize_rival(r) for r in s.standings],

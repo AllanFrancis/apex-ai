@@ -299,6 +299,7 @@ _DEFAULT_FIELDS: dict[str, tuple[str, ...]] = {
     "obs": ("enabled", "port"),
     "ui": ("theme", "font_scale", "minimize_to_tray", "start_minimized_to_tray", "show_discord_card"),
     "ai": ("provider_priority", "providers"),
+    "local_api": ("enabled", "port"),  # so o grupo do LMU tem
 }
 
 

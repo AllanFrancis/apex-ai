@@ -254,6 +254,29 @@ class RivalInfo:
 
 
 @dataclass(slots=True)
+class PitMenuPlan:
+    """O que o piloto marcou no menu de box do LMU (telemetria/lmu-api-dados). None: o carro nao tem a linha."""
+
+    energy_pct: float | None = None
+    fuel_l: float | None = None
+    fuel_ratio: float | None = None
+    tires: dict[str, str] = field(default_factory=dict)  # so as rodas a trocar: "fl" -> composto, no idioma do jogo
+    repair: str | None = None
+    brakes: bool = False
+    stop_sec: float | None = None
+
+
+@dataclass(slots=True)
+class ForecastPoint:
+    """Um dos cinco momentos da previsao da sessao."""
+
+    session_pct: int
+    rain_pct: float
+    sky: str = ""
+    temp_c: float | None = None
+
+
+@dataclass(slots=True)
 class RaceState:
     timestamp_sec: float = 0.0
     source: str = "disconnected"  # o jogo lido ("iracing", "lmu") | "mock" | "disconnected"
@@ -288,6 +311,10 @@ class RaceState:
     rpm_redline: float = 8200.0
     rpm_shift: float = 7600.0
     pit_exit_projection: dict[str, Any] | None = None
+    # telemetria/lmu-api-dados: so no LMU, com a leitura da API local ligada
+    pit_menu: PitMenuPlan | None = None
+    forecast: list[ForecastPoint] | None = None
+    session_elapsed_pct: float | None = None
 
     # Dados oficiais de Rating / Split / Spotter / Rejoin
     sof: int = 0
@@ -330,7 +357,13 @@ class RaceState:
 
     def supports(self, capability: str) -> bool:
         """O jogo deste estado tem o recurso? A tabela e a de `src/telemetry/game.py`."""
-        return capability in game_profile(self.game).capabilities
+        return capability in self.capabilities
+
+    @property
+    def capabilities(self) -> frozenset[str]:
+        """As do jogo; o plano de box do LMU so existe enquanto e lido da API local (box/lmu-plano-lido)."""
+        own = game_profile(self.game).capabilities
+        return own if self.pit_menu is None else own | {"pit.plan"}
 
     def to_ai_snapshot(self) -> dict[str, Any]:
         """Retorna um JSON compacto com o contexto completo da corrida para o Estrategista IA."""
@@ -564,7 +597,7 @@ class RaceState:
                     "rl": self.tires.rl.cold_pressure_bar,
                     "rr": self.tires.rr.cold_pressure_bar,
                 },
-                "scheduled_pit_service": decode_pit_service_plan(
+                "scheduled_pit_service": {k: v for k, v in asdict(self.pit_menu).items() if v is not None} if self.pit_menu is not None else decode_pit_service_plan(
                     self.pit.pit_sv_flags,
                     self.pit.pit_sv_fuel_l,
                     self.pit.pit_sv_tire_compound,
@@ -614,7 +647,7 @@ class RaceState:
         own = _own_snapshot_data(self)
         if self.game != IRACING:
             own = {"game": game_profile(self.game).name, "track_surface": self.incidents.track_surface.label_pt, **own}
-        return {**own, **without_missing_keys(snapshot, self.game)}
+        return {**own, **without_missing_keys(snapshot, self.game, self.capabilities)}
 
 
 # Chaves do contexto da IA que so existem com a capacidade (ia/contexto-por-jogo). As do calculo de abastecer dependem
@@ -635,9 +668,9 @@ _SNAPSHOT_KEYS: dict[str, tuple[str, ...]] = {
 }
 
 
-def without_missing_keys(value: Any, game: str) -> Any:
+def without_missing_keys(value: Any, game: str, have: frozenset[str] | None = None) -> Any:
     """O mesmo dado sem as chaves que o jogo nao tem: nulo faria a IA falar delas como "ainda nao disponivel"."""
-    have = game_profile(game).capabilities
+    have = game_profile(game).capabilities if have is None else have
     gone = {key for capability, keys in _SNAPSHOT_KEYS.items() if capability not in have for key in keys}
     if "live_tires" in have:
         gone |= {"cold_pressure_bar", "tire_compound"}  # o pneu vem por roda, em `tires`
@@ -658,6 +691,11 @@ def _own_snapshot_data(state: RaceState) -> dict[str, Any]:
             "level_pct": state.energy.level_pct,
             "avg_per_lap_pct": state.energy.avg_per_lap_pct,
             "laps_remaining": state.energy.laps_remaining,
+        }
+    if state.forecast:
+        own["forecast"] = {
+            "session_elapsed_pct": None if state.session_elapsed_pct is None else round(state.session_elapsed_pct),
+            "points": [asdict(p) for p in state.forecast],
         }
     if state.supports("driver_swap") and state.player_at_wheel is not None:
         own["player_at_wheel"] = state.player_at_wheel

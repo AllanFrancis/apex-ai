@@ -104,6 +104,7 @@ from src.telemetry.monitor import (
     create_client,
     ensure_settings_file,
     load_settings,
+    local_api_config,
     read_settings_raw,
     render_plain,
 )
@@ -306,7 +307,7 @@ def _apply_key_patch(keys: list[str], patch: dict[str, Any]) -> list[str]:
     return normalize_api_keys(result)
 
 
-_SETTINGS_SECTIONS = ("telemetry", "alerts", "audio", "voice", "overlays", "obs", "ui", "companion", "auto_fuel", "performance", "ai")
+_SETTINGS_SECTIONS = ("telemetry", "alerts", "audio", "voice", "overlays", "obs", "ui", "companion", "auto_fuel", "local_api", "performance", "ai")
 # Campos numericos: os de cima precisam vir com numero; os de baixo aceitam None ("nao mexer")
 _SETTINGS_NUMBERS: dict[str, tuple[str, ...]] = {
     "audio": ("volume", "piper_speed"),
@@ -392,6 +393,11 @@ def _check_settings_patch(patch: Any) -> None:
         port = _finite_number(obs["port"])
         if isinstance(obs["port"], bool) or port is None or port != int(port) or not 1 <= port <= 65535:
             refuse("'obs.port' deve ser um inteiro de 1 a 65535")
+    local_api = patch.get("local_api", {})
+    if "enabled" in local_api and not isinstance(local_api["enabled"], bool):
+        refuse("'local_api.enabled' deve ser verdadeiro ou falso")
+    if "port" in local_api and not (type(local_api["port"]) is int and 1 <= local_api["port"] <= 65535):
+        refuse("'local_api.port' deve ser um inteiro de 1 a 65535")
     for oid in _ALL_OVERLAY_IDS:
         if oid in patch.get("overlays", {}) and not isinstance(patch["overlays"][oid], dict):
             refuse(f"'overlays.{oid}' deve ser um objeto")
@@ -1658,7 +1664,13 @@ class RaceEngineerApp:
                 "trigger_mode": fuel.trigger_mode,
                 "manual_override": False,
             },
+            "local_api": self._public_local_api(view),
         }
+
+    @staticmethod
+    def _public_local_api(view: dict[str, Any]) -> dict[str, Any]:
+        enabled, port = local_api_config(view)
+        return {"enabled": enabled, "port": port}
 
     def get_public_settings(self, game: str | None = None) -> dict[str, Any]:
         """O contrato plano das telas; `game` pede as secoes por jogo de outro jogo que nao o ativo."""
@@ -1672,6 +1684,7 @@ class RaceEngineerApp:
         public["alerts"]["rules"] = other["rules"]
         public["overlays"] = other["overlays"]
         public["auto_fuel"] = other["auto_fuel"]
+        public["local_api"] = other["local_api"]
         return public
 
     def _active_public_settings(self) -> dict[str, Any]:
@@ -1760,6 +1773,7 @@ class RaceEngineerApp:
                 "trigger_mode": self.auto_fuel.config.trigger_mode,
                 "manual_override": self.auto_fuel.manual_override_active,
             },
+            "local_api": self._public_local_api(self.settings),
             "ai": self.strategist.get_providers_public_state(),
         }
 
@@ -1789,6 +1803,12 @@ class RaceEngineerApp:
                 # A troca em si espera o app desconectar (_game_stage)
                 self._game_selector.choice = patch["telemetry"]["game"]
                 self.settings.setdefault("telemetry", {})["game"] = self._game_selector.choice
+            local_patch = {k: v for k, v in patch.get("local_api", {}).items() if k in ("enabled", "port")}
+            if local_patch:
+                self.settings["local_api"] = {**self._public_local_api(self.settings), **local_patch}
+                reader = getattr(self.telemetry, "local_api", None)  # no simulado nao ha
+                if reader is not None:
+                    reader.configure(*local_api_config(self.settings))
             rules_patch = patch.get("alerts", {}).get("rules")
             if isinstance(rules_patch, dict):
                 for rule_id, enabled in rules_patch.items():
@@ -2246,6 +2266,8 @@ class RaceEngineerApp:
         game = patch.get("_game") or self._game
         if "auto_fuel" in patch and "pit.commands" not in game_profile(game).capabilities:
             raise ValueError(f"Configuração inválida: o combustível automático não existe no {game_name(game)}.")
+        if "local_api" in patch and game != LMU:
+            raise ValueError(f"Configuração inválida: a leitura do plano de box pela API local não existe no {game_name(game)}.")
         if game == self._game:
             return patch
         flags = {key: value for key, value in patch.items() if key.startswith("_") and key != "_game"}
@@ -2257,6 +2279,9 @@ class RaceEngineerApp:
         rules = asked.get("alerts", {}).get("rules")
         if isinstance(rules, dict):
             mine["alerts"] = {"rules": {rule_id: bool(on) for rule_id, on in rules.items()}}
+        local = asked.get("local_api")
+        if isinstance(local, dict):
+            mine["local_api"] = {k: v for k, v in local.items() if k in ("enabled", "port")}
         fuel = asked.get("auto_fuel")
         if isinstance(fuel, dict):
             known = {k: v for k, v in fuel.items() if k in ("enabled", "safety_margin_laps", "trigger_mode") and v is not None}
@@ -2485,6 +2510,7 @@ class RaceEngineerApp:
         if state.connected:
             self._run_stage("mapa", lambda: self._track_map_stage(state))
             self._run_stage("tela cheia", lambda: self._fullscreen_stage(loop, state, now))
+            self._run_stage("api local", self._local_api_stage)
         else:
             loop.fullscreen.reset()
         with self._state_lock:
@@ -2540,6 +2566,12 @@ class RaceEngineerApp:
         if notice and notice != loop.last_notice:
             self.add_system_notice("SIMULADOR", notice, audit=False)
         loop.last_notice = notice
+
+    def _local_api_stage(self) -> None:
+        reader = getattr(self.telemetry, "local_api", None)
+        notice = reader.take_notice() if reader is not None else ""
+        if notice:
+            self.add_system_notice("LMU", notice, audit=False)
 
     def _fullscreen_stage(self, loop: _TelemetryLoopState, state: RaceState, now: float) -> None:
         """overlays/aviso-de-tela-cheia-exclusiva: a faixa dura enquanto o modo durar; a voz fala uma vez so."""

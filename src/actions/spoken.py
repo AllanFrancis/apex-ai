@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from src.audio import alerts
 from src.telemetry.game import IRACING, game_profile
-from src.telemetry.state import RaceState
+from src.telemetry.state import PitMenuPlan, RaceState
 
 # Abertura da confirmacao: a chave do catalogo de falas, sorteada sem repetir a ultima.
 CONFIRM_KEY = "confirm_open"
@@ -201,7 +201,84 @@ def pit_plan_items(state: RaceState) -> list[str]:
     return items
 
 
+def _pit_menu_amounts(plan: PitMenuPlan) -> list[str]:
+    amounts = []
+    if plan.energy_pct:
+        amounts.append(f"energia virtual em {percent(plan.energy_pct)}")
+    if plan.fuel_l:
+        amounts.append(qty(plan.fuel_l, "litro", "litros"))
+    if plan.fuel_ratio and (plan.energy_pct or plan.fuel_l):  # sem nada a abastecer, a taxa nao muda nada
+        amounts.append(f"taxa de combustível {decimal(plan.fuel_ratio, 2)}")
+    return amounts
+
+
+def _pit_menu_tires(plan: PitMenuPlan) -> list[tuple[str, str]]:
+    """(rodas por extenso, composto), uma vez por composto marcado."""
+    names = {"fl": "lf", "fr": "rf", "rl": "lr", "rr": "rr"}
+    by_compound: dict[str, list[str]] = {}
+    for corner, compound_name in plan.tires.items():
+        by_compound.setdefault(compound_name, []).append(names[corner])
+    return [(wheels(marked), compound_name) for compound_name, marked in by_compound.items()]
+
+
+def _pit_menu_reply(plan: PitMenuPlan) -> str:
+    """box/lmu-plano-lido"""
+    items = _pit_menu_amounts(plan)
+    items += [f"{which} com composto {name}" for which, name in _pit_menu_tires(plan)]
+    if plan.repair:
+        items.append(f"reparo: {plan.repair}")
+    if plan.brakes:
+        items.append("troca de freios")
+    if not items:
+        return "Nada marcado no box agora."
+    stop = f" Parada de cerca de {qty(plan.stop_sec, 'segundo', 'segundos')}." if plan.stop_sec else ""
+    return f"Marcado no box: {join_and(items)}.{stop}"
+
+
+def pit_menu_lines(plan: PitMenuPlan) -> list[str]:
+    """O mesmo plano em linhas curtas, para os cartoes e o resumo das telas."""
+    lines = []
+    if plan.energy_pct:
+        lines.append(f"Energia {plan.energy_pct:.0f}%")
+    if plan.fuel_l:
+        lines.append(f"{amount(plan.fuel_l)} L")
+    if plan.fuel_ratio and lines:
+        lines.append(f"Taxa {decimal(plan.fuel_ratio, 2)}")
+    lines += [f"{which[0].upper()}{which[1:]}: {name}" for which, name in _pit_menu_tires(plan)]
+    if plan.repair:
+        lines.append(f"Reparo: {plan.repair}")
+    if plan.brakes:
+        lines.append("Troca de freios")
+    if lines and plan.stop_sec:
+        lines.append(f"Parada ~{plan.stop_sec:.0f} s")
+    return lines
+
+
+_FORECAST_WHEN = {0: "no começo da sessão", 25: "no primeiro quarto da sessão", 50: "na metade da sessão",
+                  75: "no último quarto da sessão", 100: "no fim da sessão"}
+
+
+def forecast_sentence(state: RaceState) -> str:
+    """ia/lmu-previsao-do-tempo: a maior chance de chuva do que falta, ou "" sem previsao."""
+    if not state.forecast:
+        return ""
+    done = state.session_elapsed_pct
+    # O ultimo ponto que passou ainda conta: nada diz que a chuva dele ja acabou antes do proximo
+    passed = [p.session_pct for p in state.forecast if done is not None and p.session_pct <= done]
+    left = [p for p in state.forecast if not passed or p.session_pct >= max(passed)]
+    worst = max(left, key=lambda p: p.rain_pct)
+    if worst.rain_pct <= 0.0:
+        return " Sem chuva na previsão até o fim da sessão."
+    chance = f"previsão dá até {percent(worst.rain_pct)} de chance de chuva"
+    if done is None:  # sem saber quanto da sessao ja passou, o pico pode ter ficado para tras
+        return f" Na sessão inteira, a {chance}, {_FORECAST_WHEN[worst.session_pct]}."
+    when = "neste trecho da sessão" if worst.session_pct <= done else _FORECAST_WHEN[worst.session_pct]
+    return f" A {chance}, {when}."
+
+
 def pit_plan_reply(state: RaceState) -> str:
+    if state.pit_menu is not None:
+        return _pit_menu_reply(state.pit_menu)
     if not state.supports("pit.plan"):
         return LMU_NO_PLAN  # "nada marcado" seria mentira: o jogo nao informa o plano
     items = pit_plan_items(state)

@@ -36,7 +36,7 @@ from src.telemetry.state import (
 )
 
 ONLY_IRACING_WORDS = re.compile(
-    r"iracing|irating|safety rating|\bsof\b|\bsoft\b|chat|macro|reparo r[áa]pido|fast_repair|incident|tearoff|scheduled_pit_service|repair_",
+    r"iracing|irating|safety rating|\bsof\b|\bsoft\b|chat|macro|reparo r[áa]pido|fast_repair|incident|tearoff|repair_",
     re.IGNORECASE,
 )
 ONLY_IRACING_KEYS = {

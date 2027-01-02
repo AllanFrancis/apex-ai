@@ -13,6 +13,7 @@ from src.telemetry.base import TelemetryClient
 from src.telemetry.game import AUTO, GAMES, IRACING, LMU, GameSelector, game_name
 from src.telemetry.iracing_client import IRacingClient
 from src.telemetry.lmu_client import LMUClient
+from src.telemetry.lmu_local_api import DEFAULT_PORT, LMULocalApi
 from src.telemetry.lmu_mock import LMUMockClient
 from src.telemetry.mock_client import MockTelemetryClient
 from src.telemetry.state import RaceState, format_lap_time
@@ -146,7 +147,16 @@ def _lmu_reader(settings: dict[str, Any]) -> TelemetryClient:
     return LMUClient(
         reconnect_interval_sec=float(tel_cfg.get("reconnect_interval_sec", 2.0)),
         fuel_avg_window_laps=int(tel_cfg.get("fuel_avg_window_laps", 5)),
+        local_api=LMULocalApi(*local_api_config(settings)),
     )
+
+
+def local_api_config(settings: dict[str, Any]) -> tuple[bool, int]:
+    """(ligada, porta) da API local do LMU. Valor estranho no arquivo vale o de fabrica: desligada, na porta padrao."""
+    raw = settings.get("local_api")
+    cfg = raw if isinstance(raw, dict) else {}
+    port = cfg.get("port")
+    return cfg.get("enabled") is True, port if type(port) is int and 1 <= port <= 65535 else DEFAULT_PORT
 
 
 def _lmu_mock(settings: dict[str, Any]) -> TelemetryClient:

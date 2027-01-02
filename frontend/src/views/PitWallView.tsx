@@ -217,7 +217,10 @@ export const PitWallView: React.FC<{
   if (diag?.engine_warnings?.length) extraBadges.push(...diag.engine_warnings.map((text) => ({ text })));
 
   const boxSummaryParts: string[] = [];
-  if (sched?.has_any_service) {
+  const menuLines = pit?.menu_lines;
+  if (menuLines) {
+    boxSummaryParts.push(...menuLines);
+  } else if (sched?.has_any_service) {
     if (sched.fuel_enabled) boxSummaryParts.push(fmtLiters(sched.fuel_liters));
     if (sched.tires.length && sched.tires_summary) boxSummaryParts.push(tiresSummaryLabel(sched.tires_summary));
     if (sched.windshield_tearoff) boxSummaryParts.push('Para-brisa');
@@ -705,7 +708,7 @@ export const PitWallView: React.FC<{
         {boxNote !== null ? (
           <section data-pit-in-game className="panel-card p-2 2xl:p-3 flex flex-col gap-1 shrink-0">
             <span className="panel-label">Box</span>
-            <span className="text-min 2xl:text-xs text-app-muted">{boxNote}</span>
+            <span className="text-min 2xl:text-xs text-app-muted">{menuLines ? boxSummaryText : boxNote}</span>
           </section>
         ) : (
         <section className="panel-card p-2 2xl:p-3 flex flex-col gap-1.5 2xl:gap-2 shrink-0">

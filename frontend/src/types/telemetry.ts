@@ -363,6 +363,8 @@ export interface ApexState {
       windshield_tearoff: boolean;
       fast_repair: boolean;
     };
+    /** box/lmu-plano-lido: o plano do menu do LMU em linhas prontas; `null` quando não é lido. */
+    menu_lines?: string[] | null;
     exit_projection: PitExitProjection | null;
   };
   standings: RivalRow[];

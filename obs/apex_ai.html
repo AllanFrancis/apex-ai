@@ -451,6 +451,17 @@ function renderCtxCard(st, kind) {
   }
   ctxTitleEl.textContent = ovT('pit_plan');
   ctxSubEl.textContent = st.on_pit_road ? ovT('in_pit') : ovT('on_track');
+  if (Array.isArray(st.pit_menu)) {
+    // box/lmu-plano-lido: o texto vem do jogo; entra como texto, nunca como HTML
+    ctxBodyEl.innerHTML = '<div class="ctx-kpis" style="grid-template-columns:repeat(2,1fr)"></div>';
+    (st.pit_menu.length ? st.pit_menu : [ovT('no')]).forEach((line) => {
+      const cell = document.createElement('div');
+      cell.className = 'ctx-kpi';
+      cell.appendChild(document.createElement('strong')).textContent = line;
+      ctxBodyEl.firstChild.appendChild(cell);
+    });
+    return;
+  }
   const fuelBox = Number(st.pit_sv_fuel_l || 0) > 0.05 ? ovUnit(ovSigned(Number(st.pit_sv_fuel_l), OV.digits.liters), OV.units.liters) : ovT('no');
   const rep = Number(st.pit_repair_left_sec || 0) > 0 ? ovUnit(ovNum(Number(st.pit_repair_left_sec), 0), OV.units.seconds) : ovT('no_repair');
   const pitLim = ovIsNum(st.pit_speed_limit_kph) && st.pit_speed_limit_kph > 0 ? `${ovNum(st.pit_speed_limit_kph, 0)} ${ovT('speed_unit')}` : OV.no_data;

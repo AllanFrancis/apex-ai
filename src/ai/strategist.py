@@ -1608,7 +1608,7 @@ class RaceStrategist:
             flags_pt = ", ".join(flag_map.get(f, f) for f in state.active_flags) if state.active_flags else "verde"
             return (
                 f"Bandeira {flags_pt}, superfície {state.weather.track_wetness.label_pt.lower()} "
-                f"a {state.weather.track_temp_c:.0f} graus e {state.weather.precipitation_pct:.0f} por cento de chuva."
+                f"a {state.weather.track_temp_c:.0f} graus e {state.weather.precipitation_pct:.0f} por cento de chuva.{spoken.forecast_sentence(state)}"
             )
 
         if state.supports("incidents") and any(w in q for w in ("incidente", "offtrack", "off-track", "limite", "penalidade", "dano", "fast repair", "condicao do carro", "condição do carro", "estado do carro")):
@@ -1654,7 +1654,7 @@ class RaceStrategist:
         if not is_cmd_like and (about_weather or any(w in q for w in ("chuva", "clima", "pista", "molhad", "seca"))):
             return (
                 f"Pista a {state.weather.track_temp_c:.0f} graus, "
-                f"condição {state.weather.track_wetness.label_pt.lower()} com {state.weather.precipitation_pct:.0f} por cento de chuva."
+                f"condição {state.weather.track_wetness.label_pt.lower()} com {state.weather.precipitation_pct:.0f} por cento de chuva.{spoken.forecast_sentence(state)}"
             )
 
         if (any(w in q for w in ("pressao", "pressão", "composto")) or _BAR_RE.search(q_norm)) and not any(w in q for w in ("troca", "coloca", "muda", "overlay")):

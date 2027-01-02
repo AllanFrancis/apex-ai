@@ -132,6 +132,10 @@ const buildSettingsPayload = (cfg: any, wakeWords: string[]) => ({
     safety_margin_laps: Number(cfg.auto_fuel?.safety_margin_laps ?? 0.7),
     trigger_mode: cfg.auto_fuel?.trigger_mode ?? 'on_pit_entry',
   },
+  local_api: {
+    enabled: Boolean(cfg.local_api?.enabled),
+    port: Number(cfg.local_api?.port ?? 6397),
+  },
   ui: {
     show_discord_card: Boolean(cfg.ui?.show_discord_card ?? true),
     minimize_to_tray: Boolean(cfg.ui?.minimize_to_tray ?? false),
@@ -1096,6 +1100,41 @@ export const SettingsView: React.FC<{
           isDefault={isDefault(game ? 'alertas' : 'falacao')}
           defaultsMissing={!defaults}
         />
+      )}
+
+      {tab === 'alertas' && game?.id === 'lmu' && (
+        <section className="panel-card p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[0.8125rem] font-semibold text-app-primary">
+              <Fuel className="w-4 h-4" style={{ color: 'var(--accent-good)' }} /> Plano de box e previsão do tempo
+            </div>
+            {restoreButton('plano_lmu')}
+          </div>
+          <label className="inline-flex items-center gap-2.5 text-[0.75rem] font-semibold text-app-primary cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(cfg.local_api?.enabled)}
+              onChange={(e) => updateSection('local_api', { enabled: e.target.checked })}
+              className="accent-emerald-500 w-4 h-4"
+            />
+            Ler o plano de box do jogo
+          </label>
+          <div className="text-[0.71875rem] text-app-muted">
+            O engenheiro lê o que você marcou no menu de box, o tempo da parada, o consumo e a previsão do tempo. Ele só
+            lê, neste PC, e não altera nada no jogo.
+          </div>
+          <label className="flex flex-col gap-1.5 text-[0.75rem] max-w-[220px]">
+            <span className="text-[0.6875rem] text-app-muted">Porta da interface do jogo (WebUI port)</span>
+            <input
+              type="number"
+              min={1}
+              max={65535}
+              value={Number(cfg.local_api?.port ?? 6397)}
+              onChange={(e) => updateSection('local_api', { port: Number(e.target.value) })}
+              className="input-field w-full h-9 px-2.5 rounded-lg tabular"
+            />
+          </label>
+        </section>
       )}
 
       {tab === 'ia' && (

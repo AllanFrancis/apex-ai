@@ -17,6 +17,7 @@ from src.telemetry.game import LMU, lmu_is_open
 from src.telemetry.iracing_client import compute_live_gap_sec, compute_live_race_progress
 from src.telemetry.irating_calc import REJOIN_SLOW_KPH, compute_rejoin_status
 from src.telemetry.lap_fuel import LapFuelTracker
+from src.telemetry.lmu_local_api import LMULocalApi
 from src.telemetry.lmu_shared_memory import MAPPING_NAME, MAX_VEHICLES, LMUObjectOut
 from src.telemetry.named_mapping import NamedMapping, page_rounded
 from src.telemetry.state import (
@@ -56,6 +57,11 @@ UNKNOWN_LAYOUT_NOTICE = (
     "O Le Mans Ultimate mudou o formato da telemetria nesta versão do jogo, e o Apex ainda não o conhece. "
     "Atualize o Apex; até lá ele não conecta ao LMU."
 )
+
+
+MAX_SESSION_SEC = 7 * 86400.0  # acima disso o fim informado pelo jogo nao e um fim
+# Tipo da sessao -> nome dela na previsao do tempo
+_FORECAST_SESSION = {"Practice": "PRACTICE", "Open Qualify": "QUALIFY", "Race": "RACE"}
 
 
 class UnknownLayout(Exception):
@@ -180,7 +186,9 @@ class LMUClient(LapFuelTracker, TelemetryClient):
         open_memory: Callable[[], LMUMemory | None] = LMUMemory.open,
         game_running: Callable[[], bool] = lmu_is_open,
         clock: Callable[[], float] = time.monotonic,
+        local_api: LMULocalApi | None = None,
     ) -> None:
+        self.local_api = local_api or LMULocalApi()
         self._reconnect_interval_sec = reconnect_interval_sec
         self._open_memory = open_memory
         self._game_running = game_running
@@ -258,6 +266,7 @@ class LMUClient(LapFuelTracker, TelemetryClient):
             self._memory = None
 
     def disconnect(self) -> None:
+        self.local_api.pause()
         self._connected = False
         self._close_memory()
         self._reset_session()
@@ -371,7 +380,31 @@ class LMUClient(LapFuelTracker, TelemetryClient):
         if player is not None:
             self._fill_player(state, info, player, own)
             self._fill_around_player(state, vehicles, player)
+        self._fill_from_local_api(state, info)
         return state
+
+    def _fill_from_local_api(self, state: RaceState, info: Any) -> None:
+        """telemetria/lmu-api-dados: o que a memoria nao traz. O consumo so entra onde ainda nao ha media medida."""
+        own = next((r for r in state.standings if r.is_player), None)
+        elapsed, end = float(info.mCurrentET), float(info.mEndET)
+        self.local_api.follow(self._session_key, elapsed, state.is_on_track, own.driver_name if own is not None else "")
+        if not state.is_on_track:
+            return
+        data = self.local_api.data()
+        state.pit_menu = data.plan
+        state.forecast = data.forecast.get(_FORECAST_SESSION.get(state.session_type, ""))
+        if 0.0 < end < MAX_SESSION_SEC:
+            state.session_elapsed_pct = min(100.0, elapsed / end * 100.0)
+        elif state.session_laps_remain is not None and info.mMaxLaps > 0:  # corrida por voltas
+            state.session_elapsed_pct = min(100.0, max(0.0, 100.0 - state.session_laps_remain / info.mMaxLaps * 100.0))
+        energy, fuel = state.energy, state.fuel
+        if energy is not None and energy.avg_per_lap_pct is None and data.energy_per_lap:
+            avg = data.energy_per_lap * 100.0
+            state.energy = EnergyState(energy.level_pct, round(avg, 2), round(energy.level_pct / avg, 2))
+        if (fuel.avg_per_lap_l is None or fuel.avg_is_historical) and data.fuel_per_lap and fuel.max_capacity_l:
+            fuel.avg_per_lap_l = data.fuel_per_lap * fuel.max_capacity_l
+            fuel.laps_remaining = fuel.level_l / fuel.avg_per_lap_l
+            fuel.avg_is_historical = False
 
     def _forget_formation_lap(self) -> None:
         """Na largada, quem ainda nao completou volta recomeca a conta: a de apresentacao nao vale (suposto)."""

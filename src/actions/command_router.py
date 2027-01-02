@@ -2555,7 +2555,7 @@ class CommandRouter:
                 reply=(
                     f"Pista a {state.weather.track_temp_c:.0f} graus, "
                     f"superfície {state.weather.track_wetness.label_pt.lower()} "
-                    f"com {state.weather.precipitation_pct:.0f} por cento de chuva."
+                    f"com {state.weather.precipitation_pct:.0f} por cento de chuva.{spoken.forecast_sentence(state)}"
                 ),
             )
 

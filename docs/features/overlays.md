@@ -102,6 +102,7 @@
 - **obs-le-o-valor-na-importacao** — a página do OBS recebe MAP_FLIP_Y quando o HTML é gerado; os obs/*.html versionados ficam com o valor antigo até o servidor subir, e não foram regravados aqui porque a regravação mexe nos 11 arquivos (SPEC-20270101-0005)
 - **quadro-sem-caps-e-iracing** — página do OBS e tela que recebem estado sem a lista de capacidades mostram tudo do iRacing; capacidade nova entra também em default_caps, que sai da tabela de game.py (SPEC-20270101-1930)
 - **notice-com-jogo-conectado** — `RaceState.notice` também vale conectado, só para a tela cheia, e a faixa junta a ele o texto fixo de Borderless; outro aviso conectado precisa levar o próprio complemento (SPEC-20270101-2238)
+- **cartao-aberto-sem-capacidade** — a capacidade pit.plan do LMU muda durante a sessão; conferir só ao abrir o cartão deixava o do iRacing aparecer quando o plano sumia (SPEC-20270102-0018)
 
 ## Alternativas consideradas e rejeitadas
 

@@ -39,6 +39,7 @@ from src.rules.alert_catalog import (
     chatter_speaks,
     example_phrase,
     normalize_chatter,
+    rule_exists,
     public_alert_catalog,
     public_settings_defaults,
 )
@@ -115,9 +116,11 @@ def _spy_tts(app: RaceEngineerApp, monkeypatch, accept: bool = True) -> list[dic
 
 def test_catalogo_cobre_toda_regra_com_grupo_descricao_e_exemplo() -> None:
     """alertas/catalogo-unico: as chaves sao as de DEFAULT_ENABLED_RULES e do arquivo de padroes; nada falta."""
-    default = load_settings(DEFAULTS_FILE)
-    assert set(ALERT_CATALOG) == set(DEFAULT_ENABLED_RULES) == set(default["alerts"]["rules"])
-    assert len(ALERT_CATALOG) == 18
+    assert set(ALERT_CATALOG) == set(DEFAULT_ENABLED_RULES)
+    for game in ("iracing", "lmu"):  # cada grupo do arquivo so tem os avisos do jogo dele
+        default = load_settings(DEFAULTS_FILE, game)["alerts"]["rules"]
+        assert default == {r: on for r, on in DEFAULT_ENABLED_RULES.items() if rule_exists(r, game)}, game
+    assert len(ALERT_CATALOG) == 23
     assert list(ALERT_GROUPS) == ["combustivel", "bandeiras", "clima", "rivais", "pilotagem"]
     for rule_id, info in ALERT_CATALOG.items():
         assert info.rule_id == rule_id and info.group in ALERT_GROUPS, rule_id
@@ -125,9 +128,11 @@ def test_catalogo_cobre_toda_regra_com_grupo_descricao_e_exemplo() -> None:
         assert isinstance(info.priority, AlertPriority), rule_id
     # todo grupo tem pelo menos uma regra, e cada regra esta em um grupo so
     by_group = {g: [i.rule_id for i in ALERT_CATALOG.values() if i.group == g] for g in ALERT_GROUPS}
-    assert all(by_group.values()) and sum(map(len, by_group.values())) == 18
-    assert by_group["combustivel"] == ["fuel_low", "fuel_critical"]
-    assert by_group["bandeiras"] == ["yellow_flag", "blue_flag", "white_flag", "black_flag"]
+    assert all(by_group.values()) and sum(map(len, by_group.values())) == 23
+    assert by_group["combustivel"] == ["fuel_low", "fuel_critical", "energy_low", "energy_critical"]
+    assert by_group["bandeiras"] == [
+        "yellow_flag", "blue_flag", "white_flag", "black_flag", "full_course_yellow", "penalty_pending",
+    ]
     assert by_group["clima"] == ["rain_starting", "track_wet", "track_drying"]
     assert by_group["rivais"] == ["rival_ahead_pit", "rival_behind_pit"]
 
@@ -171,11 +176,11 @@ def test_telas_nao_tem_lista_propria_de_alertas() -> None:
     assert "RULE_LABELS: dict[str, str] = {rule_id: info.label for rule_id, info in ALERT_CATALOG.items()}" in qt
     assert "catalog.alerts.groups.filter((group) => group.rules.some((rule) => rule.id in rules)).map((group) => (" in section
     assert "group.rules.filter((rule) => rule.id in rules).map((rule) => {" in section
-    assert "{rule.label}" in section and "{rule.when}" in section and "{group.label}" in section
+    assert "{rule.label}" in section and "{rule.when_in?.[game] ?? rule.when}" in section and "{group.label}" in section
 
 
 def test_catalogo_publico_tem_grupos_regras_e_niveis() -> None:
-    """alertas/catalogo-unico: o JSON servido a tela traz os 5 grupos na ordem, as 18 regras e os 3 niveis."""
+    """alertas/catalogo-unico: o JSON servido a tela traz os 5 grupos na ordem, as 23 regras e os 3 niveis."""
     public = public_alert_catalog()
     assert [g["label"] for g in public["groups"]] == ["Combustível", "Bandeiras", "Clima", "Rivais", "Pilotagem"]
     rules = [r for g in public["groups"] for r in g["rules"]]
@@ -487,7 +492,7 @@ def test_aba_de_alertas_mostra_quando_e_ouvir() -> None:
     assert "onChange={(e) => onToggleRule(rule.id, e.target.checked)}" in section
     assert "onClick={() => void listenTo(rule.id)}" in section and "'Ouvir'}" in section
     card = section[section.index("data-alert-rule={rule.id}"):]
-    assert card.index("{rule.label}") < card.index("{rule.when}") < card.index("listenTo(rule.id)")
+    assert card.index("{rule.label}") < card.index("{rule.when_in?.[game] ?? rule.when}") < card.index("listenTo(rule.id)")
     assert card.index("mine?.kind === 'error'") > card.index("listenTo(rule.id)")  # o erro aparece no cartao do aviso
     assert 'role="alert"' in card and "var(--accent-bad)" in card
     assert "Clique em Ouvir para tentar de novo." in section  # interface/falha-de-chamada-aparece
@@ -651,7 +656,7 @@ def test_restaurar_alertas_mescla_as_regras_e_o_nivel_volta_na_secao_dele() -> N
     level = _ts(f"m.withSectionDefaults({_js(CFG)}, {_js(defaults)}, 'falacao')")
     assert level["alerts"] == {"rules": CFG["alerts"]["rules"], "chatter": "normal"}
     assert out["alerts"]["chatter"] == "muito"
-    assert out["alerts"]["rules"] == {**DEFAULT_ENABLED_RULES, "regra_futura": True}
+    assert out["alerts"]["rules"] == {**defaults["alerts"]["rules"], "regra_futura": True}
 
 
 def test_campos_restauraveis_sao_os_que_o_app_serve_e_grava() -> None:
@@ -999,8 +1004,9 @@ def old_dialog(monkeypatch):
 def test_interface_antiga_mostra_alertas_do_catalogo(old_dialog) -> None:
     """interface/antiga-alertas-do-catalogo: uma caixa por regra, com o rotulo e a dica do catalogo, e os 3 niveis."""
     dlg, _fake = old_dialog()
-    assert list(dlg._rule_checks) == list(ALERT_CATALOG)
-    for rule_id, info in ALERT_CATALOG.items():
+    shown = {r: info for r, info in ALERT_CATALOG.items() if rule_exists(r, "iracing")}
+    assert list(dlg._rule_checks) == list(shown) and len(shown) == 18
+    for rule_id, info in shown.items():
         assert dlg._rule_checks[rule_id].text() == info.label and dlg._rule_checks[rule_id].toolTip() == info.when
     assert [dlg.cb_chatter.itemData(i) for i in range(dlg.cb_chatter.count())] == list(CHATTER_LEVELS)
     assert dlg.cb_chatter.currentData() == "normal"

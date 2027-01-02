@@ -425,6 +425,8 @@ def rules_config_of(settings: dict[str, Any]) -> RulesConfig:
     return RulesConfig(
         low_fuel_laps_warning=float(alerts.get("low_fuel_laps_warning", 3.0)),
         low_fuel_laps_critical=float(alerts.get("low_fuel_laps_critical", 1.5)),
+        low_energy_laps_warning=float(alerts.get("low_energy_laps_warning", 3.0)),
+        low_energy_laps_critical=float(alerts.get("low_energy_laps_critical", 1.5)),
         incident_warning_delta=int(alerts.get("incident_warning_delta", 1)),
         enabled_rules={**DEFAULT_ENABLED_RULES, **{k: bool(v) for k, v in rules.items()}},
     )

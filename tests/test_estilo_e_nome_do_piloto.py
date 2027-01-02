@@ -315,10 +315,10 @@ def test_critical_alert_never_carries_the_name(key: str) -> None:
         assert all(text.startswith(CRITICAL_KEYWORDS[key]) for text in heard)
 
 
-def test_critical_set_is_the_five_known_alerts() -> None:
+def test_critical_set_is_the_seven_known_alerts() -> None:
     """alertas/nome-do-piloto: os criticos sao os de prioridade critica e o "aguarde" do Rejoin."""
     assert {k for k in ALL_KEYS if is_critical_phrase(k)} == set(CRITICAL_KEYWORDS)
-    assert len(NON_CRITICAL) == len(ALL_KEYS) - 5
+    assert len(NON_CRITICAL) == len(ALL_KEYS) - 7
 
 
 def test_serious_style_and_unknown_driver_keep_the_phrase_as_is() -> None:

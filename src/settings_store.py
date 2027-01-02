@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 import uuid
 
+from src.rules.alert_catalog import rule_exists
 from src.telemetry.game import AUTO, GAMES, IRACING, LMU, normalize_choice
 
 try:
@@ -31,6 +32,8 @@ PATH_GROUPS: dict[str, str] = {
     "mock": PER_GAME,
     "alerts.low_fuel_laps_warning": PER_GAME,
     "alerts.low_fuel_laps_critical": PER_GAME,
+    "alerts.low_energy_laps_warning": PER_GAME,
+    "alerts.low_energy_laps_critical": PER_GAME,
     "alerts.incident_warning_delta": PER_GAME,
     "alerts.rules": PER_GAME,
     "coaching": PER_GAME,
@@ -42,11 +45,9 @@ PATH_GROUPS: dict[str, str] = {
     "overlays.opacity": GENERAL,
 }
 
-# O que so o iRacing tem: nao entra no grupo dos outros jogos.
+# O que so o iRacing tem: nao entra no grupo dos outros jogos. Dos avisos, quem diz e o catalogo (`rule_exists`).
 IRACING_ONLY: tuple[str, ...] = (
     "alerts.incident_warning_delta",
-    "alerts.rules.incident_warning",
-    "alerts.rules.incident_near_limit",
     "auto_fuel",
 )
 
@@ -104,12 +105,11 @@ def _without_iracing_only(group: dict[str, Any]) -> dict[str, Any]:
             node = node.get(name) if isinstance(node, dict) else None
         if isinstance(node, dict):
             node.pop(last, None)
+    alerts = out.get("alerts")
+    if isinstance(alerts, dict) and isinstance(alerts.get("rules"), dict):
+        alerts["rules"] = {rid: on for rid, on in alerts["rules"].items() if rule_exists(rid, LMU)}
     out["auto_fuel"] = {"enabled": False}
     return out
-
-
-def rule_exists(rule_id: str, game: str) -> bool:
-    return game == IRACING or f"alerts.rules.{rule_id}" not in IRACING_ONLY
 
 
 def is_grouped(raw: object) -> bool:

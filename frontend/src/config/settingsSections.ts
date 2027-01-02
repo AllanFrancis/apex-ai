@@ -210,6 +210,8 @@ export interface AlertRuleInfo {
   id: string;
   label: string;
   when: string;
+  /** Jogo -> "quando dispara" diferente do geral. */
+  when_in?: Record<string, string>;
   priority: string;
   quiet_on_low_chatter: boolean;
   /** Aviso que aceita gíria ligada (alertas/giria-ligada-ao-aviso). */

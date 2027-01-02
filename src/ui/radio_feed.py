@@ -43,7 +43,11 @@ DISCARD_REASON_LABELS: dict[str, str] = {
 
 # interface/direcao-de-prova-so-bandeira-e-penalidade
 RACE_CONTROL_ALERT_IDS: frozenset[str] = frozenset(
-    {"yellow_flag", "blue_flag", "white_flag", "black_flag", "incident_warning", "incident_near_limit"}
+    {
+        "yellow_flag", "blue_flag", "white_flag", "black_flag", "incident_warning", "incident_near_limit",
+        "full_course_yellow", "fcy_pits_closed", "fcy_pits_open", "fcy_last_lap", "fcy_resume",
+        "track_limits", "penalty_pending",
+    }
 )
 
 

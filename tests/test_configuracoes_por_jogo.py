@@ -132,7 +132,10 @@ def test_padrao_de_fabrica_em_grupos_tem_a_mesma_visao_para_o_iracing() -> None:
     assert raw["lmu"]["auto_fuel"] == {"enabled": False}
     assert "incident_warning_delta" not in raw["lmu"]["alerts"]
     assert set(raw["iracing"]["alerts"]["rules"]) - set(raw["lmu"]["alerts"]["rules"]) == {
-        "incident_warning", "incident_near_limit",
+        "incident_warning", "incident_near_limit", "white_flag", "black_flag",
+    }
+    assert set(raw["lmu"]["alerts"]["rules"]) - set(raw["iracing"]["alerts"]["rules"]) == {
+        "energy_low", "energy_critical", "full_course_yellow", "penalty_pending", "track_limits",
     }
     assert raw["lmu"]["overlays"] == raw["iracing"]["overlays"]
     assert load_settings(DEFAULTS, "lmu")["auto_fuel"] == {"enabled": False}

@@ -299,6 +299,8 @@ class LMUClient(LapFuelTracker, TelemetryClient):
         self._session_key: tuple[str, int] | None = None
         self._last_et = -1.0
         self._session_state = 1
+        self._fcy = "none"
+        self._flags = 0
         self._left_the_grid = False
         self._cars: dict[int, _CarTrack] = {}
         self._energy = _EnergyMeter()
@@ -332,8 +334,10 @@ class LMUClient(LapFuelTracker, TelemetryClient):
         before, self._session_state = self._session_state, conv.session_state(info.mGamePhase, self._session_state, race_won)
         if before < 4 <= self._session_state:
             self._forget_formation_lap()
-        flags = conv.session_flags(
-            info.mGamePhase, self._session_state, list(info.mSectorFlag), player.mFlag if player is not None else 0
+        self._fcy = conv.fcy_state(info.mGamePhase, conv.signed_byte(info.mYellowFlagState), self._fcy)
+        own_flag = player.mFlag if player is not None else 0
+        flags = self._flags = conv.session_flags(
+            info.mGamePhase, self._session_state, list(info.mSectorFlag), own_flag, self._flags
         )
         ahead = own.mElapsedTime - info.mCurrentET if own is not None else 0.0
         standings = self._build_standings(info, vehicles, telemetry, player, min(max(0.0, ahead), MAX_EXTRAPOLATION_SEC))
@@ -359,7 +363,7 @@ class LMUClient(LapFuelTracker, TelemetryClient):
             weather=self._weather(info),
             standings=standings,
             rivals=[r for r in standings if not r.is_player],
-            fcy=conv.fcy_state(info.mGamePhase, conv.signed_byte(info.mYellowFlagState)),
+            fcy=self._fcy,
         )
         if standings:
             state.leader_est_lap_time_sec = standings[0].best_lap_time_sec or standings[0].last_lap_time_sec

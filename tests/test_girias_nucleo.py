@@ -233,10 +233,11 @@ def test_prompt_com_a_lista_de_fabrica_cresce_pouco() -> None:
 
 
 def test_avisos_que_aceitam_giria_sao_os_fixos_nao_criticos() -> None:
-    """alertas/giria-ligada-ao-aviso: doze avisos aceitam giria; critico, Rejoin e coach de curvas ficam de fora."""
+    """alertas/giria-ligada-ao-aviso: quinze avisos aceitam giria, tres deles so do LMU; critico, Rejoin e coach de curvas ficam de fora."""
     assert SLANG_ALERT_KEYS == (
-        "fuel_low", "yellow_flag", "blue_flag", "white_flag", "rain_starting", "track_wet", "track_drying",
-        "rival_ahead_pit", "rival_behind_pit", "incident_warning", "abs_heavy", "best_lap",
+        "fuel_low", "energy_low", "yellow_flag", "blue_flag", "white_flag", "full_course_yellow", "rain_starting",
+        "track_wet", "track_drying", "rival_ahead_pit", "rival_behind_pit", "incident_warning", "track_limits",
+        "abs_heavy", "best_lap",
     )
     for key in SLANG_ALERT_KEYS:
         assert key in FIXED_ALERTS and not is_critical_phrase(key)

@@ -158,8 +158,9 @@ def test_yellow_that_ends_before_the_exit_is_not_spoken() -> None:
 
 def test_code_defaults_match_the_settings_file() -> None:
     """alertas/liga-desliga-por-regra"""
-    cfg = load_settings(Path("config/settings.default.yaml"))
-    assert cfg["alerts"]["rules"] == DEFAULT_ENABLED_RULES
+    rules = {g: load_settings(Path("config/settings.default.yaml"), g)["alerts"]["rules"] for g in ("iracing", "lmu")}
+    assert rules["iracing"] | rules["lmu"] == DEFAULT_ENABLED_RULES
+    assert all(on == DEFAULT_ENABLED_RULES[r] for group in rules.values() for r, on in group.items())
 
 
 @pytest.fixture
@@ -236,5 +237,6 @@ def test_only_alerts_that_never_fire_again_are_held() -> None:
     """alertas/interrupcao-pelo-piloto: a lista do contrato."""
     assert {a.alert_id for a in FIXED_ALERTS.values() if a.one_shot} == {
         "fuel_low", "rain_starting", "track_wet", "track_drying", "yellow_flag", "white_flag",
+        "energy_low", "full_course_yellow",
     }
     assert all(a.priority != AlertPriority.CRITICAL for a in FIXED_ALERTS.values() if a.one_shot)

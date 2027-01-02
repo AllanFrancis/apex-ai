@@ -22,6 +22,8 @@ export const AlertsSection: React.FC<{
   onChangeChatter: (level: string) => void;
   onRestore: () => void;
   isDefault: boolean;
+  /** Jogo do grupo aberto; vazio no grupo Geral. */
+  game: string;
   defaultsMissing?: boolean;
 }> = ({
   part,
@@ -34,6 +36,7 @@ export const AlertsSection: React.FC<{
   onChangeChatter,
   onRestore,
   isDefault,
+  game,
   defaultsMissing = false,
 }) => {
   const [listen, setListen] = useState<ListenState>(null);
@@ -151,7 +154,7 @@ export const AlertsSection: React.FC<{
                       />
                       <span className="min-w-0">
                         <span className="font-semibold">{rule.label}</span>
-                        <span className="block text-[0.6875rem] text-app-muted leading-snug">{rule.when}</span>
+                        <span className="block text-[0.6875rem] text-app-muted leading-snug">{rule.when_in?.[game] ?? rule.when}</span>
                       </span>
                     </label>
                     <button

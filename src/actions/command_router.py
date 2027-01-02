@@ -2557,7 +2557,7 @@ class CommandRouter:
             )
             return RoutedExecution(
                 handled=True,
-                reply=f"Desgaste estimado {stint.wear_level}, com {spoken.qty(stint.stint_laps, 'volta', 'voltas')} neste stint{drop_txt}.",
+                reply=f"Desgaste {'medido' if stint.measured else 'estimado'} {stint.wear_level}, com {spoken.qty(stint.stint_laps, 'volta', 'voltas')} neste stint{drop_txt}.",
             )
 
         if any(p in norm for p in ("pressao dos pneus", "pressao fria", "qual composto", "qual pneu estou", "que pneu estou")):

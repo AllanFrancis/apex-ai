@@ -23,6 +23,7 @@ from src.telemetry.state import (
 ENERGY_PER_LAP_PCT = 8.4
 _FCY_LAP = 3
 _SWAP_LAP = 2
+_PENALTY_LAP = 10  # os pontos de limite de pista sobem ate 4 de 5 e viram punicao
 _SWAP_CAR = 3  # o rival logo a frente
 
 # car_idx -> (classe, carro)
@@ -132,7 +133,12 @@ class LMUMockClient(MockTelemetryClient):
             rr=TireCornerState(live_temp_c=86.0, live_wear_pct=round(wear, 1), compound=rear),
             compound_label=front,
         )
-        state.track_limits = TrackLimitsState(points=float(min(3, self._current_lap // 2)), points_per_penalty=5.0)
+        penalized = self._current_lap >= _PENALTY_LAP
+        state.track_limits = TrackLimitsState(
+            points=0.0 if penalized else float(min(4, self._current_lap // 2)),
+            points_per_penalty=5.0,
+            pending_penalties=int(penalized),
+        )
         state.damage = DamageState(dents=[0] * 8)
         state.player_at_wheel = True
         state.fcy = "none"

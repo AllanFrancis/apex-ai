@@ -43,6 +43,72 @@ FIXED_ALERTS: dict[str, FixedAlert] = {
         cooldown_sec=25.0,
         category="fuel",
     ),
+    # So no Le Mans Ultimate (alertas/cada-aviso-no-seu-jogo)
+    "energy_low": FixedAlert(
+        alert_id="energy_low",
+        text="Atenção, energia virtual baixa.",
+        priority=AlertPriority.HIGH,
+        cooldown_sec=45.0,
+        category="fuel",
+        one_shot=True,
+    ),
+    "energy_critical": FixedAlert(
+        alert_id="energy_critical",
+        text="Energia virtual crítica! Box nesta volta.",
+        priority=AlertPriority.CRITICAL,
+        cooldown_sec=25.0,
+        category="fuel",
+    ),
+    "full_course_yellow": FixedAlert(
+        alert_id="full_course_yellow",
+        text="Amarela geral. Reduza e mantenha a posição.",
+        priority=AlertPriority.HIGH,
+        cooldown_sec=20.0,
+        category="flags",
+        one_shot=True,
+    ),
+    "fcy_pits_closed": FixedAlert(
+        alert_id="fcy_pits_closed",
+        text="Amarela geral, box fechado. Não pare agora.",
+        priority=AlertPriority.HIGH,
+        cooldown_sec=20.0,
+        category="flags",
+    ),
+    "fcy_pits_open": FixedAlert(
+        alert_id="fcy_pits_open",
+        text="Box aberto na amarela geral.",
+        priority=AlertPriority.HIGH,
+        cooldown_sec=20.0,
+        category="flags",
+    ),
+    "fcy_last_lap": FixedAlert(
+        alert_id="fcy_last_lap",
+        text="Última volta da amarela geral. Prepare a relargada.",
+        priority=AlertPriority.HIGH,
+        cooldown_sec=20.0,
+        category="flags",
+    ),
+    "fcy_resume": FixedAlert(
+        alert_id="fcy_resume",
+        text="Fim da amarela geral. Pista em bandeira verde.",
+        priority=AlertPriority.HIGH,
+        cooldown_sec=20.0,
+        category="flags",
+    ),
+    "track_limits": FixedAlert(
+        alert_id="track_limits",
+        text="Atenção, você está perto de uma punição por limites de pista.",
+        priority=AlertPriority.HIGH,
+        cooldown_sec=20.0,
+        category="incidents",
+    ),
+    "penalty_pending": FixedAlert(
+        alert_id="penalty_pending",
+        text="Atenção, você recebeu uma punição. Verifique como cumprir.",
+        priority=AlertPriority.CRITICAL,
+        cooldown_sec=30.0,
+        category="flags",
+    ),
     "best_lap": FixedAlert(
         alert_id="best_lap",
         text="Melhor volta pessoal! Excelente ritmo.",
@@ -199,7 +265,9 @@ SLANG_CLOSE_CHANCE = 1 / 3
 # O estilo "serio" fica de fora: guarda a frase unica de antes.
 CRITICAL_KEYWORDS: dict[str, tuple[str, ...]] = {
     "fuel_critical": ("Box", "Tanque", "Combustível"),
+    "energy_critical": ("Box", "Energia"),
     "incident_near_limit": ("Incidentes", "Limite"),
+    "penalty_pending": ("Punição",),
     "black_flag": ("Bandeira preta",),
     "pit_limiter_off": ("Limitador",),
     "rejoin_hold": ("Aguarde", "Segura", "Espera"),
@@ -225,6 +293,71 @@ PHRASES: dict[str, dict[str, tuple[str, ...]]] = {
             "Box, box! Combustível no fim.",
             "Box nesta volta! Tanque secando.",
             "Combustível crítico! Box agora.",
+        ),
+    },
+    "energy_low": {
+        STYLE_SERIOUS: ("Atenção, energia virtual baixa. Menos de {voltas}.",),
+        STYLE_PARTNER: (
+            "Energia virtual baixa. Dá pra menos de {voltas}.",
+            "Energia baixando. Menos de {voltas} pela energia virtual.",
+            "Fica ligado na energia virtual: menos de {voltas}.",
+        ),
+    },
+    "energy_critical": {
+        STYLE_PARTNER: (
+            "Box, box! Energia virtual no fim.",
+            "Energia virtual no osso! Box nesta volta.",
+            "Box nesta volta! Energia virtual acabando.",
+            "Energia crítica! Box agora.",
+        ),
+    },
+    "full_course_yellow": {
+        STYLE_PARTNER: (
+            "Amarela geral. Tira o pé e segura a posição.",
+            "Deu amarela geral. Reduz e mantém a posição.",
+            "Amarela na pista toda. Alivia e não ultrapassa.",
+        ),
+    },
+    "fcy_pits_closed": {
+        STYLE_PARTNER: (
+            "Amarela geral, box fechado. Segura na pista.",
+            "Box fechado na amarela geral. Não entra agora.",
+            "O box tá fechado. Fica na pista e espera abrir.",
+        ),
+    },
+    "fcy_pits_open": {
+        STYLE_PARTNER: (
+            "Box aberto! Se for parar, a hora é essa.",
+            "Abriu o box na amarela geral. Pensa na parada.",
+            "O box abriu. Parar agora custa menos tempo.",
+        ),
+    },
+    "fcy_last_lap": {
+        STYLE_PARTNER: (
+            "Última volta da amarela geral. Prepara a relargada.",
+            "A amarela geral sai na próxima. Esquenta esse pneu.",
+            "Última volta atrás da amarela. Fica pronto.",
+        ),
+    },
+    "fcy_resume": {
+        STYLE_PARTNER: (
+            "Verde! Acabou a amarela geral, acelera.",
+            "Pista verde de novo. Vamos!",
+            "Fim da amarela geral. Senta a bota!",
+        ),
+    },
+    "track_limits": {
+        STYLE_PARTNER: (
+            "Limites de pista quase dando punição. Fica dentro da linha.",
+            "Tá perto da punição por limite de pista. Cuida da linha.",
+            "Mais um limite de pista e vem punição. Segura a onda aí.",
+        ),
+    },
+    "penalty_pending": {
+        STYLE_PARTNER: (
+            "Punição! Confere o que precisa cumprir.",
+            "Punição pra você. Vê como cumprir.",
+            "Punição na conta! Olha o tipo dela.",
         ),
     },
     "best_lap": {
@@ -551,6 +684,51 @@ _BANTER_PHRASES: dict[str, tuple[str, ...]] = {
         "Tanque na reserva da reserva! Box agora.",
         "Combustível acabando! Vem pro box já.",
         "Box nesta volta! Secou o tanque.",
+    ),
+    "energy_low": (
+        "Ó a energia virtual baixando: menos de {voltas}.",
+        "A energia virtual tá indo embora. Dá pra menos de {voltas}.",
+        "Energia virtual pedindo socorro: menos de {voltas}.",
+    ),
+    "energy_critical": (
+        "Box, box! A energia virtual tá secando.",
+        "Energia virtual no fiapo! Box agora.",
+        "Box já! Acabou a energia virtual.",
+    ),
+    "full_course_yellow": (
+        "Amarela geral! Todo mundo na manha, segura a posição.",
+        "Pintou amarela geral. Tira o pé e passeia um pouco.",
+        "Amarela pra pista toda. Nada de ultrapassar, hein.",
+    ),
+    "fcy_pits_closed": (
+        "Amarela geral e box trancado. Segura na pista.",
+        "O box fechou a porta. Espera abrir.",
+        "Box fechado na amarela. Nem pensa em entrar agora.",
+    ),
+    "fcy_pits_open": (
+        "Abriu a porteira do box! Se for parar, é agora.",
+        "Box liberado! Parada com desconto na amarela.",
+        "O box abriu. Boa hora pra fazer a parada.",
+    ),
+    "fcy_last_lap": (
+        "Última volta da amarela geral. Acorda esses pneus!",
+        "A amarela geral tá de saída. Prepara o pé direito.",
+        "Falta uma volta de amarela. Já já o bicho pega.",
+    ),
+    "fcy_resume": (
+        "Verde, verde! Pau na máquina!",
+        "Acabou o passeio. Pista verde, desce a lenha!",
+        "Fim da amarela geral. Agora é pra valer!",
+    ),
+    "track_limits": (
+        "A direção de prova tá de olho na linha. Mais um e vem punição.",
+        "Tá pendurado nos limites de pista. Carro dentro da linha, hein.",
+        "Limite de pista no talo. Não dá sopa pra punição.",
+    ),
+    "penalty_pending": (
+        "Punição! Dá uma olhada no que pediram.",
+        "Punição no seu nome! Confere aí.",
+        "Punição chegou! Vê como paga.",
     ),
     "best_lap": (
         "Tá voando baixo! Melhor volta sua.",

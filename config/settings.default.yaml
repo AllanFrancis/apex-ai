@@ -466,9 +466,13 @@ lmu:
   alerts:
     low_fuel_laps_warning: 3.0
     low_fuel_laps_critical: 1.5
+    low_energy_laps_warning: 3.0
+    low_energy_laps_critical: 1.5
     rules:
       fuel_low: true
       fuel_critical: true
+      energy_low: true
+      energy_critical: true
       best_lap: false
       rain_starting: true
       track_wet: true
@@ -478,8 +482,9 @@ lmu:
       abs_heavy: true
       yellow_flag: true
       blue_flag: true
-      white_flag: false
-      black_flag: true
+      full_course_yellow: true
+      penalty_pending: true
+      track_limits: true
       pit_limiter_off: true
       corner_coaching: true
       rejoin_voice: true

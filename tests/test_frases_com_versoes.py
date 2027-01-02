@@ -260,7 +260,7 @@ def test_partner_is_the_factory_style_and_keeps_the_approved_examples() -> None:
 def test_serious_style_keeps_the_old_single_phrase() -> None:
     """alertas/estilo-parceiro-de-fabrica: "serio" e a frase unica de antes."""
     for key, alert in FIXED_ALERTS.items():
-        if key not in ("fuel_low", "auto_fuel_set"):  # as duas levam o dado na frase: voltas e litros
+        if key not in ("fuel_low", "energy_low", "auto_fuel_set"):  # levam o dado na frase: voltas e litros
             assert phrase_versions(key, "serio") == (alert.text,), key
     assert _spoken("auto_fuel_set", "serio") == ["Combustível automático no box: 42 litros."]
     assert _spoken("fuel_low", "serio") == ["Atenção, combustível baixo. Menos de duas voltas."]

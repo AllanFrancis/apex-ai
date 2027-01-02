@@ -27,8 +27,8 @@ from PySide6.QtWidgets import (
 from src.ai.env_config import GEMINI_STUDIO_URL
 from src.audio.alerts import DEFAULT_STYLE, ENGINEER_STYLE_LABELS
 from src.audio.player import AudioPlayer
-from src.telemetry.game import game_profile
-from src.rules.alert_catalog import ALERT_CATALOG, ALERT_GROUPS, CHATTER_LEVELS, DEFAULT_CHATTER, normalize_chatter
+from src.telemetry.game import IRACING, game_profile
+from src.rules.alert_catalog import ALERT_CATALOG, ALERT_GROUPS, CHATTER_LEVELS, DEFAULT_CHATTER, normalize_chatter, rule_exists
 from src.audio.voice_listener import WakeWordVoiceListener
 from src.input.ptt import capture_ptt_binding_paused, format_ptt_binding
 from src.obs.overlay_server import OBS_LOCAL_DIR, OBS_OVERLAY_SPECS
@@ -462,13 +462,16 @@ class SettingsDialog(QDialog):
         self._rule_checks: dict[str, QCheckBox] = {}
         cur_rules = cfg["alerts"]["rules"]
         for group_id, group_label in ALERT_GROUPS.items():
+            group_rules = [
+                info for info in ALERT_CATALOG.values()
+                if info.group == group_id and rule_exists(info.rule_id, self._game or IRACING)
+            ]
             lay.addWidget(self._lbl(f"{group_label}:"))
             rules_grid = QGridLayout()
             rules_grid.setSpacing(6)
-            group_rules = [info for info in ALERT_CATALOG.values() if info.group == group_id]
             for idx, info in enumerate(group_rules):
                 cb = QCheckBox(info.label)
-                cb.setToolTip(info.when)
+                cb.setToolTip(info.when_for(self._game or IRACING))
                 cb.setChecked(bool(cur_rules.get(info.rule_id, False)))
                 self._rule_checks[info.rule_id] = cb
                 rules_grid.addWidget(cb, idx // 2, idx % 2)

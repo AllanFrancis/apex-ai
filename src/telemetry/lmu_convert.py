@@ -125,8 +125,10 @@ def session_state(phase: int, previous: int, race_won: bool) -> int:
     return {0: 1, 1: 2, 2: 2}.get(phase, 3)
 
 
-def session_flags(phase: int, state: int, sector_flags: list[int], primary_flag: int) -> int:
-    """Bits de `irsdk_Flags`. Cada setor manda 1 com amarela local e 11 quando limpo."""
+def session_flags(phase: int, state: int, sector_flags: list[int], primary_flag: int, previous: int = 0) -> int:
+    """Bits de `irsdk_Flags`. Cada setor manda 1 com amarela local e 11 quando limpo. A pausa guarda os de antes."""
+    if phase == PHASE_PAUSED:
+        return previous
     bits = 0
     if state == 5:
         bits |= FLAG_CHECKERED
@@ -143,8 +145,10 @@ def session_flags(phase: int, state: int, sector_flags: list[int], primary_flag:
     return bits
 
 
-def fcy_state(phase: int, yellow_state: int) -> str:
-    """Estado da amarela geral: `none`, `active` (sem detalhe) ou a etapa dela."""
+def fcy_state(phase: int, yellow_state: int, previous: str = "none") -> str:
+    """Estado da amarela geral: `none`, `active` (sem detalhe) ou a etapa dela. A pausa guarda o de antes."""
+    if phase == PHASE_PAUSED:
+        return previous
     return _FCY_STATES.get(yellow_state) or ("active" if phase == PHASE_FULL_COURSE_YELLOW else "none")
 
 

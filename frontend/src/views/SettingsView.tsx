@@ -1079,6 +1079,7 @@ export const SettingsView: React.FC<{
       {tab === 'alertas' && (
         <AlertsSection
           part={game ? 'regras' : 'falacao'}
+          game={game?.id ?? ''}
           catalog={catalog}
           catalogError={catalogError}
           onRetryCatalog={() => setCatalogSeq((n) => n + 1)}

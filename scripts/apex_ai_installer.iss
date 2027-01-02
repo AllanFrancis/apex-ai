@@ -2,7 +2,7 @@
 ; Substitui o antigo empacotamento PyInstaller --onefile + PowerShell para eliminar falsos positivos heuristicos.
 
 #ifndef AppVersion
-  #define AppVersion "2.3.0"
+  #define AppVersion "2.4.0"
 #endif
 #ifndef SourceDir
   #error SourceDir obrigatorio (/DSourceDir=...)

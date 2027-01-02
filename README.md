@@ -16,12 +16,18 @@ Engenheiro de Corrida desktop nativo para **iRacing** e **Le Mans Ultimate** no 
 </p>
 </details>
 
+## Novidades da 2.4.0
+
+* **Plano de box do LMU:** com **Ler o plano de box do jogo** ligado, o engenheiro diz o que está marcado no menu e o tempo estimado da parada, e responde "vai chover?" com a previsão do próprio jogo.
+* **Alterar o box no LMU:** com **Deixar o engenheiro alterar o box** ligado, diga "coloca 60 por cento de energia", "troca os quatro pneus" ou "desfaz". Ele confere no menu antes de dizer que marcou.
+* **As duas opções vêm desligadas**, em Configurações, Le Mans Ultimate, Alertas. Elas usam uma interface do jogo sem documentação pública e só foram testadas em treino offline.
+
 ## Novidades da 2.3.0
 
 * **Le Mans Ultimate:** o Apex AI lê a telemetria do LMU pela memória compartilhada do próprio jogo. Ligue **Enable Plugins** em Settings, Gameplay, e reinicie o jogo.
 * **Jogo ativo:** o app detecta qual dos dois jogos está aberto, ou usa o que você escolher, e mostra só o que aquele jogo tem. Posições de overlay, atalhos e alertas ficam separados por jogo.
 * **Estratégia no LMU:** energia virtual, desgaste de pneu por roda, amarela geral, limites de pista e punições entram nas telas, nos avisos e nas respostas.
-* **Box no LMU:** o engenheiro calcula e aconselha; quem marca no menu de box do jogo é você. Se você ligar **Deixar o engenheiro alterar o box** nas Configurações, ele marca energia, litros e pneus quando você pedir. No iRacing os comandos de box continuam iguais.
+* **Box no LMU:** o engenheiro calcula e aconselha; quem marca no menu de box do jogo é você. No iRacing os comandos de box continuam iguais.
 * **Tela cheia:** no LMU em tela cheia exclusiva os overlays ficam atrás do jogo, e o app avisa para trocar para Borderless.
 * **Configurações:** na primeira abertura o `settings.yaml` passa para o formato novo, e o anterior fica guardado ao lado como `settings.v2.bak.yaml`.
 

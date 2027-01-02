@@ -84,6 +84,9 @@ function licPillHtml(r) {
   }
   return `<div class="pill" style="background:${bg};border-color:${brd};color:${fg}"><span>${r.lic_letter || r.lic_str}</span><span>${ovSof(r.ir_k)}</span>${dTxt ? `<span style="color:${dCol}">${dTxt}</span>` : ''}</div>`;
 }
+// overlays/so-mostra-o-que-o-jogo-tem: sem o conceito no jogo, o elemento nao existe e o espaco vai para o nome
+function flagCell(st, r) { return ovHas(st, 'country') ? `<span class="c-flg">${flagSvg(r.cc)}</span>` : ''; }
+function sofPart(st) { return ovHas(st, 'rating') ? `${ovDim('SOF ' + ovSof(st.sof_k))} · ` : ''; }
 function tireBadgeHtml(tire) {
   const col = TIRE_RING[tire] || TIRE_RING.D;
   const ch = ovTire(tire);
@@ -126,9 +129,11 @@ function startLoop(onState, onDisconnect, liveMs, retryMs = 350) {
   }
   step();
 }
-const OV = {"no_data": "--", "labels": {"lap": "Volta", "best": "MELHOR", "last": "ÚLTIMA", "last_short": "Últ", "gap": "DIF", "stint": "STINT", "tow": "REBOQUE", "pit": "BOX", "out": "SAIU", "class": "Classe", "session": "Sessão", "track": "PISTA", "incidents": "INC", "cars": "carros", "you": "VOCÊ", "lap_ahead": "+1V", "lap_behind": "-1V", "rejoin_hold": "ESPERE", "rejoin_caution": "ATENÇÃO", "rejoin_clear": "LIVRE", "limiter_on": "LIMITADOR LIGADO", "limiter_off": "LIMITADOR DESLIGADO", "repair_required": "REPARO OBRIG.", "repair_optional": "REPARO OPC.", "no_repairs": "SEM REPAROS", "stop": "PARADA", "in_stall": "PARADO NO BOX", "pit_road": "NA VIA DO BOX", "limit": "LIMITE", "limit_assumed": "suposto: pista não informou", "tank": "TANQUE", "range": "AUTONOMIA", "margin": "MARGEM", "critical": "CRÍTICO", "box_fuel": "BOX:", "box_no_fuel": "BOX: SEM COMBUSTÍVEL", "per_lap": "por volta", "average": "Média", "no_average": "complete uma volta", "delta_best": "MELHOR", "delta_optimal": "ÓTIMO", "no_delta": "sem volta de referência", "ahead": "À FRENTE", "behind": "ATRÁS", "close": "PERTO", "no_traffic": "Sem tráfego", "rivals_header": "NA PISTA  ·  FRENTE & TRÁS", "trend_closing": "fecha", "trend_opening": "abre", "wear_unknown": "sem leitura", "tires": "PNEUS", "tires_rain": "CHUVA", "tires_dry": "SECO", "refuel": "ABASTECER", "no": "NÃO", "pit_limit": "LIMITE DO BOX", "repair": "REPARO", "no_repair": "SEM REPARO", "in_pit": "NO BOX", "on_track": "NA PISTA", "fast_repair": "REPARO RÁPIDO", "windshield": "PARA-BRISA", "clean": "LIMPAR", "active": "ATIVO", "fuel": "COMBUSTÍVEL", "pit_plan": "PLANO DE BOX", "grid_card": "GRID / AO REDOR", "no_grid": "Sem dados de grid.", "weather": "CLIMA & VENTO", "weather_short": "CLIMA", "rain": "CHUVA", "track_word": "pista", "map": "MAPA DA PISTA", "speed_unit": "km/h", "throttle": "ACEL", "brake": "FREIO", "clutch": "EMBR", "throttle_letter": "A", "brake_letter": "F", "clutch_letter": "E", "drag": "ARRASTE", "how_to_lock": "Travar: botão no app ou diga \"travar overlays\""}, "colors": {"ok": "#4ade80", "warn": "#fbbf24", "bad": "#f87171", "neutral": "#94a3b8", "text": "#f8fafc"}, "digits": {"liters": 1, "fuel_per_lap": 2, "laps": 1, "pressure": 2, "temperature": 0, "wind": 0, "speed": 0, "gap": 1, "delta": 3, "percent": 0, "brake_bias": 1, "response_time": 1}, "units": {"liters": "L", "laps": "v", "lap_number": "V", "pressure": "bar", "temperature": "°C", "speed": "km/h", "seconds": "s", "percent": "%"}, "corners": {"fl": "DE", "fr": "DD", "rl": "TE", "rr": "TD"}, "compounds": {"S": "S", "M": "M", "H": "H", "D": "SC", "W": "CH"}, "sessions": {"unknown": "Sessão", "race": "Corrida", "practice": "Treino", "open practice": "Treino", "offline testing": "Teste", "qualify": "Classificação", "lone qualify": "Classificação", "open qualify": "Classificação", "warmup": "Aquecimento"}, "radar_marks": {"danger": "!!", "near": "!", "far": ""}, "gap_close": 1.0, "margin_ok": 0.5, "margin_warn": 0.0, "pit_limit_fallback": 60.0};
+const OV = {"no_data": "--", "labels": {"lap": "Volta", "best": "MELHOR", "last": "ÚLTIMA", "last_short": "Últ", "gap": "DIF", "stint": "STINT", "tow": "REBOQUE", "pit": "BOX", "out": "SAIU", "class": "Classe", "session": "Sessão", "track": "PISTA", "incidents": "INC", "cars": "carros", "you": "VOCÊ", "lap_ahead": "+1V", "lap_behind": "-1V", "rejoin_hold": "ESPERE", "rejoin_caution": "ATENÇÃO", "rejoin_clear": "LIVRE", "limiter_on": "LIMITADOR LIGADO", "limiter_off": "LIMITADOR DESLIGADO", "repair_required": "REPARO OBRIG.", "repair_optional": "REPARO OPC.", "no_repairs": "SEM REPAROS", "stop": "PARADA", "in_stall": "PARADO NO BOX", "pit_road": "NA VIA DO BOX", "limit": "LIMITE", "limit_assumed": "suposto: pista não informou", "tank": "TANQUE", "range": "AUTONOMIA", "range_energy": "AUT. ENERGIA", "energy": "ENERGIA", "margin": "MARGEM", "critical": "CRÍTICO", "box_fuel": "BOX:", "box_no_fuel": "BOX: SEM COMBUSTÍVEL", "per_lap": "por volta", "average": "Média", "no_average": "complete uma volta", "delta_best": "MELHOR", "delta_optimal": "ÓTIMO", "no_delta": "sem volta de referência", "ahead": "À FRENTE", "behind": "ATRÁS", "close": "PERTO", "no_traffic": "Sem tráfego", "rivals_header": "NA PISTA  ·  FRENTE & TRÁS", "trend_closing": "fecha", "trend_opening": "abre", "wear_unknown": "sem leitura", "tires": "PNEUS", "tires_rain": "CHUVA", "tires_dry": "SECO", "refuel": "ABASTECER", "no": "NÃO", "pit_limit": "LIMITE DO BOX", "repair": "REPARO", "no_repair": "SEM REPARO", "in_pit": "NO BOX", "on_track": "NA PISTA", "fast_repair": "REPARO RÁPIDO", "windshield": "PARA-BRISA", "clean": "LIMPAR", "active": "ATIVO", "fuel": "COMBUSTÍVEL", "pit_plan": "PLANO DE BOX", "grid_card": "GRID / AO REDOR", "no_grid": "Sem dados de grid.", "weather": "CLIMA & VENTO", "weather_short": "CLIMA", "rain": "CHUVA", "track_word": "pista", "map": "MAPA DA PISTA", "speed_unit": "km/h", "throttle": "ACEL", "brake": "FREIO", "clutch": "EMBR", "throttle_letter": "A", "brake_letter": "F", "clutch_letter": "E", "drag": "ARRASTE", "how_to_lock": "Travar: botão no app ou diga \"travar overlays\""}, "colors": {"ok": "#4ade80", "warn": "#fbbf24", "bad": "#f87171", "neutral": "#94a3b8", "text": "#f8fafc"}, "digits": {"liters": 1, "fuel_per_lap": 2, "laps": 1, "pressure": 2, "temperature": 0, "wind": 0, "speed": 0, "gap": 1, "delta": 3, "percent": 0, "brake_bias": 1, "response_time": 1}, "units": {"liters": "L", "laps": "v", "lap_number": "V", "pressure": "bar", "temperature": "°C", "speed": "km/h", "seconds": "s", "percent": "%"}, "corners": {"fl": "DE", "fr": "DD", "rl": "TE", "rr": "TD"}, "compounds": {"S": "S", "M": "M", "H": "H", "D": "SC", "W": "CH"}, "default_caps": ["country", "delta_optimal", "flag.black", "flag.white", "incidents", "official_sessions", "pit.chat", "pit.commands", "pit.fast_repair", "pit.plan", "pit.repair_time", "pit.speed_limit", "pit.windshield", "rating", "repair_flag", "towing"], "compound_names": {"S": "Macio", "M": "Médio", "H": "Duro", "D": "Seco", "W": "Chuva"}, "sessions": {"unknown": "Sessão", "race": "Corrida", "practice": "Treino", "open practice": "Treino", "offline testing": "Teste", "qualify": "Classificação", "lone qualify": "Classificação", "open qualify": "Classificação", "warmup": "Aquecimento"}, "radar_marks": {"danger": "!!", "near": "!", "far": ""}, "gap_close": 1.0, "margin_ok": 0.5, "margin_warn": 0.0, "pit_limit_fallback": 60.0};
 
 const ovT = (key) => OV.labels[key];
+// overlays/so-mostra-o-que-o-jogo-tem: o quadro diz o que o jogo tem; quadro sem a lista e do iRacing
+const ovHas = (st, cap) => (Array.isArray(st.caps) ? st.caps : OV.default_caps).includes(cap);
 const ovColor = (tone) => OV.colors[tone] || OV.colors.neutral;
 function ovIsNum(v) { return typeof v === 'number' && Number.isFinite(v); }
 function ovNum(v, digits) {
@@ -207,6 +212,12 @@ function ovBoxFuel(liters) {
   if (!ovIsNum(liters) || liters <= 0.05) return ovT('box_no_fuel');
   return ovT('box_fuel') + ' ' + ovUnit(ovSigned(liters, OV.digits.liters), OV.units.liters);
 }
+function ovRangeLabel(limit) { return limit === 'energy' ? ovT('range_energy') : ovT('range'); }
+function ovEnergy(pct, laps) {
+  if (!ovIsNum(pct)) return '';
+  const base = ovT('energy') + ' ' + ovUnit(ovNum(pct, OV.digits.percent), OV.units.percent, '');
+  return ovIsNum(laps) ? base + ' · ' + ovRange(laps) : base;
+}
 function ovFuelAvg(avg) {
   const text = ovUnit(ovNum((ovIsNum(avg) && avg > 0) ? avg : null, OV.digits.fuel_per_lap), OV.units.liters);
   return text === OV.no_data ? OV.no_data + ' (' + ovT('no_average') + ')' : text + ' ' + ovT('per_lap');
@@ -231,6 +242,9 @@ function ovWearTone(pct) {
   if (pct >= 65) return 'ok';
   return pct >= 35 ? 'warn' : 'bad';
 }
+function ovLiveTire(compound, temp) {
+  return (OV.compound_names[compound] || OV.no_data) + ' · ' + ovUnit(ovNum(temp, 0), '°C', '');
+}
 function ovTank(l) { return ovUnit(ovNum(l, OV.digits.liters), OV.units.liters); }
 function ovRange(v) { return ovUnit(ovNum(v, OV.digits.laps), OV.units.laps); }
 
@@ -246,7 +260,7 @@ function renderState(st) {
   const pIdx = st.relative.findIndex(r => r.is_player);
   const center = pIdx >= 0 ? pIdx : Math.floor(st.relative.length / 2);
   const win = st.relative.slice(Math.max(0, center - 4), Math.min(st.relative.length, center + 5));
-  let html = `<div class="hdr"><span>${ovT('track')} ${ovNum(st.track_temp_c, 0)}°C</span><span>${ovDim('SOF ' + ovSof(st.sof_k))}</span><span>${ovIncidents(st.inc, st.inc_limit)}</span><span>${hhmm}</span></div>`;
+  let html = `<div class="hdr"><span>${ovT('track')} ${ovNum(st.track_temp_c, 0)}°C</span>${ovHas(st, 'rating') ? `<span>${ovDim('SOF ' + ovSof(st.sof_k))}</span>` : ''}${ovHas(st, 'incidents') ? `<span>${ovIncidents(st.inc, st.inc_limit)}</span>` : ''}<span>${hhmm}</span></div>`;
   win.forEach((r, idx) => {
     const cls = r.is_player ? 'player' : (idx % 2 === 0 ? 'even' : 'odd');
     const cCol = r.class_color || '#38bdf8';
@@ -257,10 +271,10 @@ function renderState(st) {
     const relMark = r.is_player ? '' : ovLapRelMark(r.lap_rel);
     const relBadge = relMark ? `<span class="badge" style="background:transparent;border:1px solid ${txtCol};color:${txtCol}">${relMark}</span>` : '';
     const stBadge = r.in_pit ? `<span class="badge" style="background:#ea580c">${ovT('pit')}</span>` : (r.out_lap ? `<span class="badge" style="background:#2563eb">${ovT('out')}</span>` : '');
-    html += `<div class="row ${cls}" style="color:${txtCol}"><span class="c-bar" style="background:${r.is_player ? '#fde047' : cCol}"></span><span class="c-pos">${dispPos}</span><span class="c-num" style="background:${cCol};color:${contrastFg(cCol)}">#${r.num}</span><span class="c-flg">${flagSvg(r.cc)}</span><span class="c-name"><span style="overflow:hidden;text-overflow:ellipsis">${r.name}</span>${relBadge}${stBadge}</span>${logoHtml(r)}${licPillHtml(r)}<span class="c-last">${ovDim(r.last || OV.no_data)}</span><span class="c-tire">${tireBadgeHtml(r.tire)}</span><span class="c-gap" style="color:${r.is_player ? '' : ovColor(ovGapTone(r.gap_player))}">${gap}</span></div>`;
+    html += `<div class="row ${cls}" style="color:${txtCol}"><span class="c-bar" style="background:${r.is_player ? '#fde047' : cCol}"></span><span class="c-pos">${dispPos}</span><span class="c-num" style="background:${cCol};color:${contrastFg(cCol)}">#${r.num}</span>${flagCell(st, r)}<span class="c-name"><span style="overflow:hidden;text-overflow:ellipsis">${r.name}</span>${relBadge}${stBadge}</span>${logoHtml(r)}${ovHas(st, 'rating') ? licPillHtml(r) : ''}<span class="c-last">${ovDim(r.last || OV.no_data)}</span><span class="c-tire">${tireBadgeHtml(r.tire)}</span><span class="c-gap" style="color:${r.is_player ? '' : ovColor(ovGapTone(r.gap_player))}">${gap}</span></div>`;
   });
   const lapTxt = ovLapProgress(st.lap, st.laps_total);
-  html += `<div class="ftr"><span>${ovSessionLabel(st.session_type)}</span><span>${ovDim('SOF ' + ovSof(st.sof_k))} · ${st.total_cars} ${ovT('cars')}</span><span>${lapTxt}</span><span>${ovDim(st.time_str || OV.no_data)}</span></div>`;
+  html += `<div class="ftr"><span>${ovSessionLabel(st.session_type)}</span><span>${sofPart(st)}${st.total_cars} ${ovT('cars')}</span><span>${lapTxt}</span><span>${ovDim(st.time_str || OV.no_data)}</span></div>`;
   root.innerHTML = html;
 }
 startLoop(renderState, hideOverlay, 200);

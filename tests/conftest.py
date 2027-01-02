@@ -109,6 +109,14 @@ def _quiet_slang(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _forget_settings_recovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    """O aviso de settings.yaml recuperado e global: o de um teste nao pode sair no app montado por outro."""
+    from src.telemetry import monitor
+
+    monkeypatch.setattr(monitor, "LAST_SETTINGS_RECOVERY", None)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_games(monkeypatch: pytest.MonkeyPatch) -> None:
     """projeto/teste-sem-chave-nem-rede: jogo aberto na maquina nao muda teste, nem e lido por ele."""
     from src.telemetry import display_mode, game, named_mapping

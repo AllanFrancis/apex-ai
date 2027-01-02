@@ -12,10 +12,11 @@ import unicodedata
 
 import numpy as np
 
-from src.audio.local_stt import GroqWhisperSTT, LocalWhisperSTT, SileroVADDetector
+from src.audio.local_stt import GroqWhisperSTT, LocalWhisperSTT, SileroVADDetector, racing_stt_prompt
 from src.audio.model_paths import DEFAULT_WHISPER_MODEL
 from src.audio.devices import PORTAUDIO_LOCK, list_devices, migrate_saved_device, resolve_device_index
 from src.audio.mic_test import rms_of
+from src.telemetry.game import IRACING
 
 try:
     import sounddevice as sd
@@ -136,8 +137,9 @@ class WakeWordVoiceListener:
         if self._recognizer is not None:
             # Sem prazo, uma conexao engasgada com o Google prende a thread de transcricao para sempre.
             self._recognizer.operation_timeout = GOOGLE_STT_TIMEOUT_SEC
-        self._local_stt = LocalWhisperSTT(model_name=self.whisper_model)
-        self._groq_stt = GroqWhisperSTT()
+        self._stt_prompt = racing_stt_prompt(IRACING)
+        self._local_stt = LocalWhisperSTT(model_name=self.whisper_model, initial_prompt=self._stt_prompt)
+        self._groq_stt = GroqWhisperSTT(initial_prompt=self._stt_prompt)
         self._silero_vad = SileroVADDetector()
         self._metrics_lock = threading.Lock()
         self._last_turn_metrics: dict[str, object] | None = None
@@ -148,6 +150,11 @@ class WakeWordVoiceListener:
         self._ptt_pre_bytes = 0  # quanto de `_ptt_chunks` veio do pre-buffer, antes do aperto
         # voz/teste-de-microfone: janela de teste (`MicTest`) que o laco de captura alimenta; o app a liga aqui.
         self.mic_test: Any = None
+
+    def set_game(self, game: str) -> None:
+        """voz/vocabulario-por-jogo: vale na proxima fala, sem recarregar o modelo."""
+        self._stt_prompt = racing_stt_prompt(game)
+        self._local_stt.initial_prompt = self._groq_stt.initial_prompt = self._stt_prompt
 
     @staticmethod
     def list_input_devices() -> list[dict[str, object]]:
@@ -415,7 +422,7 @@ class WakeWordVoiceListener:
         if whisper_model is not None and whisper_model.strip() and whisper_model.strip() != self.whisper_model:
             self.whisper_model = whisper_model.strip()
             self._local_stt.unload()
-            self._local_stt = LocalWhisperSTT(model_name=self.whisper_model)
+            self._local_stt = LocalWhisperSTT(model_name=self.whisper_model, initial_prompt=self._stt_prompt)
         if mic_device is not ... and mic_device != self.mic_device:
             self.mic_device = mic_device
             if self.is_running:

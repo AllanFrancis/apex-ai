@@ -509,6 +509,14 @@ PHRASES: dict[str, dict[str, tuple[str, ...]]] = {
             "Fiquei sem IA por enquanto. Box e combustível seguem funcionando.",
         ),
     },
+    "ai_offline_no_box": {
+        STYLE_SERIOUS: ("Estou sem IA no momento. Combustível, pneus e posição eu continuo informando.",),
+        STYLE_PARTNER: (
+            "Tô sem IA agora, mas combustível, pneus e posição seguem comigo.",
+            "A IA caiu aqui, mas combustível, pneus e posição eu continuo te passando.",
+            "Fiquei sem IA por enquanto. Combustível, pneus e posição eu te digo.",
+        ),
+    },
     "abs_heavy": {
         STYLE_PARTNER: (
             "ABS trabalhando muito na freada. Poupa os pneus da frente.",
@@ -673,6 +681,11 @@ _BANTER_PHRASES: dict[str, tuple[str, ...]] = {
         "A IA foi dar uma volta, mas box e combustível seguem comigo aqui.",
         "A IA tirou uma folga. Box e combustível eu seguro daqui.",
         "A IA saiu do ar. Box e combustível seguem no esquema.",
+    ),
+    "ai_offline_no_box": (
+        "A IA foi dar uma volta, mas combustível, pneus e posição seguem comigo.",
+        "A IA tirou uma folga. Combustível, pneus e posição eu seguro daqui.",
+        "A IA saiu do ar. Combustível, pneus e posição eu te conto.",
     ),
     "fuel_low": (
         "Ó o tanque baixando: menos de {voltas}.",

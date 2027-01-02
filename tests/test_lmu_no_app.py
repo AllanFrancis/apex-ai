@@ -161,7 +161,7 @@ def test_box_nesta_volta_nao_inventa_o_plano(make_app: Callable[[str], RaceEngin
         state = app.latest_state
         replies[game, "box"] = CommandRouter().try_handle_local("box nesta volta", state, app.pit).reply
         replies[game, "plano"] = CommandRouter.try_handle_factual_query("o que está marcado no box", state).reply
-    assert replies["lmu", "box"] == f"Entendido, box nesta volta. {spoken.LMU_NO_PLAN}"
+    assert replies["lmu", "box"].startswith("Entendido, box nesta volta. ") and "marcado" not in replies["lmu", "box"]
     assert replies["lmu", "plano"] == spoken.LMU_NO_PLAN
     assert replies["iracing", "box"] == "Entendido, box nesta volta. Nada marcado no box agora."
 

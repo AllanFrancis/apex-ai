@@ -400,7 +400,7 @@ def test_every_provider_receives_the_prompt_of_the_moment() -> None:
     assert second == engineer_system_prompt("serio", "") and "ESTILO SÉRIO" in second and "Allan" not in second
     # o Gemini usa a mesma funcao como system_instruction
     source = Path(strategist_mod.__file__).read_text(encoding="utf-8")
-    assert '"system_instruction": engineer_system_prompt()' in source
+    assert '"system_instruction": engineer_system_prompt(game=' in source
     assert source.count("ENGINEER_SYSTEM_PROMPT,") == 0
 
 

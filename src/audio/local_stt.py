@@ -20,6 +20,7 @@ from src.audio.model_paths import (
     get_silero_vad_model_path,
     get_whisper_model_dir,
 )
+from src.telemetry.game import LMU
 
 def _has_package(name: str) -> bool:
     try:
@@ -43,6 +44,25 @@ RACING_STT_PROMPT = (
     "desmarcar tudo, desativar tudo, não fazer nada, pista molhada, composto molhado, "
     "multiclasse, classe, detrás, à frente."
 )
+
+# voz/vocabulario-por-jogo: os termos da base que so servem ao iRacing e os que entram no lugar deles
+_IRACING_STT_TERMS = frozenset({
+    "iRacing", "SOF", "iRating", "Safety Rating", "reparo rápido", "fast repair", "para-brisa", "incidente", "chat",
+    "boa corrida", "sorry", "thanks", "desculpa",
+})
+_LMU_STT_TERMS = (
+    "Le Mans Ultimate", "energia virtual", "full course yellow", "amarela geral", "punição", "limites de pista",
+    "troca de piloto", "pneu macio", "pneu médio", "pneu duro", "Hypercar", "LMP2", "LMGT3",
+)
+
+
+def racing_stt_prompt(game: str) -> str:
+    """Vocabulario da transcricao: base comum mais o do jogo, que vai no fim, a parte que o Whisper nunca corta."""
+    if game != LMU:
+        return RACING_STT_PROMPT
+    common = [t for t in RACING_STT_PROMPT.rstrip(".").split(", ") if t not in _IRACING_STT_TERMS]
+    return ", ".join([*common, *_LMU_STT_TERMS]) + "."
+
 
 # Alucinacoes classicas do Whisper quando recebe silencio / ruido baixo
 _SILENCE_HALLUCINATIONS = {

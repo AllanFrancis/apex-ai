@@ -638,6 +638,7 @@ class RaceEngineerApp:
             on_press=self._on_ptt_press,
             on_release=self._on_ptt_release,
         )
+        self.voice.set_game(self._game)
         self._voice_autostart = bool(voice_enabled)
         # voz/teste-de-microfone: a janela de teste que a escuta consulta no laco de captura
         self.mic_test = MicTest(lambda: self.voice, get_sd=lambda: voice_listener_mod.sd)
@@ -751,6 +752,8 @@ class RaceEngineerApp:
         self.lap_analyzer.reset()  # fecha o relatorio do jogo antigo antes de as pastas mudarem
         self.session_store.game = game
         self.track_map.set_game(game)
+        if self.voice is not None:
+            self.voice.set_game(game)
         with self._state_lock:
             self._latest_state = RaceState(game=game)
         self.add_system_notice("JOGO", f"Jogo ativo: {game_name(game)}", audit=False)

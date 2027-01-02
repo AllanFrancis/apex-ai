@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from enum import IntEnum
 import math
 import statistics
@@ -467,7 +467,7 @@ class RaceState:
             if not r.is_player and r.gap_to_player_sec is not None and abs(r.gap_to_player_sec) <= 4.0
         ][:4]
 
-        return {
+        snapshot: dict[str, Any] = {
             "session": {
                 "type": self.session_type,
                 "environment": self.session_environment,
@@ -611,6 +611,74 @@ class RaceState:
             "on_track_ahead": _fmt_rival(on_track_ahead),
             "on_track_behind": _fmt_rival(on_track_behind),
         }
+        own = _own_snapshot_data(self)
+        if self.game != IRACING:
+            own = {"game": game_profile(self.game).name, "track_surface": self.incidents.track_surface.label_pt, **own}
+        return {**own, **without_missing_keys(snapshot, self.game)}
+
+
+# Chaves do contexto da IA que so existem com a capacidade (ia/contexto-por-jogo). As do calculo de abastecer dependem
+# de "pit.commands" porque, sem ele, quem fala do box e o conselho pronto (`box_advice`).
+_SNAPSHOT_KEYS: dict[str, tuple[str, ...]] = {
+    "rating": (
+        "sof", "player_irating", "player_irating_delta_est", "player_license", "license", "irating", "irating_delta",
+    ),
+    "country": ("country",),
+    "official_sessions": ("official", "pb_online_official_sec"),
+    "incidents": ("incidents", "incidents_delta_online_vs_offline"),
+    "delta_optimal": ("live_lap_delta_to_optimal_sec",),
+    "pit.commands": ("fuel_needed_total_l", "fuel_to_add_l", "fuel_margin_laps", "can_finish_without_pit"),
+    "pit.plan": ("scheduled_pit_service",),
+    "pit.fast_repair": ("fast_repairs",),
+    "pit.speed_limit": ("pit_speed_limit_kph",),
+    "pit.repair_time": ("repair_mandatory_sec", "repair_optional_sec"),
+}
+
+
+def without_missing_keys(value: Any, game: str) -> Any:
+    """O mesmo dado sem as chaves que o jogo nao tem: nulo faria a IA falar delas como "ainda nao disponivel"."""
+    have = game_profile(game).capabilities
+    gone = {key for capability, keys in _SNAPSHOT_KEYS.items() if capability not in have for key in keys}
+    if "live_tires" in have:
+        gone |= {"cold_pressure_bar", "tire_compound"}  # o pneu vem por roda, em `tires`
+
+    def clean(item: Any) -> Any:
+        if isinstance(item, dict):
+            return {k: clean(v) for k, v in item.items() if k not in gone}
+        return [clean(v) for v in item] if isinstance(item, list) else item
+
+    return clean(value) if gone else value
+
+
+def _own_snapshot_data(state: RaceState) -> dict[str, Any]:
+    """O que so o jogo ativo informa, para o contexto da IA; vazio no iRacing."""
+    own: dict[str, Any] = {}
+    if state.supports("virtual_energy") and state.energy is not None:
+        own["virtual_energy"] = {
+            "level_pct": state.energy.level_pct,
+            "avg_per_lap_pct": state.energy.avg_per_lap_pct,
+            "laps_remaining": state.energy.laps_remaining,
+        }
+    if state.supports("driver_swap") and state.player_at_wheel is not None:
+        own["player_at_wheel"] = state.player_at_wheel
+    if state.supports("fcy") and state.fcy is not None:
+        own["full_course_yellow"] = state.fcy
+    if state.supports("track_limits") and state.track_limits is not None:
+        own["track_limits"] = asdict(state.track_limits)
+    if state.supports("damage") and state.damage is not None:
+        own["damage"] = {
+            "worst_dent": max(state.damage.dents, default=0),
+            "parts_detached": state.damage.parts_detached,
+            "wheels_detached": state.damage.wheels_detached,
+            "flat_tires": state.damage.flat_tires,
+        }
+    if state.supports("live_tires"):
+        corners = {"fl": state.tires.fl, "fr": state.tires.fr, "rl": state.tires.rl, "rr": state.tires.rr}
+        own["tires"] = {
+            name: {"compound": t.compound, "wear_left_pct": t.live_wear_pct, "temp_c": t.live_temp_c}
+            for name, t in corners.items()
+        }
+    return own
 
 
 def decode_pit_service_plan(

@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from src.audio import alerts
+from src.telemetry.game import IRACING, game_profile
 from src.telemetry.state import RaceState
 
 # Abertura da confirmacao: a chave do catalogo de falas, sorteada sem repetir a ultima.
 CONFIRM_KEY = "confirm_open"
 AI_OFFLINE_KEY = "ai_offline"
+AI_OFFLINE_NO_BOX_KEY = "ai_offline_no_box"  # no jogo em que o engenheiro nao comanda o box
 
 _WHEEL_NAMES = {
     "lf": "dianteiro esquerdo",
@@ -159,13 +161,18 @@ def catalog_phrase(key: str, **fields: str) -> str:
     return version.format(**fields)
 
 
-def ai_offline() -> str:
+def ai_offline_key(game: str) -> str:
+    return AI_OFFLINE_KEY if "pit.commands" in game_profile(game).capabilities else AI_OFFLINE_NO_BOX_KEY
+
+
+def ai_offline(game: str = IRACING) -> str:
     """Sem IA: diz isso e o que continua funcionando, sem mandar o piloto a tela nenhuma."""
-    return catalog_phrase(AI_OFFLINE_KEY)
+    return catalog_phrase(ai_offline_key(game))
 
 
 def is_ai_offline(text: str) -> bool:
-    return any(text in alerts.phrase_versions(AI_OFFLINE_KEY, style) for style in alerts.ENGINEER_STYLE_LABELS)
+    keys = (AI_OFFLINE_KEY, AI_OFFLINE_NO_BOX_KEY)
+    return any(text in alerts.phrase_versions(key, style) for key in keys for style in alerts.ENGINEER_STYLE_LABELS)
 
 
 def pit_plan_items(state: RaceState) -> list[str]:

@@ -17,7 +17,7 @@ import unicodedata
 
 from dotenv import load_dotenv
 
-from src.actions import spoken
+from src.actions import game_answers, spoken
 from src.actions.command_router import (
     PAUSE_AUTO_FUEL_SIGNALS,
     VALID_OVERLAY_IDS,
@@ -38,6 +38,7 @@ from src.ai.env_config import (
     normalize_api_keys,
     redact_api_keys,
 )
+from src.ai.game_prompts import debrief_fourth_item, debrief_role, lines_for_lmu, personality_for_lmu
 from src.ai.providers import (
     OpenAICompatClient,
     PROVIDER_MAP,
@@ -64,7 +65,8 @@ from src.audio.tts_client import PiperTTSClient
 from src.rules.engine import RulesEngine
 from src.telemetry.lap_analyzer import LapCornerAnalyzer
 from src.telemetry.session_store import SessionStore
-from src.telemetry.state import RaceState, format_lap_time
+from src.telemetry.game import IRACING, LMU, game_profile
+from src.telemetry.state import RaceState, display_range, format_lap_time, without_missing_keys
 
 genai: Any = None
 types: Any = None
@@ -210,6 +212,12 @@ O TOM DE CADA MOMENTO:
 - A personalidade é a mesma a sessão inteira; o que varia é a intensidade.
 """
 
+# ia/prompt-por-jogo: (bloco de personalidade, prompt base)
+_GAME_PROMPTS: dict[str, tuple[str, str]] = {
+    IRACING: (_PERSONALITY_PROMPT, ENGINEER_SYSTEM_PROMPT),
+    LMU: (personality_for_lmu(_PERSONALITY_PROMPT), lines_for_lmu(ENGINEER_SYSTEM_PROMPT)),
+}
+
 _EXAMPLES_PROMPT = """EXEMPLOS (mostram o formato; não copie as frases):
 - Ritmo, com a última volta a um décimo do recorde: {"reply": "Última volta a um décimo do seu recorde. Mantém esse ritmo.", "actions": []}
 - "Dá pra pegar o da frente?", com gap de 0.8 e 3 voltas restantes: {"reply": "Ele está a zero ponto oito segundos e faltam 3 voltas. Dá pra alcançar.", "actions": []}
@@ -274,14 +282,16 @@ def engineer_system_prompt(
     style: str | None = None,
     driver_name: str | None = None,
     slang: tuple[SlangEntry, ...] | None = None,
+    game: str = IRACING,
 ) -> str:
-    """Prompt de sistema com personalidade, estilo, nome do piloto e dicionario; sem argumentos, os de agora."""
+    """Prompt de sistema do jogo com personalidade, estilo, nome do piloto e dicionario; sem argumentos, os de agora."""
+    personality, base = _GAME_PROMPTS[game_profile(game).id]
     chosen = normalize_style(PHRASE_BOOK.style if style is None else style)
     name = PHRASE_BOOK.driver_name if driver_name is None else driver_name
     entries = slang_for_style(SLANG_BOOK.entries if slang is None else slang, chosen)
     return (
-        f"{ENGINEER_SYSTEM_PROMPT}"
-        f"{_PERSONALITY_PROMPT}"
+        f"{base}"
+        f"{personality}"
         "ESTILO DE FALA E TRATAMENTO:\n"
         f"- {_STYLE_PROMPTS[chosen]}\n"
         f"{_treatment_line(name)}\n"
@@ -991,6 +1001,14 @@ class RaceStrategist:
             "desgaste_estimado_restante_pct": stint.estimated_wear_pct,
             "nota_sdk": "leitura oficial do iRacing atualiza apenas no box",
         }
+        if state.game != IRACING:
+            stint_info = snapshot["tire_stint_estimate"]
+            del stint_info["nota_sdk"]
+            if stint.measured:
+                stint_info["desgaste_medido_restante_pct"] = stint_info.pop("desgaste_estimado_restante_pct")
+            advice = game_answers.box_advice(state)
+            if advice is not None:
+                snapshot["box_advice"] = advice
 
         include_all = not (question or "").strip()
         q_norm = _norm_query(question)
@@ -1087,7 +1105,7 @@ class RaceStrategist:
                 live_best = state.timing.best_lap_time_sec
                 if pb_key and live_best and live_best < (career.get(pb_key) or float("inf")):
                     career[pb_key] = round(live_best, 3)
-                snapshot["career_history"] = career
+                snapshot["career_history"] = without_missing_keys(career, state.game)
         if self._session_store is not None:
             comparison = self._session_store.get_lap_comparison(
                 state, self._lap_analyzer.session_file if self._lap_analyzer is not None else None
@@ -1175,6 +1193,7 @@ class RaceStrategist:
                     if spec.protocol == "gemini_sdk":
                         self._allow_gemini_transient_retry = only_option
                         self._gemini_call.key = slot.key
+                        self._gemini_call.game = state.game
                         text, raw_actions = self._call_gemini_structured(question, context_json)
                     else:
                         prompt = self._build_gemini_prompt(question, context_json)
@@ -1183,7 +1202,7 @@ class RaceStrategist:
                             base_url=str(cfg.get("base_url") or spec.base_url),
                             api_key=slot.key,
                             model=slot.model,
-                            system_prompt=engineer_system_prompt(),
+                            system_prompt=engineer_system_prompt(game=state.game),
                             user_prompt=prompt,
                             temperature=self.temperature,
                             max_tokens=300,
@@ -1212,7 +1231,7 @@ class RaceStrategist:
                 text = local_personality(self._local_fallback_with_history(question, state), question, state)
                 source = "local_fallback"
                 if failed is not None and speak and not spoken.is_ai_offline(text):
-                    self._announce_ai_offline()
+                    self._announce_ai_offline(state.game)
         else:
             text = local_personality(self._local_fallback_with_history(question, state), question, state)
             source = "local_fallback"
@@ -1248,7 +1267,7 @@ class RaceStrategist:
         executed: list[str] = []
         try:
             self._router.execute_actions(
-                self._router.validate_raw_actions(raw_actions, out_refused=refused),
+                self._router.validate_raw_actions(raw_actions, out_refused=refused, game=state.game),
                 state,
                 self._pit,
                 overlay_handler=self._overlay_handler,
@@ -1276,12 +1295,13 @@ class RaceStrategist:
         not_done = [m for m in changed if m not in executed] + errors + refused
         return spoken.reply(done, not_done), executed, pauses
 
-    def _announce_ai_offline(self) -> None:
+    def _announce_ai_offline(self, game: str) -> None:
         """ia/sem-ia-avisa-e-segue: os provedores falharam e a resposta e local; avisa antes dela, sem repetir."""
         if self._audio is None:
             return
         book = PHRASE_BOOK
-        version = book.pick(spoken.AI_OFFLINE_KEY)
+        phrase_key = spoken.ai_offline_key(game)
+        version = book.pick(phrase_key)
         accepted = self._audio.enqueue_tts(
             text=version,
             key=AI_OFFLINE_NOTICE_KEY,
@@ -1290,7 +1310,7 @@ class RaceStrategist:
             category="ai",
         )
         if accepted:
-            book.mark(spoken.AI_OFFLINE_KEY, version)
+            book.mark(phrase_key, version)
 
     def _speak_if_needed(
         self,
@@ -1348,7 +1368,7 @@ class RaceStrategist:
         prompt = self._build_gemini_prompt(question, context_json)
         t_cfg = self._build_thinking_config()
         cfg_kwargs: dict[str, Any] = {
-            "system_instruction": engineer_system_prompt(),
+            "system_instruction": engineer_system_prompt(game=getattr(self._gemini_call, "game", IRACING)),
             "temperature": self.temperature,
             "max_output_tokens": 220,
             "response_mime_type": "application/json",
@@ -1517,6 +1537,10 @@ class RaceStrategist:
         q_norm = _norm_query(question)
         stint = RulesEngine.estimate_stint_status(state)
 
+        by_game = game_answers.answer(q_norm, state, loose=True)
+        if by_game is not None:
+            return by_game
+
         if any(
             w in q
             for w in (
@@ -1537,7 +1561,8 @@ class RaceStrategist:
             sof_extra = f" Nesta corrida o SOF está em {state.sof}." if state.sof >= 100 else ""
             return f"SOF é a força média de iRating da sala: quanto maior, mais pontos a corrida vale.{sof_extra}"
 
-        if any(w in q for w in ("irating", "i-rating", "i hate", "arreio", "rating", "pontos de ir", "ganho de ir")) or _SOF_RE.search(q_norm):
+        asks_rating = any(w in q for w in ("irating", "i-rating", "i hate", "arreio", "rating", "pontos de ir", "ganho de ir"))
+        if state.supports("rating") and (asks_rating or _SOF_RE.search(q_norm)):
             parts = []
             if state.sof >= 100:
                 parts.append(f"SOF do split em {state.sof}")
@@ -1586,7 +1611,7 @@ class RaceStrategist:
                 f"a {state.weather.track_temp_c:.0f} graus e {state.weather.precipitation_pct:.0f} por cento de chuva."
             )
 
-        if any(w in q for w in ("incidente", "offtrack", "off-track", "limite", "penalidade", "dano", "fast repair", "condicao do carro", "condição do carro", "estado do carro")):
+        if state.supports("incidents") and any(w in q for w in ("incidente", "offtrack", "off-track", "limite", "penalidade", "dano", "fast repair", "condicao do carro", "condição do carro", "estado do carro")):
             return spoken.incidents_reply(state)
 
         if any(w in q for w in ("situacao", "situação", "motor", "marcha")):
@@ -1596,10 +1621,8 @@ class RaceStrategist:
             count = state.incidents.my_incident_count
             inc = "1 incidente registrado" if count == 1 else f"{count} incidentes registrados"
             mb = ", e a bandeira de reparo obrigatório está ativa" if "repair" in state.active_flags else ""
-            return (
-                f"Carro {pos_txt}, marcha {state.gear} a {int(state.speed_kph)} quilômetros por hora"
-                f"{wt}{ot}. {inc[:1].upper()}{inc[1:]}{mb}."
-            )
+            said = f"Carro {pos_txt}, marcha {state.gear} a {int(state.speed_kph)} quilômetros por hora{wt}{ot}."
+            return f"{said} {inc[:1].upper()}{inc[1:]}{mb}." if state.supports("incidents") else said
 
         is_def_question = any(
             w in q
@@ -1641,7 +1664,7 @@ class RaceStrategist:
             best = spoken_lap_time(state.timing.best_lap_time_sec)
             best_txt = f"Melhor volta {best}." if best.startswith("ainda") else f"Melhor volta em {best}."
             return (
-                f"Volta {stint.stint_laps} do stint, desgaste estimado {stint.wear_level}, "
+                f"Volta {stint.stint_laps} do stint, desgaste {'medido' if stint.measured else 'estimado'} {stint.wear_level}, "
                 f"perto de {spoken.percent(stint.estimated_wear_pct)}. {best_txt}"
             )
 
@@ -1661,12 +1684,17 @@ class RaceStrategist:
                 else f"{spoken.qty(state.fuel.level_l, 'litro', 'litros')} no tanque"
             )
             mb = " Atenção: bandeira de reparo obrigatório ativa." if "repair" in state.active_flags else ""
+            if not state.supports("incidents"):
+                laps, limit = display_range(state)
+                if laps is not None and limit == "energy":
+                    fuel_txt = f"energia virtual para {spoken.qty(laps, 'volta', 'voltas')}"
+                return f"{pos_prefix}volta {state.timing.current_lap} e {fuel_txt}."
             return (
                 f"{pos_prefix}volta {state.timing.current_lap}, "
                 f"{fuel_txt} e {spoken.qty(state.incidents.my_incident_count, 'incidente', 'incidentes')}.{mb}"
             )
 
-        return spoken.ai_offline()
+        return spoken.ai_offline(state.game)
 
     def generate_post_race_debrief(
         self,
@@ -1675,6 +1703,7 @@ class RaceStrategist:
     ) -> str:
         """Gera debriefing pos-corrida objetivo em 4 bullets pt-BR (Gemini ou fallback local deterministico)."""
         kpis = SessionStore.compute_session_kpis(session_data, profile_data)
+        game = game_profile(str(session_data.get("game") or IRACING)).id  # sessao antiga nao traz o jogo
         corners = sorted(
             (session_data.get("corner_summary") or []),
             key=lambda c: float(c.get("potential_gain_sec") or 0.0),
@@ -1699,17 +1728,17 @@ class RaceStrategist:
                 "track": session_data.get("track"),
                 "session_type": session_data.get("session_type"),
                 "environment": session_data.get("environment"),
-                "kpis": kpis,
+                "kpis": without_missing_keys(kpis, game),
                 "top_gain_corners": top_corners,
             }
             prompt = (
-                "Você é um engenheiro de corrida sênior do iRacing fazendo debriefing pós-corrida. "
+                f"{debrief_role(game)} fazendo debriefing pós-corrida. "
                 "Com base APENAS neste JSON, escreva EXATAMENTE 4 bullets curtos e diretos em Português (pt-BR), "
                 "começando com '• ', sem markdown extra nem emojis:\n"
                 "1) Ritmo geral e melhor volta\n"
                 "2) Consistência (desvio padrão σ)\n"
                 "3) Principais curvas onde ganhar tempo\n"
-                "4) Gestão de incidentes / pressão online vs offline\n\n"
+                f"{debrief_fourth_item(game)}\n\n"
                 f"{debrief_style_prompt()}\n"
                 f"DADOS: {json.dumps(payload, ensure_ascii=False)}"
             )
@@ -1758,7 +1787,7 @@ class RaceStrategist:
                             base_url=str(cfg.get("base_url") or spec.base_url),
                             api_key=slot.key,
                             model=slot.model,
-                            system_prompt="Você é um engenheiro de corrida sênior do iRacing. Responda exatamente no formato pedido.",
+                            system_prompt=f"{debrief_role(game)}. Responda exatamente no formato pedido.",
                             user_prompt=prompt,
                             temperature=0.25,
                             max_tokens=260,
@@ -1813,6 +1842,11 @@ class RaceStrategist:
             p_txt = f"Online {p_d:+.2f}s vs offline"
         else:
             p_txt = "sem comparação online/offline suficiente ainda"
+        if "incidents" not in game_profile(game).capabilities:
+            clean, total = kpis["clean_laps"], kpis["total_laps"]
+            tip = "Excelente controle de pista." if 0 < total == clean else "Mantenha margem nos limites de pista."
+            bullets.append(f"• Gestão & pressão: {clean} de {total} voltas limpas ({p_txt}). {tip}")
+            return "\n".join(bullets)
         inc_tip = "Excelente controle de pista." if inc == 0 else ("Mantenha margem nos limites de pista." if inc <= 4 else "Priorize reduzir off-tracks para proteger o Safety Rating.")
         bullets.append(f"• Gestão & pressão: {inc}x incidentes ({p_txt}). {inc_tip}")
         return "\n".join(bullets)

@@ -208,7 +208,7 @@ def test_provedor_recebe_personalidade_e_dicionario_do_momento() -> None:
     assert first == engineer_system_prompt("resenha", "Allan", BOOK)
     assert "Traz pra casa! | últimas voltas e folga atrás" in second and "Send it!" not in second
     # o Gemini monta o mesmo prompt pela mesma funcao
-    assert '"system_instruction": engineer_system_prompt()' in Path(strategist_mod.__file__).read_text(encoding="utf-8")
+    assert '"system_instruction": engineer_system_prompt(game=' in Path(strategist_mod.__file__).read_text(encoding="utf-8")
 
 
 # ------------------------------------------------------------------ ia/estilo-decide-o-dicionario

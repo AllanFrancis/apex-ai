@@ -621,6 +621,11 @@ _PTBR_PHONETIC_TERMS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bundercut\b", re.IGNORECASE), "ândercât"),
     (re.compile(r"\bovercut\b", re.IGNORECASE), "ôvercât"),
     (re.compile(r"\bpit\s*lane\b", re.IGNORECASE), "píti leine"),
+    (re.compile(r"\bhypercar(s?)\b", re.IGNORECASE), r"ráiper car\1"),
+    (re.compile(r"\bstint(s?)\b", re.IGNORECASE), r"istínti\1"),
+    (re.compile(r"\bfull\s+course\s+yellow\b", re.IGNORECASE), "ful córse iélou"),
+    (re.compile(r"\bLMP2\b", re.IGNORECASE), "éle eme pê dois"),
+    (re.compile(r"\bLMGT3\b", re.IGNORECASE), "éle eme gê tê três"),
 )
 
 

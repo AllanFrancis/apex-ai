@@ -23,7 +23,7 @@
 - **chat-so-com-pedido** — "Box nesta volta" só confirma e lê a programação; não envia chat nem marca serviço. Macro ou mensagem exige que a frase fale em chat, macro ou avisar. O botão de box da interface é a exceção: ele envia a macro 1.
 - **chat-intervalo** — Macros (1 a 15) e texto livre dividem o mesmo intervalo mínimo de 3 s; dentro dele o envio é recusado, não enfileirado.
 - **chat-livre-exige-foco** — Texto livre vai em uma linha de até 80 caracteres e só é digitado com a janela do iRacing em foco; fora dela é bloqueado e o piloto é avisado. Macro não depende de foco.
-- **ia-lista-fechada** — Ação vinda da IA só roda se estiver em `ALLOWED_ACTIONS` e com parâmetros válidos; a inválida é recusada sem derrubar as outras, e a resposta falada diz que ela não foi feita. (SPEC-20261231-1331)
+- **ia-lista-fechada** — Ação vinda da IA só roda se estiver em `ALLOWED_ACTIONS`, existir no jogo ativo e tiver parâmetros válidos; a inválida é recusada sem derrubar as outras, e a resposta falada diz que ela não foi feita (SPEC-20270101-2002)
 - **desfazer-por-lote** — Desfazer volta, de uma vez, tudo o que o último comando mudou em box, overlays, tela, volume, velocidade e voz, e mantém o que foi marcado no box depois dele por botão, `/pit` ou Auto-Fuel. Guarda até 10 comandos e zera ao conectar, desconectar ou trocar de sessão. Só entram comandos do roteador ou da IA com ao menos um ajuste bem-sucedido; `/pit`, botões, Auto-Fuel e chat ficam de fora. (SPEC-20261231-1418)
 - **overlay-desconhecido** — Alvo de overlay não reconhecido nunca vira "todos"; isso exige plural ou "todos/tudo". "Abre o grid" mexe no overlay; com "no programa", "na tela" ou "aba", troca a tela do app.
 - **negacao-desmarca** — Serviço negado na frase ("sem", "não", "nem", "desmarca", "tira", "cancela", "desativa") é desmarcado, nunca marcado, cada um com o próprio comando da SDK: pneus, combustível, para-brisa e reparo rápido. "Desmarca", "tira" e "cancela" valem para a lista inteira; "sem" e "não" valem até a vírgula. Outro verbo de ação, "mas", "só", "com", uma quantidade em litros ou "quatro pneus" também abrem pedido novo. "Não" e "sem" só recusam diante de verbo ou serviço de box: "não deu tempo", "não tenho combustível" e "sem dano" são relato e não desmarcam. "Não" seguido de pausa é correção; dito logo após o serviço, nega esse serviço. "Não tira", "não mexe" e "não quero ficar sem" deixam o serviço como está. "Limpa o para-brisa" marca a limpeza. (SPEC-20261231-1241)
@@ -48,6 +48,7 @@
 - **diferenca-para-o-carro** — "Qual a diferença pro (para o) carro da frente (de trás)?" é respondida sem IA com a distância em segundos; "diferença" em qualquer outra pergunta continua indo à IA (SPEC-20261231-2328)
 - **all-in-one-com-hifen** — "Abrir painel All-in-One", escrito com hífen ou com espaços, abre o Painel All-in-One (SPEC-20261231-2328)
 - **lmu-recusa-com-fala** — No LMU nenhum comando de box ou de chat é enviado nem registrado como enviado, por voz, IA, texto, botão, `/pit`, `/chat`, desfazer ou Auto-Fuel: o engenheiro recusa com fala, diz para marcar no menu do próprio jogo e dá um exemplo do que pode pedir. Num pedido misto, o que não é de box é feito. `PitController` também recusa na última porta, com erro, para nenhum caminho novo escapar (SPEC-20270101-1911)
+- **conselho-de-box-no-lmu** — No LMU, pergunta de quanto abastecer, de qual pneu usar, do que fazer no box ou se dá até o fim recebe um conselho: litros e, no carro que a usa, energia virtual até o fim da corrida com 0,8 volta de margem. Se não cabe, enche para o stint mais longo que o tanque ou a energia permitem e diz que não chega ao fim. Diz o pneu (chuva ou pista seca quando o montado não serve, novo com desgaste moderado ou alto, suposto) e que quem marca no menu é o piloto (SPEC-20270101-2002)
 
 ## Decisões arquiteturais ativas
 
@@ -88,6 +89,7 @@
 - **erro-no-pedido-numa-frase** — o erro no meio do pedido leva o que ficou feito dentro da própria frase e dispensa a confirmação à parte; voltar a usar `spoken.reply(done, ...)` aqui devolve as 3 frases. (SPEC-20261231-1846)
 - **diferenca-com-outra-preposicao** — "diferença pra o carro da frente", "pro carro à frente" e "pro carro atrás" continuam bloqueadas e vão à IA (SPEC-20261231-2328)
 - **lmu-plano-desconhecido** — o LMU não informa o que está marcado; sem a capacidade pit.plan, a resposta é que não dá para ver, e nunca "nada marcado" (SPEC-20270101-1911)
+- **da-sem-acento** — a pergunta chega sem acento, e a preposição "da" fica igual ao verbo "dá"; padrão novo do conselho precisa exigir o que vem depois do verbo (SPEC-20270101-2002)
 
 ## Alternativas consideradas e rejeitadas
 

@@ -33,6 +33,7 @@
 - **fluxo-configuracao-por-jogo** — telemetria (jogo ativo) → SettingsStore.view → regras, coach, Auto-Fuel, atalhos e overlays; gravação: visão → absorb → settings.yaml em grupos (SPEC-20270101-1856)
 - **fluxo-aviso-do-leitor** — o leitor preenche RaceState.notice → aviso de sistema, uma vez por motivo, e faixa na tela e nos overlays; sem ele a tela só diz que espera a sessão (SPEC-20270101-1911)
 - **fluxo-capacidade-na-tela** — tabela GAMES (game.py) → RaceState.supports no Qt, caps no estado do OBS e capabilities no quadro da ponte → hasCap nas telas e ovHas nas páginas; elemento de um jogo só consulta aí (SPEC-20270101-1930)
+- **fluxo-jogo-na-ia** — jogo do `RaceState` → prompt, contexto e ações aceitas → resposta; sem IA, `game_answers` responde antes do caminho comum; a transcrição recebe o jogo por `set_game`, em `_switch_game` (SPEC-20270101-2002)
 
 ## Gotchas
 

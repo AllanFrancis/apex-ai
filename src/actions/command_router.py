@@ -20,8 +20,9 @@ from src.actions.box_phrases import (
     wheels_by_stretch,
     wheels_of,
 )
-from src.actions import spoken
+from src.actions import game_answers, spoken
 from src.actions.pit_controller import PitController
+from src.telemetry.game import IRACING, game_profile
 from src.telemetry.state import RaceState, compute_fuel_strategy
 
 
@@ -93,6 +94,23 @@ ALLOWED_ACTIONS = {
     "set_voice",
     "revert_last_action",
 }
+
+# ia/acoes-da-lista-permitida: o que o jogo precisa ter; as outras acoes sao do proprio app
+_ACTION_NEEDS: dict[str, str] = {
+    **dict.fromkeys(("send_chat_macro", "send_chat_text"), "pit.chat"),
+    **dict.fromkeys(
+        ("set_fuel", "set_fuel_auto", "set_fuel_only", "clear_fuel", "change_tires", "set_tire_compound", "clear_tires",
+         "tearoff_windshield", "clear_windshield", "fast_repair", "clear_fast_repair", "clear_all"),
+        "pit.commands",
+    ),
+}
+
+
+def game_actions(game: str) -> set[str]:
+    """As acoes de `ALLOWED_ACTIONS` que existem no jogo."""
+    have = game_profile(game).capabilities
+    return {name for name in ALLOWED_ACTIONS if name not in _ACTION_NEEDS or _ACTION_NEEDS[name] in have}
+
 
 REVERSIBLE_ACTION_DOMAINS: dict[str, str] = {
     "set_fuel": "pit",
@@ -639,6 +657,8 @@ _REFUSED_ACTION_REPLIES = {
 }
 _NO_HANDLER_REPLY = "Não consegui fazer um dos ajustes agora: tente de novo ou ajuste pela tela."
 _CHAT_COOLDOWN_REPLY = "Acabei de mandar uma mensagem no chat: espere uns segundos e peça de novo, como 'manda a macro 3'"
+# No jogo sem comando de box, o exemplo nao pode ser um pedido que ele recusa
+_NO_BOX_EXAMPLE = ("como 'coloca 30 litros'", "como 'mostra o radar'")
 _BAD_FUEL_REPLY = "Não marquei o combustível: não entendi a quantidade, diga algo " + _EXAMPLE_FUEL
 _UNKNOWN_OVERLAY_REPLY = "Não achei esse overlay. Peça pelo nome, como 'mostra o radar' ou 'esconde o mapa'."
 _NOISE_REPLY = "Não entendi pelo rádio. Repete o pedido, como 'coloca 30 litros'."
@@ -647,6 +667,17 @@ _NOISE_REPLY = "Não entendi pelo rádio. Repete o pedido, como 'coloca 30 litro
 def _limited(was_limited: bool) -> dict[str, bool]:
     """Marca a acao cujo valor foi levado ao limite, para a resposta dizer o valor aplicado."""
     return {"limited": True} if was_limited else {}
+
+
+def _with_example(text: str, game: str) -> str:
+    return text if "pit.commands" in game_profile(game).capabilities else text.replace(*_NO_BOX_EXAMPLE)
+
+
+def _refused_action_reply(name: str, game: str) -> str:
+    """O que dizer da acao da IA que nao roda: falta do jogo ou pedido invalido."""
+    if name in ALLOWED_ACTIONS and name not in game_actions(game):
+        return spoken.LMU_NO_CHAT if _ACTION_NEEDS[name] == "pit.chat" else spoken.LMU_NO_BOX
+    return _with_example(_REFUSED_ACTION_REPLIES.get(name, _REFUSED_ACTION_DEFAULT), game)
 
 
 def _raw_action_name(item: Any) -> str:
@@ -1506,25 +1537,26 @@ class CommandRouter:
         return []
 
     @staticmethod
-    def validate_raw_actions(raw_actions: Any, out_refused: list[str] | None = None) -> list[CommandAction]:
-        """Valida estritamente acoes vindas da IA (whitelist + limites seguros); `out_refused` recebe o que dizer das recusadas."""
+    def validate_raw_actions(
+        raw_actions: Any, out_refused: list[str] | None = None, game: str = IRACING
+    ) -> list[CommandAction]:
+        """Valida estritamente acoes vindas da IA (whitelist do jogo + limites seguros); `out_refused` recebe o que dizer das recusadas."""
         if not isinstance(raw_actions, list):
             return []
         validated: list[CommandAction] = []
+        allowed = game_actions(game)
         for item in raw_actions:
             name = _raw_action_name(item)
-            action = CommandRouter._validate_raw_action(name, item) if isinstance(item, dict) else None
+            action = CommandRouter._validate_raw_action(name, item) if isinstance(item, dict) and name in allowed else None
             if action is not None:
                 validated.append(action)
             elif out_refused is not None and asks_for_action(item):
-                out_refused.append(_REFUSED_ACTION_REPLIES.get(name, _REFUSED_ACTION_DEFAULT))
+                out_refused.append(_refused_action_reply(name, game))
         return validated
 
     @staticmethod
     def _validate_raw_action(name: str, item: dict[str, Any]) -> CommandAction | None:
         """Uma acao da IA pronta para executar, ou None se ela for desconhecida ou invalida."""
-        if name not in ALLOWED_ACTIONS:
-            return None
         params = item.get("params") if isinstance(item.get("params"), dict) else item
 
         if name == "set_fuel":
@@ -1947,7 +1979,7 @@ class CommandRouter:
         if self.is_corrupted_or_noise(text):
             return RoutedExecution(
                 handled=True,
-                reply=_NOISE_REPLY,
+                reply=_with_example(_NOISE_REPLY, state.game),
                 executed_descriptions=[],
             )
         clean_norm = _strip_inner_punct(_fix_stt_typos(_normalize(_strip_wake_prefix(text))))
@@ -1977,7 +2009,7 @@ class CommandRouter:
             ):
                 return RoutedExecution(
                     handled=True,
-                    reply=f"Entendido, box nesta volta. {spoken.pit_plan_reply(state)}",
+                    reply=f"Entendido, box nesta volta. {game_answers.box_plan_reply('', state)}",
                     executed_descriptions=[],
                 )
             if (
@@ -2201,13 +2233,23 @@ class CommandRouter:
         if blockers or re.search(r"\bdicas?\b", norm):
             return RoutedExecution(handled=False, reply="")
 
+        domains = CommandRouter._count_factual_domains(norm) if " e " in norm else 0
+        advice = game_answers.advice_answer(norm, state)  # "qual pneu colocar" e pergunta, apesar do verbo
+        if advice is not None and (domains == 0 or (domains == 1 and game_answers.asks_fuel(norm))):
+            return RoutedExecution(handled=True, reply=advice)
+
         # Perguntas factuais misturadas com pedido de acao (ex: "esta chovendo, prepara pneu de chuva") vao para a IA
         if _FACTUAL_ACTION_INTENT_RE.search(norm) and not any(vp in norm for vp in _VOICE_INFO_PHRASES):
             return RoutedExecution(handled=False, reply="")
 
         # Perguntas compostas com 2+ dominios ("quantas pessoas e qual o SOF?") vao para a IA
-        if " e " in norm and CommandRouter._count_factual_domains(norm) >= 2:
+        if domains >= 2:
             return RoutedExecution(handled=False, reply="")
+
+        by_game = game_answers.answer(norm, state)
+        if by_game is not None:
+            composed = domains >= 1 and game_answers.own_topic(norm) and not game_answers.asks_fuel(norm)
+            return RoutedExecution(handled=not composed, reply="" if composed else by_game)
 
         if any(
             p in norm

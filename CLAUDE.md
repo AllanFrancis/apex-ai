@@ -59,5 +59,5 @@ Apex AI: engenheiro de corrida desktop para iRacing e Le Mans Ultimate no Window
 - `config/settings.yaml` guarda as preferências do usuário, e o app o regrava. Padrão novo vai em `config/settings.default.yaml`.
 - `cache/`, `data/`, `logs/` e `models/` são locais e ficam fora do Git.
 - `frontend/dist/` não é versionado: mudou algo em `frontend/src`, compile para o app mostrar.
-- Com o iRacing, só a leitura da SDK oficial e os comandos dela (`PitCommand` e `ChatCommand`). Com o Le Mans Ultimate, só a leitura da memória compartilhada `LMU_Data`, sem comando nenhum. Nos dois, nada de ler memória do processo, injetar DLL ou automatizar pilotagem.
+- Com o iRacing, só a leitura da SDK oficial e os comandos dela (`PitCommand` e `ChatCommand`). Com o Le Mans Ultimate, só a leitura: a memória compartilhada `LMU_Data` e, se o piloto ligar, os quatro endereços da API local em `src/telemetry/lmu_local_api.py`, só com GET. Nenhum comando. Nos dois, nada de ler memória do processo, injetar DLL ou automatizar pilotagem.
 - `tests/conftest.py` ignora o `.env` e bloqueia a rede externa. Teste novo não pode depender de nenhum dos dois.

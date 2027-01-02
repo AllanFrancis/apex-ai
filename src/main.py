@@ -87,7 +87,7 @@ from src.rules.alert_catalog import (
 from src.rules.engine import DEFAULT_ENABLED_RULES, RulesConfig, RulesEngine
 from src.settings_store import PATH_GROUPS, SettingsStore, backup_flat_file, is_grouped, preferred_game, rule_exists, split_settings
 from src.telemetry.base import TelemetryClient
-from src.telemetry.game import AUTO, GAMES, GameDecision, GameSelector, available_games, game_name, game_profile
+from src.telemetry.game import AUTO, GAMES, IRACING, GameDecision, GameSelector, available_games, game_name, game_profile
 from src.telemetry.track_map import TrackMapBuilder, compute_pit_exit_projection
 from src.telemetry.lap_analyzer import LapCornerAnalyzer
 from src.telemetry import monitor as settings_loader
@@ -1284,7 +1284,7 @@ class RaceEngineerApp:
     def _apply_revert_last_action(self) -> tuple[bool, str]:
         with self._undo_lock:
             if not self._undo_stack:
-                return False, spoken.NOTHING_TO_UNDO
+                return False, spoken.nothing_to_undo(getattr(self, "_game", IRACING))
             entry = self._undo_stack.pop()
 
         domains: dict[str, Any] = entry.get("domains") or {}
@@ -1345,7 +1345,7 @@ class RaceEngineerApp:
                     restored_parts.append("voz anterior indisponível para restaurar")
 
         if not restored_parts:
-            return False, spoken.NOTHING_TO_UNDO
+            return False, spoken.nothing_to_undo(getattr(self, "_game", IRACING))
         return True, f"Desfeito: {spoken.join_and(restored_parts)}."
 
     def _say_feedback(self, phrase_key: str, cooldown_sec: float, **fields: str) -> str | None:
@@ -2889,7 +2889,7 @@ def _enable_native_faulthandler() -> None:
 def main() -> None:
     _ensure_std_streams()
     _enable_native_faulthandler()
-    parser = argparse.ArgumentParser(description="Engenheiro de Corrida Hibrido para iRacing (App Desktop Nativo)")
+    parser = argparse.ArgumentParser(description="Engenheiro de Corrida Hibrido para iRacing e Le Mans Ultimate (App Desktop Nativo)")
     parser.add_argument("--mode", choices=SOURCE_MODES, default=None, help="Fonte de telemetria")
     parser.add_argument("--game", choices=(AUTO, *GAMES), default=None, help="Jogo so desta abertura")
     parser.add_argument("--config", type=Path, default=None, help="Arquivo settings.yaml")

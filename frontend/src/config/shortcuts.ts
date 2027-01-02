@@ -2,10 +2,10 @@
 
 export type ShortcutScope = 'window' | 'anywhere';
 
-export const SHORTCUT_SCOPE_LABELS: Record<ShortcutScope, string> = {
-  window: 'Só com a janela do Apex AI em foco',
-  anywhere: 'Vale também com o iRacing em foco',
-};
+/** Onde o atalho vale, com o nome do jogo ativo. */
+export function shortcutScopeLabel(scope: ShortcutScope, game: string): string {
+  return scope === 'window' ? 'Só com a janela do Apex AI em foco' : `Vale também com o ${game} em foco`;
+}
 
 export interface Shortcut {
   keys: string;

@@ -6,6 +6,7 @@ import {
   GEMINI_KEY_URL,
   WITHOUT_AI_TEXT,
   WIZARD_STEPS,
+  gameOptions,
   modeAfterPttCapture,
   savedGeminiKeyMask,
 } from '../config/firstRun';
@@ -15,7 +16,7 @@ import { MicLevelMeter, SpeakSomethingTest, VoiceTestButton } from './MicTestToo
 const errorStyle = { color: 'var(--accent-bad)' };
 
 /**
- * Assistente de primeiro uso: microfone, Push-to-Talk, voz, chave de IA e pedido de teste.
+ * Assistente de primeiro uso: jogo, microfone, Push-to-Talk, voz, chave de IA e pedido de teste.
  * Cada passo grava na hora pelo mesmo `PATCH /api/settings` das Configurações; pular não desfaz nada.
  */
 export const FirstRunWizard: React.FC<{
@@ -158,6 +159,31 @@ export const FirstRunWizard: React.FC<{
             <div role="alert" className="text-[0.75rem] font-medium" style={errorStyle}>
               {loadError} Você pode pular e ajustar tudo depois em Configurações.
             </div>
+          )}
+
+          {cur.id === 'game' && (
+            <>
+              <p>
+                O Apex funciona com o iRacing e com o Le Mans Ultimate. Em automático, ele segue o jogo que estiver
+                aberto; se você só usa um, pode fixar. Dá para mudar depois em Configurações.
+              </p>
+              <select
+                aria-label="Jogo"
+                value={cfg?.telemetry?.game ?? 'auto'}
+                disabled={!cfg}
+                onChange={(e) => void save({ telemetry: { game: e.target.value } })}
+                className="input-field w-full rounded-lg"
+              >
+                {gameOptions(cfg).map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[0.6875rem] text-app-muted">
+                No Le Mans Ultimate, ligue “Enable Plugins” em Settings, Gameplay, e reinicie o jogo.
+              </p>
+            </>
           )}
 
           {cur.id === 'mic' && (

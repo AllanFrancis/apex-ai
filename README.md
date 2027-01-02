@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="assets/branding/apex_ai_banner.png" alt="Apex AI — iRacing Race Engineer" width="820">
+  <img src="assets/branding/apex_ai_banner.png" alt="Apex AI — Engenheiro de Corrida para iRacing e Le Mans Ultimate" width="820">
 </p>
 
 # Apex AI
 
-Engenheiro de Corrida desktop nativo para **iRacing** no Windows: interface **v2 em React + Edge WebView2** (temas Escuro e Claro, escala de fonte `A-`/`A+` e Orbe de Voz animada), leitura de telemetria a **60 Hz** pela SDK oficial, comandos de pit stop e chat por voz em pt-BR (**100% offline** com Piper + Whisper + Silero VAD), **Push-to-Talk** com botão único ou combinação no volante (ex.: `RSB + A`), **IA Multi-Provedor com Failover Automático**, **Companion Dash Mobile** via QR Code, **11 overlays transparentes** para o Monitor 1, **11 fontes OBS Studio** e atualizador automático assinado (**Ed25519 + SHA-256**).
+Engenheiro de Corrida desktop nativo para **iRacing** e **Le Mans Ultimate** no Windows: interface **v2 em React + Edge WebView2** (temas Escuro e Claro, escala de fonte `A-`/`A+` e Orbe de Voz animada), leitura de telemetria a **60 Hz** pela interface oficial de cada jogo, comandos de pit stop e chat por voz em pt-BR no iRacing, conselho de box por voz no Le Mans Ultimate (**100% offline** com Piper + Whisper + Silero VAD), **Push-to-Talk** com botão único ou combinação no volante (ex.: `RSB + A`), **IA Multi-Provedor com Failover Automático**, **Companion Dash Mobile** via QR Code, **11 overlays transparentes** para o Monitor 1, **11 fontes OBS Studio** e atualizador automático assinado (**Ed25519 + SHA-256**).
 
 ![Painel de Pit Wall v2 — Tema Escuro](docs/images/pitwall_hud.png)
 
@@ -54,7 +54,7 @@ Use um celular, tablet ou monitor secundário pela rede local (LAN) através do 
 
 ## Interface & Overlays Transparentes (Monitor 1)
 
-Os 11 overlays flutuam diretamente sobre o iRacing (*Borderless Windowed*), deixam o clique passar para o jogo quando travados e salvam sua posição automaticamente:
+Os 11 overlays flutuam diretamente sobre o jogo (*Borderless Windowed*), deixam o clique passar para o jogo quando travados e salvam sua posição automaticamente:
 
 | Classificação (Grid, Bandeiras, Montadoras e ±iR) | Relativo (Cores por Volta, Pista e SOF) |
 | :---: | :---: |
@@ -69,6 +69,12 @@ Os 11 overlays flutuam diretamente sobre o iRacing (*Borderless Windowed*), deix
 * **Permitido e utilizado:** leitura exclusiva da memória compartilhada oficial da SDK (`pyirsdk`) e envio de comandos oficiais via `irsdk_BroadcastMsg` (`PitCommand` e `ChatCommand`).
 * **Não utilizado:** nenhuma leitura/escrita de memória privada de processo, injeção de DLL ou automação de controles de pilotagem (acelerador, freio ou volante).
 
+## Conformidade com o Le Mans Ultimate
+
+* **Permitido e utilizado:** leitura da memória compartilhada oficial que o próprio jogo publica (`LMU_Data`, da Studio 397). Para ela existir, ligue **Enable Plugins** em *Settings > Gameplay* e reinicie o jogo.
+* **Não utilizado:** nenhum comando enviado ao jogo, nenhuma DLL ou plugin de terceiros, nenhuma leitura de memória privada de processo nem automação de pilotagem.
+* **O que muda para o piloto:** o engenheiro aconselha litros, energia virtual e pneus, e quem marca no menu de box é você.
+
 ## Recursos Principais
 
 * **Motor Determinístico Local (0 ms, sem custo de API):**
@@ -78,7 +84,7 @@ Os 11 overlays flutuam diretamente sobre o iRacing (*Borderless Windowed*), deix
   * **Auto-Fuel Inteligente:** em corrida, calcula e programa automaticamente o combustível exato de chegada no Black Box (respeitando qualquer edição manual do piloto no F4) e alerta se o limitador de pit estiver desligado (`pit_limiter_off`).
   * **Rejoin Helper (Visual + Voz):** detecta carro fora da pista ou parado e informa o intervalo exato até o próximo carro (`ESPERE` / `ATENÇÃO` / `LIVRE`).
   * **Coach Instantâneo de Curvas & Pós-Corrida:** mapeia curvas a 60 Hz com feedback ao sair da curva e cataloga sessões separadas por carro, pista e ambiente (`online_official`, `online_unofficial`, `offline`), com **Debriefing IA** em 4 tópicos e fallback offline determinístico.
-* **Monitor 1 (11 Overlays Transparentes + Customizador):** `Classificação`, `Relativo`, `Spotter e Retorno`, `Pedais e Volante`, `Radar de Proximidade`, `Barra do Box`, `Barra de Delta`, `Frente & Trás`, `Mini Combustível`, `Mapa da Pista` e `Legenda do Rádio` — todos deixam o clique passar para o jogo quando travados, com ajuste individual de escala, opacidade, linhas do grid e carros no relative (requer iRacing em *Borderless Windowed*).
+* **Monitor 1 (11 Overlays Transparentes + Customizador):** `Classificação`, `Relativo`, `Spotter e Retorno`, `Pedais e Volante`, `Radar de Proximidade`, `Barra do Box`, `Barra de Delta`, `Frente & Trás`, `Mini Combustível`, `Mapa da Pista` e `Legenda do Rádio` — todos deixam o clique passar para o jogo quando travados, com ajuste individual de escala, opacidade, linhas do grid e carros no relative (requer o jogo em *Borderless Windowed*).
 
 ## Estrutura do Projeto
 
@@ -118,7 +124,7 @@ Os 11 overlays flutuam diretamente sobre o iRacing (*Borderless Windowed*), deix
 │   └── main.py             # Orquestrador principal
 ├── tests/                  # Suíte automatizada (pytest)
 ├── .env.example            # Modelo de variáveis opcionais das chaves de IA
-├── abrir_engenheiro.bat      # Atalho Windows com verificação de ambiente (modo iRacing)
+├── abrir_engenheiro.bat      # Atalho Windows com verificação de ambiente (simulador de verdade)
 ├── abrir_engenheiro_mock.bat # Atalho Windows com verificação de ambiente (modo Mock)
 ├── pyproject.toml
 └── requirements.txt
@@ -154,11 +160,12 @@ Os 11 overlays flutuam diretamente sobre o iRacing (*Borderless Windowed*), deix
 
 ## Como Usar
 
-* **Com o iRacing aberto:** duplo clique em `abrir_engenheiro.bat` ou:
+* **Com o iRacing ou o Le Mans Ultimate aberto:** duplo clique em `abrir_engenheiro.bat` ou:
   ```powershell
-  .\.venv\Scripts\python.exe -m src.main --mode iracing
+  .\.venv\Scripts\python.exe -m src.main --mode real
   ```
-* **Sem o iRacing (simulador mock integrado):** duplo clique em `abrir_engenheiro_mock.bat` ou:
+  O jogo aberto é reconhecido sozinho; para fixar um, use `--game iracing` ou `--game lmu`.
+* **Sem o jogo (simulador mock integrado):** duplo clique em `abrir_engenheiro_mock.bat` ou:
   ```powershell
   .\.venv\Scripts\python.exe -m src.main --mode mock
   ```
@@ -201,4 +208,6 @@ Projeto mantido pela comunidade brasileira de simulação e corridas **Paddock 4
   * **Thiago Trindade (`@thiago.trindade`)** — reporte do falso positivo heurístico no Kaspersky Plus e validação da nova build nativa em Inno Setup 6 (`v2.0.1`, `0/60` no VirusTotal).
 * **Car Logos:** inspirados e obtidos da coleção open-source [bo2-official-overlays](https://github.com/fixfactory/bo2-official-overlays) (`benofficial2`).
 * **Tipografia:** [Google Sans](https://fonts.google.com/specimen/Google+Sans) sob licença SIL Open Font License (OFL).
+* **Telemetria do iRacing:** SDK oficial, por [pyirsdk](https://github.com/kutu/pyirsdk).
+* **Telemetria do Le Mans Ultimate:** memória compartilhada oficial da Studio 397; as estruturas em Python vêm de [TinyPedal/pyLMUSharedMemory](https://github.com/TinyPedal/pyLMUSharedMemory), sob licença MIT.
 * **Código do projeto:** licença [MIT](LICENSE).

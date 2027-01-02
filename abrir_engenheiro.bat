@@ -84,7 +84,7 @@ if errorlevel 1 (
 :: 3. Verificar versao do Python (>= 3.11) e dependencias obrigatorias
 ".venv\Scripts\python.exe" -m src.preflight
 set "PREFLIGHT_RC=%errorlevel%"
-if "%PREFLIGHT_RC%"=="0" goto check_env
+if "%PREFLIGHT_RC%"=="0" goto check_iracing
 if "%PREFLIGHT_RC%"=="1" goto wrong_python_ver
 
 echo.
@@ -103,6 +103,15 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
+
+:check_iracing
+:: So a falta do pacote do iRacing nao barra: tenta instalar e, se nao der, abre mesmo assim
+if "%CHECK_ONLY%"=="1" goto check_env
+".venv\Scripts\python.exe" -m src.preflight --iracing
+if not errorlevel 1 goto check_env
+echo [INFO] Instalando o suporte ao iRacing...
+".venv\Scripts\python.exe" -m pip install -r requirements.txt
+if errorlevel 1 echo [AVISO] Nao consegui instalar. O app abre sem o iRacing; o Le Mans Ultimate funciona.
 
 :check_env
 :: Preferencias do usuario nascem do padrao e ficam fora do Git; --check-only nao cria nada

@@ -1454,10 +1454,11 @@ class WebUIBridge:
         """Demonstracoes com a fala real no estilo de agora, grupos de comandos e os numeros das listas."""
         active_voice_id = self._active_voice_id()
         tts_ready = bool(getattr(getattr(self.app, "tts", None), "is_configured", False))
-        demos = help_content.public_demos()
-        # Mesma frase enquanto o estilo nao muda: outra aba ou o celular nao trocam o texto de quem ja listou
-        style = str(help_content.alerts.PHRASE_BOOK.style)
-        if style == self._help_demo_style and len(self._help_demo_texts) == len(demos):
+        game = self.app.active_game
+        demos = help_content.public_demos(game)
+        # Mesma frase enquanto estilo e jogo nao mudam: outra aba ou o celular nao trocam o texto de quem ja listou
+        style = f"{game}:{help_content.alerts.PHRASE_BOOK.style}"
+        if style == self._help_demo_style and all(d["id"] in self._help_demo_texts for d in demos):
             for demo in demos:
                 demo["text"] = self._help_demo_texts[demo["id"]]
         else:
@@ -1466,7 +1467,7 @@ class WebUIBridge:
         for demo in demos:
             demo["url"] = f"/api/help/demos/{demo['id']}/audio?v={quote(active_voice_id)}"
             demo["available"] = tts_ready  # sem voz configurada nao ha audio: nao existe gravacao pronta
-        return {"demos": demos, "groups": help_content.public_groups(), "facts": help_content.help_facts()}
+        return {"demos": demos, "groups": help_content.public_groups(game), "facts": help_content.help_facts(game)}
 
     async def _handle_help_demos(self, _request: web.Request) -> web.Response:
         loop = asyncio.get_running_loop()
@@ -1481,7 +1482,7 @@ class WebUIBridge:
 
     async def _handle_help_demo_audio(self, request: web.Request) -> web.Response:
         demo_id = request.match_info.get("demo_id", "").strip()
-        demo = next((d for d in help_content.HELP_DEMOS if d.id == demo_id), None)
+        demo = help_content.find_demo(demo_id, self.app.active_game)
         if demo is None:
             return web.json_response({"error": "Exemplo não encontrado."}, status=404)
 

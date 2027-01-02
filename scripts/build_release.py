@@ -91,7 +91,7 @@ VSVersionInfo(
           '040904B0',
           [
             StringStruct('CompanyName', 'Paddock 47 / Apex AI'),
-            StringStruct('FileDescription', 'Apex AI — Engenheiro de Corrida para iRacing'),
+            StringStruct('FileDescription', 'Apex AI — Engenheiro de Corrida para iRacing e Le Mans Ultimate'),
             StringStruct('FileVersion', '{v_str}'),
             StringStruct('InternalName', 'ApexAI'),
             StringStruct('LegalCopyright', 'Copyright (C) 2026 Paddock 47 / Apex AI (MIT)'),

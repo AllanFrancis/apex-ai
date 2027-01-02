@@ -1,4 +1,4 @@
-"""Conteudo da Ajuda: a fonte unica das demonstracoes e dos comandos de exemplo.
+"""Conteudo da Ajuda: a fonte unica das demonstracoes e dos comandos de exemplo, por jogo.
 
 A tela React (`/api/help/demos`) e o dialogo antigo (`help_dialog.py`) desenham o que esta aqui, e o teste
 manda cada exemplo pelo roteador local. O texto de uma demonstracao nunca e escrito neste arquivo: sai do
@@ -8,7 +8,7 @@ So as respostas da IA sao exemplo escrito, e vao marcadas como tal.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import logging
 from typing import Any
 
@@ -20,6 +20,8 @@ from src.audio import alerts
 from src.audio.tts_client import VOICE_CATALOG
 from src.obs.overlay_text import overlay_name
 from src.rules.alert_catalog import ALERT_CATALOG, example_phrase
+from src.telemetry.game import IRACING, LMU, game_name
+from src.telemetry.lmu_mock import LMUMockClient
 from src.telemetry.mock_client import MockTelemetryClient
 
 ROUTE_LOCAL = "local"  # vira acao no box, nos overlays, na tela, na voz ou no chat, sem IA
@@ -70,6 +72,7 @@ class HelpDemo:
     ai_say: str = ""  # KIND_AI: a pergunta
     ai_text: str = ""  # KIND_AI: a resposta de exemplo
     fields: dict[str, str] = field(default_factory=dict)
+    game: str = IRACING  # de qual simulado sai a resposta de KIND_COMMAND
 
 
 def _tires(lf: bool, rf: bool, lr: bool, rr: bool) -> tuple[str, dict[str, Any]]:
@@ -333,13 +336,135 @@ HELP_DEMOS: tuple[HelpDemo, ...] = (
 )
 
 
-def all_examples() -> tuple[HelpExample, ...]:
+# interface/ajuda-por-jogo: no Le Mans Ultimate o engenheiro aconselha e quem marca e o piloto
+_LMU_BOX_ADVICE = HelpExample(
+    "quanto coloco de combustível?", "Diz quantos litros, quanta energia virtual e qual pneu marcar no menu do box.",
+    ROUTE_FACTUAL, reply_has=("Marque você no menu do box", "litros"),
+)
+_LMU_ENERGY = HelpExample(
+    "como está a energia virtual?", "Diz a energia e os litros que restam, com as voltas de cada um.",
+    ROUTE_FACTUAL, reply_has=("de energia virtual", "litros no tanque"),
+)
+_LMU_BOX_GROUP = HelpGroup(
+    "box",
+    "Conselho de box",
+    (
+        _LMU_BOX_ADVICE,
+        HelpExample(
+            "qual pneu eu uso?", "Diz se vale trocar os pneus, e por quais, junto com o resto da parada.",
+            ROUTE_FACTUAL, reply_has=("no menu do box", "pneus"),
+        ),
+        HelpExample(
+            "o que vamos fazer no box?", "Resume a parada que o engenheiro recomenda agora.", ROUTE_FACTUAL,
+            reply_has=("Marque você no menu do box",),
+        ),
+    ),
+    note="O engenheiro faz a conta e você marca: no Le Mans Ultimate só o piloto mexe no menu de box.",
+)
+_LMU_QUESTIONS = HelpGroup(
+    "questions",
+    "Perguntas respondidas sem IA",
+    (
+        HelpExample(
+            "como está minha posição na classe?", "Diz a posição, a volta e quanto falta.", ROUTE_FACTUAL,
+            reply_has=("Você está em P",),
+        ),
+        HelpExample(
+            FIRST_QUESTION.say, "Diz se dá para chegar à bandeirada e, se não der, o que marcar no box.",
+            ROUTE_FACTUAL, reply_has=("Sem parar não chega",),
+        ),
+        _LMU_ENERGY,
+        HelpExample(
+            "tem punição?", "Diz as punições a cumprir e os pontos de limite de pista.", ROUTE_FACTUAL,
+            reply_has=("punição", "Limites de pista"),
+        ),
+        HelpExample(
+            "como estão os pneus?", "Diz o composto e a roda mais gasta, medidos na pista.", ROUTE_FACTUAL,
+            reply_has=("Você está com pneu", "roda mais gasta"),
+        ),
+        HelpExample(
+            "o carro tem dano?", "Diz o dano, as temperaturas e o combustível.", ROUTE_FACTUAL, reply_has=("danos",),
+        ),
+        HelpExample(
+            "quem está ao volante?", "Diz quem da equipe está pilotando.", ROUTE_FACTUAL, reply_has=("ao volante",),
+        ),
+        HelpExample(
+            "qual o balanço de freio?", "Diz o balanço de freio atual.", ROUTE_FACTUAL,
+            reply_has=("Balanço de freio em",),
+        ),
+    ),
+)
+
+
+def _lmu_group(group: HelpGroup) -> HelpGroup:
+    """O grupo do iRacing como ele vale no LMU: sem o box por comando nem o chat."""
+    if group.id == "box":
+        return _LMU_BOX_GROUP
+    if group.id == "questions":
+        return _LMU_QUESTIONS
+    if group.id == "undo":
+        undo = replace(group.examples[0], does="Desfaz o último ajuste de overlay, tela, volume ou voz.")
+        return replace(group, examples=(undo, *group.examples[1:]))
+    if group.id == "voice":
+        kept = tuple(ex for ex in group.examples if not any(name.startswith("send_chat") for name, _ in ex.actions))
+        return replace(group, title="Voz e volume", examples=kept)
+    return group
+
+
+_LMU_GROUPS = tuple(_lmu_group(group) for group in HELP_GROUPS)
+
+_ONLY_IRACING_DEMOS = ("offline_fuel_tires", "offline_box_exclusive", "offline_wet_repair", "ai_sof_box")
+_LMU_DEMOS: tuple[HelpDemo, ...] = (
+    *(replace(demo, game=LMU) for demo in HELP_DEMOS if demo.id not in _ONLY_IRACING_DEMOS),
+    HelpDemo(
+        "offline_energy_low", "offline", "Alerta de energia virtual baixa", KIND_ALERT,
+        prompt="Automático (sem IA)", rule_id="energy_low", game=LMU,
+    ),
+    HelpDemo("offline_box_advice", "offline", "Conselho de box", KIND_COMMAND, example=_LMU_BOX_ADVICE, game=LMU),
+    HelpDemo("offline_energy", "offline", "Energia virtual", KIND_COMMAND, example=_LMU_ENERGY, game=LMU),
+    HelpDemo(
+        "ai_energy_plan", "ai", "Energia virtual e plano de box", KIND_AI,
+        ai_say="Vale a pena economizar energia pra pular uma parada?",
+        ai_text="Não compensa agora. A energia dá para 12 voltas e faltam 20, então a parada é certa.",
+        effect="Cruza a energia virtual, o combustível e as voltas que faltam com o provedor de IA ativo.",
+        game=LMU,
+    ),
+)
+
+
+def help_groups(game: str = IRACING) -> tuple[HelpGroup, ...]:
+    return _LMU_GROUPS if game == LMU else HELP_GROUPS
+
+
+def help_demos(game: str = IRACING) -> tuple[HelpDemo, ...]:
+    return _LMU_DEMOS if game == LMU else HELP_DEMOS
+
+
+def find_demo(demo_id: str, game: str = IRACING) -> HelpDemo | None:
+    """A demonstracao do jogo ativo; a do outro serve a quem ja a tinha na tela quando o jogo trocou."""
+    both = (*help_demos(game), *HELP_DEMOS, *_LMU_DEMOS)
+    return next((demo for demo in both if demo.id == demo_id), None)
+
+
+def game_notes(game: str = IRACING) -> list[str]:
+    """O que o piloto precisa saber daquele jogo antes de ir para a pista."""
+    if game != LMU:
+        return []
+    return [
+        "No Le Mans Ultimate, ligue “Enable Plugins” em Settings, Gameplay, e reinicie o jogo: "
+        "sem isso ele não libera a telemetria.",
+        "No Le Mans Ultimate o engenheiro aconselha e você marca: ele diz os litros, a energia virtual e os pneus, "
+        "e você põe no menu de box do jogo.",
+    ]
+
+
+def all_examples(game: str = IRACING) -> tuple[HelpExample, ...]:
     """Todo comando que a Ajuda ensina: os dos grupos e os das demonstracoes, sem repetir."""
     seen: dict[str, HelpExample] = {}
-    for group in HELP_GROUPS:
+    for group in help_groups(game):
         for example in group.examples:
             seen.setdefault(example.say, example)
-    for demo in HELP_DEMOS:
+    for demo in help_demos(game):
         if demo.example is not None:
             seen.setdefault(demo.example.say, demo.example)
         if demo.kind == KIND_AI:
@@ -350,16 +475,17 @@ def all_examples() -> tuple[HelpExample, ...]:
 def run_example(
     say: str,
     effects: list[tuple[Any, ...]] | None = None,
-    client: MockTelemetryClient | None = None,
+    client: MockTelemetryClient | LMUMockClient | None = None,
+    game: str = IRACING,
 ) -> RoutedExecution:
     """Manda a frase pelo roteador local contra a telemetria simulada; nada chega ao simulador.
 
     `effects` recebe o que os manipuladores de overlay, tela, volume, velocidade, voz e desfazer receberam;
-    `client` e o simulador de mentira, para quem quer olhar o box depois.
+    `client` e o simulador de mentira, para quem quer olhar o box depois; sem ele, vale o simulado de `game`.
     Sem resposta local, tenta a pergunta factual; `handled=False` quer dizer que a frase iria a IA.
     """
     seen = effects if effects is not None else []
-    client = client or MockTelemetryClient()
+    client = client or (LMUMockClient() if game == LMU else MockTelemetryClient())
     client.connect()
     pit = PitController(client, audio_player=None, announce_confirmations=False)
     state = client.read_state()
@@ -379,7 +505,7 @@ def run_example(
 
     def _revert() -> tuple[bool, str]:
         seen.append(("revert",))
-        return False, spoken.NOTHING_TO_UNDO  # no box de mentira ninguem pediu nada antes
+        return False, spoken.nothing_to_undo(state.game)  # no box de mentira ninguem pediu nada antes
 
     # O box de mentira nao e pedido do piloto: nao escreve "[MOCK PIT]" no log nem conta como fala dita
     pit_log = logging.getLogger("src.actions.pit_controller")
@@ -418,7 +544,7 @@ def demo_text(demo: HelpDemo) -> str:
     if demo.kind == KIND_ALERT:
         return example_phrase(demo.rule_id, chosen.pick)
     if demo.kind == KIND_COMMAND and demo.example is not None:
-        return run_example(demo.example.say).reply
+        return run_example(demo.example.say, game=demo.game).reply
     return demo.ai_text
 
 
@@ -440,7 +566,7 @@ def _short_voice(entry: dict[str, Any]) -> str:
     return str(entry["label"]).split("(")[0].strip()
 
 
-def help_facts() -> dict[str, Any]:
+def help_facts(game: str = IRACING) -> dict[str, Any]:
     """Numeros e nomes que a Ajuda cita, lidos das listas do app em vez de escritos no texto."""
     return {
         "overlays": [overlay_name(oid) for oid in VALID_OVERLAY_IDS],
@@ -450,6 +576,8 @@ def help_facts() -> dict[str, Any]:
         "online_voices": [_short_voice(v) for v in VOICE_CATALOG if v.get("mode") != "offline"],
         "first_question": FIRST_QUESTION.say,
         "ai_example_note": AI_EXAMPLE_NOTE,
+        "game_name": game_name(game),
+        "game_notes": game_notes(game),
     }
 
 
@@ -460,7 +588,7 @@ def join_names(names: list[str], last: str = "e") -> str:
     return f"{', '.join(names[:-1])} {last} {names[-1]}"
 
 
-def public_demos() -> list[dict[str, Any]]:
+def public_demos(game: str = IRACING) -> list[dict[str, Any]]:
     return [
         {
             "id": demo.id,
@@ -471,11 +599,11 @@ def public_demos() -> list[dict[str, Any]]:
             "effect": demo_effect(demo),
             "illustrative": demo.kind == KIND_AI,
         }
-        for demo in HELP_DEMOS
+        for demo in help_demos(game)
     ]
 
 
-def public_groups() -> list[dict[str, Any]]:
+def public_groups(game: str = IRACING) -> list[dict[str, Any]]:
     return [
         {
             "id": group.id,
@@ -484,5 +612,5 @@ def public_groups() -> list[dict[str, Any]]:
             "needs_ai": all(example.route == ROUTE_AI for example in group.examples),
             "examples": [{"say": example.say, "does": example.does} for example in group.examples],
         }
-        for group in HELP_GROUPS
+        for group in help_groups(game)
     ]

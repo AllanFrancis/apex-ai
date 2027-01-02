@@ -14,7 +14,8 @@ import {
   WifiOff,
 } from 'lucide-react';
 import type { ApexState, HelpDemo, HelpFacts, HelpGroup } from '../types/telemetry';
-import { SHORTCUTS, SHORTCUT_SCOPE_LABELS } from '../config/shortcuts';
+import { gameName, hasCap } from '../config/format';
+import { SHORTCUTS, shortcutScopeLabel } from '../config/shortcuts';
 
 type HelpSection = 'overview' | 'offline' | 'ai' | 'voice_obs' | 'quickstart' | 'shortcuts';
 
@@ -54,12 +55,19 @@ export const HelpView: React.FC<{
   const [demosError, setDemosError] = useState('');
   const [audioErrorId, setAudioErrorId] = useState<string | null>(null);
 
+  // interface/ajuda-por-jogo: a tela acompanha o jogo ativo, e a resposta do jogo anterior não vale mais
+  const game = gameName(state);
+  const boxByApp = hasCap(state, 'pit.commands');
+  const loadSeq = useRef(0);
+
   const loadDemos = () => {
+    const seq = ++loadSeq.current;
     setDemosError('');
     fetch('/api/help/demos')
       .then(async (r) => ({ ok: r.ok, body: await r.json().catch(() => null) }))
       .catch(() => ({ ok: false, body: null }))
       .then(({ ok, body }) => {
+        if (seq !== loadSeq.current) return;
         if (ok && Array.isArray(body?.demos)) {
           setDemos(body.demos);
           setGroups(Array.isArray(body.groups) ? body.groups : []);
@@ -71,9 +79,13 @@ export const HelpView: React.FC<{
   useEffect(() => {
     loadDemos();
     return () => {
-      audioRef.current?.pause();
+      const current = audioRef.current;
+      audioRef.current = null;
+      current?.pause();
+      setPlayingId(null);
+      setLoadingId(null);
     };
-  }, []);
+  }, [game]);
 
   const togglePlay = (id: string) => {
     const demo = demos.find((d) => d.id === id);
@@ -316,10 +328,10 @@ export const HelpView: React.FC<{
                       <Volume2 className="w-3.5 h-3.5" /> Documentação Interativa
                     </div>
                     <h2 className="text-[1.3125rem] font-bold text-white">
-                      Seu engenheiro de corrida nativo para iRacing
+                      Seu engenheiro de corrida nativo para {game}
                     </h2>
                     <p className="text-[0.75rem] text-slate-200 mt-1 max-w-xl">
-                      Voz offline (Piper + Whisper), overlays transparentes, comandos de box e
+                      Voz offline (Piper + Whisper), overlays transparentes, {boxByApp ? 'comandos' : 'conselho'} de box e
                       estratégia avançada com IA multi-provedor — tudo em um único app desktop.
                     </p>
                   </div>
@@ -327,6 +339,13 @@ export const HelpView: React.FC<{
               </div>
 
               {demosError && renderLoadError()}
+              {!!facts?.game_notes.length && (
+                <div className="panel-card p-4 space-y-1.5 text-[0.75rem] text-app-secondary leading-relaxed">
+                  {facts.game_notes.map((note) => (
+                    <p key={note}>{note}</p>
+                  ))}
+                </div>
+              )}
               <div className="panel-card p-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <span
@@ -367,8 +386,8 @@ export const HelpView: React.FC<{
                     <WifiOff className="w-4 h-4" /> Funciona 100% Offline (0 tokens)
                   </div>
                   <p className="text-[0.75rem] text-app-secondary leading-relaxed">
-                    Piper TTS, Whisper STT local, Silero VAD, <strong>{overlayCount} nativos/OBS</strong>, Auto-Fuel, alertas de bandeira,
-                    comandos de box/chat, <strong>reverter</strong>, controle de voz/volume e consultas factuais diretas não precisam de internet.
+                    Piper TTS, Whisper STT local, Silero VAD, <strong>{overlayCount} nativos/OBS</strong>,{' '}
+                    {boxByApp ? 'Auto-Fuel, alertas de bandeira, comandos de box/chat' : 'alertas de bandeira, conselho de box'}, <strong>reverter</strong>, controle de voz/volume e consultas factuais diretas não precisam de internet.
                   </p>
                 </div>
                 <div className="panel-card p-4 space-y-1.5">
@@ -395,9 +414,17 @@ export const HelpView: React.FC<{
                   </p>
                 </div>
                 <div className="panel-card p-3.5 space-y-1">
-                  <div className="text-[0.78125rem] font-semibold text-app-primary">Desgaste Estimado de Pneus</div>
+                  <div className="text-[0.78125rem] font-semibold text-app-primary">
+                    {hasCap(state, 'live_tires') ? 'Desgaste Medido de Pneus' : 'Desgaste Estimado de Pneus'}
+                  </div>
                   <p className="text-[0.71875rem] text-app-secondary leading-relaxed">
-                    A SDK oficial do iRacing só mede desgaste real ao parar no box; por isso o Apex calcula uma estimativa volta a volta (<code>~XX% est.</code>) pelo composto e queda de ritmo.
+                    {hasCap(state, 'live_tires') ? (
+                      `O ${game} informa o desgaste de cada roda com o carro na pista, e o Apex mostra e fala esse número.`
+                    ) : (
+                      <>
+                        A SDK oficial do iRacing só mede desgaste real ao parar no box; por isso o Apex calcula uma estimativa volta a volta (<code>~XX% est.</code>) pelo composto e queda de ritmo.
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
@@ -490,7 +517,7 @@ export const HelpView: React.FC<{
                   Overlays Nativos, Volante Real em Pedais e Volante &amp; OBS Studio
                 </div>
                 <p className="text-[0.75rem] text-app-secondary leading-relaxed">
-                  Na aba <strong>Overlays &amp; OBS</strong>, você encontra <strong>{overlayCount}</strong>{overlayNames.length ? ` (${joinNames(overlayNames)})` : ''}; o Pedais e Volante detecta o modelo do seu volante. Para transmissões, adicione a URL local ou <em>Arquivo HTML Local</em> no OBS e use o <em>Modo Preview</em> para posicionar com o iRacing fechado.
+                  Na aba <strong>Overlays &amp; OBS</strong>, você encontra <strong>{overlayCount}</strong>{overlayNames.length ? ` (${joinNames(overlayNames)})` : ''}; o Pedais e Volante detecta o modelo do seu volante. Para transmissões, adicione a URL local ou <em>Arquivo HTML Local</em> no OBS e use o <em>Modo Preview</em> para posicionar com o {game} fechado.
                 </p>
               </div>
               <div className="panel-card p-4 space-y-2">
@@ -515,10 +542,11 @@ export const HelpView: React.FC<{
                   Abrir a configuração inicial passo a passo
                 </button>
                 {[
+                  ...(facts?.game_notes ?? []),
                   `Abra Configurações e escolha seu microfone, saída de áudio e voz do engenheiro (${offlineVoices} sem internet).`,
                   'Opcional: grave um botão Push-to-Talk direto no seu volante em Configurações → Voz e microfone.',
                   `Opcional: cadastre uma chave gratuita (${freeProviders}); a da Groq também libera o Groq Whisper Turbo.`,
-                  `Deixe o iRacing em Borderless Windowed para usar os ${overlayCount} transparentes no Monitor 1.`,
+                  `Deixe o ${game} em Borderless Windowed para usar os ${overlayCount} transparentes no Monitor 1.`,
                   'Quer tela superior ou celular? Abra o Painel All-in-One (botão no topo) ou ative o Companion Mobile com PIN.',
                   facts
                     ? `Entre numa sessão (ou teste no modo demonstração) e diga “Apex, ${facts.first_question}”`
@@ -567,7 +595,7 @@ export const HelpView: React.FC<{
             <div className="panel-card p-5 space-y-3">
               <h3 className="text-[1.125rem] font-bold text-app-primary">Atalhos</h3>
               <p className="text-[0.75rem] text-app-secondary leading-relaxed">
-                Os atalhos de teclado só funcionam com a janela do Apex AI em foco: com o iRacing na frente, o
+                Os atalhos de teclado só funcionam com a janela do Apex AI em foco: com o {game} na frente, o
                 teclado é do simulador. Na pista, fale com o engenheiro pela palavra de chamada ou pelo Push-to-Talk.
               </p>
               <table className="w-full text-left text-[0.75rem]">
@@ -587,7 +615,7 @@ export const HelpView: React.FC<{
                         className="py-2 font-medium"
                         style={{ color: s.scope === 'window' ? 'var(--text-muted)' : 'var(--accent-good)' }}
                       >
-                        {SHORTCUT_SCOPE_LABELS[s.scope]}
+                        {shortcutScopeLabel(s.scope, game)}
                       </td>
                     </tr>
                   ))}

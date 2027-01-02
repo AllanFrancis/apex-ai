@@ -202,6 +202,28 @@ def test_bat_creates_settings_from_the_default(bat_project: Path) -> None:
     assert "Configuracao criada" in output
 
 
+def test_bat_tenta_instalar_o_iracing_e_abre_mesmo_sem_ele(bat_project: Path) -> None:
+    """distribuicao/codigos-do-preflight: falta so a pyirsdk; com --check-only nada e instalado."""
+    _reset_config(bat_project, default="telemetry:\n  mode: auto\n", user=USER_TEXT)
+    check, pip = bat_project / "src/preflight.py", bat_project / "pip.py"
+    check.write_text("import sys; sys.exit(1 if '--iracing' in sys.argv else 0)", encoding="utf-8")
+    # o codigo de saida vem de um arquivo: reescrever o pip.py no mesmo segundo reaproveitaria o .pyc
+    exit_code = bat_project / "pip_code.txt"
+    pip.write_text("import sys; print('PIP', *sys.argv[1:]); sys.exit(int(open('pip_code.txt').read()))", encoding="utf-8")
+    try:
+        for pip_code, warned in (("0", False), ("1", True)):
+            exit_code.write_text(pip_code, encoding="utf-8")
+            code, output = _run_bat(bat_project)
+            assert code == 0 and "PIP install -r requirements.txt" in output and "APP --mode mock" in output, output
+            assert ("[AVISO]" in output) is warned
+        code, output = _run_bat(bat_project, "--check-only")
+        assert code == 0 and "PIP" not in output
+    finally:
+        check.write_text("", encoding="utf-8")
+        pip.unlink()
+        exit_code.unlink()
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="launcher .bat so existe no Windows")
 def test_bat_keeps_the_existing_settings(bat_project: Path) -> None:
     """distribuicao/settings-nasce-do-padrao: o .bat nao troca o arquivo que ja existe."""

@@ -537,4 +537,7 @@ export interface HelpFacts {
   online_voices: string[];
   first_question: string;
   ai_example_note: string;
+  game_name: string;
+  /** O que o piloto precisa saber daquele jogo; vazia no iRacing. */
+  game_notes: string[];
 }

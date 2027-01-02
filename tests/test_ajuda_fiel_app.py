@@ -167,7 +167,7 @@ def test_as_duas_ajudas_nao_escrevem_comando_fora_da_fonte() -> None:
     assert {q for q in quoted if "{" not in q and "$" not in q} <= allowed
     old = _read("src/ui/desktop/help_dialog.py")
     assert 'pilot_says="' not in old and 'engineer_reply="' not in old
-    assert "help_content.HELP_GROUPS" in old and "help_content.HELP_DEMOS" in old
+    assert "help_content.help_groups(self._game)" in old and "help_content.help_demos(self._game)" in old
     for gone in ("quanto falta de combustível", "macro de chat 1 enviada", "tela de pneus"):
         assert gone not in old and gone not in view
 

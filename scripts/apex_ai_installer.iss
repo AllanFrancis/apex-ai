@@ -56,7 +56,7 @@ RestartApplications=no
 ChangesAssociations=yes
 VersionInfoVersion={#AppVersion}.0
 VersionInfoCompany=Paddock 47 / Apex AI
-VersionInfoDescription=Instalador Oficial do Apex AI (iRacing)
+VersionInfoDescription=Instalador Oficial do Apex AI (iRacing e Le Mans Ultimate)
 VersionInfoProductName=Apex AI
 VersionInfoProductVersion={#AppVersion}
 VersionInfoCopyright=Copyright (C) 2026 Paddock 47 / Apex AI (MIT)
@@ -66,7 +66,7 @@ Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Criar atalho do Apex AI na Área de Trabalho"; GroupDescription: "Atalhos adicionais:"
-Name: "mockicon"; Description: "Criar atalho de Teste (Modo Mock sem iRacing) na Área de Trabalho"; GroupDescription: "Atalhos adicionais:"
+Name: "mockicon"; Description: "Criar atalho de Teste (Modo Mock, sem abrir o jogo) na Área de Trabalho"; GroupDescription: "Atalhos adicionais:"
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\app"
@@ -78,11 +78,11 @@ Source: "{#IconFile}"; DestDir: "{app}"; DestName: "apex_ai.ico"; Flags: ignorev
 Source: "{#IconFile}"; DestDir: "{app}"; DestName: "apex_ai_{#IconHash}.ico"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Apex AI"; Filename: "{app}\app\ApexAI.exe"; WorkingDir: "{app}\app"; IconFilename: "{app}\apex_ai_{#IconHash}.ico"; Comment: "Apex AI — Engenheiro de Corrida para iRacing"
-Name: "{group}\Apex AI (Teste Mock)"; Filename: "{app}\app\ApexAI.exe"; Parameters: "--mode mock"; WorkingDir: "{app}\app"; IconFilename: "{app}\apex_ai_{#IconHash}.ico"; Comment: "Apex AI em modo de simulacao (sem precisar abrir o iRacing)"
+Name: "{group}\Apex AI"; Filename: "{app}\app\ApexAI.exe"; WorkingDir: "{app}\app"; IconFilename: "{app}\apex_ai_{#IconHash}.ico"; Comment: "Apex AI — Engenheiro de Corrida para iRacing e Le Mans Ultimate"
+Name: "{group}\Apex AI (Teste Mock)"; Filename: "{app}\app\ApexAI.exe"; Parameters: "--mode mock"; WorkingDir: "{app}\app"; IconFilename: "{app}\apex_ai_{#IconHash}.ico"; Comment: "Apex AI em modo de simulacao (sem precisar abrir o jogo)"
 Name: "{group}\Desinstalar Apex AI"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\Apex AI"; Filename: "{app}\app\ApexAI.exe"; WorkingDir: "{app}\app"; IconFilename: "{app}\apex_ai_{#IconHash}.ico"; Comment: "Apex AI — Engenheiro de Corrida para iRacing"; Tasks: desktopicon
-Name: "{autodesktop}\Apex AI (Teste Mock)"; Filename: "{app}\app\ApexAI.exe"; Parameters: "--mode mock"; WorkingDir: "{app}\app"; IconFilename: "{app}\apex_ai_{#IconHash}.ico"; Comment: "Apex AI em modo de simulacao (sem precisar abrir o iRacing)"; Tasks: mockicon
+Name: "{autodesktop}\Apex AI"; Filename: "{app}\app\ApexAI.exe"; WorkingDir: "{app}\app"; IconFilename: "{app}\apex_ai_{#IconHash}.ico"; Comment: "Apex AI — Engenheiro de Corrida para iRacing e Le Mans Ultimate"; Tasks: desktopicon
+Name: "{autodesktop}\Apex AI (Teste Mock)"; Filename: "{app}\app\ApexAI.exe"; Parameters: "--mode mock"; WorkingDir: "{app}\app"; IconFilename: "{app}\apex_ai_{#IconHash}.ico"; Comment: "Apex AI em modo de simulacao (sem precisar abrir o jogo)"; Tasks: mockicon
 
 [Run]
 Filename: "{app}\app\ApexAI.exe"; Description: "Abrir o Apex AI agora"; WorkingDir: "{app}\app"; Flags: nowait postinstall skipifsilent

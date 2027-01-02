@@ -291,7 +291,7 @@ class SettingsDialog(QDialog):
         self._select_combo(self.cb_out, cfg["audio"]["output_device"])
         lay.addWidget(self.cb_out)
 
-        lay.addWidget(self._sec("OVERLAYS TRANSPARENTES — MONITOR 1 (IRACING EM BORDERLESS WINDOWED)"))
+        lay.addWidget(self._sec("OVERLAYS TRANSPARENTES — MONITOR 1 (JOGO EM BORDERLESS WINDOWED)"))
         ov_cfg = cfg.get("overlays") or {}
         ov_grid = QGridLayout()
         ov_grid.setSpacing(6)
@@ -410,7 +410,7 @@ class SettingsDialog(QDialog):
         lay.addLayout(obs_mode_row)
 
         self.chk_obs_preview = QCheckBox(
-            "Modo Preview no OBS (exibe dados de exemplo agora para posicionar com o iRacing fechado)"
+            "Modo Preview no OBS (exibe dados de exemplo agora para posicionar com o jogo fechado)"
         )
         self.chk_obs_preview.setChecked(bool(app.obs_server.preview_mode))
         self.chk_obs_preview.toggled.connect(app.obs_server.set_preview_mode)
@@ -451,7 +451,7 @@ class SettingsDialog(QDialog):
             )
         )
 
-        lay.addWidget(self._sec("ALERTAS AUTOMÁTICOS (DESLIGUE O QUE O IRACING JÁ FALA)"))
+        lay.addWidget(self._sec("ALERTAS AUTOMÁTICOS (DESLIGUE O QUE O JOGO JÁ FALA)"))
         lay.addWidget(self._lbl("Nível de falação:"))
         self.cb_chatter = QComboBox()
         for level_id, level in CHATTER_LEVELS.items():

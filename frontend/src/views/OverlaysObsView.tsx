@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Check, Copy, Eye, Lock, RotateCcw, Unlock } from 'lucide-react';
+import { gameName, hasCap } from '../config/format';
 import type { ApexState } from '../types/telemetry';
 import { useHeldSlider } from '../components/VoiceOrbDock';
 
@@ -16,6 +17,13 @@ const OVERLAY_LIST: Array<{ id: string; title: string; desc: string }> = [
   { id: 'track_map', title: 'Mapa da Pista', desc: 'Posição dos carros e saída do box projetada' },
   { id: 'apex_ai', title: 'Legenda do Rádio', desc: 'Legenda do rádio: o que você pediu e o que o engenheiro respondeu, com o estado da voz' },
 ];
+
+/** interface/so-mostra-o-que-o-jogo-tem: a descrição no jogo que não tem aquele recurso. */
+const DESC_WITHOUT: Record<string, { cap: string; desc: string }> = {
+  standings: { cap: 'rating', desc: 'Grid com bandeiras e logos das marcas' },
+  pit_lane: { cap: 'pit.repair_time', desc: 'Velocidade na entrada, no box e na saída' },
+  delta_bar: { cap: 'delta_optimal', desc: 'Delta ao vivo contra a melhor volta' },
+};
 
 const RETRY_RESET = 'Clique em Resetar Posições para tentar de novo.';
 
@@ -117,7 +125,7 @@ export const OverlaysObsView: React.FC<{
           <div>
             <h2 className="text-[1rem] font-semibold text-app-primary">Overlays Transparentes & OBS</h2>
             <p className="text-[0.71875rem] text-app-muted mt-0.5">
-              Controle os 11 overlays sobre o iRacing (Borderless) ou adicione no OBS Studio sem atualizar cache.
+              Controle os 11 overlays sobre o {gameName(state)} (Borderless) ou adicione no OBS Studio sem atualizar cache.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -294,6 +302,7 @@ export const OverlaysObsView: React.FC<{
       <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
         {OVERLAY_LIST.map((item) => {
           const enabled = Boolean(ov[item.id]?.enabled);
+          const without = DESC_WITHOUT[item.id];
           return (
             <button
               key={item.id}
@@ -314,7 +323,9 @@ export const OverlaysObsView: React.FC<{
             >
               <div>
                 <div className="text-[0.8125rem] font-semibold text-app-primary">{item.title}</div>
-                <div className="text-[0.6875rem] text-app-muted mt-0.5 leading-snug">{item.desc}</div>
+                <div className="text-[0.6875rem] text-app-muted mt-0.5 leading-snug">
+                  {without && !hasCap(state, without.cap) ? without.desc : item.desc}
+                </div>
               </div>
               <span
                 className="mt-0.5 w-9 h-5 rounded-full p-0.5 transition-colors shrink-0 flex items-center"

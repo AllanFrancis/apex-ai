@@ -301,6 +301,12 @@ const TECH_CREDITS: TechCredit[] = [
     accent: 'warn',
   },
   {
+    title: 'Telemetria Le Mans Ultimate',
+    detail: 'Memória compartilhada oficial da Studio 397 · estruturas de TinyPedal/pyLMUSharedMemory (MIT)',
+    icon: Wrench,
+    accent: 'warn',
+  },
+  {
     title: 'Interface & Tipografia',
     detail: 'React + Vite + Tailwind CSS · Google Sans (SIL OFL) · Lucide Icons',
     icon: Code2,

@@ -34,6 +34,7 @@
 - **fluxo-aviso-do-leitor** — o leitor preenche RaceState.notice → aviso de sistema, uma vez por motivo, e faixa na tela e nos overlays; sem ele a tela só diz que espera a sessão (SPEC-20270101-1911)
 - **fluxo-capacidade-na-tela** — tabela GAMES (game.py) → RaceState.supports no Qt, caps no estado do OBS e capabilities no quadro da ponte → hasCap nas telas e ovHas nas páginas; elemento de um jogo só consulta aí (SPEC-20270101-1930)
 - **fluxo-jogo-na-ia** — jogo do `RaceState` → prompt, contexto e ações aceitas → resposta; sem IA, `game_answers` responde antes do caminho comum; a transcrição recebe o jogo por `set_game`, em `_switch_game` (SPEC-20270101-2002)
+- **fluxo-jogo-na-ajuda** — `active_game` → `help_content` (grupos, demonstrações e notas do jogo) → `/api/help/demos` e Ajuda antiga; a tela React pede de novo quando o nome do jogo muda no `state` (SPEC-20270101-2017)
 
 ## Gotchas
 

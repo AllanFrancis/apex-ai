@@ -502,7 +502,7 @@ def test_desativado_sem_opacidade() -> None:
 
 
 def test_lista_de_atalhos_diz_onde_cada_um_vale() -> None:
-    """interface/atalhos-na-ajuda: F1, Esc e teclado so com a janela em foco; o Push-to-Talk vale com o iRacing em foco."""
+    """interface/atalhos-na-ajuda: F1, Esc e teclado so com a janela em foco; o Push-to-Talk vale com o jogo ativo em foco."""
     shortcuts = _ts("config/shortcuts.ts", "m.SHORTCUTS")
     by_keys = {s["keys"]: s for s in shortcuts}
     assert list(by_keys) == ["F1", "Esc", "Tab / Shift+Tab", "Enter / Espaço", "← → Home End", "Push-to-Talk"]
@@ -511,10 +511,10 @@ def test_lista_de_atalhos_diz_onde_cada_um_vale() -> None:
         "F1": "window", "Esc": "window", "Tab / Shift+Tab": "window", "Enter / Espaço": "window",
         "← → Home End": "window", "Push-to-Talk": "anywhere",
     }
-    assert _ts("config/shortcuts.ts", "m.SHORTCUT_SCOPE_LABELS") == {
-        "window": "Só com a janela do Apex AI em foco",
-        "anywhere": "Vale também com o iRacing em foco",
-    }
+    for game in ("iRacing", "Le Mans Ultimate"):
+        assert _ts("config/shortcuts.ts", f"['window','anywhere'].map((s) => m.shortcutScopeLabel(s, '{game}'))") == [
+            "Só com a janela do Apex AI em foco", f"Vale também com o {game} em foco",
+        ]
     # cada atalho de teclado listado tem quem o trate
     app = _source("App.tsx")
     assert "if (e.key === 'F1') {" in app and "} else if (e.key === 'Escape') {" in app
@@ -531,7 +531,7 @@ def test_ajuda_mostra_os_atalhos_e_nao_chama_f1_de_global() -> None:
     help_view = _source("views/HelpView.tsx")
     assert "{ id: 'shortcuts', label: '6. Atalhos', sub: 'Teclado e Push-to-Talk' }," in help_view
     section = help_view[help_view.index("{section === 'shortcuts' && ("):]
-    assert "{SHORTCUTS.map((s) => (" in section and "{SHORTCUT_SCOPE_LABELS[s.scope]}" in section
+    assert "{SHORTCUTS.map((s) => (" in section and "{shortcutScopeLabel(s.scope, game)}" in section
     assert "{s.keys}" in section and "{s.does}" in section
     assert "só funcionam com a janela do Apex AI em foco" in section
     assert "F1 abre a Ajuda, com a janela do Apex AI em foco." in help_view

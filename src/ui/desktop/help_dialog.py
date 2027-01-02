@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from src.ai.env_config import GEMINI_STUDIO_URL
 from src.diagnostics.crash_reporter import DISCORD_INVITE_URL
+from src.telemetry.game import IRACING, LMU, game_name
 from src.ui import help_content
 from src.ui.desktop.assets import FONT_FAMILY, load_app_fonts
 from src.ui.vocabulary import DEMO_MODE_LABEL
@@ -34,6 +35,53 @@ if TYPE_CHECKING:
 _DOCS_IMG_DIR = get_resource_path("docs", "images")
 _BANNER_PADDOCK = get_resource_path("assets", "branding", "banner_paddock47.jpg")
 _BANNER_APEX = get_resource_path("assets", "branding", "apex_ai_banner.png")
+
+
+# interface/ajuda-por-jogo: os trechos que mudam com o jogo; o resto da Ajuda e igual nos dois
+_TEXTS: dict[str, dict[str, str]] = {
+    IRACING: {
+        "lead": "O Apex AI lê a telemetria oficial da SDK do iRacing a 60 Hz e transforma seu segundo monitor em um "
+        "Pit Wall completo, projeta overlays transparentes no monitor principal e executa comandos de box, "
+        "chat e estratégia sem você precisar tirar a mão do volante.",
+        "hud": "Mostra diagnóstico real do carro (reparos, água, óleo, brake bias), pneus, delta ao vivo, "
+        "grid BO2 com bandeiras e ±iR, cálculo de combustível, atalhos de 1 clique e transcrição do rádio.",
+        "box": "Comandos de box por voz ou clique em 0 ms.",
+        "alerts": "combustível, chuva, incidentes, bandeiras, retorno à pista",
+        "extras": "Telemetria 60 Hz, Auto-Fuel,",
+        "ai_topics": "undercut, ritmo, rivais, clima, SOF, ±iR",
+        "offline": "os comandos de box, o chat,",
+        "box_title": "1. COMANDOS DE BOX POR VOZ (OU CLIQUE NO PAINEL)",
+        "box_demos": "offline_box_exclusive offline_fuel_tires offline_wet_repair",
+        "alert_demos": "offline_fuel_low offline_rejoin_hold",
+        "standings": "Grid, bandeiras, logos das montadoras e ±iR ao vivo.",
+        "relative": "Carros à frente/atrás com cor de volta e SOF.",
+        "ai_scope": "estratégia, rivais, clima, curvas, SOF e histórico",
+        "row_box": "Comandos de Box e Chat por voz/clique",
+        "row_data": "Telemetria 60 Hz, Auto-Fuel, Curvas e OBS",
+        "spotter": "que o spotter nativo do iRacing já fala (como Bandeira Azul e Última Volta).",
+    },
+    LMU: {
+        "lead": "O Apex AI lê a telemetria oficial do Le Mans Ultimate e transforma seu segundo monitor em um "
+        "Pit Wall completo, projeta overlays transparentes no monitor principal e aconselha combustível, "
+        "energia virtual e pneus sem você precisar tirar a mão do volante.",
+        "hud": "Mostra dano, água, óleo e balanço de freio, pneus medidos na pista, delta ao vivo, "
+        "classificação com bandeiras, combustível, energia virtual e transcrição do rádio.",
+        "box": "Conselho de box por voz: litros, energia virtual e pneus.",
+        "alerts": "combustível, energia virtual, chuva, punições, bandeiras, retorno à pista",
+        "extras": "Telemetria ao vivo,",
+        "ai_topics": "undercut, ritmo, rivais, clima, energia virtual",
+        "offline": "o conselho de box,",
+        "box_title": "1. CONSELHO DE BOX POR VOZ",
+        "box_demos": "offline_box_advice offline_energy",
+        "alert_demos": "offline_fuel_low offline_energy_low offline_rejoin_hold",
+        "standings": "Grid, bandeiras e logos das montadoras ao vivo.",
+        "relative": "Carros à frente/atrás com cor de volta.",
+        "ai_scope": "estratégia, rivais, clima, curvas e histórico",
+        "row_box": "Conselho de Box por voz",
+        "row_data": "Telemetria ao vivo, Curvas e OBS",
+        "spotter": "que o próprio jogo já fala.",
+    },
+}
 
 
 class _ImagePreviewCard(QFrame):
@@ -166,11 +214,7 @@ class HelpGuideDialog(QDialog):
 
         self._pages = QStackedWidget()
         self._pages.setStyleSheet("background: #0e1319;")
-        self._pages.addWidget(self._wrap_scroll(self._build_page_overview()))
-        self._pages.addWidget(self._wrap_scroll(self._build_page_offline()))
-        self._pages.addWidget(self._wrap_scroll(self._build_page_with_ai()))
-        self._pages.addWidget(self._wrap_scroll(self._build_page_voice_obs()))
-        self._pages.addWidget(self._wrap_scroll(self._build_page_quickstart()))
+        self._fill_pages()
         body_row.addWidget(self._pages, 1)
 
         outer.addLayout(body_row, 1)
@@ -178,6 +222,33 @@ class HelpGuideDialog(QDialog):
 
         self._select_page(0)
         self.refresh_ai_status()
+        self._game_timer = QTimer(self)
+        self._game_timer.timeout.connect(self.sync_game)
+        self._game_timer.start(1000)
+        self.finished.connect(self._game_timer.stop)
+
+    def _fill_pages(self) -> None:
+        """Desenha as cinco paginas para o jogo ativo."""
+        self._game: str = getattr(self.app, "active_game", IRACING)
+        self._game_name = game_name(self._game)
+        self._texts = _TEXTS.get(self._game, _TEXTS[IRACING])
+        self._image_cards.clear()
+        self._audio_buttons.clear()
+        for build in (self._build_page_overview, self._build_page_offline, self._build_page_with_ai,
+                      self._build_page_voice_obs, self._build_page_quickstart):
+            self._pages.addWidget(self._wrap_scroll(build()))
+
+    def sync_game(self) -> None:
+        """O jogo trocou com a Ajuda aberta: redesenha, na mesma pagina."""
+        if getattr(self.app, "active_game", IRACING) == self._game:
+            return
+        page = self._pages.currentIndex()
+        while self._pages.count():
+            old = self._pages.widget(0)
+            self._pages.removeWidget(old)
+            old.deleteLater()
+        self._fill_pages()
+        self._select_page(page)
 
     # ---------- Estrutura geral ----------
 
@@ -488,7 +559,10 @@ class HelpGuideDialog(QDialog):
         if button is not None:
             orig = button.text()
             button.setText("🔊 Tocando...")
-            QTimer.singleShot(2200, lambda b=button, t=orig: b.setText(t))
+            restore = QTimer(button)  # morre com o botao, se o jogo trocar antes
+            restore.setSingleShot(True)
+            restore.timeout.connect(lambda b=button, t=orig: b.setText(t))
+            restore.start(2200)
         return True
 
     # ---------- Página 1: Visão Geral ----------
@@ -501,12 +575,13 @@ class HelpGuideDialog(QDialog):
             self._hero_header(
                 "DOCUMENTAÇÃO INTERATIVA · APEX AI",
                 "#56c8ff",
-                "Seu Engenheiro de Corrida nativo para iRacing",
-                "O Apex AI lê a telemetria oficial da SDK do iRacing a 60 Hz e transforma seu segundo monitor em um "
-                "Pit Wall completo, projeta overlays transparentes no monitor principal e executa comandos de box, "
-                "chat e estratégia sem você precisar tirar a mão do volante.",
+                f"Seu Engenheiro de Corrida nativo para {self._game_name}",
+                self._texts["lead"],
             )
         )
+        notes = help_content.game_notes(self._game)
+        if notes:
+            lay.addWidget(self._info_box("<br>".join(f"• {html.escape(note)}" for note in notes)))
 
         # Teste de som imediato
         sound_bar = QFrame()
@@ -523,7 +598,7 @@ class HelpGuideDialog(QDialog):
         sb_txt.setStyleSheet("color: #d7ecf9; font-size: 12px; font-weight: 700; border: none;")
         sb_lay.addWidget(sb_txt, 1)
 
-        intro_text = help_content.demo_text(next(d for d in help_content.HELP_DEMOS if d.id == "intro"))
+        intro_text = help_content.demo_text(next(d for d in help_content.help_demos(self._game) if d.id == "intro"))
         btn_intro = QPushButton("🔊 Ouvir o teste do rádio")
         btn_intro.setProperty("class", "ctaPrimary")
         btn_intro.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -535,8 +610,7 @@ class HelpGuideDialog(QDialog):
         # Print principal do Pit Wall
         hud_card = _ImagePreviewCard(
             "Painel de Pit Wall (Monitor 2)",
-            "Mostra diagnóstico real do carro (reparos, água, óleo, brake bias), pneus, delta ao vivo, "
-            "grid BO2 com bandeiras e ±iR, cálculo de combustível, atalhos de 1 clique e transcrição do rádio.",
+            self._texts["hud"],
             _DOCS_IMG_DIR / "pitwall_hud.png",
             max_width=660,
             max_height=340,
@@ -560,10 +634,10 @@ class HelpGuideDialog(QDialog):
         ol.addWidget(
             self._body_lbl(
                 "• Funciona assim que você abre o programa (sem precisar criar conta nem chave API).\n"
-                "• Comandos de box por voz ou clique em 0 ms.\n"
+                f"• {self._texts['box']}\n"
                 "• Liga, desliga, trava e destrava overlays por voz.\n"
-                "• Alertas automáticos (combustível, chuva, incidentes, bandeiras, retorno à pista).\n"
-                f"• Telemetria 60 Hz, Auto-Fuel, {len(facts['overlays'])} overlays "
+                f"• Alertas automáticos ({self._texts['alerts']}).\n"
+                f"• {self._texts['extras']} {len(facts['overlays'])} overlays "
                 f"({help_content.join_names(facts['overlays'])}), modo bandeja e OBS Studio."
             )
         )
@@ -585,7 +659,7 @@ class HelpGuideDialog(QDialog):
             self._body_lbl(
                 f"• Aceita {help_content.join_names(facts['providers'])}; nesta interface antiga as "
                 "Configurações guardam a chave do Google Gemini, e os outros são cadastrados na interface nova.\n"
-                "• Pergunte qualquer coisa em português natural (undercut, ritmo, rivais, clima, SOF, ±iR).\n"
+                f"• Pergunte qualquer coisa em português natural ({self._texts['ai_topics']}).\n"
                 "• Memória das últimas falas: entende perguntas curtas de continuação.\n"
                 "• Analisa suas curvas e compara seu ritmo online oficial vs treino offline.\n"
                 "• Responde com os números da telemetria da sua corrida."
@@ -606,28 +680,28 @@ class HelpGuideDialog(QDialog):
 
     def _build_page_offline(self) -> QWidget:
         page, lay = self._page_container()
-        demos = {d.id: d for d in help_content.HELP_DEMOS}
+        demos = {d.id: d for d in help_content.help_demos(self._game)}
 
         lay.addWidget(
             self._hero_header(
                 "MODO OFFLINE · SEM CHAVE DE API",
                 "#4ade80",
                 "O que você já pode fazer SEM IA (100% grátis)",
-                "Mesmo sem nenhuma chave de IA, o Apex AI executa no próprio PC os comandos de box, o chat, "
+                f"Mesmo sem nenhuma chave de IA, o Apex AI executa no próprio PC {self._texts['offline']} "
                 "o controle de overlays, os alertas automáticos e o aviso de retorno à pista.",
             )
         )
 
-        lay.addWidget(self._section_title("1. COMANDOS DE BOX POR VOZ (OU CLIQUE NO PAINEL)"))
-        for demo_id in ("offline_box_exclusive", "offline_fuel_tires", "offline_wet_repair"):
+        lay.addWidget(self._section_title(self._texts["box_title"]))
+        for demo_id in self._texts["box_demos"].split():
             lay.addWidget(self._demo_card(demos[demo_id], "#143322", "#4ade80"))
 
         lay.addWidget(self._section_title("2. OVERLAYS TRANSPARENTES NO MONITOR 1 (CONTROLE POR VOZ)"))
         ov_grid = QGridLayout()
         ov_grid.setSpacing(10)
         ov_specs = (
-            ("Classificação", "Grid, bandeiras, logos das montadoras e ±iR ao vivo.", "overlay_standings.png"),
-            ("Relativo", "Carros à frente/atrás com cor de volta e SOF.", "overlay_relative.png"),
+            ("Classificação", self._texts["standings"], "overlay_standings.png"),
+            ("Relativo", self._texts["relative"], "overlay_relative.png"),
             ("Pedais e Volante", "Gráfico ao vivo de acelerador, freio, ABS e volante.", "overlay_inputs.png"),
             ("Spotter e Retorno", "Sinaliza lado ocupado e tempo para voltar à pista.", "overlay_rejoin.png"),
         )
@@ -639,12 +713,13 @@ class HelpGuideDialog(QDialog):
         lay.addWidget(self._demo_card(demos["offline_overlay_hide"], "#142b3d", "#7dd3fc"))
 
         lay.addWidget(self._section_title("3. ALERTAS AUTOMÁTICOS E RETORNO À PISTA (COM ÁUDIO)"))
-        lay.addWidget(self._demo_card(demos["offline_fuel_low"], "#3b2610", "#fbbf24"))
-        lay.addWidget(self._demo_card(demos["offline_rejoin_hold"], "#3d171c", "#fca5a5"))
+        for demo_id in self._texts["alert_demos"].split():
+            colors = ("#3d171c", "#fca5a5") if demo_id == "offline_rejoin_hold" else ("#3b2610", "#fbbf24")
+            lay.addWidget(self._demo_card(demos[demo_id], *colors))
 
         # interface/ajuda-antiga-mesma-fonte: os mesmos grupos de comandos da tela nova
         lay.addWidget(self._section_title("4. TODOS OS COMANDOS QUE FUNCIONAM SEM IA"))
-        for group in help_content.HELP_GROUPS:
+        for group in help_content.help_groups(self._game):
             if any(ex.route != help_content.ROUTE_AI for ex in group.examples):
                 lay.addWidget(self._group_box(group))
 
@@ -664,7 +739,7 @@ class HelpGuideDialog(QDialog):
                 "O que você desbloqueia COM A IA",
                 f"O Apex AI aceita {help_content.join_names(facts['providers'])}, com plano gratuito em "
                 f"{help_content.join_names(facts['free_providers'])}. Com uma chave cadastrada ele passa a entender "
-                "perguntas abertas sobre estratégia, rivais, clima, curvas, SOF e histórico, respondendo com os "
+                f"perguntas abertas sobre {self._texts['ai_scope']}, respondendo com os "
                 "dados da telemetria.",
             )
         )
@@ -702,10 +777,10 @@ class HelpGuideDialog(QDialog):
 
         lay.addWidget(self._section_title("EXEMPLOS COM A IA (CLIQUE EM 'OUVIR' PARA TESTAR)"))
         ai_colors = (("#15324a", "#7dd3fc"), ("#143322", "#4ade80"), ("#1f2547", "#c4b5fd"), ("#362612", "#fcd34d"))
-        ai_demos = [d for d in help_content.HELP_DEMOS if d.category == "ai"]
+        ai_demos = [d for d in help_content.help_demos(self._game) if d.category == "ai"]
         for idx, demo in enumerate(ai_demos):
             lay.addWidget(self._demo_card(demo, *ai_colors[idx % len(ai_colors)]))
-        for group in help_content.HELP_GROUPS:
+        for group in help_content.help_groups(self._game):
             if all(ex.route == help_content.ROUTE_AI for ex in group.examples):
                 lay.addWidget(self._group_box(group))
 
@@ -724,10 +799,10 @@ class HelpGuideDialog(QDialog):
             gl.addWidget(hl, 0, col)
 
         rows = (
-            ("Comandos de Box e Chat por voz/clique", "✅ Sim (0 ms)", "✅ Sim (0 ms)"),
+            (self._texts["row_box"], "✅ Sim (0 ms)", "✅ Sim (0 ms)"),
             ("Overlays transparentes + controle por voz", "✅ Sim (0 ms)", "✅ Sim (0 ms)"),
             ("Alertas automáticos + retorno à pista por voz", "✅ Sim", "✅ Sim"),
-            ("Telemetria 60 Hz, Auto-Fuel, Curvas e OBS", "✅ Sim", "✅ Sim"),
+            (self._texts["row_data"], "✅ Sim", "✅ Sim"),
             ("Perguntas livres de estratégia e ritmo", "⚡ Respostas locais básicas", "✅ Análise completa"),
             ("Memória de conversa contínua no rádio", "⚡ Limitada", "✅ Últimas 6 falas"),
             ("Pós-corrida: Minhas Corridas & Debriefing", "📊 Gráficos + resumo local", "✅ Debriefing IA + voz"),
@@ -781,7 +856,7 @@ class HelpGuideDialog(QDialog):
                 "aperte 1 ou mais botões no volante (ex: RSB + A). É instantâneo, não depende de silêncio e ignora barulho de motor.\n"
                 f"• <b>Wake Word ('Apex' ou 'Engenheiro'):</b> fale tudo numa frase só (ex: <i>'Apex, {fuel_question}'</i>). "
                 "Para interromper o engenheiro, diga 'Apex' por cima da fala ou aperte o Push-to-Talk.\n"
-                "• <b>Apenas quando conectado:</b> com o iRacing fechado, microfone e IA ficam em standby automático para não gastar tokens."
+                f"• <b>Apenas quando conectado:</b> com o {self._game_name} fechado, microfone e IA ficam em standby automático para não gastar tokens."
             )
         )
 
@@ -815,10 +890,10 @@ class HelpGuideDialog(QDialog):
 
         lay.addWidget(
             self._info_box(
-                "<b>Passo 1 — Vídeo do iRacing:</b> nas opções gráficas do iRacing, use modo <b>Windowed / Borderless</b> "
+                f"<b>Passo 1 — Vídeo do {self._game_name}:</b> nas opções gráficas do {self._game_name}, use modo <b>Windowed / Borderless</b> "
                 "(sem bordas) para que os overlays transparentes do Monitor 1 flutuem por cima do jogo.\n\n"
                 "<b>Passo 2 — Evite vozes duplicadas:</b> em <b>Config → Alertas Automáticos</b>, deixe desligados os avisos "
-                "que o spotter nativo do iRacing já fala (como Bandeira Azul e Última Volta).\n\n"
+                f"{self._texts['spotter']}\n\n"
                 "<b>Passo 3 — Teste sem entrar na corrida:</b> use o atalho <code>abrir_engenheiro_mock.bat</code> para "
                 f"testar voz, botões, overlays e alertas no {DEMO_MODE_LABEL} antes de entrar numa corrida oficial!"
             )

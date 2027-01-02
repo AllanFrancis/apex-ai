@@ -850,16 +850,16 @@ def test_ajuda_reabre_o_assistente() -> None:
 
 
 def test_passos_do_assistente() -> None:
-    """interface/assistente-de-primeiro-uso e projeto/funciona-sem-ia: cinco passos, chave opcional com o aviso."""
+    """interface/assistente-de-primeiro-uso e projeto/funciona-sem-ia: seis passos, chave opcional com o aviso."""
     steps = _ts("firstRun", "m.WIZARD_STEPS")
-    assert [s["id"] for s in steps] == ["mic", "ptt", "voice", "ai", "test"]
+    assert [s["id"] for s in steps] == ["game", "mic", "ptt", "voice", "ai", "test"]
     assert [s["id"] for s in steps if s["optional"]] == ["ptt", "ai"]
     text = _ts("firstRun", "m.WITHOUT_AI_TEXT")
     assert "opcional" in text
     for works in ("box", "combustível", "alertas", "overlays", "telemetria", "voz local"):
         assert works in text, works
     wizard = _source("components/FirstRunWizard.tsx")
-    for step in ("mic", "ptt", "voice", "ai", "test"):
+    for step in ("game", "mic", "ptt", "voice", "ai", "test"):
         assert f"cur.id === '{step}'" in wizard, step
     assert "<p>{WITHOUT_AI_TEXT}</p>" in wizard
     assert "<MicLevelMeter subscribeFast={subscribeFast} threshold={threshold} />" in wizard
@@ -867,6 +867,18 @@ def test_passos_do_assistente() -> None:
     assert '<VoiceTestButton label="Ouvir a voz do engenheiro" />' in wizard
     assert '<SpeakSomethingTest reply label="Fazer o pedido de teste" />' in wizard
     assert wizard.count("onClick={onClose}") == 3  # X, Pular e Concluir
+
+
+def test_passo_do_jogo_grava_a_escolha() -> None:
+    """interface/assistente-de-primeiro-uso: automatico primeiro, depois os jogos que o app diz ler."""
+    cfg = {"telemetry": {"game": "auto", "games": [{"id": "iracing", "name": "iRacing"}, {"id": "lmu", "name": "Le Mans Ultimate"}]}}
+    assert _ts("firstRun", f"m.gameOptions({_js(cfg)}).map((o) => [o.value, o.label])") == [
+        ["auto", "Automático (o que estiver aberto)"], ["iracing", "Sempre iRacing"], ["lmu", "Sempre Le Mans Ultimate"],
+    ]
+    assert _ts("firstRun", "[m.gameOptions(null).length, m.gameOptions({telemetry: {games: [null, {}]}}).length]") == [1, 1]
+    wizard = _source("components/FirstRunWizard.tsx")
+    assert "value={cfg?.telemetry?.game ?? 'auto'}" in wizard and "save({ telemetry: { game: e.target.value } })" in wizard
+    assert load_settings(ROOT / "config" / "settings.default.yaml")["telemetry"]["game"] == "auto"
 
 
 def test_assistente_nao_baixa_voz_e_trata_a_chave_como_segredo() -> None:

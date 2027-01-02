@@ -29,7 +29,7 @@ except ImportError:  # pragma: no cover
     def _qt_is_valid(_obj: object) -> bool:
         return True
 
-from src.telemetry.game import game_profile
+from src.telemetry.game import game_name, game_profile
 from src.telemetry.session_store import SessionStore
 from src.telemetry.state import format_lap_time
 from src.ui.desktop.assets import FONT_FAMILY, make_font
@@ -465,7 +465,7 @@ class PostRaceAnalyticsDialog(QDialog):
             self._list_sessions.clear()
             self._reset_session_view(
                 "Nenhuma corrida salva ainda",
-                "Complete voltas no iRacing para registrar telemetria automática por carro e pista.",
+                f"Complete voltas no {game_name(self.app.active_game)} para registrar telemetria automática por carro e pista.",
             )
 
     def _on_combo_changed(self, _idx: int) -> None:
@@ -479,7 +479,7 @@ class PostRaceAnalyticsDialog(QDialog):
             self._list_sessions.blockSignals(False)
             self._reset_session_view(
                 "Nenhuma corrida salva ainda",
-                "Complete voltas no iRacing para registrar telemetria automática por carro e pista.",
+                f"Complete voltas no {game_name(self.app.active_game)} para registrar telemetria automática por carro e pista.",
             )
             return
         self._current_profile_data = item.get("profile")

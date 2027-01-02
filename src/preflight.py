@@ -6,7 +6,6 @@ import sys
 MIN_PYTHON = (3, 11)
 
 REQUIRED_PACKAGES: tuple[tuple[str, str], ...] = (
-    ("irsdk", "pyirsdk"),
     ("yaml", "pyyaml"),
     ("dotenv", "python-dotenv"),
     ("rich", "rich"),
@@ -28,10 +27,13 @@ REQUIRED_PACKAGES: tuple[tuple[str, str], ...] = (
     ("cryptography", "cryptography"),
 )
 
+# So o iRacing depende dela: sem ela o app abre no Le Mans Ultimate e no modo simulado
+IRACING_PACKAGES: tuple[tuple[str, str], ...] = (("irsdk", "pyirsdk"),)
 
-def find_missing_packages() -> list[str]:
+
+def find_missing_packages(packages: tuple[tuple[str, str], ...] = REQUIRED_PACKAGES) -> list[str]:
     missing: list[str] = []
-    for module_name, pip_name in REQUIRED_PACKAGES:
+    for module_name, pip_name in packages:
         try:
             spec = importlib.util.find_spec(module_name)
         except ModuleNotFoundError:
@@ -41,7 +43,10 @@ def find_missing_packages() -> list[str]:
     return missing
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    """Com `--iracing`, so responde se falta o pacote do iRacing (1), para o .bat tentar instala-lo."""
+    if "--iracing" in (sys.argv[1:] if argv is None else argv):
+        return 1 if find_missing_packages(IRACING_PACKAGES) else 0
     if sys.version_info < MIN_PYTHON:
         ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
         print(f"[ERRO] Python 3.11+ obrigatorio (encontrado: {ver}).")
@@ -52,6 +57,9 @@ def main() -> int:
         print("[ERRO] Dependencias ausentes na .venv: " + ", ".join(missing))
         return 2
 
+    if find_missing_packages(IRACING_PACKAGES):
+        print("[AVISO] pyirsdk ausente: o iRacing fica indisponivel; o Le Mans Ultimate e o modo simulado funcionam.")
+        print("        Para usar o iRacing: .venv\\Scripts\\python.exe -m pip install -r requirements.txt")
     return 0
 
 

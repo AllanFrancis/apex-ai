@@ -992,7 +992,7 @@ def _html_index(port: int) -> str:
         "<style>body{background:#0e1217;color:#eef3f8;font-family:Segoe UI,sans-serif;padding:24px;} "
         "code{background:#18202a;color:#56c8ff;padding:3px 7px;border-radius:4px;} li{margin:10px 0;}</style>"
         f"</head><body><h2>Apex AI — OBS Studio Browser Sources</h2><ul>{rows}</ul>"
-        "<p style='color:#94a3b8'>Dica: adicione <code>?preview=1</code> na URL para testar no OBS com o iRacing fechado.</p>"
+        "<p style='color:#94a3b8'>Dica: adicione <code>?preview=1</code> na URL para testar no OBS com o jogo fechado.</p>"
         "</body></html>"
     )
 

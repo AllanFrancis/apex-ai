@@ -45,6 +45,12 @@ LMU_NO_PLAN = "No Le Mans Ultimate eu não vejo o que está marcado no box: conf
 NOTHING_TO_UNDO = "Não tenho nada para desfazer: só volto atrás no que você me pediu, como 'coloca 30 litros'."
 
 
+def nothing_to_undo(game: str) -> str:
+    """O exemplo e de algo que o jogo aceita: no LMU nao ha comando de box."""
+    has_box = "pit.commands" in game_profile(game).capabilities
+    return NOTHING_TO_UNDO if has_box else NOTHING_TO_UNDO.replace("coloca 30 litros", "esconde o mapa")
+
+
 def amount(value: float) -> str:
     """Numero para a fala: inteiro acima de 10, uma casa com virgula ate 10 (e sem ",0")."""
     number = float(value)

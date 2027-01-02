@@ -73,9 +73,10 @@ export function testError(httpOk: boolean, body: unknown, fallback: string): str
 
 // --- Assistente de primeiro uso (interface/assistente-de-primeiro-uso)
 
-export type WizardStepId = 'mic' | 'ptt' | 'voice' | 'ai' | 'test';
+export type WizardStepId = 'game' | 'mic' | 'ptt' | 'voice' | 'ai' | 'test';
 
 export const WIZARD_STEPS: Array<{ id: WizardStepId; title: string; optional: boolean }> = [
+  { id: 'game', title: 'Escolha o jogo', optional: false },
   { id: 'mic', title: 'Escolha o microfone', optional: false },
   { id: 'ptt', title: 'Grave o botão de falar (Push-to-Talk)', optional: true },
   { id: 'voice', title: 'Ouça a voz do engenheiro', optional: false },
@@ -83,9 +84,18 @@ export const WIZARD_STEPS: Array<{ id: WizardStepId; title: string; optional: bo
   { id: 'test', title: 'Faça um pedido de teste', optional: false },
 ];
 
+/** Opções do passo do jogo, com os jogos que o app diz saber ler; automático é o padrão. */
+export function gameOptions(settings: unknown): Array<{ value: string; label: string }> {
+  const games = isDict(settings) && isDict(settings.telemetry) && Array.isArray(settings.telemetry.games) ? settings.telemetry.games : [];
+  return [
+    { value: 'auto', label: 'Automático (o que estiver aberto)' },
+    ...games.filter((g: unknown) => isDict(g) && g.id && g.name).map((g: Dict) => ({ value: String(g.id), label: `Sempre ${g.name}` })),
+  ];
+}
+
 /** projeto/funciona-sem-ia: o que o passo da chave diz a quem não tem chave. */
 export const WITHOUT_AI_TEXT =
-  'A chave é opcional. Sem ela, comandos de box, combustível, alertas, overlays, telemetria e a voz local ' +
+  'A chave é opcional. Sem ela, box, combustível, alertas, overlays, telemetria e a voz local ' +
   'continuam funcionando; só as perguntas livres ao engenheiro ficam com respostas locais mais simples.';
 
 export const GEMINI_KEY_URL = 'https://aistudio.google.com/apikey';

@@ -1694,7 +1694,7 @@ class CommandRouter:
             for act in actions:
                 if act.name == "revert_last_action":
                     if revert_handler is None:
-                        ok, msg = False, spoken.NOTHING_TO_UNDO
+                        ok, msg = False, spoken.nothing_to_undo(state.game)
                     else:
                         ok, msg = revert_handler()
                     executed.append(msg)

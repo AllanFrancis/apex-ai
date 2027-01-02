@@ -387,7 +387,8 @@ class LMUClient(LapFuelTracker, TelemetryClient):
         """telemetria/lmu-api-dados: o que a memoria nao traz. O consumo so entra onde ainda nao ha media medida."""
         own = next((r for r in state.standings if r.is_player), None)
         elapsed, end = float(info.mCurrentET), float(info.mEndET)
-        self.local_api.follow(self._session_key, elapsed, state.is_on_track, own.driver_name if own is not None else "")
+        self.local_api.follow(self._session_key, elapsed, state.is_on_track, own.driver_name if own is not None else "",
+                              at_wheel=state.player_at_wheel is True)
         if not state.is_on_track:
             return
         data = self.local_api.data()

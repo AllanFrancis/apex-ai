@@ -11,9 +11,10 @@ import time
 from typing import Any
 
 from src.actions import spoken
+from src.actions.lmu_box import LmuBoxEditor
 from src.audio.player import AudioPlayer
 from src.telemetry.base import TelemetryClient
-from src.telemetry.game import IRACING, game_profile
+from src.telemetry.game import IRACING, LMU, game_profile
 from src.telemetry.state import RaceState, compute_fuel_strategy
 
 try:
@@ -183,7 +184,17 @@ class PitController:
         profile = game_profile(getattr(self._client, "game", IRACING))
         if ("pit.chat" if chat else "pit.commands") in profile.capabilities:
             return None
-        return spoken.LMU_NO_CHAT if chat else spoken.LMU_NO_BOX
+        if chat:
+            return spoken.LMU_NO_CHAT
+        return spoken.LMU_ASK_DIRECT if self.menu_editor is not None else spoken.LMU_NO_BOX
+
+    @property
+    def menu_editor(self) -> LmuBoxEditor | None:
+        """box/lmu-altera-o-menu: quem altera o menu do LMU, com as duas chaves ligadas. So o pedido direto do piloto o usa."""
+        if getattr(self._client, "game", IRACING) != LMU:
+            return None
+        api = getattr(self._client, "local_api", None)  # no simulado nao ha
+        return LmuBoxEditor(api) if api is not None and api.can_change else None
 
     def _require_support(self, *, chat: bool = False) -> None:
         """Ultima porta: nenhum caminho registra como enviado o que o jogo nao recebe."""

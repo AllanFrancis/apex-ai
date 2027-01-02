@@ -78,6 +78,8 @@ def test_free_chat_vs_macros_and_safety() -> None:
     from src.actions.pit_controller import PitCommandRecord
 
     class _FakeBlockedPit:
+        menu_editor = None  # so o LMU tem
+
         _announce_confirmations = False
 
         @staticmethod

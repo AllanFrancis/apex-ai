@@ -494,10 +494,12 @@ _TEENS = {
     "dezasseis": 16, "dezessete": 17, "dezassete": 17, "dezoito": 18, "dezenove": 19, "dezanove": 19,
 }  # fmt: skip
 _TENS = {"vinte": 20, "trinta": 30, "quarenta": 40, "cinquenta": 50, "sessenta": 60, "setenta": 70, "oitenta": 80, "noventa": 90}
-_SPOKEN_LITERS_RE = re.compile(
+_SPOKEN_NUMBER = (
     r"\b(?:(?P<round>cem)|(?:(?P<hundred>cento)\s+e\s+)?(?:(?P<tens>" + "|".join(_TENS) + r")(?:\s+e\s+(?P<tens_unit>"
-    + "|".join(_UNITS) + r"))?|(?P<teens>" + "|".join(_TEENS) + r")|(?P<unit>" + "|".join(_UNITS) + r")))(?=\s+litros?\b)"
+    + "|".join(_UNITS) + r"))?|(?P<teens>" + "|".join(_TEENS) + r")|(?P<unit>" + "|".join(_UNITS) + r")))"
 )
+_SPOKEN_LITERS_RE = re.compile(_SPOKEN_NUMBER + r"(?=\s+litros?\b)")
+_SPOKEN_PERCENT_RE = re.compile(_SPOKEN_NUMBER + r"(?=\s+por\s+cento\b)")
 _MAX_SPOKEN_LITERS = 150
 # "trinta virgula cinco litros", "quinhentos e vinte e cinco litros": so o fim de um numero maior nao e o numero
 _NUMBER_BEFORE_RE = re.compile(
@@ -516,6 +518,11 @@ def _spoken_liters(m: re.Match[str]) -> str:
         + _TEENS.get(m.group("teens") or "", 0) + _UNITS.get(m.group("unit") or "", 0)
     )
     return str(value) if value <= _MAX_SPOKEN_LITERS else m.group(0)
+
+
+def fix_spoken_percent(text: str) -> str:
+    """ "sessenta e cinco por cento" vira "65 por cento"."""
+    return _SPOKEN_PERCENT_RE.sub(_spoken_liters, text)
 
 
 def fix_spoken_numbers(text: str) -> str:

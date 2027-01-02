@@ -209,7 +209,7 @@ def test_pacote_se_apresenta_para_os_dois_jogos() -> None:
     readme = _read("README.md")
     assert "**iRacing** e **Le Mans Ultimate** no Windows" in readme
     lmu = readme[readme.index("## Conformidade com o Le Mans Ultimate"):readme.index("## Recursos Principais")]
-    for said in ("`LMU_Data`", "**Enable Plugins**", "nenhum comando enviado ao jogo", "nenhuma DLL"):
+    for said in ("`LMU_Data`", "**Enable Plugins**", "nenhum outro comando enviado ao jogo", "nenhuma DLL"):
         assert said in lmu, said
     assert "`PitCommand` e `ChatCommand`" in readme
 

@@ -136,7 +136,9 @@ def test_lista_fechada_de_quatro_enderecos_e_so_get(monkeypatch: pytest.MonkeyPa
     assert api_mod.http_get(6397, PATHS["plan"]) == (302, b"xxx")  # o redirecionamento volta como veio
     assert sent == [("127.0.0.1", 6397), ("GET", PATHS["plan"], {}), ("close",)]
     source = (ROOT / "src/telemetry/lmu_local_api.py").read_text(encoding="utf-8")
-    assert not any(f'"{verb}"' in source for verb in ("POST", "PUT", "DELETE", "PATCH")) and source.count(".request(") == 1
+    # o unico envio e o do menu de box (telemetria/lmu-escrita-do-box)
+    assert not any(f'"{verb}"' in source for verb in ("PUT", "DELETE", "PATCH"))
+    assert source.count(".request(") == 2 and source.count('"POST"') == 1 and source.count('"/rest/') == len(PATHS) + 1
 
 
 def test_no_maximo_uma_consulta_por_segundo_e_cada_uma_no_seu_tempo(web: FakeWeb) -> None:
@@ -500,10 +502,10 @@ def make_app(tmp_path: Path) -> Iterator[Callable[[str], RaceEngineerApp]]:
 
 def test_de_fabrica_desligada_e_valor_estranho_vale_o_de_fabrica() -> None:
     """interface/lmu-api-local-chave"""
-    assert load_settings(DEFAULTS, "lmu")["local_api"] == {"enabled": False, "port": 6397}
+    assert load_settings(DEFAULTS, "lmu")["local_api"] == {"enabled": False, "port": 6397, "write": False}
     for raw in (None, [], {"enabled": "sim", "port": "6397"}, {"enabled": 1, "port": 0}, {"port": 65536}, {"port": True}):
-        assert local_api_config({"local_api": raw}) == (False, 6397)
-    assert local_api_config({"local_api": {"enabled": True, "port": 65535}}) == (True, 65535)
+        assert local_api_config({"local_api": raw}) == (False, 6397, False)
+    assert local_api_config({"local_api": {"enabled": True, "port": 65535}}) == (True, 65535, False)
 
 
 @pytest.mark.parametrize("bad", [{"enabled": "sim"}, {"enabled": None}, {"port": 0}, {"port": 65536}, {"port": 1.5}, {"port": True}, {"port": None}])
@@ -519,8 +521,8 @@ def test_chave_vale_na_hora_e_so_no_lmu(make_app: Callable[[str], RaceEngineerAp
     app = make_app("lmu")
     reader = app.telemetry.local_api = web.api(enabled=False)
     public = app.apply_settings_update({"local_api": {"enabled": True}})
-    assert public["local_api"] == {"enabled": True, "port": 6397} and reader.enabled
-    assert app.apply_settings_update({"local_api": {"port": 7000}})["local_api"] == {"enabled": True, "port": 7000}
+    assert public["local_api"] == {"enabled": True, "port": 6397, "write": False} and reader.enabled
+    assert app.apply_settings_update({"local_api": {"port": 7000}})["local_api"] == {"enabled": True, "port": 7000, "write": False}
     assert reader.port == 7000
     app.apply_settings_update({"local_api": {"enabled": False}})
     web.run(reader, 5.0)
@@ -533,7 +535,7 @@ def test_grupo_do_lmu_editado_com_o_iracing_ativo(make_app: Callable[[str], Race
     """interface/lmu-api-local-chave"""
     app = make_app("iracing")
     public = app.apply_settings_update({"_game": "lmu", "local_api": {"enabled": True, "port": 7001}})
-    assert public["local_api"] == {"enabled": True, "port": 7001}
+    assert public["local_api"] == {"enabled": True, "port": 7001, "write": False}
     assert app._store.view("lmu")["local_api"] == {"enabled": True, "port": 7001}
     assert app.get_public_settings()["local_api"]["enabled"] is False
     view = (ROOT / "frontend/src/views/SettingsView.tsx").read_text(encoding="utf-8")
@@ -579,7 +581,7 @@ def test_restaurar_padrao_da_secao_do_plano() -> None:
 
     store = SettingsStore.from_raw(read_settings_raw(ROOT / "config/settings.default.yaml"))
     defaults = json.dumps(public_settings_defaults(store.view("lmu")))
-    draft = '{"local_api": {"enabled": true, "port": 1}, "alerts": {"chatter": "x"}}'
+    draft = '{"local_api": {"enabled": true, "port": 1, "write": true}, "alerts": {"chatter": "x"}}'
     out = _ts("settingsSections", f"m.withSectionDefaults({draft}, {defaults}, 'plano_lmu')")
-    assert out == {"local_api": {"enabled": False, "port": 6397}, "alerts": {"chatter": "x"}}
+    assert out == {"local_api": {"enabled": False, "port": 6397, "write": False}, "alerts": {"chatter": "x"}}
     assert "restoreButton('plano_lmu')" in (ROOT / "frontend/src/views/SettingsView.tsx").read_text(encoding="utf-8")

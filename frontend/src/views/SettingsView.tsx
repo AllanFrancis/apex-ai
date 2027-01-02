@@ -135,6 +135,7 @@ const buildSettingsPayload = (cfg: any, wakeWords: string[]) => ({
   local_api: {
     enabled: Boolean(cfg.local_api?.enabled),
     port: Number(cfg.local_api?.port ?? 6397),
+    write: Boolean(cfg.local_api?.write),
   },
   ui: {
     show_discord_card: Boolean(cfg.ui?.show_discord_card ?? true),
@@ -1120,8 +1121,26 @@ export const SettingsView: React.FC<{
             Ler o plano de box do jogo
           </label>
           <div className="text-[0.71875rem] text-app-muted">
-            O engenheiro lê o que você marcou no menu de box, o tempo da parada, o consumo e a previsão do tempo. Ele só
-            lê, neste PC, e não altera nada no jogo.
+            O engenheiro lê o que você marcou no menu de box, o tempo da parada, o consumo e a previsão do tempo, tudo
+            neste PC.
+          </div>
+          <label
+            className={`inline-flex items-center gap-2.5 text-[0.75rem] font-semibold text-app-primary ${
+              cfg.local_api?.enabled ? 'cursor-pointer' : 'opacity-50'
+            }`}
+          >
+            <input
+              type="checkbox"
+              disabled={!cfg.local_api?.enabled}
+              checked={Boolean(cfg.local_api?.enabled && cfg.local_api?.write)}
+              onChange={(e) => updateSection('local_api', { write: e.target.checked })}
+              className="accent-emerald-500 w-4 h-4"
+            />
+            Deixar o engenheiro alterar o box
+          </label>
+          <div className="text-[0.71875rem] text-app-muted">
+            Quando você pedir, por voz ou texto, ele marca energia, litros e pneus no menu do jogo e confere se mudou.
+            Precisa da leitura ligada. Usa uma interface do jogo sem documentação pública, testada só em treino offline.
           </div>
           <label className="flex flex-col gap-1.5 text-[0.75rem] max-w-[220px]">
             <span className="text-[0.6875rem] text-app-muted">Porta da interface do jogo (WebUI port)</span>

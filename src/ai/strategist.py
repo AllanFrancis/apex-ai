@@ -432,6 +432,7 @@ class RaceStrategist:
         speech_speed_handler: Callable[[str, float], str] | None = None,
         voice_switch_handler: Callable[[str], tuple[bool, str]] | None = None,
         revert_handler: Callable[[], tuple[bool, str]] | None = None,
+        ai_revert_handler: Callable[[], tuple[bool, str]] | None = None,
         action_batch_recorder: Callable[[list[CommandAction], RaceState], Callable[[list[str]], None] | None] | None = None,
         temperature: float = 0.1,
         max_history_turns: int = 6,
@@ -459,6 +460,7 @@ class RaceStrategist:
         self._speech_speed_handler = speech_speed_handler
         self._voice_switch_handler = voice_switch_handler
         self._revert_handler = revert_handler
+        self._ai_revert_handler = ai_revert_handler or revert_handler  # o da IA nao mexe no box do LMU
         self._action_batch_recorder = action_batch_recorder
         self.temperature = temperature
         self.max_history_turns = max(0, int(max_history_turns))
@@ -1276,7 +1278,7 @@ class RaceStrategist:
                 speech_speed_handler=self._speech_speed_handler,
                 voice_switch_handler=self._voice_switch_handler,
                 out_errors=errors,
-                revert_handler=self._revert_handler,
+                revert_handler=self._ai_revert_handler,
                 action_batch_recorder=self._action_batch_recorder,
                 out_changed=changed,
                 out_executed=executed,

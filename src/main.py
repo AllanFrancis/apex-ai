@@ -27,7 +27,7 @@ import yaml
 
 from src.actions.auto_fuel import AutoFuelConfig, AutoFuelController
 from src.actions.command_router import CommandAction, REVERSIBLE_ACTION_DOMAINS, UI_TAB_LABELS
-from src.actions import spoken
+from src.actions import lmu_box, spoken
 from src.actions.pit_controller import PitCommandRecord, PitController, plan_after_commands
 from src.ai.env_config import (
     MALFORMED_API_KEY_MESSAGE,
@@ -396,6 +396,8 @@ def _check_settings_patch(patch: Any) -> None:
     local_api = patch.get("local_api", {})
     if "enabled" in local_api and not isinstance(local_api["enabled"], bool):
         refuse("'local_api.enabled' deve ser verdadeiro ou falso")
+    if "write" in local_api and not isinstance(local_api["write"], bool):
+        refuse("'local_api.write' deve ser verdadeiro ou falso")
     if "port" in local_api and not (type(local_api["port"]) is int and 1 <= local_api["port"] <= 65535):
         refuse("'local_api.port' deve ser um inteiro de 1 a 65535")
     for oid in _ALL_OVERLAY_IDS:
@@ -602,6 +604,7 @@ class RaceEngineerApp:
             speech_speed_handler=self._apply_speech_speed_action,
             voice_switch_handler=self._apply_voice_switch_action,
             revert_handler=self._apply_revert_last_action,
+            ai_revert_handler=lambda: self._apply_revert_last_action(by_pilot=False),
             action_batch_recorder=self._begin_reversible_action_batch,
             max_history_turns=int(ai_cfg.get("history_turns", 6)),
             provider_priority=ai_cfg.get("provider_priority"),
@@ -1238,6 +1241,8 @@ class RaceEngineerApp:
         if not domains:
             return None
         captured: dict[str, Any] = {}
+        if "pit_menu" in domains:
+            captured["pit_menu"] = next(a.params["rows"] for a in actions if a.name == "lmu_menu_changed")
         if "pit" in domains:
             captured["pit"] = {
                 "flags": int(state.pit.pit_sv_flags),
@@ -1296,14 +1301,30 @@ class RaceEngineerApp:
 
         return _commit
 
-    def _apply_revert_last_action(self) -> tuple[bool, str]:
+    def _apply_revert_last_action(self, by_pilot: bool = True) -> tuple[bool, str]:
         with self._undo_lock:
             if not self._undo_stack:
                 return False, spoken.nothing_to_undo(getattr(self, "_game", IRACING))
+            if not by_pilot and "pit_menu" in self._undo_stack[-1]["domains"]:
+                return False, spoken.LMU_UNDO_BY_PILOT
             entry = self._undo_stack.pop()
+            epoch = self._undo_epoch
 
         domains: dict[str, Any] = entry.get("domains") or {}
         restored_parts: list[str] = []
+        menu_failed = ""
+
+        if "pit_menu" in domains:
+            menu_ok, text = self._restore_lmu_menu(domains["pit_menu"])
+            if menu_ok:
+                restored_parts.append(text)
+            else:
+                menu_failed = f" {text}"
+                with self._undo_lock:
+                    if epoch == self._undo_epoch and text in lmu_box.CAN_RETRY:  # a parte do box ainda pode ser desfeita
+                        self._undo_stack.append({**entry, "domains": {"pit_menu": domains["pit_menu"]}})
+                if len(domains) == 1:
+                    return False, text
 
         if "pit" in domains:
             p = domains["pit"]
@@ -1361,7 +1382,12 @@ class RaceEngineerApp:
 
         if not restored_parts:
             return False, spoken.nothing_to_undo(getattr(self, "_game", IRACING))
-        return True, f"Desfeito: {spoken.join_and(restored_parts)}."
+        return True, f"Desfeito: {spoken.join_and(restored_parts)}.{menu_failed}"
+
+    def _restore_lmu_menu(self, rows: dict[str, tuple[int, int]]) -> tuple[bool, str]:
+        """box/lmu-desfazer-menu"""
+        editor = self.pit.menu_editor
+        return editor.restore(rows) if editor is not None else (False, spoken.LMU_NO_BOX)
 
     def _say_feedback(self, phrase_key: str, cooldown_sec: float, **fields: str) -> str | None:
         """Retorno curto ao piloto, com limite de repeticao por chave. Devolve o texto aceito pela fila."""
@@ -1669,8 +1695,8 @@ class RaceEngineerApp:
 
     @staticmethod
     def _public_local_api(view: dict[str, Any]) -> dict[str, Any]:
-        enabled, port = local_api_config(view)
-        return {"enabled": enabled, "port": port}
+        enabled, port, write = local_api_config(view)
+        return {"enabled": enabled, "port": port, "write": write}
 
     def get_public_settings(self, game: str | None = None) -> dict[str, Any]:
         """O contrato plano das telas; `game` pede as secoes por jogo de outro jogo que nao o ativo."""
@@ -1803,7 +1829,7 @@ class RaceEngineerApp:
                 # A troca em si espera o app desconectar (_game_stage)
                 self._game_selector.choice = patch["telemetry"]["game"]
                 self.settings.setdefault("telemetry", {})["game"] = self._game_selector.choice
-            local_patch = {k: v for k, v in patch.get("local_api", {}).items() if k in ("enabled", "port")}
+            local_patch = {k: v for k, v in patch.get("local_api", {}).items() if k in ("enabled", "port", "write")}
             if local_patch:
                 self.settings["local_api"] = {**self._public_local_api(self.settings), **local_patch}
                 reader = getattr(self.telemetry, "local_api", None)  # no simulado nao ha
@@ -2281,7 +2307,7 @@ class RaceEngineerApp:
             mine["alerts"] = {"rules": {rule_id: bool(on) for rule_id, on in rules.items()}}
         local = asked.get("local_api")
         if isinstance(local, dict):
-            mine["local_api"] = {k: v for k, v in local.items() if k in ("enabled", "port")}
+            mine["local_api"] = {k: v for k, v in local.items() if k in ("enabled", "port", "write")}
         fuel = asked.get("auto_fuel")
         if isinstance(fuel, dict):
             known = {k: v for k, v in fuel.items() if k in ("enabled", "safety_margin_laps", "trigger_mode") and v is not None}

@@ -459,6 +459,7 @@ lmu:
   local_api:
     enabled: false
     port: 6397
+    write: false
   mock:
     track_name: Autodromo Jose Carlos Pace (Interlagos)
     car_name: Ferrari 296 GT3

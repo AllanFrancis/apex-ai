@@ -14,13 +14,14 @@ from src.actions.box_phrases import (
     drop_questions,
     ends_as_question,
     fix_spoken_numbers,
+    fix_spoken_percent,
     mentions_service,
     read_box_phrase,
     read_liters,
     wheels_by_stretch,
     wheels_of,
 )
-from src.actions import game_answers, spoken
+from src.actions import game_answers, lmu_box, spoken
 from src.actions.pit_controller import PitController
 from src.telemetry.game import IRACING, game_profile
 from src.telemetry.state import RaceState, compute_fuel_strategy
@@ -125,6 +126,9 @@ REVERSIBLE_ACTION_DOMAINS: dict[str, str] = {
     "fast_repair": "pit",
     "clear_fast_repair": "pit",
     "clear_all": "pit",
+    "set_energy": "pit",  # so o LMU; fora de ALLOWED_ACTIONS, para a IA nunca pedir
+    "lmu_unclear": "pit",  # parte do pedido que nao se entendeu: nada do box e feito
+    "lmu_menu_changed": "pit_menu",  # o que mudou no menu do LMU, para o desfazer
     "set_overlay": "overlays",
     "set_overlays_locked": "overlays",
     "navigate_ui": "ui_nav",
@@ -553,6 +557,25 @@ def _drop_unsupported(
             executed.append(refusal)
             errors.append(refusal)
     return actions
+
+
+def _change_lmu_menu(
+    actions: list[CommandAction],
+    editor: lmu_box.LmuBoxEditor | None,
+    executed: list[str],
+    errors: list[str],
+    reversible: list[str],
+) -> tuple[list[CommandAction], list[CommandAction]]:
+    """box/lmu-altera-o-menu: faz a parte do box no menu do LMU. Devolve o que falta fazer e o que mudou, para o desfazer."""
+    box = [a for a in actions if a.name in _BOX_ACTIONS]
+    if editor is None or not box:
+        return actions, []
+    done, failed, rows = editor.apply(box)
+    executed.extend(done + failed)
+    errors.extend(failed)
+    reversible.extend(done or (failed if rows else []))
+    rest = [a for a in actions if a.name not in _BOX_ACTIONS]
+    return rest, [CommandAction("lmu_menu_changed", {"rows": rows})] if rows else []
 
 
 _NEG_HELPERS = r"(?:(?:quero|queria|precisa|preciso|vai|vou|pode|e\s+pra|e\s+para|era\s+pra|que|voce|me)\s+)*"
@@ -1399,6 +1422,44 @@ class CommandRouter:
         return actions
 
     @staticmethod
+    def _parse_lmu_actions(text: str) -> list[CommandAction]:
+        """box/lmu-altera-o-menu: o mesmo interpretador, mais a energia virtual e o nome do composto."""
+        orders = drop_questions(fix_spoken_percent(fix_spoken_numbers(_fix_stt_typos(_normalize(_strip_wake_prefix(text))))))
+        if lmu_box.is_report(orders):
+            return [a for a in CommandRouter.parse_local_actions(text) if a.name not in _BOX_ACTIONS]
+        order = lmu_box.read_order(orders)
+        changed = order.energy is not None or order.keeps_energy
+        source = order.rest if changed else text
+        actions = CommandRouter.parse_local_actions(source) if source else []
+        names = {a.name for a in actions}
+        if order.energy is not None:
+            only = CommandRouter._is_exclusive_box_phrase(orders, _strip_inner_punct(orders))
+            if only and not names & {"change_tires", "clear_tires", "clear_all"}:
+                actions.append(CommandAction("clear_tires"))  # box/apenas-limpa-antes
+            actions.append(CommandAction("set_energy", {"percent": order.energy}))
+        if order.keeps_energy and "clear_all" in names:
+            kept = [a for a in actions if a.name != "clear_all"]
+            actions = kept if names & {"change_tires", "clear_tires"} else [*kept, CommandAction("clear_tires")]
+        actions = CommandRouter._with_lmu_compound(actions, order, source)
+        if order.unclear and any(a.name in _BOX_ACTIONS for a in actions):
+            actions.append(CommandAction("lmu_unclear", {"why": order.unclear}))
+        return actions
+
+    @staticmethod
+    def _with_lmu_compound(actions: list[CommandAction], order: lmu_box.LmuOrder, source: str) -> list[CommandAction]:
+        """Junta o nome do composto, e respeita as rodas ditas junto de "pneu de chuva", que no iRacing vale para as quatro."""
+        names = {a.name for a in actions}
+        if "change_tires" not in names:
+            return actions
+        if len(order.compounds) + ("set_tire_compound" in names) > 1:
+            return [*actions, CommandAction("lmu_unclear", {"why": lmu_box.ONE_COMPOUND})]
+        if order.compounds:
+            return [*actions, CommandAction("set_tire_compound", {"compound": next(iter(order.compounds))})]
+        plain = lmu_box.without_wet_or_dry(_normalize(source)) if "set_tire_compound" in names else None
+        wheels = [a for a in CommandRouter.parse_local_actions(plain) if a.name == "change_tires"] if plain else []
+        return [a for a in actions if a.name != "change_tires"] + wheels if wheels else actions
+
+    @staticmethod
     def _parse_overlay_actions(norm: str, question: bool = False) -> list[CommandAction]:
         """Pergunta e frase negada nao agem; mostrar e ocultar na mesma frase valem cada um para o seu trecho."""
         asked = _OVERLAY_QUESTION_RE.match(norm) and not _OVERLAY_ORDER_AFTER_QUESTION_RE.match(norm)
@@ -1658,21 +1719,23 @@ class CommandRouter:
         out_changed: list[str] | None = None,
         out_executed: list[str] | None = None,
         out_signals: set[str] | None = None,
+        menu_editor: lmu_box.LmuBoxEditor | None = None,
     ) -> list[str]:
         """Executa apenas acoes ja validadas no PitController, OverlayManager, UI ou Audio.
 
         `out_changed` recebe o que saiu diferente do pedido ou nao tinha quem executasse. `out_executed` vai
         sendo preenchida durante a execucao, para quem chama saber o que ja foi feito se uma acao der erro.
         `out_signals` recebe o que o lote mudou de fato (`SIGNAL_FUEL`, `SIGNAL_BOX_CLEARED`): e por ele, e
-        nunca pelo texto das descricoes, que alguem decide algo.
+        nunca pelo texto das descricoes, que alguem decide algo. `menu_editor` so vem no pedido direto do piloto.
         """
         signals: set[str] = out_signals if out_signals is not None else set()
         executed: list[str] = out_executed if out_executed is not None else []
         errors = out_errors if out_errors is not None else []
         changed = out_changed if out_changed is not None else []
-        actions = _drop_unsupported(actions, pit, executed, errors)
         reversible_succeeded: list[str] = []
-        reversible_actions = [a for a in actions if a.name in REVERSIBLE_ACTION_DOMAINS]
+        actions, menu_change = _change_lmu_menu(actions, menu_editor, executed, errors, reversible_succeeded)
+        actions = _drop_unsupported(actions, pit, executed, errors)
+        reversible_actions = menu_change + [a for a in actions if a.name in REVERSIBLE_ACTION_DOMAINS]
         commit_snapshot = (
             action_batch_recorder(reversible_actions, state)
             if (reversible_actions and action_batch_recorder is not None)
@@ -1989,7 +2052,8 @@ class CommandRouter:
                 reply="Beleza, ignorado.",
                 executed_descriptions=[],
             )
-        actions = self.parse_local_actions(text)
+        editor = pit.menu_editor if pit is not None else None
+        actions = self.parse_local_actions(text) if editor is None else self._parse_lmu_actions(text)
         if not actions:
             norm_box = _fix_stt_typos(_normalize(_strip_wake_prefix(text)))
             if any(
@@ -2039,6 +2103,7 @@ class CommandRouter:
             revert_handler=revert_handler,
             action_batch_recorder=action_batch_recorder,
             out_signals=signals,
+            menu_editor=editor,
         )
         if not executed:
             return RoutedExecution(handled=False, reply="")

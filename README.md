@@ -21,7 +21,7 @@ Engenheiro de Corrida desktop nativo para **iRacing** e **Le Mans Ultimate** no 
 * **Le Mans Ultimate:** o Apex AI lê a telemetria do LMU pela memória compartilhada do próprio jogo. Ligue **Enable Plugins** em Settings, Gameplay, e reinicie o jogo.
 * **Jogo ativo:** o app detecta qual dos dois jogos está aberto, ou usa o que você escolher, e mostra só o que aquele jogo tem. Posições de overlay, atalhos e alertas ficam separados por jogo.
 * **Estratégia no LMU:** energia virtual, desgaste de pneu por roda, amarela geral, limites de pista e punições entram nas telas, nos avisos e nas respostas.
-* **Box no LMU:** o engenheiro calcula e aconselha; quem marca no menu de box do jogo é você. No iRacing os comandos de box continuam iguais.
+* **Box no LMU:** o engenheiro calcula e aconselha; quem marca no menu de box do jogo é você. Se você ligar **Deixar o engenheiro alterar o box** nas Configurações, ele marca energia, litros e pneus quando você pedir. No iRacing os comandos de box continuam iguais.
 * **Tela cheia:** no LMU em tela cheia exclusiva os overlays ficam atrás do jogo, e o app avisa para trocar para Borderless.
 * **Configurações:** na primeira abertura o `settings.yaml` passa para o formato novo, e o anterior fica guardado ao lado como `settings.v2.bak.yaml`.
 
@@ -80,9 +80,10 @@ Os 11 overlays flutuam diretamente sobre o jogo (*Borderless Windowed*), deixam 
 
 ## Conformidade com o Le Mans Ultimate
 
-* **Permitido e utilizado:** leitura da memória compartilhada oficial que o próprio jogo publica (`LMU_Data`, da Studio 397). Para ela existir, ligue **Enable Plugins** em *Settings > Gameplay* e reinicie o jogo.
-* **Não utilizado:** nenhum comando enviado ao jogo, nenhuma DLL ou plugin de terceiros, nenhuma leitura de memória privada de processo nem automação de pilotagem.
-* **O que muda para o piloto:** o engenheiro aconselha litros, energia virtual e pneus, e quem marca no menu de box é você.
+* **Permitido e utilizado:** leitura da memória compartilhada oficial que o próprio jogo publica (`LMU_Data`, da Studio 397) e, só se você ligar, da interface web local do próprio jogo, neste PC. Para ela existir, ligue **Enable Plugins** em *Settings > Gameplay* e reinicie o jogo.
+* **Só se você ligar e pedir:** alterar energia, litros e pneus no menu de box, pela mesma interface local. Ela não tem documentação pública, e a opção vem desligada.
+* **Não utilizado:** nenhum outro comando enviado ao jogo, nenhum chat, nenhuma DLL ou plugin de terceiros, nenhuma leitura de memória privada de processo nem automação de pilotagem.
+* **O que muda para o piloto:** o engenheiro aconselha litros, energia virtual e pneus, e quem marca no menu de box é você, a não ser que ligue essa opção.
 
 ## Recursos Principais
 

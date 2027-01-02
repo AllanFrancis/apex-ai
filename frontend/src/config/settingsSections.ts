@@ -125,7 +125,7 @@ export const SECTION_DEFAULT_FIELDS = {
   },
   falacao: { alerts: ['chatter'] },
   alertas: { alerts: ['rules'] },
-  plano_lmu: { local_api: ['enabled', 'port'] },
+  plano_lmu: { local_api: ['enabled', 'port', 'write'] },
   box: { auto_fuel: ['enabled', 'safety_margin_laps', 'trigger_mode'] },
   celular: { companion: ['enabled', 'port', 'allow_controls'] },
   janela: { obs: ['enabled', 'port'], ui: ['minimize_to_tray', 'start_minimized_to_tray', 'show_discord_card'] },

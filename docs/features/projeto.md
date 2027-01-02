@@ -6,7 +6,7 @@
 
 ## Regras vigentes
 
-- **so-sdk-oficial** — O app só usa a interface oficial de cada jogo. No iRacing, lê a memória compartilhada e envia `PitCommand` e `ChatCommand`; a única entrada simulada é a digitação do chat livre, com o jogo em foco. No Le Mans Ultimate, lê `LMU_Data` e, se o piloto ligar, a lista fechada de quatro endereços da API local do jogo, só com GET; não envia comando nenhum. Nos dois: nada de memória privada do processo, DLL injetada, plugin de terceiros ou controle de pilotagem. (SPEC-20270102-0018)
+- **so-sdk-oficial** — O app só usa a interface oficial de cada jogo. No iRacing, lê a memória compartilhada e envia `PitCommand` e `ChatCommand`; a única entrada simulada é a digitação do chat livre, com o jogo em foco. No Le Mans Ultimate, lê `LMU_Data` e, se o piloto ligar, a lista fechada de quatro endereços da API local do jogo, só com GET; o único comando é alterar o menu de box por um endereço dessa API, com outra chave que o piloto liga, a pedido dele. Nos dois: nada de memória privada do processo, DLL injetada, plugin de terceiros ou controle de pilotagem. (SPEC-20270102-0043)
 - **chave-so-no-env** — Chave de API é gravada só no `.env` e aparece mascarada na interface e nos relatórios de erro; nunca em `config/`, `docs/`, teste ou log. O repositório é público.
 - **funciona-sem-ia** — Sem chave, sem cota ou sem internet, box, alertas, overlays, telemetria e voz local continuam funcionando, e o piloto recebe uma resposta local.
 - **dados-na-pasta-do-usuario** — Tudo o que o app grava parte de `get_user_data_dir()`, que é a raiz do repositório em desenvolvimento e `%LOCALAPPDATA%\ApexAI\user_data` no app instalado; escrever ao lado do executável se perde na atualização.
@@ -35,6 +35,7 @@
 - **fluxo-capacidade-na-tela** — tabela GAMES (game.py) → RaceState.supports no Qt, caps no estado do OBS e capabilities no quadro da ponte → hasCap nas telas e ovHas nas páginas; elemento de um jogo só consulta aí (SPEC-20270101-1930)
 - **fluxo-jogo-na-ia** — jogo do `RaceState` → prompt, contexto e ações aceitas → resposta; sem IA, `game_answers` responde antes do caminho comum; a transcrição recebe o jogo por `set_game`, em `_switch_game` (SPEC-20270101-2002)
 - **fluxo-jogo-na-ajuda** — `active_game` → `help_content` (grupos, demonstrações e notas do jogo) → `/api/help/demos` e Ajuda antiga; a tela React pede de novo quando o nome do jogo muda no `state` (SPEC-20270101-2017)
+- **fluxo-box-do-lmu** — fala do piloto → try_handle_local → LmuBoxEditor → LMULocalApi.change → menu do jogo → releitura → resposta e pilha do desfazer; a IA usa execute_actions sem o editor e é recusada (SPEC-20270102-0043)
 
 ## Gotchas
 

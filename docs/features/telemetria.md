@@ -52,6 +52,7 @@
 - **fotografia-do-lmu** — `python -m src.telemetry.lmu_recorder` grava fotografias do `LMU_Data` para virarem dado de teste, com SteamID, IP e porta zerados, caminhos e texto de resultados apagados e nomes de pessoas e do servidor trocados, antes de ir ao disco (SPEC-20270101-1911)
 - **lmu-api-local** — Com a leitura ligada, o LMU conectado e o carro na pista, o app consulta a API local do jogo em 127.0.0.1, só com GET, sem seguir redirecionamento, fora do ciclo de telemetria, no máximo uma vez por segundo e só em quatro endereços: plano de box (a cada 3 s), estimativa de parada (5 s), consumo por volta e previsão do tempo (30 s) (suposto: os intervalos). Plano com mais de 10 s some (suposto). Resposta 403 ou 429, ou 3 falhas seguidas (sem resposta, outro código, conteúdo que não se entende ou acima de 2 MB) (suposto), desligam a leitura até a sessão acabar e viram aviso de sistema; o resto segue pela memória compartilhada. (SPEC-20270102-0018)
 - **lmu-api-dados** — Da API local o app usa só o do próprio piloto: energia, litros, taxa de combustível, pneu por roda, reparo e troca de freios marcados no box, o tempo estimado de parada, a previsão da sessão atual em cinco momentos (0, 25, 50, 75 e 100% dela) e o consumo por volta, que só entra enquanto o app não tem média medida nesta sessão, pelas 5 últimas quedas sem parada no box (suposto). Nome de outro piloto não sai do leitor. (SPEC-20270102-0018)
+- **lmu-escrita-do-box** — Com a chave de alterar o box ligada, o LMU conectado e o piloto ao volante, o app altera o menu de box por um único endereço da API local do jogo (POST em /rest/garage/PitMenu/loadPitMenu, em 127.0.0.1): lê o menu na hora, muda só a posição escolhida das linhas pedidas, sempre para uma opção que o próprio jogo ofereceu, devolve a lista inteira no formato em que veio e lê de novo para conferir; não repete o envio sozinho, não envia se a leitura falhar ou vier em formato desconhecido, e recusa 403 ou 429, ou três falhas seguidas, desliga a alteração até o fim da sessão, com aviso (SPEC-20270102-0043)
 
 ## Decisões arquiteturais ativas
 
@@ -79,6 +80,7 @@
 - **lmu-layout-pelo-tamanho** — o LMU não publica versão do layout; o leitor compara o tamanho publicado (em páginas) e a sanidade do conteúdo, então uma mudança que caiba na mesma página só é pega se o conteúdo ficar sem sentido (SPEC-20270101-1911)
 - **lap-fuel-compartilhado** — volta, consumo e stint moram em src/telemetry/lap_fuel.py, herdado pelos dois leitores; mexer ali muda o iRacing também (SPEC-20270101-1911)
 - **lmu-api-desligada-de-fabrica** — a leitura da API local do LMU nasce desligada, porque o tráfego do jogo com a internet só foi medido em treino offline; quem não ligar a chave fica sem plano de box nem previsão (SPEC-20270102-0018)
+- **lmu-escrita-so-medida-offline** — o tráfego da alteração foi medido só em treino offline, por isso a chave nasce desligada e a tela diz isso (SPEC-20270102-0043)
 
 ## Gotchas
 
@@ -105,6 +107,7 @@
 - **lmu-volta-de-apresentacao** — todos cruzam a linha antes da largada sem completar volta; o progresso recomeça no verde, senão a diferença pula uma volta (SPEC-20270101-1911)
 - **lmu-trafego-de-rotina** — o LMU troca dados com os servidores dele mesmo parado; medir o efeito de um endereço pede fases alternadas, com e sem chamada, e não uma medição só (SPEC-20270102-0018)
 - **lmu-menu-idioma-misto** — no menu de box da API o nome da linha vem em inglês e o texto da opção vem no idioma do jogo; casar pela linha e pela posição, nunca pelo texto da opção (SPEC-20270102-0018)
+- **lmu-menu-so-em-lista** — o endereço que altera o menu espera a lista inteira como foi lida; outros projetos relatam que um objeto no lugar dela derruba o jogo (SPEC-20270102-0043)
 
 ## Alternativas consideradas e rejeitadas
 

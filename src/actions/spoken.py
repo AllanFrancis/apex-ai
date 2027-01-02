@@ -37,6 +37,11 @@ LMU_NO_BOX = (
     "No Le Mans Ultimate eu não mexo no box: marque no menu de box do jogo "
     "e, se quiser a conta, pergunte 'quanto de combustível eu preciso'."
 )
+LMU_ASK_DIRECT = (
+    "Não entendi esse pedido de box, então não mudei nada: peça direto, "
+    "como 'coloca 60 por cento de energia' ou 'troca os quatro pneus'."
+)
+LMU_UNDO_BY_PILOT = "O box do Le Mans Ultimate só volta com você pedindo direto: diga 'desfaz'."
 LMU_NO_CHAT = (
     "No Le Mans Ultimate eu não escrevo no chat: use o chat do próprio jogo "
     "e me peça algo como 'quem está na minha frente'."

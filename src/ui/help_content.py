@@ -454,7 +454,8 @@ def game_notes(game: str = IRACING) -> list[str]:
         "No Le Mans Ultimate, ligue “Enable Plugins” em Settings, Gameplay, e reinicie o jogo: "
         "sem isso ele não libera a telemetria.",
         "No Le Mans Ultimate o engenheiro aconselha e você marca: ele diz os litros, a energia virtual e os pneus, "
-        "e você põe no menu de box do jogo.",
+        "e você põe no menu de box do jogo. Para ele marcar quando você pedir, ligue “Deixar o engenheiro alterar o box” "
+        "nas Configurações do jogo, em Alertas, e diga “coloca 60 por cento de energia” ou “troca os quatro pneus”.",
     ]
 
 

@@ -18,6 +18,8 @@
   O que é: a Ajuda, o instalador, o README, os créditos e a regra do projeto sobre o simulador passam a tratar …
 - [x] lmu-8-api-local-leitura · depois de lmu-7-ajuda-instalador-textos · SPEC-20270102-0018
   O que é: no LMU, o app passa a ler da API HTTP local do próprio jogo o que a memória compartilhada não traz (…
+- [x] lmu-9-alterar-box · SPEC-20270102-0043
+  Lmu 9 alterar box
 
 <!-- /sdd:programa -->
 
@@ -39,6 +41,7 @@ Ele escreveu "aceito as recomendações e decida por mim" para as perguntas do p
 - Por jogo: posições de overlay, atalhos de teclado e limiares do coach. Geral: o botão de falar.
 - Jogo ativo: detecção automática com opção de fixar; troca só com o app desconectado; com os dois abertos vale o último usado, com aviso.
 - As gravações de teste não dependem do usuário para começar: a fase 3 parte de dados montados pelas estruturas e traz um comando de gravação.
+- Alterar o box no LMU (02/01/2027): "sim, pode preparar a spec para alterar o box". Resposta à proposta de uma função desligada de fábrica, começando por um teste em treino offline com o usuário presente. Chat continua fora.
 
 ## O SDK do LMU (apurado em 01/01/2027, jogo na v1.5.0.2)
 

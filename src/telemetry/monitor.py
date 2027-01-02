@@ -147,16 +147,22 @@ def _lmu_reader(settings: dict[str, Any]) -> TelemetryClient:
     return LMUClient(
         reconnect_interval_sec=float(tel_cfg.get("reconnect_interval_sec", 2.0)),
         fuel_avg_window_laps=int(tel_cfg.get("fuel_avg_window_laps", 5)),
-        local_api=LMULocalApi(*local_api_config(settings)),
+        local_api=_lmu_local_api(settings),
     )
 
 
-def local_api_config(settings: dict[str, Any]) -> tuple[bool, int]:
-    """(ligada, porta) da API local do LMU. Valor estranho no arquivo vale o de fabrica: desligada, na porta padrao."""
+def _lmu_local_api(settings: dict[str, Any]) -> LMULocalApi:
+    enabled, port, write = local_api_config(settings)
+    return LMULocalApi(enabled, port, write=write)
+
+
+def local_api_config(settings: dict[str, Any]) -> tuple[bool, int, bool]:
+    """(leitura ligada, porta, alteracao do box ligada). Valor estranho no arquivo vale o de fabrica: tudo desligado."""
     raw = settings.get("local_api")
     cfg = raw if isinstance(raw, dict) else {}
     port = cfg.get("port")
-    return cfg.get("enabled") is True, port if type(port) is int and 1 <= port <= 65535 else DEFAULT_PORT
+    valid = type(port) is int and 1 <= port <= 65535
+    return cfg.get("enabled") is True, port if valid else DEFAULT_PORT, cfg.get("write") is True
 
 
 def _lmu_mock(settings: dict[str, Any]) -> TelemetryClient:

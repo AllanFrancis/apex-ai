@@ -93,6 +93,7 @@
 - **energia-e-pneus-ao-vivo** — Pit Wall, Modo Foco, painel do celular e All-in-One mostram a energia virtual (porcentagem e voltas) junto do combustível quando o carro a usa, e cada roda com composto, temperatura e desgaste da pista no jogo que os informa, sem marca de estimativa nem "na última parada" (SPEC-20270101-1930)
 - **ajuda-por-jogo** — A Ajuda, na tela React e na antiga, mostra os exemplos, as demonstrações, os atalhos e os textos do jogo ativo, e acompanha a troca de jogo sem reabrir a tela. No iRacing é a de sempre. No Le Mans Ultimate não aparecem comando de box, chat, reparo rápido, iRating nem SOF; no lugar entram as perguntas de conselho de box, energia virtual e punição, com a explicação de que o engenheiro aconselha e o piloto marca no menu do jogo, e o passo de ligar "Enable Plugins". (SPEC-20270101-2017)
 - **lmu-api-local-chave** — O grupo Le Mans Ultimate das Configurações tem a chave "Ler o plano de box do jogo", desligada de fábrica (suposto: a conferência de tráfego foi feita só em treino offline), e a porta, 6397 de fábrica e inteira de 1 a 65535; ligar e desligar vale na hora, e valor de outro tipo é recusado sem gravar nada. (SPEC-20270102-0018)
+- **lmu-alterar-box-chave** — O grupo Le Mans Ultimate das Configurações tem a chave "Deixar o engenheiro alterar o box", desligada de fábrica, que só funciona com a leitura do plano de box ligada, diz que usa uma interface do jogo sem documentação pública e vale na hora; valor de outro tipo é recusado sem gravar nada (SPEC-20270102-0043)
 
 ## Decisões arquiteturais ativas
 

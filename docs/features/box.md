@@ -47,9 +47,11 @@
 - **auto-fuel-fala-os-litros** — Quando o Auto-Fuel marca o combustível com aviso (entrada do pit, ou qualquer envio fora do modo contínuo), a fala diz os litros marcados ("Marquei 42 litros pro box."), ou que não precisa abastecer quando o valor é zero; no modo contínuo, fora do pit, ele segue calado. (SPEC-20261231-1846)
 - **diferenca-para-o-carro** — "Qual a diferença pro (para o) carro da frente (de trás)?" é respondida sem IA com a distância em segundos; "diferença" em qualquer outra pergunta continua indo à IA (SPEC-20261231-2328)
 - **all-in-one-com-hifen** — "Abrir painel All-in-One", escrito com hífen ou com espaços, abre o Painel All-in-One (SPEC-20261231-2328)
-- **lmu-recusa-com-fala** — No LMU nenhum comando de box ou de chat é enviado nem registrado como enviado, por voz, IA, texto, botão, `/pit`, `/chat`, desfazer ou Auto-Fuel: o engenheiro recusa com fala, diz para marcar no menu do próprio jogo e dá um exemplo do que pode pedir. Num pedido misto, o que não é de box é feito. `PitController` também recusa na última porta, com erro, para nenhum caminho novo escapar (SPEC-20270101-1911)
+- **lmu-recusa-com-fala** — No LMU, com a alteração do box desligada, e sempre para o chat, nenhum comando é enviado nem registrado como enviado, por voz, IA, texto, botão, `/pit`, `/chat`, desfazer ou Auto-Fuel: o engenheiro recusa com fala, diz para marcar no menu do próprio jogo e dá um exemplo do que pode pedir. Com a alteração ligada, só o pedido de box por fala ou texto do piloto passa; IA, Auto-Fuel e chat seguem sem comando. Num pedido misto, o que não é de box é feito. `PitController` também recusa na última porta, com erro, para nenhum caminho novo escapar (SPEC-20270102-0043)
 - **conselho-de-box-no-lmu** — No LMU, pergunta de quanto abastecer, de qual pneu usar, do que fazer no box ou se dá até o fim recebe um conselho: litros e, no carro que a usa, energia virtual até o fim da corrida com 0,8 volta de margem. Se não cabe, enche para o stint mais longo que o tanque ou a energia permitem e diz que não chega ao fim. Diz o pneu (chuva ou pista seca quando o montado não serve, novo com desgaste moderado ou alto, suposto) e que quem marca no menu é o piloto (SPEC-20270101-2002)
 - **lmu-plano-lido** — Com o plano lido, perguntar o que está marcado no box no LMU responde energia, litros ou taxa de combustível, pneus, reparo e freios marcados e o tempo estimado de parada; o mesmo aparece no cartão Plano de Box do Modo Foco, no do overlay Legenda do Rádio (nativo e OBS) e no resumo do Pit Wall. Sem o plano, a resposta continua sendo que não dá para ver, e nenhum cartão aparece. Pedir para marcar algo continua recusado com fala. (SPEC-20270102-0018)
+- **lmu-altera-o-menu** — No LMU com a chave ligada, o pedido do piloto por fala ou texto, reconhecido sem IA, marca energia virtual em por cento, litros (só em carro com essa linha no menu), pneus por roda, eixo, lado ou todos, composto, e limpa pneus ou abastecimento; a resposta só diz que marcou depois de reler o menu e diz o que não mudou; litros em carro de energia virtual, composto que o jogo não oferece e serviço que o LMU não tem são recusados com fala, sem mudar nada (SPEC-20270102-0043)
+- **lmu-desfazer-menu** — No LMU com a chave ligada, desfazer devolve às linhas mudadas pelo último pedido o valor que tinham antes dele, e deixa como está a linha que o piloto mudou depois no menu do jogo (SPEC-20270102-0043)
 
 ## Decisões arquiteturais ativas
 
@@ -68,6 +70,8 @@
 - **problemas-numa-frase** — depois da confirmação, todos os problemas vão juntos numa frase separada por ponto e vírgula, para caber em duas frases sem esconder recusa; por isso cada recusa é escrita como uma frase só, com dois-pontos no lugar do ponto (SPEC-20261231-1810)
 - **auto-fuel-fala-por-alerta-proprio** — o Auto-Fuel chama `set_fuel(..., say_liters=True)` e o controlador enfileira `auto_fuel_set` (com {litros}) ou `auto_fuel_none`; pedido do piloto segue com `pit_confirmed`. O cooldown de 5 s da chave vale: dois envios colados falam só o primeiro valor. (SPEC-20261231-1846)
 - **diferenca-so-a-pergunta-pura** — "diferença pro carro da frente" só é local quando o resto da frase é enchimento (qual, a, é, agora, em segundos); com qualquer outra palavra segue para a IA, inclusive pergunta composta com SOF ou combustível (SPEC-20261231-2328)
+- **lmu-pedido-tudo-ou-nada** — um item que o menu do LMU não atende derruba o pedido de box inteiro; o piloto repete a frase, mas nunca entra no box com metade do que pediu (SPEC-20270102-0043)
+- **lmu-energia-so-ordem-inteira** — a ordem de energia ocupa o trecho inteiro da frase, com verbo no imperativo; frase mais solta cai na IA em vez de arriscar mudar o box por um relato (SPEC-20270102-0043)
 
 ## Gotchas
 
@@ -91,6 +95,7 @@
 - **diferenca-com-outra-preposicao** — "diferença pra o carro da frente", "pro carro à frente" e "pro carro atrás" continuam bloqueadas e vão à IA (SPEC-20261231-2328)
 - **lmu-plano-desconhecido** — o LMU não informa o que está marcado; sem a capacidade pit.plan, a resposta é que não dá para ver, e nunca "nada marcado" (SPEC-20270101-1911)
 - **da-sem-acento** — a pergunta chega sem acento, e a preposição "da" fica igual ao verbo "dá"; padrão novo do conselho precisa exigir o que vem depois do verbo (SPEC-20270101-2002)
+- **lmu-linha-tires** — o jogo recalcula a linha TIRES: pelas quatro rodas; o app escreve só as quatro linhas de roda (SPEC-20270102-0043)
 
 ## Alternativas consideradas e rejeitadas
 
@@ -98,4 +103,3 @@
 - **negacao-por-lista-de-frases** — Acrescentar "sem X" e "não X" às listas de frases não resolve: a mesma negação vale para um serviço e não para o seguinte. (SPEC-20261231-1241)
 - **cortar-na-segunda-frase** — cortar a resposta depois de duas frases esconderia recusas, e `ia/fala-o-que-foi-feito` manda dizer o que não foi feito (SPEC-20261231-1810)
 - **atender-frases-sem-verbo** — fazer "pneu de chuva + fast repair" e "abrir tela de pneus" funcionarem pediria regra nova de composto sem verbo e uma aba que não existe; a Ajuda passou a ensinar as frases que já funcionam (SPEC-20261231-2328)
-- **lmu-marcar-box-pela-api** — a mesma API aceita alterar o menu de box, mas o usuário escolheu manter só o conselho (SPEC-20270102-0018)

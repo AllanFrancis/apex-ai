@@ -39,14 +39,14 @@ Toda mudança de comportamento passa por uma SPEC, com `node scripts/specctl.mjs
 
 ## O projeto
 
-Apex AI: engenheiro de corrida desktop para iRacing no Windows. Lê a telemetria a 60 Hz pela SDK oficial, conversa por voz em pt-BR, envia comandos de pit e mostra overlays. Detalhes e estrutura de pastas em [README.md](README.md).
+Apex AI: engenheiro de corrida desktop para iRacing e Le Mans Ultimate no Windows. Lê a telemetria pela interface oficial de cada jogo, conversa por voz em pt-BR, envia comandos de pit no iRacing, aconselha o box no LMU e mostra overlays. Detalhes e estrutura de pastas em [README.md](README.md).
 
 **Stack.** Python 3.11+ em `src/` (entrada: `src/main.py`), interface React + TypeScript + Vite em `frontend/`, exibida no Edge WebView2. Testes em `tests/`, com pytest.
 
 | Para | Comando, na raiz |
 |---|---|
 | Abrir o app | `abrir_engenheiro.bat` |
-| Abrir sem o iRacing, com telemetria simulada | `abrir_engenheiro_mock.bat` |
+| Abrir sem o jogo, com telemetria simulada | `abrir_engenheiro_mock.bat` |
 | Um arquivo de teste | `.venv/Scripts/python.exe -m pytest -q tests/test_x.py` |
 | Suíte completa | `.venv/Scripts/python.exe -m pytest -q` |
 | Tipos da interface | `frontend/node_modules/.bin/tsc --noEmit -p frontend` |
@@ -59,5 +59,5 @@ Apex AI: engenheiro de corrida desktop para iRacing no Windows. Lê a telemetria
 - `config/settings.yaml` guarda as preferências do usuário, e o app o regrava. Padrão novo vai em `config/settings.default.yaml`.
 - `cache/`, `data/`, `logs/` e `models/` são locais e ficam fora do Git.
 - `frontend/dist/` não é versionado: mudou algo em `frontend/src`, compile para o app mostrar.
-- Com o iRacing, só a leitura da SDK oficial e os comandos dela (`PitCommand` e `ChatCommand`). Nada de ler memória do processo, injetar DLL ou automatizar pilotagem.
+- Com o iRacing, só a leitura da SDK oficial e os comandos dela (`PitCommand` e `ChatCommand`). Com o Le Mans Ultimate, só a leitura da memória compartilhada `LMU_Data`, sem comando nenhum. Nos dois, nada de ler memória do processo, injetar DLL ou automatizar pilotagem.
 - `tests/conftest.py` ignora o `.env` e bloqueia a rede externa. Teste novo não pode depender de nenhum dos dois.

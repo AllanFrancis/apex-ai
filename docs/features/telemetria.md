@@ -1,8 +1,8 @@
 # Feature: telemetria
 
-**Keywords:** telemetria, iracing, sdk, irsdk, racestate, combustível, consumo, volta, recorde, grid, posição, gap, bandeirada, coach, curva, mapa, irating, sof, sessão, histórico, mock, simulado
+**Keywords:** telemetria, iracing, lmu, sdk, irsdk, racestate, combustível, consumo, volta, recorde, grid, posição, gap, bandeirada, coach, curva, mapa, irating, sof, sessão, histórico, mock, simulado
 **Arquivos principais:** src/telemetry/**, tests/test_live_positions_and_gaps.py, tests/test_grid_antes_da_largada.py, tests/test_ultima_volta_recorde_coach_consumo.py, tests/test_irating_and_rejoin.py, tests/test_track_map_and_pit_ghost.py
-**Resumo:** Lê a SDK do iRacing (ou o simulador interno), monta o `RaceState` que o resto do app consome e guarda o histórico de voltas por carro, pista e ambiente.
+**Resumo:** Lê a SDK do iRacing ou a memória compartilhada do Le Mans Ultimate (ou o simulado de cada um), monta o `RaceState` que o resto do app consome e guarda o histórico de voltas por carro, pista e ambiente.
 
 ## Regras vigentes
 
